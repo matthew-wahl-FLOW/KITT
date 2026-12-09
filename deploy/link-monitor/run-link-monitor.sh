@@ -1,5 +1,6 @@
 #!/bin/sh
-# Starts the KITT Link Monitor in its terminal window. Used by kitt-link-monitor.desktop.
+# Starts the KITT Link Monitor. Used by kitt-link-monitor.desktop, which passes --gui for the
+# graphical window; without --gui it runs in the terminal it was started from.
 # Read-only: the monitor never opens a serial port or writes to a board. Not a safety device.
 #
 # The repo is found from this script's own location, so the checkout can live anywhere.
@@ -9,9 +10,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 cd "$REPO" || exit 1
 
-# lxterminal --title cannot carry a space through lwrespawn (it splits its arguments), so set the
-# window title here with an xterm title escape.
-printf '\033]0;KITT LINK\007'
+# In a terminal, title the window (lxterminal --title cannot carry a space through lwrespawn).
+if [ -t 1 ]; then
+    printf '\033]0;KITT LINK\007'
+fi
 
 python3 -m services.pi_services.link_monitor "$@"
 status=$?

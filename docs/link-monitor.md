@@ -1,7 +1,8 @@
 # KITT Link Monitor
 
-A permanent, read-only window on the Pi. The top half is a track diagram showing which blocks
-were last reported occupied. The bottom half shows the serial traffic between the Pi and the
+A permanent, read-only window on the Pi. The top half is the layout's track plan (the same
+drawing as in the layout's README), recoloured live to show which blocks were last reported
+occupied and which way each turnout is set. The bottom half shows the serial traffic between the Pi and the
 EX-CSB1 command station (left pane) and between the Pi and the Arduino Mega RFID reader (right
 pane).
 
@@ -29,7 +30,9 @@ lap_scheduler / supervised lap ──SerialTransport──▶ /dev/ttyUSB0 ─�
   optional `tap=`. With no tap they behave exactly as before. `lap_scheduler` passes a tap at both
   places it builds a transport.
 - `services/pi_services/link_decode.py`: plain-English meanings for DCC-EX and RFID lines.
-- `services/pi_services/link_layout.py`: the track diagram (below).
+- `services/pi_services/link_layout.py`: what each block and turnout was last seen doing (below).
+- `services/pi_services/link_plan.py`: recolours the layout's track-plan SVG from that state.
+- `services/pi_services/link_monitor_gui.py`: the graphical window (GTK 3), `--gui`.
 - `services/pi_services/link_monitor.py`: the window. It listens on the socket, never opens a serial
   port, never writes to a board and has no command that changes power or motion.
 
@@ -66,21 +69,40 @@ The top half draws the layout from a layout folder, by default `kitt/layouts/ova
 
 - `map.toml`: the dispatch map. Block names, EX-RAIL block IDs and each block's
   `occupancy_sensor` come from here, so the dispatcher and the diagram always agree.
-- `diagram.toml`: one or more text drawings (`[[views]]`) of the track, each with a mask of the
-  same shape that says which block, turnout leg, label or insulated gap each character is. The
-  monitor uses the largest drawing that fits the window. Blocks that meet at a gap (`|` in the
+- `track-plan.svg` (named by `plan` in `diagram.toml`): the drawing the graphical window shows.
+  Each piece of track carries `data-block`; each turnout leg also carries `data-turnout` and
+  `data-leg` (`closed` or `thrown`); labels carry `data-label` or `data-turnout-label`. The
+  attributes do not change how the drawing looks anywhere else.
+- `diagram.toml`: the plan's file name, the turnout IDs, the RFID settings, and text drawings
+  (`[[views]]`) for the terminal window, each with a mask of the same shape saying which block,
+  turnout leg, label or insulated gap each character is. Blocks that meet at a gap (`|` in the
   mask) are neighbours.
 
 What it shows, from what the boards said (never from what the Pi sent):
 
-| Seen | Drawn as |
-|---|---|
-| `<Q n>` from the CSB1, `n` = a block's `occupancy_sensor` | block **occupied**: heavy red line (`━`), name highlighted |
-| `<q n>` | block **free**: normal line |
-| no reply since start or since a CSB1 restart | **unknown**: dim dashed line (`┄`) |
-| block has no `occupancy_sensor` in `map.toml` | **no detector**: dim dashed line, never shown free |
-| `<H id 0>` / `<H id 1>` | turnout closed / thrown: the leg it is not set to is dim |
-| `TAG <hex>` from the reader | the train for that tag (`[rfid.tags]`) on the reader's block (`[rfid] block`) |
+| Seen | Graphical window | Terminal window |
+|---|---|---|
+| `<Q n>` from the CSB1, `n` = a block's `occupancy_sensor` | block **occupied**: thick red, name red | heavy red line (`━`) |
+| `<q n>` | block **free**: as drawn | normal line |
+| no reply since start or since a CSB1 restart | **unknown**: faded | dim dashed line (`┄`) |
+| block has no `occupancy_sensor` in `map.toml` | **no detector**: as drawn, listed as *no detector* | dim dashed line |
+| turnout closed | leg to the main blue, other leg pale grey, name blue | other leg dim |
+| turnout thrown | leg to the bypass amber, other leg pale grey, name amber | other leg dim |
+| `TAG <hex>` from the reader | train name beside the reader block's label | name in the block list |
+
+Beside the plan the window lists every block's state and age, every turnout's state, where the
+reader is, and a colour key.
+
+### Turnouts: assumed closed until the servos are fitted
+
+`turnouts_reported = false` in `diagram.toml` (the setting now) means there are no turnout servos:
+every turnout is shown **closed (assumed)**, marked `*` on the plan, and the CSB1's `<H id state>`
+replies are ignored. That matters today: the sketch flashed on the CSB1 has its own turnouts 1 and
+2 for a different track and reports them thrown, which says nothing about this oval.
+
+Once the servos are fitted and the oval's sketch (with real `SERVO_TURNOUT` definitions using these
+IDs) is on the CSB1, set `turnouts_reported = true`. Each turnout then starts as unknown (grey `?`)
+and follows the CSB1's `<H id 0|1>` replies live, changing colour as it moves.
 
 The train name then follows the occupancy: when a block next to a labelled, occupied block becomes
 occupied, the name is copied to it, and when a block goes free its name goes. With one train that
@@ -102,8 +124,8 @@ Nothing in the code changes. In the layout folder:
 2. **RFID.** In `diagram.toml`, set `[rfid] block` to the block the reader sits in and list each
    tag under `[rfid.tags]` (`"0A1B2C3D4E" = "6313"`). An unlisted tag is shown by its number. The
    reader's lines reach the monitor once the PR 20 tap hook (below) is in `rfid_bridge.py`.
-3. **Turnouts.** `[turnouts]` IDs must match the sketch. The CSB1 reports `<H id state>` for real
-   and virtual turnouts alike.
+3. **Turnouts.** `[turnouts]` IDs must match the sketch. Then set `turnouts_reported = true`
+   (above).
 
 `--demo` uses made-up detectors (sensor 100 + block ID), puts the reader in the first block and
 names tag `0A1B2C3D4E` as 6313, so the demo shows a train going round. The title says
@@ -126,10 +148,10 @@ names tag `0A1B2C3D4E` as 6313, so the demo shows a train going round. The title
 From the repo root:
 
 ```bash
-python3 -m services.pi_services.link_monitor --demo
+python3 -m services.pi_services.link_monitor --gui --demo
 ```
 
-`--demo` plays scripted fake traffic (clearly labelled DEMO). It needs no hardware and does not
+`--gui` opens the graphical window; without it the monitor runs in the terminal. `--demo` plays scripted fake traffic (clearly labelled DEMO). It needs no hardware and does not
 touch the socket or the log.
 
 ```bash
@@ -142,7 +164,9 @@ If another monitor is already listening, it shows *NOT LISTENING* and retries ev
 
 Other options:
 
-- `--compact`: one status line per link, plus one for the layout.
+- `--gui`: the graphical window (GTK 3, from Raspberry Pi OS: `python3-gi`, `gir1.2-gtk-3.0` and
+  the SVG loader in `librsvg2-common`). Keys `p`, `f`, `q` as in the terminal.
+- `--compact`: one status line per link, plus one for the layout (terminal only).
 - `--layout DIR`, `--no-layout`: the track diagram's layout folder, or no diagram.
 - `--replay services/data/link_monitor.jsonl`: show a saved log.
 - `--headless`: plain text lines instead of the window (also used when `rich` is missing or the
@@ -158,8 +182,9 @@ The window uses `rich`, which is installed on the Pi from Debian (`python3-rich`
 ## Permanent window on the Pi desktop
 
 The Pi desktop is Wayland/labwc. `deploy/link-monitor/kitt-link-monitor.desktop` starts the
-monitor in an `lxterminal` window through `lwrespawn`, which reopens it whenever it is closed (or
-`q` is pressed) for as long as the desktop session runs. Install it with one copy:
+graphical window (`--gui`) through `lwrespawn`, which reopens it whenever it is closed (or `q` is
+pressed) for as long as the desktop session runs. Install it, or update it after a change, with
+one copy:
 
 ```bash
 mkdir -p ~/.config/autostart && cp deploy/link-monitor/kitt-link-monitor.desktop ~/.config/autostart/
@@ -168,12 +193,11 @@ mkdir -p ~/.config/autostart && cp deploy/link-monitor/kitt-link-monitor.desktop
 It runs `deploy/link-monitor/run-link-monitor.sh`. The `.desktop` file names the repo at
 `/home/flowtrain/KITT`; edit the `Exec=` path if the checkout is somewhere else. Notes:
 
-- `lxterminal --no-remote` is needed: without it a second `lxterminal` hands its window to the first
-  process and exits at once, and `lwrespawn` would keep opening windows.
-- `--geometry=132x40` sizes the window so the large drawing and both panes fit. In a smaller window
-  the monitor uses the small drawing (it fits 80 x 24).
-- `lwrespawn` splits its arguments on spaces, so the `.desktop` title is `KITT-LINK`; the run script
-  sets the window title to `KITT LINK` itself.
+- The window opens at 1800 x 1000 and can be resized; the plan scales to fit the top half.
+- The `.desktop` file keeps the old terminal window as a commented-out `Exec=` line. For that one,
+  `lxterminal --no-remote` is needed (without it a second `lxterminal` hands its window to the first
+  process and exits at once, and `lwrespawn` would keep opening windows), and `--geometry=132x40`
+  fits the large text drawing.
 - If the monitor exits with an error the run script waits 10 s before `lwrespawn` restarts it.
 - To stop it for good, delete `~/.config/autostart/kitt-link-monitor.desktop` and log out and in.
 
@@ -216,10 +240,13 @@ Two programs could open the reader at once and each would see only part of the b
 
 ## Tests
 
-`tests/unit/test_link_layout.py` checks the diagram file against the map and sketch, the
+`tests/unit/test_link_plan.py` checks the plan SVG names every block and turnout leg, the plan
+colours for occupancy and each turnout direction, that turnouts stay *closed (assumed)* while
+`turnouts_reported = false`, and renders the `--gui --demo` window off screen (skipped without GTK
+or a display, as on CI). `tests/unit/test_link_layout.py` checks the diagram file against the map and sketch, the
 occupancy, turnout and train-label rules, and that the window puts the diagram above the panes at
 80 x 24, 132 x 40 and 180 x 50. `tests/unit/test_link_monitor.py` checks that the transports behave identically with no tap, a
 broken tap and a real tap; the decoder case table; a static check that `link_monitor`,
-`link_decode`, `link_tap` and `link_layout` never open `/dev/tty*` or import a write path; and that the viewer runs
+`link_decode`, `link_tap`, `link_layout`, `link_plan` and `link_monitor_gui` never open `/dev/tty*` or import a write path; and that the viewer runs
 headless in `--demo` and live from the socket. No test opens a real serial device (the transport
 tests use an `os.openpty()` pair, as `test_dispatch.py` does).

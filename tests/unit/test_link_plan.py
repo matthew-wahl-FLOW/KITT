@@ -1,0 +1,197 @@
+"""Tests for the graphical Link Monitor's track plan (link_plan.py) and window (link_monitor_gui.py).
+
+The plan tests are text only. The window test renders off screen (never shown) and is skipped
+where GTK 3, its SVG loader or a display is missing, as on CI. No hardware.
+"""
+
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+from services.pi_services import link_layout as lay
+from services.pi_services import link_plan as lp
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+OVAL = REPO / "kitt" / "layouts" / "oval-4x8"
+NS = {"svg": lp.SVG_NS}
+
+
+def plan_text(diagram: lay.Diagram) -> str:
+    return lp.load_plan(diagram.plan, diagram)
+
+
+def element(svg: str, **attrs) -> ET.Element:
+    root = ET.fromstring(svg)
+    for el in root.iter():
+        if all(el.get(f"data-{k.replace('_', '-')}") == v for k, v in attrs.items()):
+            return el
+    raise AssertionError(f"no element with {attrs}")
+
+
+class PlanFileTests(unittest.TestCase):
+    def test_plan_draws_every_block_and_both_legs_of_every_turnout(self) -> None:
+        diagram = lay.load_layout(OVAL)
+        self.assertEqual(diagram.plan, OVAL / "track-plan.svg")
+        plan_text(diagram)
+
+    def test_bad_plans_are_refused(self) -> None:
+        diagram = lay.load_layout(OVAL)
+        text = diagram.plan.read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = pathlib.Path(tmp) / "plan.svg"
+            bad.write_text(text.replace('data-block="south_main"', 'data-block="nowhere"'))
+            with self.assertRaisesRegex(lp.PlanError, "nowhere"):
+                lp.load_plan(bad, diagram)
+            bad.write_text(text.replace('data-turnout="T3" data-leg="thrown"', 'data-turnout="T3" data-leg="sideways"'))
+            with self.assertRaisesRegex(lp.PlanError, "T3"):
+                lp.load_plan(bad, diagram)
+            bad.write_text(text.replace('data-block="north_bypass" ', ""))
+            with self.assertRaisesRegex(lp.PlanError, "north_bypass"):
+                lp.load_plan(bad, diagram)
+            bad.write_text("<svg")
+            with self.assertRaises(lp.PlanError):
+                lp.load_plan(bad, diagram)
+
+
+class AssumedTurnoutTests(unittest.TestCase):
+    """No servos yet: every turnout is closed (assumed) and the CSB1's <H> replies are ignored."""
+
+    def test_turnouts_are_assumed_closed_and_replies_ignored(self) -> None:
+        diagram = lay.load_layout(OVAL)
+        self.assertFalse(diagram.turnouts_reported)
+        state = lay.LayoutState(diagram)
+        # The flashed sketch's own turnouts 1 and 2 report thrown; that is not this oval.
+        self.assertFalse(state.update("csb1", "rx", "<H 1 1>", 1.0))
+        self.assertFalse(state.update("csb1", "rx", "<H 2 1>", 1.0))
+        state.update("csb1", "rx", "<iDCC-EX V-5.6.6 / MEGA / EX-CSB1 G-c389fe9>", 2.0)
+        for name in diagram.turnouts:
+            self.assertEqual(state.turnout_word(name), f"{name} closed (assumed)")
+        svg = lp.styled_svg(plan_text(diagram), state)
+        for name in diagram.turnouts:
+            self.assertEqual(element(svg, turnout=name, leg="closed").get("stroke"), lp.CLOSED_BLUE)
+            self.assertEqual(element(svg, turnout=name, leg="thrown").get("stroke"), lp.UNSET_GREY)
+            label = element(svg, turnout_label=name)
+            self.assertEqual(label.get("fill"), lp.CLOSED_BLUE)
+            self.assertEqual(label.text, f"{name} closed*")
+        lines = [text for text, _, _ in lp.info_lines(state, 3.0, lambda s: f"{s:.0f} s ago")]
+        self.assertIn("* assumed: no turnout servos yet", lines)
+
+    def test_turnouts_reported_must_be_a_boolean(self) -> None:
+        import tomllib
+
+        from services.pi_services import dispatch_map as dm
+
+        with open(OVAL / "diagram.toml", "rb") as f:
+            data = tomllib.load(f)
+        data["turnouts_reported"] = "yes"
+        with self.assertRaisesRegex(lay.LayoutError, "turnouts_reported"):
+            lay.parse_diagram(data, dm.load_map(OVAL / "map.toml"))
+        data["turnouts_reported"] = True
+        data["plan"] = "../elsewhere.svg"
+        with self.assertRaisesRegex(lay.LayoutError, "plan"):
+            lay.parse_diagram(data, dm.load_map(OVAL / "map.toml"))
+
+
+class ReportedTurnoutTests(unittest.TestCase):
+    """Once servos are fitted (turnouts_reported = true), <H id state> drives the colours."""
+
+    def setUp(self) -> None:
+        self.diagram = lay.load_layout(OVAL).with_demo_wiring()
+        self.assertTrue(self.diagram.turnouts_reported)
+        self.state = lay.LayoutState(self.diagram)
+        self.plan = plan_text(self.diagram)
+
+    def test_unknown_until_reported(self) -> None:
+        svg = lp.styled_svg(self.plan, self.state)
+        label = element(svg, turnout_label="T1")
+        self.assertEqual(label.get("fill"), lp.UNKNOWN_GREY)
+        self.assertEqual(label.text, "T1 ?")
+        self.assertEqual(element(svg, turnout="T1", leg="closed").get("stroke"), "#534AB7")
+
+    def test_colour_follows_the_reported_direction(self) -> None:
+        self.state.update("csb1", "rx", "<H 1 1>", 1.0)
+        svg = lp.styled_svg(self.plan, self.state)
+        self.assertEqual(element(svg, turnout="T1", leg="thrown").get("stroke"), lp.THROWN_AMBER)
+        self.assertEqual(element(svg, turnout="T1", leg="closed").get("stroke"), lp.UNSET_GREY)
+        self.assertEqual(element(svg, turnout_label="T1").text, "T1 thrown")
+        self.state.update("csb1", "rx", "<H 1 0>", 2.0)
+        svg = lp.styled_svg(self.plan, self.state)
+        self.assertEqual(element(svg, turnout="T1", leg="closed").get("stroke"), lp.CLOSED_BLUE)
+        self.assertEqual(element(svg, turnout="T1", leg="thrown").get("stroke"), lp.UNSET_GREY)
+
+    def test_commands_sent_do_not_move_a_turnout(self) -> None:
+        self.state.update("csb1", "tx", "<H 1 1>", 1.0)
+        self.assertIsNone(self.state.turnouts["T1"])
+
+
+class OccupancyColourTests(unittest.TestCase):
+    def test_occupied_free_unknown_and_no_detector(self) -> None:
+        demo = lay.LayoutState(lay.load_layout(OVAL).with_demo_wiring())
+        demo.update("csb1", "rx", "<Q 103>", 1.0)
+        demo.update("csb1", "rx", "<q 105>", 1.0)
+        svg = lp.styled_svg(plan_text(demo.diagram), demo)
+        occupied = element(svg, block="north_main")
+        self.assertEqual((occupied.get("stroke"), occupied.get("stroke-width")), (lp.OCCUPIED_RED, "5"))
+        self.assertEqual(element(svg, label="north_main").get("fill"), lp.OCCUPIED_RED)
+        self.assertEqual(element(svg, block="south_main").get("stroke"), "#0F6E56")       # free: as drawn
+        self.assertEqual(element(svg, block="north_bypass").get("stroke-opacity"), "0.35")  # unknown: faded
+
+        real = lay.LayoutState(lay.load_layout(OVAL))
+        real.update("csb1", "rx", "<Q 103>", 1.0)
+        svg = lp.styled_svg(plan_text(real.diagram), real)
+        self.assertEqual(element(svg, block="north_main").get("stroke"), "#0F6E56")   # no detector: as drawn
+        self.assertIsNone(element(svg, block="north_main").get("stroke-opacity"))
+
+    def test_train_name_on_the_label(self) -> None:
+        demo = lay.LayoutState(lay.load_layout(OVAL).with_demo_wiring())
+        demo.update("csb1", "rx", "<Q 101>", 1.0)
+        demo.update("rfid", "rx", "TAG 0A1B2C3D4E", 1.0)
+        svg = lp.styled_svg(plan_text(demo.diagram), demo)
+        label = element(svg, label="west_curve")
+        self.assertEqual("".join(label.itertext()), "B1 · 6313")
+
+    def test_output_is_still_an_svg_with_the_same_elements(self) -> None:
+        diagram = lay.load_layout(OVAL)
+        text = plan_text(diagram)
+        svg = lp.styled_svg(text, lay.LayoutState(diagram))
+        before = [el.tag for el in ET.fromstring(text).iter()]
+        after = [el.tag for el in ET.fromstring(svg).iter()]
+        self.assertEqual(before, after)
+        self.assertTrue(svg.startswith("<svg"))
+
+
+def gui_available() -> bool:
+    if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
+        return False
+    try:
+        import gi
+
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+    except (ImportError, ValueError):
+        return False
+    return any(f.get_name() == "svg" for f in GdkPixbuf.Pixbuf.get_formats())
+
+
+@unittest.skipUnless(gui_available(), "GTK 3 with an SVG loader and a display are needed")
+class GuiSnapshotTests(unittest.TestCase):
+    def test_demo_window_renders_off_screen(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            png = pathlib.Path(tmp) / "window.png"
+            proc = subprocess.run(
+                [sys.executable, "-m", "services.pi_services.link_monitor", "--gui", "--demo", "--demo-speed", "5",
+                 "--duration", "2", "--snapshot", str(png)],
+                cwd=REPO, capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
+            self.assertNotIn("TypeError", proc.stderr)
+            self.assertGreater(png.stat().st_size, 20_000)
+
+
+if __name__ == "__main__":
+    unittest.main()

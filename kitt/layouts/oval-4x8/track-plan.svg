@@ -1,26 +1,37 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="680" height="420" viewBox="0 0 680 420" font-family="sans-serif" font-size="12">
   <title>KITT 4' x 8' oval: blocks, turnouts and insulated gaps (6 px = 1 inch)</title>
+  <!-- The KITT Link Monitor recolours this drawing live. Each piece of track says which block it is
+       wired with (data-block); each turnout leg says its turnout and which way it leads
+       (data-turnout, data-leg); labels say what they name (data-label, data-turnout-label). -->
   <rect width="680" height="420" fill="#ffffff"/>
   <rect x="52" y="60" width="576" height="288" rx="4" fill="#F1EFE8" stroke="#888780" stroke-width="1"/>
-  <g fill="none" stroke="#534AB7" stroke-width="3">
-    <path d="M202 62 A132 132 0 0 0 202 326"/>
-    <path d="M478 62 A132 132 0 0 1 478 326"/>
-    <path d="M202 62 L274 62 M406 62 L478 62 M202 326 L274 326 M406 326 L478 326"/>
-    <path d="M214 62 C235 62 247 74 268 74 L274 74 M406 74 L412 74 C433 74 445 62 466 62"/>
-    <path d="M214 326 C235 326 247 314 268 314 L274 314 M406 314 L412 314 C433 314 445 326 466 326"/>
+  <g fill="none" stroke-width="3">
+    <path data-block="west_curve" stroke="#534AB7" d="M214 62 L202 62 A132 132 0 0 0 202 326 L214 326"/>
+    <path data-block="east_curve" stroke="#534AB7" d="M466 62 L478 62 A132 132 0 0 1 478 326 L466 326"/>
+    <path data-block="west_curve" data-turnout="T1" data-leg="closed" stroke="#534AB7" d="M214 62 L274 62"/>
+    <path data-block="west_curve" data-turnout="T1" data-leg="thrown" stroke="#534AB7" d="M214 62 C235 62 247 74 268 74 L274 74"/>
+    <path data-block="east_curve" data-turnout="T2" data-leg="closed" stroke="#534AB7" d="M406 62 L466 62"/>
+    <path data-block="east_curve" data-turnout="T2" data-leg="thrown" stroke="#534AB7" d="M406 74 L412 74 C433 74 445 62 466 62"/>
+    <path data-block="east_curve" data-turnout="T3" data-leg="closed" stroke="#534AB7" d="M406 326 L466 326"/>
+    <path data-block="east_curve" data-turnout="T3" data-leg="thrown" stroke="#534AB7" d="M406 314 L412 314 C433 314 445 326 466 326"/>
+    <path data-block="west_curve" data-turnout="T4" data-leg="closed" stroke="#534AB7" d="M214 326 L274 326"/>
+    <path data-block="west_curve" data-turnout="T4" data-leg="thrown" stroke="#534AB7" d="M214 326 C235 326 247 314 268 314 L274 314"/>
+    <path data-block="north_main" stroke="#0F6E56" d="M274 62 L406 62"/>
+    <path data-block="north_bypass" stroke="#0F6E56" d="M274 74 L406 74"/>
+    <path data-block="south_bypass" stroke="#0F6E56" d="M274 314 L406 314"/>
+    <path data-block="south_main" stroke="#0F6E56" d="M274 326 L406 326"/>
   </g>
-  <path d="M274 62 L406 62 M274 74 L406 74 M274 314 L406 314 M274 326 L406 326" fill="none" stroke="#0F6E56" stroke-width="3"/>
-  <path d="M274 57 V67 M274 69 V79 M406 57 V67 M406 69 V79 M274 309 V319 M274 321 V331 M406 309 V319 M406 321 V331" fill="none" stroke="#D85A30" stroke-width="2"/>
+  <path data-gaps="true" d="M274 57 V67 M274 69 V79 M406 57 V67 M406 69 V79 M274 309 V319 M274 321 V331 M406 309 V319 M406 321 V331" fill="none" stroke="#D85A30" stroke-width="2"/>
   <g fill="#2C2C2A" text-anchor="middle">
-    <text x="214" y="50">T1</text><text x="466" y="50">T2</text>
-    <text x="466" y="366">T3</text><text x="214" y="366">T4</text>
-    <text x="340" y="50">B3 north main</text><text x="340" y="98">B4 north bypass</text>
-    <text x="340" y="294">B6 south bypass</text><text x="340" y="366">B5 south main</text>
-    <text x="150" y="198" font-size="14" font-weight="bold">B1</text><text x="150" y="216">West curve</text>
-    <text x="530" y="198" font-size="14" font-weight="bold">B2</text><text x="530" y="216">East curve</text>
+    <text data-turnout-label="T1" x="214" y="50">T1</text><text data-turnout-label="T2" x="466" y="50">T2</text>
+    <text data-turnout-label="T3" x="466" y="366">T3</text><text data-turnout-label="T4" x="214" y="366">T4</text>
+    <text data-label="north_main" x="340" y="50">B3 north main</text><text data-label="north_bypass" x="340" y="98">B4 north bypass</text>
+    <text data-label="south_bypass" x="340" y="294">B6 south bypass</text><text data-label="south_main" x="340" y="366">B5 south main</text>
+    <text data-label="west_curve" x="150" y="198" font-size="14" font-weight="bold">B1</text><text x="150" y="216">West curve</text>
+    <text data-label="east_curve" x="530" y="198" font-size="14" font-weight="bold">B2</text><text x="530" y="216">East curve</text>
     <text x="340" y="198">4' x 8' table</text><text x="340" y="216">22" radius, 2" bypass centres</text>
   </g>
-  <g fill="#2C2C2A">
+  <g data-legend="true" fill="#2C2C2A">
     <line x1="60" y1="396" x2="84" y2="396" stroke="#534AB7" stroke-width="3"/><text x="92" y="400">Curve block, with turnouts</text>
     <line x1="290" y1="396" x2="314" y2="396" stroke="#0F6E56" stroke-width="3"/><text x="322" y="400">Isolated block</text>
     <line x1="470" y1="390" x2="470" y2="402" stroke="#D85A30" stroke-width="2"/><text x="480" y="400">Gap, both rails</text>

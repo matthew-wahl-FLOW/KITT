@@ -389,7 +389,8 @@ class DecodeTableTests(unittest.TestCase):
 # Static safety check: the viewer side never opens a tty and never imports a write path.
 
 
-VIEWER_MODULES = ("link_monitor.py", "link_decode.py", "link_tap.py", "link_layout.py")
+VIEWER_MODULES = ("link_monitor.py", "link_decode.py", "link_tap.py", "link_layout.py", "link_plan.py",
+                  "link_monitor_gui.py")
 FORBIDDEN_IMPORTS = {"serial", "pty", "services.pi_services.lap_scheduler", "services.pi_services.supervised_lap",
                      "services.pi_services.dispatcher", "services.pi_services.rfid_bridge",
                      "services.pi_services.jmri_bridge", "services.pi_services.train_orchestrator", "fcntl"}

@@ -14,6 +14,13 @@
 
 schema_version = 1
 title = "4' x 8' oval · candidate plan, not the flashed sketch"
+plan = "track-plan.svg"     # drawn and recoloured live by the graphical window (--gui)
+
+# false: no turnout servos yet, so every turnout is shown as closed (assumed) and the CSB1's
+# <H id state> replies are ignored. (The sketch flashed now has its own turnouts 1 and 2 for a
+# different track, so its replies say nothing about this oval.) Set true once the servos are
+# fitted and the oval's sketch with these turnout IDs is on the CSB1.
+turnouts_reported = false
 
 [[views]]
 # small: 64 x 7, fits an 80 x 24 terminal
