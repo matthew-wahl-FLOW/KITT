@@ -636,6 +636,36 @@ class ViewerTests(unittest.TestCase):
         text, _ = lm.describe_holders("csb1", dev, [], 3, {})
         self.assertIn("no program has it open", text)
 
+    def test_power_is_not_visible_unless_a_tapped_program_has_the_port(self) -> None:
+        """A browser Web Serial throttle (or JMRI) talks to the CSB1 without the tap: the header must
+        not show the old power state as current."""
+        no_device_open_guard(self)
+        from services.pi_services import link_monitor_gui as gui
+
+        proc = pathlib.Path(short_tmpdir(self))
+        dev = "/nonexistent/ttyKITT8"
+        (proc / "300" / "fd").mkdir(parents=True)
+        (proc / "300" / "comm").write_text("chromium\n")
+        (proc / "300" / "cmdline").write_bytes(b"/usr/lib/chromium/chromium")
+        os.symlink(dev, proc / "300" / "fd" / "7")
+        state = lm.MonitorState()
+        self.assertEqual(state.blind_reason("csb1"), "port not open in a tapped program")
+        state.ingest(lm.Event(ts=1.0, link="csb1", dir="open", line=dev, pid=42, prog="lap_scheduler"))
+        state.ingest(lm.Event(ts=2.0, link="csb1", dir="rx", line="<p0>", pid=42))
+        self.assertEqual(state.blind_reason("csb1"), "")
+        self.assertIn("TRACK POWER (last seen)", gui.header_markup(state, 3.0)[1])
+        state.ingest(lm.Event(ts=4.0, link="csb1", dir="close", line=dev, pid=42))
+        lm.scan_holders(state, {"csb1": dev, "rfid": "/nonexistent/b"}, str(proc))
+        self.assertEqual(state.blind_reason("csb1"), "chromium has the port, not tapped")
+        facts = gui.header_markup(state, 7205.0)[1]
+        self.assertIn("NOT VISIBLE", facts)
+        self.assertIn("chromium has the port, not tapped", facts)
+        self.assertIn("was OFF 2 h ago", facts)
+        self.assertIn("NOT VISIBLE (chromium", lm.compact_line(state, "csb1", 7205.0))
+        os.unlink(proc / "300" / "fd" / "7")
+        lm.scan_holders(state, {"csb1": dev, "rfid": "/nonexistent/b"}, str(proc))
+        self.assertEqual(state.blind_reason("csb1"), "no program has the port open")
+
     def test_real_proc_scan_opens_no_device(self) -> None:
         no_device_open_guard(self)
         state = lm.MonitorState()

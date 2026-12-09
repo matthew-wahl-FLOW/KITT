@@ -87,9 +87,23 @@ def header_markup(state: lm.MonitorState, now: float) -> Tuple[str, str]:
     def power_colour(v: str) -> str:
         return "#C62828" if v.startswith("ON") else "#1A7F37" if v.startswith("OFF") else "#B45309"
 
+    blind = state.blind_reason("csb1")
+
+    def board_fact(label: str, value: Optional[ld.Fact], colour_of: Callable[[str], str], why: bool) -> str:
+        """Power and loco: shown only while a tapped program has the CSB1 port open. Otherwise the
+        board may have changed without the monitor seeing it, so say so and dim the old value."""
+        if not blind:
+            return fact(f"{label} (last seen)", value, colour_of)
+        text = _span(f"{label}: ", DIM) + _span("NOT VISIBLE", "#B45309", True)
+        if why:
+            text += _span(f" ({blind})", "#B45309")
+        if value is not None:
+            text += _span(f"  was {value.value} {lm.fmt_age(now - value.ts)}", DIM)
+        return text
+
     facts = "     ".join((
-        fact("TRACK POWER (last seen)", last.power, power_colour),
-        fact(f"LOCO {ld.WATCH_LOCO} (last seen)", last.loco, lambda v: "#C62828" if "EMERGENCY" in v else "#0B6E99"),
+        board_fact("TRACK POWER", last.power, power_colour, True),
+        board_fact(f"LOCO {ld.WATCH_LOCO}", last.loco, lambda v: "#C62828" if "EMERGENCY" in v else "#0B6E99", False),
         fact("LAST RFID TAG", last.tag, lambda v: lp.TRAIN_MAGENTA),
         _span("CSB1 restart / e-stop sent: ", DIM)
         + _span(lm.fmt_age(now - last.csb1_restart.ts) if last.csb1_restart else "none seen",
@@ -123,6 +137,8 @@ def watch_markup(state: lm.MonitorState) -> str:
     layout = state.layout
     if layout is None:
         return ""
+    if state.untapped["csb1"]:
+        return _span(f"CSB1: {state.blind_reason('csb1')}: showing LAST SEEN, may be stale", "#B45309", True)
     if layout.csb1_link == "open":
         return _span("CSB1 port open: detector and turnout replies are live", "#1A7F37")
     if layout.csb1_link is None:

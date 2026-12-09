@@ -137,6 +137,8 @@ class MonitorState:
         self.seq = 0                # numbers every ingested event
         self.layout: Optional[lay.LayoutState] = None   # the track diagram, when a layout loaded
         self.layout_error = ""
+        self.untapped: Dict[str, List[str]] = {link: [] for link in lt.LINKS}   # programs we cannot see
+        self.port_free: Dict[str, bool] = {link: False for link in lt.LINKS}    # last scan: nobody has it
 
     @property
     def filter(self) -> str:
@@ -167,6 +169,21 @@ class MonitorState:
     def cycle_filter(self) -> None:
         self.filter_index = (self.filter_index + 1) % len(FILTERS)
         self.version += 1
+
+    def blind_reason(self, link: str) -> str:
+        """Why what the board says now cannot be seen, or "" while a tapped program has its port open.
+
+        A program that opens the port itself (a browser's Web Serial throttle, JMRI, a terminal)
+        talks to the board without passing through KITT's tap, so the header must not present the
+        last value seen as current."""
+        if self.untapped[link]:
+            return f"{', '.join(self.untapped[link])} has the port, not tapped"
+        if self.port_free[link]:
+            return "no program has the port open"
+        seen = self.last.links.get(link)
+        if seen is None or seen.value != "open":
+            return "port not open in a tapped program"
+        return ""
 
     def visible(self, link: str, limit: int) -> List[Event]:
         source: Iterable[Event] = self.frozen[link] if self.paused else self.panes[link]
@@ -561,6 +578,8 @@ def compact_line(state: MonitorState, link: str, now: float) -> str:
     last_text = f"last {ARROWS[last.dir]} {last.line or last.meaning.text} {fmt_age(now - last.ts)}" if last else "no traffic"
     if link == "csb1":
         seen = f"power {fact_text(state.last.power, now)} | loco {ld.WATCH_LOCO} {fact_text(state.last.loco, now)}"
+        if state.blind_reason(link):
+            seen = f"NOT VISIBLE ({state.blind_reason(link)}), was {seen}"
     else:
         seen = f"tag {fact_text(state.last.tag, now)}"
     return (f"{SHORT[link]} | {holder} | last seen: {seen} | {last_text} | "
@@ -694,9 +713,20 @@ class RichRenderer:
         extra.append(fmt_age(now - restart.ts) if restart else "none seen", style="yellow" if restart else "dim")
         extra.append(" / ", style="dim")
         extra.append(fmt_age(now - estop.ts) if estop else "none seen", style="yellow" if estop else "dim")
-        grid.add_row(cell("TRACK POWER (last seen)", last.power, power_style),
-                     cell(f"LOCO {ld.WATCH_LOCO} (last seen)", last.loco,
-                          lambda v: "bold red" if "EMERGENCY" in v else "bold cyan"),
+        blind = state.blind_reason("csb1")
+
+        def board_cell(label: str, fact: Optional[ld.Fact], hot) -> Text:
+            if not blind:
+                return cell(f"{label} (last seen)", fact, hot)
+            text = Text(f"{label}\n", style="dim")
+            text.append("NOT VISIBLE", style="bold yellow")
+            if fact is not None:
+                text.append(f"  was {fact.value} {fmt_age(now - fact.ts)}", style="dim")
+            return text
+
+        grid.add_row(board_cell("TRACK POWER", last.power, power_style),
+                     board_cell(f"LOCO {ld.WATCH_LOCO}", last.loco,
+                                lambda v: "bold red" if "EMERGENCY" in v else "bold cyan"),
                      cell("LAST RFID TAG (last seen)", last.tag, lambda v: "bold magenta"),
                      extra)
         status = Text()
@@ -908,6 +938,9 @@ def scan_holders(state: MonitorState, ports: Dict[str, str], proc_root: str = "/
     for link, dev in ports.items():
         holders, unreadable = find_port_holders(dev, proc_root)
         state.holders[link] = describe_holders(link, dev, holders, unreadable, state.tapped_pids[link])
+        state.untapped[link] = sorted({"JMRI" if is_jmri(h) else (h.comm or f"pid {h.pid}")
+                                       for h in holders if h.pid not in state.tapped_pids[link]})
+        state.port_free[link] = not holders
     state.version += 1
 
 
