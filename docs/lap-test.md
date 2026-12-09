@@ -34,8 +34,8 @@ person watching. It does not use the dispatcher, which stays locked for unattend
 python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0
 ```
 
-Before the first run: flash the CSB1 with the new sketch, and check in DecoderPro that 6313 uses
-F0 lights, F1 bell, F2 horn.
+The CSB1 was flashed with this sketch on 2026-12-09 (see "Flashed build" below). Before the first
+run, check in DecoderPro that 6313 uses F0 lights, F1 bell, F2 horn.
 
 What it does, step by step:
 
@@ -73,10 +73,12 @@ layout, names, result, and whether the CSB1 restarted when the port opened.
 the DTR and RTS control lines, and lowers them again on close. Many boards wire those lines to reset
 so they can be flashed without pressing buttons: an Arduino through a capacitor on RESET, an ESP32
 board (the CSB1, a CH340 adapter on `/dev/ttyUSB0`) through two transistors on EN and GPIO0.
-Whether the CSB1 actually restarts when the Pi opens its port is not confirmed. With the usual
-two-transistor circuit, raising both lines together does not reset the chip, but some drivers and
-programs change them one at a time. The supervised run reports it when it happens, so the first run
-answers the question.
+**Checked on 2026-12-09: opening the port does not restart this CSB1.** After the port was opened
+from the Pi (pyserial, 115200), the CSB1 sent nothing for 6 seconds, which means no boot banner
+and no `<p0>`. It answered `<J A>` straight away. This matches the usual two-transistor circuit,
+where raising both lines together does not reset the chip. A program that changes DTR and RTS one
+at a time could still cause a reset, so the supervised run keeps watching for a restart and reports
+it if one happens.
 
 **What a restart does (CommandStation-EX 5.6.6, checked in the source).**
 - Every track output starts with power OFF (`TrackManager.cpp:139`). Nothing in start-up turns it
@@ -92,9 +94,9 @@ answers the question.
 - After a restart, the CSB1 has forgotten 6313's speed, so most decoders stay stopped when power
   returns. Some sound decoders can be set to resume their last speed after a power loss; check
   6313's settings in DecoderPro.
-- Any program that opens the port can cause a restart: the Pi services, the Arduino IDE serial
-  monitor, `screen`, or these tools. Only one program can hold the port at a time; KITT's
-  transports lock it.
+- Flashing always restarts the CSB1 (the uploader pulses the reset lines on purpose). Other programs
+  that open the port did not restart it in the check above, but only one program can hold the port
+  at a time; KITT's transports lock it.
 
 **Bench check before the first live run.** The firmware facts above do not show what the track
 outputs do while the CSB1 boots, before the firmware takes control of them. With no loco on the
@@ -105,6 +107,24 @@ the whole boot; then turn power on (`<1 MAIN>`), press reset again, and confirm 
 **Recommendation.** Uncomment `POWEROFF` in `AUTOSTART` (myAutomation.ino). It makes "track off
 after every restart" explicit and keeps it true if a later firmware or config changes the default.
 Not changed here.
+
+## Flashed build
+
+Flashed on 2026-12-09 from `main` at 77a45fd, on the test track, with no power or motion commands
+sent:
+
+- Firmware: CommandStation-EX 5.6.6, built with `arduino-cli` and `esp32:esp32@2.0.16`
+  (FQBN `esp32:esp32:esp32`). The `config.h` is `kitt/ex-csb1/myConfig.h` and the `myAutomation.h`
+  is `kitt/ex-csb1/myAutomation.ino`. It uses 459,165 bytes of flash (35%).
+- Board: ESP32-D0WD-V3 (revision v3.1) on `/dev/ttyUSB0` (CH340). The uploader verified the hash of
+  every block it wrote.
+- The CSB1 reports itself as `<iDCC-EX V-5.6.6 / ESP32 / EXCSB1 G-master-202609231425Z>`.
+- Power after boot: `<p0 A>`, `<p0 B>`, `<p0>`, so both outputs are off. The display reads "PWR Off".
+- `<J A>` lists routes 1, 2, 3, 101, 10, 20 and 30. Route 101 is "Lap test (6313)".
+- Turnouts 1 and 2 report thrown (`<H 1 1>`, `<H 2 1>`) after boot. Route 101 closes both before
+  the lap starts.
+
+The bench check of the track outputs during boot (above) has not been done yet.
 
 ## Install on the CSB1
 
@@ -218,8 +238,8 @@ on the flashed firmware and needs a bench check.
 
 1. The function map (F0 lights, F1 bell, F2 horn) is the common NMRA mapping. Check it against
    6313's decoder in DecoderPro.
-2. Build the sketch for the CSB1 (ESP32) with KITT's `myConfig.h`, check the firmware version on
-   the CSB1, and bench-test the lap and the stop procedure (test track: one person; full-size
+2. Done 2026-12-09: the sketch is built and flashed, and the firmware version is checked (see
+   "Flashed build"). Still to do: the boot bench check, then bench-test the lap and the stop procedure (test track: one person; full-size
    layout: two people, e-stop in reach).
 3. The lap assumes 6313 is already on the main loop and the loop is clear. Nothing checks that
    until location sensing works; the supervised run asks the person to confirm it. Live scheduled laps should stay off until there is a location
