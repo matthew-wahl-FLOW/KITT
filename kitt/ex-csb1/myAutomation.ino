@@ -61,7 +61,8 @@ DONE
 //
 // Start only route 101, never sequence 201 directly. Sequence 201 gets its loco
 // from SENDLOCO, so a bare </ START 201> drives nothing, but its FREE would
-// still release the main-loop block.
+// still release the main-loop block, and with no loco its MOMENTUM lines would
+// change the default momentum for every loco.
 //
 // LAP_TIME_MS stands in for a real lap until train location can be sensed.
 // When the RFID tags and NCE BD20 detectors work, replace DELAY(LAP_TIME_MS)
@@ -73,6 +74,26 @@ DONE
                             // max 3276700; 30000 and up is rounded down to 100 ms steps
 #define LAP_SPEED 25        // EX-RAIL speed: 0 stop, 1 ESTOP, 2-127 = DCC steps 1-126
 
+// Momentum is applied by the command station (CommandStation-EX 5.5.1+), per loco, in ms per DCC
+// speed step, stored in 7 ms units. The decoder's own momentum stays off (6313: CV3 = 0, CV4 = 0),
+// so the command station always knows the real speed and nothing in the decoder can stretch a stop.
+// - Emergency stop always skips the ramp: speed 1 / ESTOP, <!>, KILL ALL and the task's own end
+//   (DONE e-stops its loco) are instant whatever is set here (DCC.cpp: momentum && tSpeed!=1).
+// - Values live in RAM only. After a restart every loco has no momentum, so stops are abrupt.
+// - Every sequence that moves a loco sets its own momentum first, with decel given explicitly:
+//   MOMENTUM(accel) alone copies accel into decel.
+// - A sequence resets its momentum only if it runs to the end. KILL ALL or an abort skips that, so
+//   the Pi's supervised clear and stop steps also send <m 6313 0 0> (supervised_lap.MOMENTUM_RESET).
+// - Delivery runs use MOMENTUM(ACCEL_MS, 0), so STOP takes effect with no ramp. Set it at
+//   the start and again just before the stopping STOP, so a gentle value left by another run
+//   cannot carry over.
+// - MOMENTUM in a task with no loco sets the default for ALL locos. Use it only after SENDLOCO or
+//   SETLOCO has given the task a loco.
+// Keep each value under 1785 (255 x 7), or MOMENTUM is silently ignored.
+#define ACCEL_MS 120        // gentle start: 0 to LAP_SPEED in about 2.5-3 s
+#define LAP_DECEL_MS 56     // gentle stop on the test lap: about 1.6 s from LAP_SPEED; must finish
+                            // inside the DELAY(2000) after STOP (and supervised_lap STOP_SETTLE_S)
+
 ROUTE(101, "Lap test (6313)")
   IFRESERVE(BLOCK_MAIN_LOOP) // take the main loop only if free; never wait
     CLOSE(1)                 // align the main loop, same turnouts as ROUTE(1)
@@ -81,8 +102,8 @@ ROUTE(101, "Lap test (6313)")
   ENDIF
 DONE
 
-// Function map assumed for 6313: F0 lights, F1 bell, F2 horn (NMRA common
-// mapping, not yet checked against the decoder in DecoderPro).
+// Function map for 6313: F0 lights, F1 bell, F2 horn (read from the decoder on
+// 2026-12-09: Tsunami2 extended map CV 16.1.257/258 = 0, 298 = 1, 297 = 2).
 // No SETLOCO here on purpose: the loco comes from SENDLOCO in ROUTE 101.
 SEQUENCE(201)
   // Lights (F0) and bell (F1) on
@@ -104,11 +125,13 @@ SEQUENCE(201)
   FOFF(2)
   DELAY(1000)
 
-  // One lap, bell and lights still on
+  // One lap, bell and lights still on. Gentle start and gentle stop on the test lap.
+  MOMENTUM(ACCEL_MS, LAP_DECEL_MS)
   FWD(LAP_SPEED)
   DELAY(LAP_TIME_MS)
   STOP
   DELAY(2000)              // let the loco come to rest before the bell stops
+  MOMENTUM(ACCEL_MS, 0)    // back to abrupt stops (runs only if the lap is not killed first)
 
   // Leave the loco in a known state
   FOFF(1)                  // bell off

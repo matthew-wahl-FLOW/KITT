@@ -309,7 +309,7 @@ class LapSchedulerWiringTests(unittest.TestCase):
                          [r"^</ START [0-9]{1,5}>$", r"^<Q>$", r"^<S>$"])
         self.assertEqual(sl.SUPERVISED_COMMANDS, frozenset({
             "<1 MAIN>", "</ START 101>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>",
-            "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>"}))
+            "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<m 6313 0 0>"}))
 
 
 # --------------------------------------------------------------------------------------------
