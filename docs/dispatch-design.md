@@ -133,8 +133,9 @@ malformed request fails even while HALTED.
   device and sends nothing unless `arm_live=True` is passed explicitly. `read_line(0.0)` still runs
   one `select()`, so a reply already waiting on the port is read. EOF or EIO raises `LinkDown`.
 
-Open-time hazard: opening a USB serial device can raise DTR/RTS and reset the board (unconfirmed
-for the CSB1). Corrected: in CommandStation-EX 5.6.6 every track output starts OFF
+Open-time hazard: opening a USB serial device can raise DTR/RTS and reset the board. Checked on
+2026-12-09: one open of the CSB1 port from the Pi (pyserial) did not reset it (docs/lap-test.md).
+Corrected: in CommandStation-EX 5.6.6 every track output starts OFF
 (TrackManager.cpp:139) and nothing at start-up turns it on, so a reset turns track power OFF and
 loses any running EX-RAIL task. It does not turn power on. Details in docs/lap-test.md, "Serial
 port and track power".
@@ -192,8 +193,8 @@ Corrections to the design record:
    hardware e-stop is the only verified stop. Cite DEPLOYMENT_READINESS.md:73 instead.
 5. myConfig.h:9-10 says the automation starts with POWEROFF. The sketch does not, because line 112
    is commented out. The two disagree.
-6. README.md:122 says the target is CommandStation-EX v5.x. The firmware version on the board is
-   not recorded (open question 21).
+6. README.md:122 says the target is CommandStation-EX v5.x. Recorded 2026-12-09: the board reports
+   V-5.6.6 (docs/lap-test.md, "Flashed build").
 
 ## 9. Open questions (carried over, plus new)
 
@@ -206,11 +207,17 @@ signers, 11 interlock routes refused as direct targets, 12 latched blocks, 13 de
 14 order status, 15 webapp intake, 16 systemd and RFID (see correction 3), 17 operator-confirm
 timeout, 18 documentation wording, 19 ROW yield, 20 retention, 21 framing and firmware version.
 
+Partly answered on 2026-12-09 (docs/lap-test.md, "Flashed build"):
+- 9: the build is flashed from 77a45fd.
+- 21: the firmware version is 5.6.6. Framing is still open.
+- 4: track power is off after boot even with POWEROFF commented out. Making it explicit is still
+  recommended.
+
 New in this change:
 
-- A. Opening the CSB1 port may reset the board through DTR/RTS (unconfirmed). A reset leaves track
-  power OFF in 5.6.6 (corrected; see above). The supervised lap reports a restart on open, so its
-  first run answers whether the CSB1 resets.
+- A. Opening the CSB1 port could reset the board through DTR/RTS. Checked once on 2026-12-09: it did
+  not. A reset leaves track power OFF in 5.6.6 (corrected; see above), and the supervised lap still
+  reports a restart if one ever happens.
 - B. Fixed: SEQUENCE(201) now ends with DONE (correction 2).
 - C. A bare `<Q>` reply is treated as an unparsed sensor line. It is not counted as liveness and
   does not fail a sent row unless that row tracks sensors. If the CSB1 answers `<Q>` with no
