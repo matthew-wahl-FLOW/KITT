@@ -1,7 +1,8 @@
 """KITT Link Monitor: a read-only window on the Pi's serial links.
 
 Shows what KITT's own serial code sends to and receives from the EX-CSB1 command station (left
-pane) and the Arduino Mega RFID reader (right pane). The serial transports send a copy of every
+pane) and the Arduino Mega RFID reader (right pane), under a track diagram of which blocks were
+last reported occupied (services/pi_services/link_layout.py). The serial transports send a copy of every
 line to a Unix datagram socket (services/pi_services/link_tap.py); this program listens on that
 socket and draws it. It never opens a serial port, never writes to a board and never changes
 track power or motion. See docs/link-monitor.md.
@@ -40,6 +41,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Deque, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from services.pi_services import link_decode as ld
+from services.pi_services import link_layout as lay
 from services.pi_services import link_tap as lt
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -133,6 +135,8 @@ class MonitorState:
         self.log_error = ""
         self.version = 0            # bumps on every change, so the window redraws only when needed
         self.seq = 0                # numbers every ingested event
+        self.layout: Optional[lay.LayoutState] = None   # the track diagram, when a layout loaded
+        self.layout_error = ""
 
     @property
     def filter(self) -> str:
@@ -143,6 +147,8 @@ class MonitorState:
         event.seq = self.seq
         self.panes[event.link].append(event)
         self.last.update(event.link, event.dir, event.line, event.ts)
+        if self.layout is not None:
+            self.layout.update(event.link, event.dir, event.line, event.ts)
         if not event.history:
             self.counts[event.link][event.dir] += 1
             self.last_ts[event.link] = event.ts
@@ -342,7 +348,9 @@ class SocketSource:
             pass
 
 
-# A short scripted session: open, clear, power on, lap, RFID reads, a refusal, stop, restart.
+# A short scripted session: open, clear, power on, a lap of the oval, RFID reads, a refusal, stop,
+# restart. The sensor numbers (100 + block ID) and the tag's train come from
+# Diagram.with_demo_wiring(); the real map has no detectors yet.
 DEMO_SCRIPT: Tuple[Tuple[float, str, str, str, str], ...] = (
     (0.4, "rfid", "open", "/dev/ttyACM0", "115200 baud"),
     (0.2, "rfid", "rx", "READY rfid_reader_mega", ""),
@@ -354,20 +362,36 @@ DEMO_SCRIPT: Tuple[Tuple[float, str, str, str, str], ...] = (
     (0.2, "csb1", "tx", "</ KILL ALL>", ""),
     (0.2, "csb1", "tx", "<!>", ""),
     (0.2, "csb1", "tx", "</ FREE 1>", ""),
-    (0.8, "csb1", "tx", "<1 MAIN>", ""),
+    (0.3, "csb1", "rx", "<H 1 0>", ""),
+    (0.1, "csb1", "rx", "<H 2 0>", ""),
+    (0.1, "csb1", "rx", "<H 3 1>", ""),
+    (0.1, "csb1", "rx", "<H 4 1>", ""),
+    (0.2, "csb1", "rx", "<Q 101>", ""),
+    (0.1, "csb1", "rx", "<q 102>", ""),
+    (0.1, "csb1", "rx", "<q 103>", ""),
+    (0.1, "csb1", "rx", "<q 104>", ""),
+    (0.1, "csb1", "rx", "<q 105>", ""),
+    (0.1, "csb1", "rx", "<q 106>", ""),
+    (0.6, "csb1", "tx", "<1 MAIN>", ""),
     (0.1, "csb1", "rx", "<p1 MAIN>", ""),
     (0.6, "csb1", "tx", "</ START 101>", ""),
     (0.2, "csb1", "rx", "<l 6313 0 128 1>", ""),
     (0.3, "csb1", "rx", "<l 6313 0 128 3>", ""),
-    (1.0, "csb1", "rx", "<l 6313 0 151 3>", ""),
+    (0.6, "rfid", "rx", "TAG 0A1B2C3D4E", ""),
+    (0.4, "csb1", "rx", "<l 6313 0 151 3>", ""),
+    (1.0, "csb1", "rx", "<Q 103>", ""),
+    (0.6, "csb1", "rx", "<q 101>", ""),
     (0.4, "csb1", "rx", "<* EXRAIL(201) horn *>", ""),
-    (0.8, "rfid", "rx", "TAG 0A1B2C3D4E", ""),
-    (0.3, "csb1", "rx", "<Q 40>", ""),
     (0.6, "csb1", "refused", "<t 6313 50 1>", "command not allowed in a supervised run: '<t 6313 50 1>'"),
-    (0.5, "csb1", "rx", "<q 40>", ""),
-    (0.9, "rfid", "rx", "ERR checksum", ""),
-    (0.4, "rfid", "rx", "TAG 00FFEE1122", ""),
-    (1.0, "csb1", "rx", "<l 6313 0 128 3>", ""),
+    (0.8, "csb1", "rx", "<Q 102>", ""),
+    (0.6, "csb1", "rx", "<q 103>", ""),
+    (0.6, "rfid", "rx", "ERR checksum", ""),
+    (0.8, "csb1", "rx", "<Q 106>", ""),
+    (0.6, "csb1", "rx", "<q 102>", ""),
+    (1.2, "csb1", "rx", "<Q 101>", ""),
+    (0.6, "csb1", "rx", "<q 106>", ""),
+    (0.3, "rfid", "rx", "TAG 0A1B2C3D4E", ""),
+    (0.6, "csb1", "rx", "<l 6313 0 128 3>", ""),
     (0.3, "csb1", "tx", "</ KILL ALL>", ""),
     (0.1, "csb1", "tx", "<!>", ""),
     (0.1, "csb1", "rx", "<l 6313 0 129 3>", ""),
@@ -553,9 +577,12 @@ class PlainRenderer:
         self.printed_seq = 0
         self._last_status = 0.0
         self._started = False
+        self._last_layout = ""
 
     def start(self, state: MonitorState) -> None:
         self.out.write(f"KITT LINK MONITOR · {state.status}\n{DISCLAIMER}\n")
+        if state.layout_error:
+            self.out.write(f"layout not shown: {state.layout_error}\n")
         self.out.flush()
 
     def update(self, state: MonitorState, now: float, force: bool = False) -> None:
@@ -564,6 +591,8 @@ class PlainRenderer:
                 self._last_status = now
                 for link in lt.LINKS:
                     self.out.write(compact_line(state, link, now) + "\n")
+                if state.layout is not None:
+                    self.out.write(state.layout.summary() + "\n")
                 self.out.flush()
             return
         if state.paused:
@@ -573,6 +602,11 @@ class PlainRenderer:
         self.printed_seq = state.seq
         for event in sorted(pending, key=lambda e: e.seq):
             self.out.write(plain_line(event) + "\n")
+        layout = state.layout.summary() if state.layout is not None else ""
+        if layout and layout != self._last_layout:
+            self._last_layout = layout
+            self.out.write(layout + "\n")
+            pending.append(None)
         if pending:
             self.out.flush()
 
@@ -624,6 +658,8 @@ class RichRenderer:
             text = Text(compact_line(state, link, now), style=style if style != "green" else "")
             text.no_wrap, text.overflow = True, "ellipsis"
             lines.append(text)
+        if state.layout is not None:
+            lines.append(Text(state.layout.summary()))
         joined = Text("\n").join(lines)
         joined.no_wrap, joined.overflow = True, "ellipsis"
         return joined
@@ -706,20 +742,104 @@ class RichRenderer:
         return Panel(body, title=f"[bold]{TITLES[link]}[/]", subtitle=subtitle, border_style=border,
                      title_align="left", subtitle_align="right")
 
+    def _layout_panel(self, state: MonitorState, rows: int, now: float):
+        """The track diagram, with each block's last-seen state beside it (or under it when the
+        window is narrow)."""
+        from rich.align import Align
+        from rich.panel import Panel
+        from rich.table import Table
+        from rich.text import Text
+
+        layout = state.layout
+        if layout is None:
+            body = Text(f"layout not shown: {state.layout_error}", style="yellow")
+            return Panel(body, title="[bold]LAYOUT[/]", title_align="left", border_style="bright_black")
+
+        diagram = layout.diagram
+        inner_width = self.console.size.width - 4
+        inner_rows = max(1, rows - 2)
+        side_width = 40                 # 3 columns of padding + 37 of block states
+        view = diagram.view_for(inner_width - side_width, inner_rows)
+        if view.width + side_width > inner_width:
+            view = diagram.view_for(inner_width, inner_rows)
+        art = Text(no_wrap=True, overflow="crop")
+        for i, row in enumerate(layout.rows(view)):
+            if i:
+                art.append("\n")
+            for text, style in row:
+                art.append(text, style=style)
+
+        info: List[Text] = []
+        for title, block_state, ts, train in layout.block_lines():
+            line = Text(no_wrap=True, overflow="ellipsis")
+            line.append(f"{title:<16}", style=lay.LABEL_STYLE[block_state] if block_state == lay.OCCUPIED else "")
+            line.append(f" {block_state}", style=lay.STATE_STYLE[block_state])
+            if train:
+                line.append(f" {train}", style="bold magenta")
+            if ts is not None:
+                line.append(f" {fmt_age(now - ts).replace(' ago', '')}", style="dim")
+            info.append(line)
+        names = list(layout.turnouts)
+        for i in range(0, len(names), 2):
+            pair = names[i:i + 2]
+            info.append(Text("  ".join(layout.turnout_word(n) for n in pair),
+                             style="bold" if any(layout.turnouts[n] for n in pair) else "dim",
+                             no_wrap=True, overflow="ellipsis"))
+        reader = layout.diagram.rfid_block
+        reader_text = (f"RFID reader in {layout.diagram.blocks[reader].title}" if reader
+                       else "RFID reader: not placed ([rfid] block in diagram.toml)")
+        info.append(Text(reader_text, style="dim", no_wrap=True, overflow="ellipsis"))
+
+        if inner_width >= view.width + side_width:
+            grid = Table.grid(padding=(0, 3))
+            grid.add_column(no_wrap=True, width=view.width)
+            grid.add_column(no_wrap=True, overflow="ellipsis")
+            side = Text("\n").join(info[:inner_rows])
+            grid.add_row(art, side)
+            body = Align.center(grid, vertical="middle")
+        else:
+            spare = max(0, inner_rows - view.height)
+            below = [Text(layout.summary(), no_wrap=True, overflow="ellipsis")] if spare == 1 else info[:spare]
+            parts = [Align.center(art)] + [Align.center(t) for t in below]
+            from rich.console import Group
+            body = Group(*parts)
+
+        if layout.csb1_link == "open":
+            watch, watch_style = "CSB1 port open: detector and turnout replies are live", "green"
+        elif layout.csb1_link is None:
+            watch, watch_style = "nothing seen from the CSB1 yet", "bold yellow"
+        else:
+            watch, watch_style = f"CSB1 port {layout.csb1_link}: showing LAST SEEN, may be stale", "bold yellow"
+        return Panel(body, title=f"[bold]LAYOUT · {diagram.title}[/]", title_align="left",
+                     subtitle=f"[{watch_style}]{watch}[/]", subtitle_align="right", border_style="bright_black")
+
     def _render_full(self, state: MonitorState, now: float):
         from rich.layout import Layout
         from rich.text import Text
 
         height = self.console.size.height
         header_rows, footer_rows = 3, 1
-        pane_rows = max(1, height - header_rows - footer_rows - 2)
+        body_rows = max(2, height - header_rows - footer_rows)
+        show_layout = state.layout is not None or bool(state.layout_error)
+        layout_rows = 0
+        if show_layout:
+            wanted = state.layout.diagram.views[0].height + 2 if state.layout is not None else 3
+            layout_rows = max(body_rows // 2, min(wanted, body_rows - 6))
+        pane_rows = max(1, body_rows - layout_rows - 2)
         layout = Layout()
-        layout.split_column(Layout(name="header", size=header_rows), Layout(name="body"),
-                            Layout(name="footer", size=footer_rows))
+        parts = [Layout(name="header", size=header_rows)]
+        if show_layout:
+            parts.append(Layout(name="layout", size=layout_rows))
+        parts += [Layout(name="body"), Layout(name="footer", size=footer_rows)]
+        layout.split_column(*parts)
         layout["header"].update(self._header(state, now))
+        if show_layout:
+            layout["layout"].update(self._layout_panel(state, layout_rows, now))
         layout["body"].split_row(Layout(self._pane(state, "csb1", pane_rows, now)),
                                  Layout(self._pane(state, "rfid", pane_rows, now)))
         footer = Text(no_wrap=True, overflow="ellipsis")
+        footer.append(DISCLAIMER, style="bold red")      # first, so a narrow window never cuts it off
+        footer.append("   ")
         footer.append(" p ", style="bold black on white")
         footer.append(" pause  ")
         footer.append(" f ", style="bold black on white")
@@ -730,7 +850,9 @@ class RichRenderer:
         footer.append("← board to Pi  ", style="green")
         footer.append("✖ refused  ", style="red")
         footer.append("◆◇⚠ link  ", style="yellow")
-        footer.append(DISCLAIMER, style="bold red")
+        if show_layout:
+            footer.append("━ occupied  ", style="bold red")
+            footer.append("┄ unknown / no detector  ", style="dim")
         layout["footer"].update(footer)
         return layout
 
@@ -813,6 +935,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-log", action="store_true", help="do not write or reload the JSONL log")
     p.add_argument("--csb1-port", default=DEFAULT_PORTS["csb1"], help="CSB1 device name to look for in /proc")
     p.add_argument("--rfid-port", default=DEFAULT_PORTS["rfid"], help="RFID Mega device name to look for in /proc")
+    p.add_argument("--layout", type=pathlib.Path, default=lay.DEFAULT_LAYOUT, metavar="DIR",
+                   help="layout folder with map.toml and diagram.toml (default: the 4x8 oval)")
+    p.add_argument("--no-layout", action="store_true", help="do not draw the track diagram")
     p.add_argument("--demo-speed", type=float, default=1.0, help=argparse.SUPPRESS)
     return p
 
@@ -830,6 +955,12 @@ def run(args, out=None, clock: Callable[[], float] = time.time) -> int:
     state = MonitorState()
     ports = {"csb1": args.csb1_port, "rfid": args.rfid_port}
     log: Optional[JsonlLog] = None
+    if not args.no_layout:
+        try:
+            diagram = lay.load_layout(args.layout)
+            state.layout = lay.LayoutState(diagram.with_demo_wiring() if args.demo else diagram)
+        except lay.LayoutError as exc:     # a bad layout file must not stop the monitor
+            state.layout_error = str(exc)
 
     if args.demo:
         source = DemoSource(clock, speed=args.demo_speed)

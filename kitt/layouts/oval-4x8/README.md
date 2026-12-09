@@ -16,6 +16,7 @@ sketch on the CSB1 and is unchanged.
 | `track-plan.svg` | To-scale plan (6 px = 1 inch) with blocks, turnouts and gaps |
 | `myAutomation.ino` | Candidate EX-RAIL definitions: 6 blocks, 4 turnouts, 4 alignment routes |
 | `map.toml` | Dispatch map for those blocks, cross-checked against the candidate sketch |
+| `diagram.toml` | Text drawing for the KITT Link Monitor's track diagram ([docs](../../../docs/link-monitor.md#track-diagram)) |
 
 Check the map against the sketch (no hardware):
 
