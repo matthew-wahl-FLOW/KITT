@@ -927,6 +927,8 @@ def build_parser() -> argparse.ArgumentParser:
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="show scripted fake traffic (no hardware, no socket)")
     mode.add_argument("--replay", type=pathlib.Path, metavar="FILE", help="show a saved JSONL log")
+    p.add_argument("--gui", action="store_true",
+                   help="graphical window: the layout's track plan above the two link panes")
     p.add_argument("--compact", action="store_true", help="one status line per link")
     p.add_argument("--headless", action="store_true", help="plain text lines, no window (also used without rich)")
     p.add_argument("--duration", type=float, help="exit after this many seconds")
@@ -939,6 +941,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="layout folder with map.toml and diagram.toml (default: the 4x8 oval)")
     p.add_argument("--no-layout", action="store_true", help="do not draw the track diagram")
     p.add_argument("--demo-speed", type=float, default=1.0, help=argparse.SUPPRESS)
+    p.add_argument("--snapshot", type=pathlib.Path, help=argparse.SUPPRESS)   # --gui: save a PNG, off screen
     return p
 
 
@@ -950,8 +953,12 @@ def _rich_available() -> bool:
     return True
 
 
-def run(args, out=None, clock: Callable[[], float] = time.time) -> int:
-    out = out or sys.stdout
+class SetupError(Exception):
+    """The monitor cannot start (for example, a replay file cannot be read)."""
+
+
+def prepare(args, clock: Callable[[], float] = time.time):
+    """State, source, log and port names for either window. Raises SetupError."""
     state = MonitorState()
     ports = {"csb1": args.csb1_port, "rfid": args.rfid_port}
     log: Optional[JsonlLog] = None
@@ -969,8 +976,7 @@ def run(args, out=None, clock: Callable[[], float] = time.time) -> int:
         try:
             source = ReplaySource(args.replay)
         except OSError as exc:
-            print(f"cannot read {args.replay}: {exc}", file=sys.stderr)
-            return 1
+            raise SetupError(f"cannot read {args.replay}: {exc}") from exc
         for link in lt.LINKS:
             state.holders[link] = ("replay: port holders not shown", "dim")
     else:
@@ -984,6 +990,34 @@ def run(args, out=None, clock: Callable[[], float] = time.time) -> int:
                         state.ingest(event)
                 except OSError:
                     pass
+    if isinstance(source, SocketSource):
+        source.poll(clock())
+    state.status, state.status_style = source.describe()
+    return state, source, log, ports
+
+
+def pump(state: MonitorState, source, log: Optional[JsonlLog], now: float) -> None:
+    """Move new events from the source into the state and the log."""
+    for event in source.drain(now):
+        state.ingest(event)
+        if log is not None:
+            log.append(event)
+    if log is not None and log.error:
+        state.log_error = log.error
+    state.status, state.status_style = source.describe()
+
+
+def run(args, out=None, clock: Callable[[], float] = time.time) -> int:
+    if getattr(args, "gui", False):
+        from services.pi_services import link_monitor_gui
+
+        return link_monitor_gui.run_gui(args, clock)
+    out = out or sys.stdout
+    try:
+        state, source, log, ports = prepare(args, clock)
+    except SetupError as exc:
+        print(exc, file=sys.stderr)
+        return 1
 
     interactive = out is sys.stdout and sys.stdout.isatty() and not args.headless
     if interactive and _rich_available():
@@ -1001,11 +1035,8 @@ def run(args, out=None, clock: Callable[[], float] = time.time) -> int:
             except (ValueError, OSError):
                 pass
 
-    if isinstance(source, SocketSource):
-        source.poll(clock())
     start = time.monotonic()
     next_scan = 0.0
-    state.status, state.status_style = source.describe()
     try:
         if interactive:
             keys.start()
@@ -1013,13 +1044,7 @@ def run(args, out=None, clock: Callable[[], float] = time.time) -> int:
         while True:
             now_mono = time.monotonic()
             now = clock()
-            for event in source.drain(now):
-                state.ingest(event)
-                if log is not None:
-                    log.append(event)
-            if log is not None and log.error:
-                state.log_error = log.error
-            state.status, state.status_style = source.describe()
+            pump(state, source, log, now)
             if isinstance(source, SocketSource) and now_mono >= next_scan:
                 scan_holders(state, ports)
                 next_scan = now_mono + HOLDER_SCAN_S

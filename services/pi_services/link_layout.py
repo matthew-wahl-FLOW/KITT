@@ -9,7 +9,9 @@ the track plus a same-shaped mask saying which block, turnout leg or label each 
 - CSB1 ``<Q n>`` / ``<q n>``: the block whose ``occupancy_sensor`` is ``n`` is occupied / free.
   With block detectors (for example NCE BD20s) wired to CSB1 sensor inputs, setting
   ``occupancy_sensor`` in map.toml is all the diagram needs.
-- CSB1 ``<H id 0|1>``: turnout ``id`` closed / thrown.
+- CSB1 ``<H id 0|1>``: turnout ``id`` closed / thrown, but only once ``turnouts_reported = true``
+  in diagram.toml (the turnouts exist in the flashed sketch and move real servos). Until then every
+  turnout is shown as *closed (assumed)* and ``<H>`` replies are ignored.
 - CSB1 ``<iDCC-EX ...>`` (restart): every block and turnout goes back to unknown.
 - RFID ``TAG <hex>``: the train named for that tag in ``[rfid.tags]`` is shown on the block that
   holds the reader (``[rfid] block``). When a block next to a labelled, occupied block becomes
@@ -41,7 +43,7 @@ SCHEMA_VERSION = 1
 _TURNOUT_RE = re.compile(r"^<H (\d{1,5}) ([01])>$")
 _TAG_RE = re.compile(r"^TAG ([0-9A-Fa-f]{10})$")
 _CODE_KEYS = {"block", "label", "turnout", "leg", "turnout_label", "gap"}
-_TOP_KEYS = {"schema_version", "title", "views", "turnouts", "rfid", "codes"}
+_TOP_KEYS = {"schema_version", "title", "plan", "turnouts_reported", "views", "turnouts", "rfid", "codes"}
 
 # Occupied track is drawn with heavy lines and a block with no detector or unknown state with
 # dashed lines, so the state reads without colour too.
@@ -100,6 +102,8 @@ class Diagram:
     blocks: Mapping[str, BlockInfo]        # in ex_id order
     turnouts: Mapping[str, int]            # name -> EX-RAIL turnout id
     adjacent: Mapping[str, FrozenSet[str]] = field(default_factory=dict)   # block -> neighbours
+    turnouts_reported: bool = False        # False: assume every turnout closed, ignore <H> replies
+    plan: Optional[pathlib.Path] = None    # the track-plan SVG drawn by the graphical window
     rfid_block: str = ""
     tags: Mapping[str, str] = field(default_factory=dict)   # upper-case tag -> train name
 
@@ -113,7 +117,7 @@ class Diagram:
         one tag, for --demo only."""
         blocks = {name: replace(b, sensor=100 + b.ex_id) for name, b in self.blocks.items()}
         first = next(iter(blocks), "")
-        return replace(self, title=f"{self.title} · DEMO wiring", blocks=blocks,
+        return replace(self, title=f"{self.title} · DEMO wiring", blocks=blocks, turnouts_reported=True,
                        rfid_block=self.rfid_block or first, tags={"0A1B2C3D4E": "6313", **self.tags})
 
 
@@ -205,7 +209,14 @@ def parse_diagram(data: dict, dmap: dm.DispatchMap) -> Diagram:
             adjacent[a].add(b)
             adjacent[b].add(a)
     title = data.get("title", "")
+    reported = data.get("turnouts_reported", False)
+    if not isinstance(reported, bool):
+        raise LayoutError("turnouts_reported must be true or false")
+    plan = data.get("plan")
+    if plan is not None and (not isinstance(plan, str) or not plan.endswith(".svg") or "/" in plan):
+        raise LayoutError("plan must be the name of an .svg file in the layout folder")
     return Diagram(title=str(title), views=tuple(views), codes=codes, blocks=blocks, turnouts=turnouts,
+                   turnouts_reported=reported, plan=pathlib.Path(plan) if plan else None,
                    adjacent={k: frozenset(v) for k, v in adjacent.items()}, rfid_block=rfid_block, tags=tags)
 
 
@@ -271,7 +282,10 @@ def load_layout(folder=DEFAULT_LAYOUT) -> Diagram:
             data = tomllib.load(handle)
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise LayoutError(f"cannot read {folder / 'diagram.toml'}: {exc}") from exc
-    return parse_diagram(data, dmap)
+    diagram = parse_diagram(data, dmap)
+    if diagram.plan is not None:
+        diagram = replace(diagram, plan=folder / diagram.plan)
+    return diagram
 
 
 # --------------------------------------------------------------------------------------------
@@ -289,18 +303,27 @@ class BlockSeen:
 @dataclass
 class TurnoutSeen:
     thrown: bool
-    ts: float
+    ts: Optional[float]          # None when assumed
+    assumed: bool = False
+
+
+ASSUMED_CLOSED = TurnoutSeen(thrown=False, ts=None, assumed=True)
 
 
 class LayoutState:
     def __init__(self, diagram: Diagram) -> None:
         self.diagram = diagram
         self.blocks: Dict[str, BlockSeen] = {name: BlockSeen() for name in diagram.blocks}
-        self.turnouts: Dict[str, Optional[TurnoutSeen]] = {name: None for name in diagram.turnouts}
+        self.turnouts: Dict[str, Optional[TurnoutSeen]] = self._fresh_turnouts()
         self.csb1_link: Optional[str] = None      # "open", "closed", "LINK DOWN"
         self.restart_ts: Optional[float] = None
         self._by_sensor = {b.sensor: name for name, b in diagram.blocks.items() if b.sensor is not None}
         self._by_turnout_id = {ident: name for name, ident in diagram.turnouts.items()}
+
+    def _fresh_turnouts(self) -> Dict[str, Optional[TurnoutSeen]]:
+        """Unknown until reported, or assumed closed while the turnouts are not reported at all."""
+        start = None if self.diagram.turnouts_reported else ASSUMED_CLOSED
+        return {name: start for name in self.diagram.turnouts}
 
     def update(self, link: str, direction: str, line: str, ts: float) -> bool:
         """Apply one tapped event. Returns True when something on the diagram changed. Only what a
@@ -325,7 +348,7 @@ class LayoutState:
                 elif not was and seen.train is None:
                     self._follow_into(name, ts)
                 return True
-            match = _TURNOUT_RE.match(line)
+            match = _TURNOUT_RE.match(line) if self.diagram.turnouts_reported else None
             if match:
                 name = self._by_turnout_id.get(int(match.group(1)))
                 if name is None:
@@ -335,7 +358,7 @@ class LayoutState:
             if line.startswith("<iDCC-EX"):
                 self.restart_ts = ts
                 self.blocks = {name: BlockSeen() for name in self.diagram.blocks}
-                self.turnouts = {name: None for name in self.diagram.turnouts}
+                self.turnouts = self._fresh_turnouts()
                 return True
             return False
         if link == "rfid":
@@ -421,7 +444,8 @@ class LayoutState:
 
     def turnout_word(self, name: str) -> str:
         seen = self.turnouts[name]
-        return f"{name} {'?' if seen is None else 'THROWN' if seen.thrown else 'closed'}"
+        word = '?' if seen is None else 'THROWN' if seen.thrown else 'closed'
+        return f"{name} {word}{' (assumed)' if seen is not None and seen.assumed else ''}"
 
     def turnout_text(self) -> str:
         return "  ".join(self.turnout_word(name) for name in self.turnouts)

@@ -194,7 +194,7 @@ See `docs/` for detailed specifications.
 
 A read-only window on the Pi: a track diagram of which blocks were last reported occupied, above
 the Pi↔CSB1 and Pi↔Arduino serial traffic. Try it without
-hardware with `python3 -m services.pi_services.link_monitor --demo`. It is **not a safety device**:
+hardware with `python3 -m services.pi_services.link_monitor --gui --demo`. It is **not a safety device**:
 never use it to decide track power is off. See [docs/link-monitor.md](docs/link-monitor.md).
 
 ---
