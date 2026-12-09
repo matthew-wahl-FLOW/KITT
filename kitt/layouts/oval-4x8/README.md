@@ -13,10 +13,10 @@ sketch on the CSB1 and is unchanged.
 
 | File | What it is |
 |---|---|
-| `track-plan.svg` | To-scale plan (6 px = 1 inch) with blocks, turnouts and gaps |
+| `track-plan.svg` | To-scale plan (6 px = 1 inch) with blocks, turnouts, gaps and a signal lamp at each block entrance |
 | `myAutomation.ino` | Candidate EX-RAIL definitions: 6 blocks, 4 turnouts, 4 alignment routes |
 | `map.toml` | Dispatch map for those blocks, cross-checked against the candidate sketch |
-| `diagram.toml` | Text drawing for the KITT Link Monitor's track diagram ([docs](../../../docs/link-monitor.md#track-diagram)) |
+| `diagram.toml` | Text drawing for the KITT Link Monitor's track diagram, and `[signals]`: how blocks and turnouts join, for the signal lamps ([docs](../../../docs/link-monitor.md#signals-at-block-entrances)) |
 
 Check the map against the sketch (no hardware):
 
@@ -102,5 +102,8 @@ B1 to B2 passes through one of the isolated straight sections.
 - **Lap test.** The candidate sketch has no ROUTE 101 / SEQUENCE 201. Merge those in (with
   `BLOCK_MAIN_LOOP` replaced by the blocks a lap passes through) before flashing anything
   built from this file.
+- **Signal lamps.** The plan shows where the 12 block-entrance lamps go (grey here; the Link
+  Monitor lights them). The lamp hardware and the block signal controller's layout file for this
+  oval are not done; `[signals]` in `diagram.toml` uses the same connection form.
 - Live tests on the full-size layout need two people and e-stop access; on the test track,
   one person.

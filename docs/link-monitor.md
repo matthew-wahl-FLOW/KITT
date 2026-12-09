@@ -2,9 +2,9 @@
 
 A permanent, read-only window on the Pi. The top half is the layout's track plan (the same
 drawing as in the layout's README), recoloured live to show which blocks were last reported
-occupied and which way each turnout is set. The bottom half shows the serial traffic between the Pi and the
-EX-CSB1 command station (left pane) and between the Pi and the Arduino Mega RFID reader (right
-pane).
+occupied, which way each turnout is set, and what each block-entrance signal would show. The bottom
+half shows the serial traffic between the Pi and the EX-CSB1 command station (left pane), and on
+the RFID side everything between the Pi, the Arduino Mega and the tag reader (right pane).
 
 > **The Link Monitor is not a safety device.** It shows what was *last seen* on a link. That can
 > be stale, incomplete or missing entirely. **Never use this screen to decide that track power is
@@ -50,7 +50,13 @@ daemon that owned the ports would put new code between the stop commands and the
   - cyan `→` Pi to board, green `←` board to Pi
   - red `✖` a command the transport refused (nothing was written)
   - yellow `◆` port opened, `◇` port closed, `⚠` link down
+  - purple: bytes the RFID reader sent the Mega, as forwarded by the Mega (`BYTES: 02 30 ...`)
   - dim: noise such as `<* ... *>` diagnostics and sensor-list replies
+
+  New lines are added at the bottom; the pane is never cleared and redrawn, so it does not jump.
+  While you are at the newest line it follows new lines. Scroll up to read back and it stays where
+  you are, with *↓ N newer line(s) below* in the corner; scroll back to the bottom to follow again.
+  Long lines wrap, indented under the line text.
 - **Who holds each port**, under each pane title. Found by reading the `/proc/<pid>/fd` symlinks; the
   device itself is never opened. If JMRI (java) holds the port the pane says *traffic not visible*.
   A holder that is not sending tap events is shown as *not tapped, traffic not visible*.
@@ -60,7 +66,22 @@ daemon that owned the ports would put new code between the stop commands and the
 Decoded lines include `<p0>`/`<p1 MAIN>` (power), `<0>`/`<1 MAIN>` (power commands),
 `<l cab reg speed functions>` (loco state), `<!>` (emergency stop), `</ KILL ALL>`, `</ START n>`,
 `</ FREE n>`, `<F loco f s>`, `<H id s>`, `<iDCC-EX ...>` (CSB1 started or restarted), `<X>` (error),
-`<* ... *>` (diagnostics), sensor lines, and the reader's `TAG`, `READY` and `ERR` lines.
+`<* ... *>` (diagnostics), sensor lines, and the Mega's `TAG`, `READY` and `ERR` lines.
+
+### RFID pane: Pi ↔ Mega ↔ reader
+
+The Pi only sees the Mega's USB port, so the right pane can show:
+
+- **Pi → Mega**: anything the bridge writes (it writes nothing today), plus port open/close.
+- **Mega → Pi**: `READY`, `TAG <id>` and `ERR <reason>` from `rfid_reader_mega.ino`.
+- **Reader → Mega**: only what the Mega forwards. The reader talks to the Mega on its own serial
+  line (Serial1/Serial2), which the Pi cannot see. A Mega sketch that prints each burst of reader
+  bytes as `BYTES: 02 30 41 ... 03` (the format of `rfid_raw_dump.ino`) has them shown in purple
+  and decoded: *reader → Mega: tag frame 0A1B2C3D4E, checksum ok* (or *checksum BAD*, or *no
+  complete tag frame*). The reader never receives anything from the Mega.
+
+Nothing reaches the pane until `rfid_bridge.py` has the tap hook ([below](#rfid-bridge-hook-to-add-on-pr-20)),
+and the reader bytes also need the Mega sketch to forward them. The empty pane says so.
 
 ## Track diagram
 
@@ -89,9 +110,33 @@ What it shows, from what the boards said (never from what the Pi sent):
 | turnout closed | leg to the main blue, other leg pale grey, name blue | other leg dim |
 | turnout thrown | leg to the bypass amber, other leg pale grey, name amber | other leg dim |
 | `TAG <hex>` from the reader | train name beside the reader block's label | name in the block list |
+| (computed) | each **signal lamp** red, yellow or green | not shown |
 
-Beside the plan the window lists every block's state and age, every turnout's state, where the
-reader is, and a colour key.
+Beside the plan the window lists every block's state and age, every turnout's state, the signal
+count by colour, where the reader is, and a colour key.
+
+### Signals at block entrances
+
+A lamp stands at each end of every block (12 on the oval), for trains about to enter the block at
+that end. It is lit as the real lamps will be: the rules are the block signal controller's
+(`block_signals/logic.py`), reimplemented in `services/pi_services/link_signals.py` and checked
+identical on every combination of occupancy and turnout positions for the oval.
+
+| Lamp | When |
+|---|---|
+| **red** | the block is occupied or unknown, or the route out of its far end enters a turnout by a branch that is set the other way (or unknown) |
+| **yellow** | otherwise, a block a train could reach next is occupied or unknown |
+| **green** | otherwise: the block and the next one are clear (a dead end ahead counts as clear) |
+
+Unknown is never shown as clear, so **while the blocks have no detectors every lamp is red**, as
+the real lamps would be. Turnouts are taken as shown on the plan (closed while *assumed*). With
+all turnouts closed the four bypass lamps are red, because their routes enter a turnout by the
+thrown branch.
+
+How the track joins up is `[signals] connections` in `diagram.toml`, in the same form as the block
+signal controller's layout file: pairs of a block end (`north_main.A`) and a turnout leg
+(`T1.trunk`, `T1.straight` = closed, `T1.diverging` = thrown). Each lamp is a circle with
+`data-signal="<block>.<end>"` in `track-plan.svg`; the plan is refused if a lamp is missing.
 
 ### Turnouts: assumed closed until the servos are fitted
 
@@ -137,6 +182,10 @@ names tag `0A1B2C3D4E` as 6313, so the demo shows a train going round. The title
   code, so nothing is seen.
 - **The Arduino/RFID link, until PR 20 gets the tap hook** (below). The right pane is ready for
   `rfid` events but `rfid_bridge.py` does not send them yet.
+- **The reader's own serial line**, unless the Mega forwards its bytes (see
+  [RFID pane](#rfid-pane-pi--mega--reader)).
+- **The real signal lamps.** The plan's lamps are computed from what the CSB1 last reported, with
+  the same rules; they do not read the lamps or the controller.
 - **Anything while no tapped program has the port open.** Between laps the CSB1 port is closed, so
   a CSB1 restart, a power change made from a throttle, or a short is not seen.
 - **Anything while the monitor is closed**, or bytes that are not framed as `<...>` replies.
@@ -240,13 +289,15 @@ Two programs could open the reader at once and each would see only part of the b
 
 ## Tests
 
-`tests/unit/test_link_plan.py` checks the plan SVG names every block and turnout leg, the plan
-colours for occupancy and each turnout direction, that turnouts stay *closed (assumed)* while
-`turnouts_reported = false`, and renders the `--gui --demo` window off screen (skipped without GTK
-or a display, as on CI). `tests/unit/test_link_layout.py` checks the diagram file against the map and sketch, the
+`tests/unit/test_link_plan.py` checks the plan SVG names every block, turnout leg and signal lamp,
+the plan colours for occupancy, each turnout direction and each lamp, that turnouts stay *closed
+(assumed)* while `turnouts_reported = false`, that the panes only append new lines (a port-holder
+rescan redraws nothing), and renders the `--gui --demo` window off screen (skipped without GTK
+or a display, as on CI). `tests/unit/test_link_signals.py` checks the signal rules on the oval
+(occupied, set against, unknown, dead end) and the `[signals]` validation. `tests/unit/test_link_layout.py` checks the diagram file against the map and sketch, the
 occupancy, turnout and train-label rules, and that the window puts the diagram above the panes at
 80 x 24, 132 x 40 and 180 x 50. `tests/unit/test_link_monitor.py` checks that the transports behave identically with no tap, a
 broken tap and a real tap; the decoder case table; a static check that `link_monitor`,
-`link_decode`, `link_tap`, `link_layout`, `link_plan` and `link_monitor_gui` never open `/dev/tty*` or import a write path; and that the viewer runs
+`link_decode`, `link_tap`, `link_layout`, `link_plan`, `link_signals` and `link_monitor_gui` never open `/dev/tty*` or import a write path; and that the viewer runs
 headless in `--demo` and live from the socket. No test opens a real serial device (the transport
 tests use an `os.openpty()` pair, as `test_dispatch.py` does).

@@ -38,6 +38,12 @@ DEFAULT_SIZE = (1800, 1000)
 TEXT_COLOURS = {"tx": "#0B6E99", "rx": "#1A7F37", "refused": "#C62828", "open": "#9A6700",
                 "close": "#9A6700", "linkdown": "#B45309"}
 DIM = "#8A8A8A"
+READER_COLOUR = "#7B3FA0"     # bytes the RFID reader sent to the Mega, forwarded by the Mega
+EMPTY_NOTES = {
+    "csb1": "no traffic seen",
+    "rfid": ("no traffic seen. Pi ↔ Mega lines appear once the RFID bridge has the tap hook (PR 20);\n"
+             "reader → Mega bytes also need the Mega sketch to forward them as BYTES: lines."),
+}
 HOLDER_COLOURS = {"green": "#1A7F37", "dim": DIM, "bold yellow": "#B45309"}
 
 
@@ -107,6 +113,9 @@ def side_markup(state: lm.MonitorState, now: float) -> str:
     lines.append(_span("KEY", None, True))
     for colour, meaning in lp.KEY:
         lines.append(_span("━━ ", colour, True) + _span(meaning, DIM))
+    if layout.diagram.signals is not None:
+        for colour, meaning in lp.SIGNAL_KEY:
+            lines.append(_span(" ●  ", colour, True) + _span(meaning, DIM))
     return "\n".join(lines)
 
 
@@ -121,20 +130,33 @@ def watch_markup(state: lm.MonitorState) -> str:
     return _span(f"CSB1 port {layout.csb1_link}: showing LAST SEEN, may be stale", "#B45309", True)
 
 
-def pane_lines(state: lm.MonitorState, link: str) -> List[List[Tuple[str, str]]]:
-    """Lines of (text, tag name) runs for one pane."""
-    out = []
-    for event in state.visible(link, PANE_LINES):
-        tag = "dim" if event.history or (event.dir in ("tx", "rx") and event.meaning.noise) else event.dir
-        runs = [(lm.fmt_ts(event.ts) + " ", "ts"), (f"{lm.ARROWS[event.dir]} ", tag)]
-        if event.line:
-            runs.append((event.line + "  ", tag))
-        meaning = event.meaning.text
-        if meaning:
-            runs.append((meaning, "dim" if event.history or event.meaning.noise
-                         else "refused" if event.dir == "refused" else "meaning"))
-        out.append(runs)
-    return out
+def event_runs(event: lm.Event) -> List[Tuple[str, str]]:
+    """One pane line as (text, tag name) runs."""
+    tag = "dim" if event.history or (event.dir in ("tx", "rx") and event.meaning.noise) else event.dir
+    if tag == "rx" and event.meaning.kind == ld.READER:
+        tag = "reader"
+    runs = [(lm.fmt_ts(event.ts) + " ", "ts"), (f"{lm.ARROWS[event.dir]} ", tag)]
+    if event.line:
+        runs.append((event.line + "  ", tag))
+    meaning = event.meaning.text
+    if meaning:
+        runs.append((meaning, "dim" if event.history or event.meaning.noise
+                     else "refused" if event.dir == "refused" else "meaning"))
+    return runs
+
+
+def new_events(shown_key, last_seq: int, state: lm.MonitorState, link: str):
+    """What a pane must do to catch up: ("same", []), ("append", events) or ("rebuild", events).
+
+    The pane only appends lines it has not shown, so it never blanks and redraws (which made the
+    view jump every time the port holders were rescanned). It rebuilds only when the filter or
+    pause changes."""
+    key = (state.filter, state.paused)
+    events = state.visible(link, PANE_LINES)
+    if key != shown_key:
+        return "rebuild", events
+    fresh = [e for e in events if e.seq > last_seq]
+    return ("append", fresh) if fresh else ("same", [])
 
 
 def run_gui(args, clock: Callable[[], float] = time.time) -> int:
@@ -226,42 +248,80 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             self.holder.set_ellipsize(Pango.EllipsizeMode.END)
             box.pack_start(self.holder, False, False, 0)
             self.view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
-            self.view.set_wrap_mode(Gtk.WrapMode.NONE)
+            # Long lines wrap, indented under the line text, so nothing needs sideways scrolling.
+            self.view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+            layout = self.view.create_pango_layout(lm.fmt_ts(0.0) + " → ")
+            indent = layout.get_pixel_size()[0]
+            self.view.set_left_margin(4)
+            self.view.set_indent(-indent)
             buf = self.view.get_buffer()
             for name, colour in TEXT_COLOURS.items():
                 buf.create_tag(name, foreground=colour, weight=Pango.Weight.BOLD if name == "refused" else Pango.Weight.NORMAL)
             buf.create_tag("ts", foreground=DIM)
             buf.create_tag("dim", foreground=DIM)
             buf.create_tag("meaning", foreground="#202020")
+            buf.create_tag("reader", foreground=READER_COLOUR)
             self.end = buf.create_mark("end", buf.get_end_iter(), False)
-            scroll = Gtk.ScrolledWindow()
-            scroll.add(self.view)
-            box.pack_start(scroll, True, True, 0)
+            self.scroll = Gtk.ScrolledWindow()
+            self.scroll.add(self.view)
+            box.pack_start(self.scroll, True, True, 0)
+            self.shown_key = None       # (filter, paused) the text was built for
+            self.last_seq = 0           # newest event shown
+            self.lines = 0              # event lines in the buffer (0: the "no traffic" note)
+            self.unseen = 0             # lines added while scrolled up
+            self.marks = ("", "")
             self.counts = Gtk.Label(xalign=1)
             box.pack_start(self.counts, False, False, 0)
             self.add(box)
 
+        def following(self) -> bool:
+            """True while the view is at (or near) the newest line, so new lines should keep it there."""
+            adj = self.scroll.get_vadjustment()
+            return adj.get_value() >= adj.get_upper() - adj.get_page_size() - 40
+
         def refresh(self, state: lm.MonitorState) -> None:
             text, style = state.holders[self.link]
-            self.holder.set_markup(_span(text, HOLDER_COLOURS.get(style, DIM), style.startswith("bold")))
             counts = state.counts[self.link]
-            self.counts.set_markup(_span(f"tx {counts['tx']} · rx {counts['rx']} · refused {counts['refused']}", DIM))
+            count_text = f"tx {counts['tx']} · rx {counts['rx']} · refused {counts['refused']}"
+            action, events = new_events(self.shown_key, self.last_seq, state, self.link)
             buf = self.view.get_buffer()
-            buf.set_text("")
-            lines = pane_lines(state, self.link)
-            if not lines:
-                hint = "" if self.link == "csb1" else " (the RFID bridge needs the tap hook from PR 20)"
-                buf.insert_with_tags_by_name(buf.get_end_iter(), f"no traffic seen{hint}", "dim")
-            for i, runs in enumerate(lines):
-                for text, tag in runs:
-                    buf.insert_with_tags_by_name(buf.get_end_iter(), text, tag)
-                if i < len(lines) - 1:
+            follow = action == "rebuild" or self.following()
+            if action == "rebuild" or (action == "append" and self.lines == 0):
+                self.shown_key = (state.filter, state.paused)
+                buf.set_text("")
+                self.lines = 0
+                self.unseen = 0
+                if not events:
+                    buf.insert_with_tags_by_name(buf.get_end_iter(), EMPTY_NOTES[self.link], "dim")
+            for event in events:
+                if self.lines:
                     buf.insert(buf.get_end_iter(), "\n")
-            last_line = buf.get_end_iter()
-            last_line.set_line_offset(0)
-            buf.move_mark(self.end, last_line)
-            # Newest line at the bottom, start of the lines at the left (once the view has laid out).
-            GLib.idle_add(lambda: (self.view.scroll_to_mark(self.end, 0.0, True, 0.0, 1.0), False)[1])
+                for run, tag in event_runs(event):
+                    buf.insert_with_tags_by_name(buf.get_end_iter(), run, tag)
+                self.lines += 1
+                self.last_seq = max(self.last_seq, event.seq)
+            if events and not follow:
+                self.unseen += len(events)
+            elif follow:
+                self.unseen = 0
+            # Trim the oldest lines, but not while someone is reading back (the text would shift).
+            extra = self.lines - PANE_LINES
+            if extra > 0 and (follow or extra > PANE_LINES):
+                buf.delete(buf.get_start_iter(), buf.get_iter_at_line(extra))
+                self.lines -= extra
+            if events and follow:
+                buf.move_mark(self.end, buf.get_end_iter())
+                # Newest line at the bottom (once the view has laid it out).
+                GLib.idle_add(lambda: (self.view.scroll_to_mark(self.end, 0.0, True, 0.0, 1.0), False)[1])
+            if self.unseen and not self.following():
+                count_text = f"↓ {self.unseen} newer line(s) below · " + count_text
+            else:
+                self.unseen = 0
+            marks = (_span(text, HOLDER_COLOURS.get(style, DIM), style.startswith("bold")), _span(count_text, DIM))
+            if marks != self.marks:     # relabel only on change
+                self.marks = marks
+                self.holder.set_markup(marks[0])
+                self.counts.set_markup(marks[1])
 
     # -- the window --
     window = Gtk.OffscreenWindow() if args.snapshot is not None else Gtk.Window(title="KITT LINK")

@@ -354,6 +354,14 @@ class DecodeTableTests(unittest.TestCase):
         ("rfid", "rx", "ERR checksum", "failed its checksum", ld.ERROR, False),
         ("rfid", "rx", "ERR something_new", "reader error: something_new", ld.ERROR, False),
         ("rfid", "rx", "hello", "", ld.OTHER, False),
+        # Raw reader bytes, forwarded by a Mega sketch as BYTES: lines (rfid_raw_dump format).
+        ("rfid", "rx", "BYTES: 02 30 41 31 42 32 43 33 44 34 45 34 45 03",
+         "reader → Mega: tag frame 0A1B2C3D4E, checksum ok", ld.READER, False),
+        ("rfid", "rx", "BYTES: 02 30 41 31 42 32 43 33 44 34 45 34 46 03",
+         "checksum BAD (sent 4F, expected 4E)", ld.READER, False),
+        ("rfid", "rx", "BYTES: 02 30 41 31 0D 0A", "6 byte(s), no complete tag frame", ld.READER, False),
+        ("rfid", "rx", "BYTES: 02 30 41 03", "tag frame with a bad payload", ld.READER, False),
+        ("rfid", "tx", "BYTES: 02 03", "", ld.OTHER, False),
     )
 
     def test_case_table(self) -> None:
@@ -390,7 +398,7 @@ class DecodeTableTests(unittest.TestCase):
 
 
 VIEWER_MODULES = ("link_monitor.py", "link_decode.py", "link_tap.py", "link_layout.py", "link_plan.py",
-                  "link_monitor_gui.py")
+                  "link_monitor_gui.py", "link_signals.py")
 FORBIDDEN_IMPORTS = {"serial", "pty", "services.pi_services.lap_scheduler", "services.pi_services.supervised_lap",
                      "services.pi_services.dispatcher", "services.pi_services.rfid_bridge",
                      "services.pi_services.jmri_bridge", "services.pi_services.train_orchestrator", "fcntl"}
@@ -660,7 +668,7 @@ class RichRenderTests(unittest.TestCase):
             if not compact:
                 self.assertIn("TRACK POWER (last seen)", text)
                 self.assertIn("NOT A SAFETY DEVICE", text)
-                self.assertIn("RFID reader", text)
+                self.assertIn("RFID  (Pi ↔ Mega ↔ reader)", text)
 
 
 if __name__ == "__main__":
