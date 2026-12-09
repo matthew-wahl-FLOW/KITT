@@ -1,0 +1,117 @@
+# Text diagram of the 4' x 8' oval for the KITT Link Monitor (services/pi_services/link_layout.py).
+#
+# Each [[views]] entry is one drawing of the same track; the monitor uses the largest that fits
+# the window. `art` is what is drawn. `mask` has the same shape: each character says what the art
+# character at the same place belongs to (see [codes]). A space in the mask is plain background.
+#
+# The monitor colours each block from what the CSB1 last said about that block's detector
+# (map.toml occupancy_sensor) and shows the way each turnout was last reported set. A train named
+# by an RFID tag is put on the block that holds the reader and follows the occupancy into the next
+# block. Blocks are next to each other where the drawing has a gap (|) between them.
+#
+# Blocks come from map.toml next to this file, so the dispatcher and the diagram agree on block
+# names and detector numbers. Nothing here sends anything to a board.
+
+schema_version = 1
+title = "4' x 8' oval · candidate plan, not the flashed sketch"
+
+[[views]]
+# small: 64 x 7, fits an 80 x 24 terminal
+art = '''
+╭──────────┬─╎────────── B3 north main ───────────╎─┬──────────╮
+│          ╰─╎───────── B4 north bypass ──────────╎─╯          │
+│          T1                                      T2          │
+│  B1 west curve                                B2 east curve  │
+│          T4                                      T3          │
+│          ╭─╎───────── B6 south bypass ──────────╎─╮          │
+╰──────────┴─╎────────── B5 south main ───────────╎─┴──────────╯
+'''
+mask = '''
+WWWWWWWWWWWW1|NNNNNNNNNNnnnnnnnnnnnnnnnNNNNNNNNNNN|2EEEEEEEEEEEE
+W          !!|BBBBBBBBBbbbbbbbbbbbbbbbbbBBBBBBBBBB|@@          E
+W          gg                                      hh          E
+W  wwwwwwwwwwwww                                eeeeeeeeeeeee  E
+W          jj                                      ii          E
+W          $$|PPPPPPPPPpppppppppppppppppPPPPPPPPPP|##          E
+WWWWWWWWWWWW4|SSSSSSSSSSsssssssssssssssSSSSSSSSSSS|3EEEEEEEEEEEE
+'''
+
+[[views]]
+# large: 86 x 11, used when the window is big enough
+art = '''
+╭──────────────┬─╎───────────────── B3 north main ──────────────────╎─┬──────────────╮
+│              ╰─╎──────────────── B4 north bypass ─────────────────╎─╯              │
+│              T1                                                    T2              │
+│                                                                                    │
+│                                                                                    │
+│  B1 west curve                                                      B2 east curve  │
+│                                                                                    │
+│                                                                                    │
+│              T4                                                    T3              │
+│              ╭─╎──────────────── B6 south bypass ─────────────────╎─╮              │
+╰──────────────┴─╎───────────────── B5 south main ──────────────────╎─┴──────────────╯
+'''
+mask = '''
+WWWWWWWWWWWWWWWW1|NNNNNNNNNNNNNNNNNnnnnnnnnnnnnnnnNNNNNNNNNNNNNNNNNN|2EEEEEEEEEEEEEEEE
+W              !!|BBBBBBBBBBBBBBBBbbbbbbbbbbbbbbbbbBBBBBBBBBBBBBBBBB|@@              E
+W              gg                                                    hh              E
+W                                                                                    E
+W                                                                                    E
+W  wwwwwwwwwwwww                                                      eeeeeeeeeeeee  E
+W                                                                                    E
+W                                                                                    E
+W              jj                                                    ii              E
+W              $$|PPPPPPPPPPPPPPPPpppppppppppppppppPPPPPPPPPPPPPPPPP|##              E
+WWWWWWWWWWWWWWWW4|SSSSSSSSSSSSSSSSSsssssssssssssssSSSSSSSSSSSSSSSSSS|3EEEEEEEEEEEEEEEE
+'''
+
+# Turnout IDs as in myAutomation.ino (T_NORTH_WEST 1 ... T_SOUTH_WEST 4). The monitor reads
+# the CSB1's <H id state> replies: 0 closed (main), 1 thrown (bypass).
+[turnouts.T1]
+id = 1
+[turnouts.T2]
+id = 2
+[turnouts.T3]
+id = 3
+[turnouts.T4]
+id = 4
+
+# Where the RFID reader is, and which train each tag belongs to. Both are empty until the reader
+# is mounted and the tags are fitted; until then a tag read is shown only in the RFID pane.
+[rfid]
+block = ""            # e.g. "west_curve": the block the reader sits in
+[rfid.tags]
+# "0A1B2C3D4E" = "6313"
+
+# One entry per mask character.
+#   block = "..."            track of that block
+#   label = "<block>"        a block's name, highlighted with the block
+#   turnout + leg + block    one leg of a turnout; the leg it is not set to is drawn dim
+#   turnout_label = "T1"     a turnout's name
+#   gap = true               insulated gap
+[codes]
+W = { block = "west_curve" }
+E = { block = "east_curve" }
+N = { block = "north_main" }
+B = { block = "north_bypass" }
+S = { block = "south_main" }
+P = { block = "south_bypass" }
+w = { label = "west_curve" }
+e = { label = "east_curve" }
+n = { label = "north_main" }
+b = { label = "north_bypass" }
+s = { label = "south_main" }
+p = { label = "south_bypass" }
+1 = { turnout = "T1", leg = "closed", block = "west_curve" }
+"!" = { turnout = "T1", leg = "thrown", block = "west_curve" }
+2 = { turnout = "T2", leg = "closed", block = "east_curve" }
+"@" = { turnout = "T2", leg = "thrown", block = "east_curve" }
+3 = { turnout = "T3", leg = "closed", block = "east_curve" }
+"#" = { turnout = "T3", leg = "thrown", block = "east_curve" }
+4 = { turnout = "T4", leg = "closed", block = "west_curve" }
+"$" = { turnout = "T4", leg = "thrown", block = "west_curve" }
+g = { turnout_label = "T1" }
+h = { turnout_label = "T2" }
+i = { turnout_label = "T3" }
+j = { turnout_label = "T4" }
+"|" = { gap = true }

@@ -1,0 +1,436 @@
+"""Track diagram for the KITT Link Monitor: which blocks were last seen occupied.
+
+A layout folder (for example kitt/layouts/oval-4x8/) holds ``map.toml`` (the dispatch map: block
+names, EX-RAIL IDs and each block's ``occupancy_sensor``) and ``diagram.toml`` (a text drawing of
+the track plus a same-shaped mask saying which block, turnout leg or label each character is).
+
+``LayoutState.update()`` is fed the same tapped lines as the monitor's panes:
+
+- CSB1 ``<Q n>`` / ``<q n>``: the block whose ``occupancy_sensor`` is ``n`` is occupied / free.
+  With block detectors (for example NCE BD20s) wired to CSB1 sensor inputs, setting
+  ``occupancy_sensor`` in map.toml is all the diagram needs.
+- CSB1 ``<H id 0|1>``: turnout ``id`` closed / thrown.
+- CSB1 ``<iDCC-EX ...>`` (restart): every block and turnout goes back to unknown.
+- RFID ``TAG <hex>``: the train named for that tag in ``[rfid.tags]`` is shown on the block that
+  holds the reader (``[rfid] block``). When a block next to a labelled, occupied block becomes
+  occupied, the label is copied to it; when a block is reported free, its label goes. So the name
+  follows one train around. With two trains in neighbouring blocks it is ambiguous and is dropped.
+
+Like the rest of the monitor this is LAST SEEN, not live truth: nothing is seen while no tapped
+program holds the CSB1 port, and a block without a detector is never shown as free.
+
+This module only reads files and text. It never opens a serial port or writes to a board.
+Python 3.11 compatible. Standard library only.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+import tomllib
+from dataclasses import dataclass, field, replace
+from typing import Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
+
+from services.pi_services import dispatch_map as dm
+from services.pi_services.dccex_serial import parse_sensor_event
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+DEFAULT_LAYOUT = REPO / "kitt" / "layouts" / "oval-4x8"
+SCHEMA_VERSION = 1
+
+_TURNOUT_RE = re.compile(r"^<H (\d{1,5}) ([01])>$")
+_TAG_RE = re.compile(r"^TAG ([0-9A-Fa-f]{10})$")
+_CODE_KEYS = {"block", "label", "turnout", "leg", "turnout_label", "gap"}
+_TOP_KEYS = {"schema_version", "title", "views", "turnouts", "rfid", "codes"}
+
+# Occupied track is drawn with heavy lines and a block with no detector or unknown state with
+# dashed lines, so the state reads without colour too.
+HEAVY = str.maketrans("─│╭╮╰╯┬┴", "━┃┏┓┗┛┳┻")
+DASHED = str.maketrans("─│", "┄┆")
+
+OCCUPIED, FREE, UNKNOWN, NO_DETECTOR = "OCCUPIED", "free", "unknown", "no detector"
+STATE_STYLE = {OCCUPIED: "bold red", FREE: "bold", UNKNOWN: "dim", NO_DETECTOR: "dim"}
+LABEL_STYLE = {OCCUPIED: "bold reverse red", FREE: "bold", UNKNOWN: "dim", NO_DETECTOR: "dim"}
+
+
+class LayoutError(ValueError):
+    """The layout folder is missing a file or its diagram does not match its map."""
+
+
+@dataclass(frozen=True)
+class Cell:
+    block: Optional[str] = None
+    label: Optional[str] = None          # block name whose label this is
+    turnout: Optional[str] = None
+    leg: Optional[str] = None            # "closed" or "thrown"
+    turnout_label: Optional[str] = None
+    gap: bool = False
+
+
+@dataclass(frozen=True)
+class BlockInfo:
+    name: str
+    ex_id: int
+    sensor: Optional[int]
+
+    @property
+    def title(self) -> str:
+        return f"B{self.ex_id} {self.name.replace('_', ' ')}"
+
+
+@dataclass(frozen=True)
+class View:
+    art: Tuple[str, ...]
+    mask: Tuple[str, ...]
+
+    @property
+    def width(self) -> int:
+        return len(self.art[0]) if self.art else 0
+
+    @property
+    def height(self) -> int:
+        return len(self.art)
+
+
+@dataclass(frozen=True)
+class Diagram:
+    title: str
+    views: Tuple[View, ...]                # smallest first
+    codes: Mapping[str, Cell]
+    blocks: Mapping[str, BlockInfo]        # in ex_id order
+    turnouts: Mapping[str, int]            # name -> EX-RAIL turnout id
+    adjacent: Mapping[str, FrozenSet[str]] = field(default_factory=dict)   # block -> neighbours
+    rfid_block: str = ""
+    tags: Mapping[str, str] = field(default_factory=dict)   # upper-case tag -> train name
+
+    def view_for(self, width: int, height: int) -> View:
+        """The largest view that fits, else the smallest."""
+        fits = [v for v in self.views if v.width <= width and v.height <= height]
+        return fits[-1] if fits else self.views[0]
+
+    def with_demo_wiring(self) -> "Diagram":
+        """A copy with made-up detectors (sensor 100 + block ID), the reader in the first block and
+        one tag, for --demo only."""
+        blocks = {name: replace(b, sensor=100 + b.ex_id) for name, b in self.blocks.items()}
+        first = next(iter(blocks), "")
+        return replace(self, title=f"{self.title} · DEMO wiring", blocks=blocks,
+                       rfid_block=self.rfid_block or first, tags={"0A1B2C3D4E": "6313", **self.tags})
+
+
+def _rows(text, where: str) -> List[str]:
+    if not isinstance(text, str):
+        raise LayoutError(f"{where} must be a string")
+    rows = text.split("\n")
+    while rows and not rows[0].strip():
+        rows.pop(0)
+    while rows and not rows[-1].strip():
+        rows.pop()
+    return [row.rstrip() for row in rows]
+
+
+def _parse_codes(raw, blocks: Mapping[str, BlockInfo], turnouts: Mapping[str, int]) -> Dict[str, Cell]:
+    if not isinstance(raw, dict):
+        raise LayoutError("[codes] must be a table")
+    out: Dict[str, Cell] = {}
+    for key, table in raw.items():
+        where = f"[codes] {key!r}"
+        if len(key) != 1 or key == " ":
+            raise LayoutError(f"{where}: a code is one character other than a space")
+        if not isinstance(table, dict) or set(table) - _CODE_KEYS:
+            raise LayoutError(f"{where}: unknown keys or not a table")
+        cell = Cell(block=table.get("block"), label=table.get("label"), turnout=table.get("turnout"),
+                    leg=table.get("leg"), turnout_label=table.get("turnout_label"), gap=bool(table.get("gap", False)))
+        for name in (cell.block, cell.label):
+            if name is not None and name not in blocks:
+                raise LayoutError(f"{where}: block {name!r} is not in map.toml")
+        for name in (cell.turnout, cell.turnout_label):
+            if name is not None and name not in turnouts:
+                raise LayoutError(f"{where}: turnout {name!r} is not in [turnouts]")
+        if (cell.turnout is None) != (cell.leg is None) or cell.leg not in (None, "closed", "thrown"):
+            raise LayoutError(f"{where}: a turnout leg needs turnout and leg = closed|thrown")
+        if cell.turnout is not None and cell.block is None:
+            raise LayoutError(f"{where}: a turnout leg needs the block it is wired with")
+        if not (cell.block or cell.label or cell.turnout_label or cell.gap):
+            raise LayoutError(f"{where}: says nothing")
+        out[key] = cell
+    return out
+
+
+def parse_diagram(data: dict, dmap: dm.DispatchMap) -> Diagram:
+    """Validate diagram.toml data against the dispatch map. Pure function, no I/O."""
+    unknown = set(data) - _TOP_KEYS
+    if unknown:
+        raise LayoutError(f"diagram: unknown key(s) {sorted(unknown)}")
+    if data.get("schema_version") != SCHEMA_VERSION:
+        raise LayoutError(f"diagram: schema_version must be {SCHEMA_VERSION}")
+    blocks = {b.name: BlockInfo(b.name, b.ex_id, b.occupancy_sensor)
+              for b in sorted(dmap.blocks.values(), key=lambda b: b.ex_id)}
+
+    turnouts: Dict[str, int] = {}
+    raw_turnouts = data.get("turnouts", {})
+    if not isinstance(raw_turnouts, dict):
+        raise LayoutError("[turnouts] must be a table")
+    for name, table in raw_turnouts.items():
+        ident = table.get("id") if isinstance(table, dict) else None
+        if isinstance(ident, bool) or not isinstance(ident, int) or ident < 0 or set(table) != {"id"}:
+            raise LayoutError(f"[turnouts.{name}] needs exactly id = <integer>")
+        turnouts[name] = ident
+    if len(set(turnouts.values())) != len(turnouts):
+        raise LayoutError("[turnouts]: two turnouts share an id")
+
+    rfid = data.get("rfid", {})
+    if not isinstance(rfid, dict) or set(rfid) - {"block", "tags"}:
+        raise LayoutError("[rfid] takes only block and tags")
+    rfid_block = rfid.get("block", "")
+    if not isinstance(rfid_block, str) or (rfid_block and rfid_block not in blocks):
+        raise LayoutError(f"[rfid].block {rfid_block!r} is not a block in map.toml")
+    tags: Dict[str, str] = {}
+    raw_tags = rfid.get("tags", {})
+    if not isinstance(raw_tags, dict):
+        raise LayoutError("[rfid.tags] must be a table")
+    for tag, train in raw_tags.items():
+        if not re.fullmatch(r"[0-9A-Fa-f]{10}", tag) or not isinstance(train, str) or not train:
+            raise LayoutError(f"[rfid.tags] {tag!r}: a tag is 10 hex digits and a train is a name")
+        tags[tag.upper()] = train
+
+    codes = _parse_codes(data.get("codes", {}), blocks, turnouts)
+    raw_views = data.get("views")
+    if not isinstance(raw_views, list) or not raw_views:
+        raise LayoutError("diagram needs at least one [[views]] entry")
+    views = [_parse_view(raw, i, codes, blocks) for i, raw in enumerate(raw_views, start=1)]
+    views.sort(key=lambda v: (v.width * v.height, v.width))
+    adjacent: Dict[str, Set[str]] = {name: set() for name in blocks}
+    for view in views:
+        for a, b in _neighbours(view, codes):
+            adjacent[a].add(b)
+            adjacent[b].add(a)
+    title = data.get("title", "")
+    return Diagram(title=str(title), views=tuple(views), codes=codes, blocks=blocks, turnouts=turnouts,
+                   adjacent={k: frozenset(v) for k, v in adjacent.items()}, rfid_block=rfid_block, tags=tags)
+
+
+def _parse_view(raw, index: int, codes: Mapping[str, Cell], blocks: Mapping[str, BlockInfo]) -> View:
+    where = f"[[views]] {index}"
+    if not isinstance(raw, dict) or set(raw) != {"art", "mask"}:
+        raise LayoutError(f"{where}: needs exactly art and mask")
+    art, mask = _rows(raw["art"], f"{where} art"), _rows(raw["mask"], f"{where} mask")
+    if not art:
+        raise LayoutError(f"{where}: art is empty")
+    if len(art) != len(mask):
+        raise LayoutError(f"{where}: art has {len(art)} rows but mask has {len(mask)}")
+    width = max(len(row) for row in art)
+    art = [row.ljust(width) for row in art]
+    mask = [row.ljust(width) for row in mask]
+    drawn = set()
+    for r, (art_row, mask_row) in enumerate(zip(art, mask), start=1):
+        if len(mask_row) != width:
+            raise LayoutError(f"{where}: mask row {r} is wider than the art")
+        for c, (ch, code) in enumerate(zip(art_row, mask_row), start=1):
+            if code == " ":
+                continue
+            cell = codes.get(code)
+            if cell is None:
+                raise LayoutError(f"{where}: mask row {r} col {c}: code {code!r} is not in [codes]")
+            if ch == " " and not (cell.label or cell.turnout_label):
+                raise LayoutError(f"{where}: mask row {r} col {c}: code {code!r} marks a blank in the art")
+            if cell.block:
+                drawn.add(cell.block)
+    missing = set(blocks) - drawn
+    if missing:
+        raise LayoutError(f"{where}: block(s) {sorted(missing)} are in map.toml but not drawn")
+    return View(art=tuple(art), mask=tuple(mask))
+
+
+def _neighbours(view: View, codes: Mapping[str, Cell]):
+    """Pairs of different blocks on either side of a gap, left/right or above/below."""
+    def block_at(r: int, c: int) -> Optional[str]:
+        if 0 <= r < view.height and 0 <= c < view.width:
+            cell = codes.get(view.mask[r][c])
+            return cell.block if cell is not None else None
+        return None
+
+    for r, row in enumerate(view.mask):
+        for c, code in enumerate(row):
+            cell = codes.get(code)
+            if cell is None or not cell.gap:
+                continue
+            for a, b in ((block_at(r, c - 1), block_at(r, c + 1)), (block_at(r - 1, c), block_at(r + 1, c))):
+                if a and b and a != b:
+                    yield a, b
+
+
+def load_layout(folder=DEFAULT_LAYOUT) -> Diagram:
+    """Read <folder>/map.toml and <folder>/diagram.toml. Raises LayoutError."""
+    folder = pathlib.Path(folder)
+    try:
+        dmap = dm.load_map(folder / "map.toml")
+    except dm.MapError as exc:
+        raise LayoutError(str(exc)) from exc
+    try:
+        with open(folder / "diagram.toml", "rb") as handle:
+            data = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise LayoutError(f"cannot read {folder / 'diagram.toml'}: {exc}") from exc
+    return parse_diagram(data, dmap)
+
+
+# --------------------------------------------------------------------------------------------
+# What was last seen
+
+
+@dataclass
+class BlockSeen:
+    occupied: Optional[bool] = None
+    ts: Optional[float] = None
+    train: Optional[str] = None
+    train_ts: Optional[float] = None
+
+
+@dataclass
+class TurnoutSeen:
+    thrown: bool
+    ts: float
+
+
+class LayoutState:
+    def __init__(self, diagram: Diagram) -> None:
+        self.diagram = diagram
+        self.blocks: Dict[str, BlockSeen] = {name: BlockSeen() for name in diagram.blocks}
+        self.turnouts: Dict[str, Optional[TurnoutSeen]] = {name: None for name in diagram.turnouts}
+        self.csb1_link: Optional[str] = None      # "open", "closed", "LINK DOWN"
+        self.restart_ts: Optional[float] = None
+        self._by_sensor = {b.sensor: name for name, b in diagram.blocks.items() if b.sensor is not None}
+        self._by_turnout_id = {ident: name for name, ident in diagram.turnouts.items()}
+
+    def update(self, link: str, direction: str, line: str, ts: float) -> bool:
+        """Apply one tapped event. Returns True when something on the diagram changed. Only what a
+        board said (rx) changes block or turnout state; a command sent is not a fact."""
+        line = line.strip()
+        if link == "csb1" and direction in ("open", "close", "linkdown"):
+            self.csb1_link = {"open": "open", "close": "closed", "linkdown": "LINK DOWN"}[direction]
+            return True
+        if direction != "rx":
+            return False
+        if link == "csb1":
+            event = parse_sensor_event(line)
+            if event is not None:
+                name = self._by_sensor.get(event[0])
+                if name is None:
+                    return False
+                seen = self.blocks[name]
+                was = seen.occupied
+                seen.occupied, seen.ts = event[1] == "ACTIVE", ts
+                if not seen.occupied:
+                    seen.train = seen.train_ts = None
+                elif not was and seen.train is None:
+                    self._follow_into(name, ts)
+                return True
+            match = _TURNOUT_RE.match(line)
+            if match:
+                name = self._by_turnout_id.get(int(match.group(1)))
+                if name is None:
+                    return False
+                self.turnouts[name] = TurnoutSeen(match.group(2) == "1", ts)
+                return True
+            if line.startswith("<iDCC-EX"):
+                self.restart_ts = ts
+                self.blocks = {name: BlockSeen() for name in self.diagram.blocks}
+                self.turnouts = {name: None for name in self.diagram.turnouts}
+                return True
+            return False
+        if link == "rfid":
+            match = _TAG_RE.match(line)
+            if not match or not self.diagram.rfid_block:
+                return False
+            tag = match.group(1).upper()
+            train = self.diagram.tags.get(tag, f"tag {tag}")
+            reader = self.diagram.rfid_block
+            keep = {reader} | {n for n in self.diagram.adjacent.get(reader, ()) if self.blocks[n].occupied}
+            for name, seen in self.blocks.items():
+                if seen.train == train and name not in keep:
+                    seen.train = seen.train_ts = None
+            seen = self.blocks[reader]
+            seen.train, seen.train_ts = train, ts
+            return True
+        return False
+
+    def _follow_into(self, name: str, ts: float) -> None:
+        """A block just became occupied: if exactly one train is labelled on an occupied
+        neighbour, that train has moved in (it now spans both blocks)."""
+        trains = {self.blocks[n].train for n in self.diagram.adjacent.get(name, ())
+                  if self.blocks[n].occupied and self.blocks[n].train}
+        if len(trains) == 1:
+            seen = self.blocks[name]
+            seen.train, seen.train_ts = trains.pop(), ts
+
+    def block_state(self, name: str) -> str:
+        if self.diagram.blocks[name].sensor is None:
+            return NO_DETECTOR
+        occupied = self.blocks[name].occupied
+        return UNKNOWN if occupied is None else OCCUPIED if occupied else FREE
+
+    @property
+    def watching(self) -> bool:
+        return self.csb1_link == "open"
+
+    # -- drawing (style names are rich styles; nothing here imports rich) --
+
+    def rows(self, view: Optional[View] = None) -> List[List[Tuple[str, str]]]:
+        """A view of the diagram (default: the smallest) as rows of (text, style) runs."""
+        view = view or self.diagram.views[0]
+        out: List[List[Tuple[str, str]]] = []
+        for art_row, mask_row in zip(view.art, view.mask):
+            runs: List[Tuple[str, str]] = []
+            for ch, code in zip(art_row, mask_row):
+                text, style = self._cell(ch, self.diagram.codes.get(code))
+                if runs and runs[-1][1] == style:
+                    runs[-1] = (runs[-1][0] + text, style)
+                else:
+                    runs.append((text, style))
+            out.append(runs)
+        return out
+
+    def _cell(self, ch: str, cell: Optional[Cell]) -> Tuple[str, str]:
+        if cell is None:
+            return ch, ""
+        if cell.gap:
+            return ch, "dim"
+        if cell.label:
+            return ch, LABEL_STYLE[self.block_state(cell.label)]
+        if cell.turnout_label:
+            return ch, "bold" if self.turnouts[cell.turnout_label] else "dim"
+        if cell.turnout is not None:
+            seen = self.turnouts[cell.turnout]
+            if seen is not None and (cell.leg == "thrown") != seen.thrown:
+                return ch.translate(DASHED), "dim"     # the leg the turnout is not set to
+        state = self.block_state(cell.block)
+        if state == OCCUPIED:
+            ch = ch.translate(HEAVY)
+        elif state in (UNKNOWN, NO_DETECTOR):
+            ch = ch.translate(DASHED)
+        return ch, STATE_STYLE[state]
+
+    def block_lines(self) -> List[Tuple[str, str, Optional[float], str]]:
+        """(title, state, ts of the state, train) per block, in ID order."""
+        out = []
+        for name, info in self.diagram.blocks.items():
+            seen = self.blocks[name]
+            train = seen.train or ""
+            out.append((info.title, self.block_state(name), seen.ts, train))
+        return out
+
+    def turnout_word(self, name: str) -> str:
+        seen = self.turnouts[name]
+        return f"{name} {'?' if seen is None else 'THROWN' if seen.thrown else 'closed'}"
+
+    def turnout_text(self) -> str:
+        return "  ".join(self.turnout_word(name) for name in self.turnouts)
+
+    def summary(self) -> str:
+        """One line for the compact and plain views."""
+        blocks = []
+        for title, state, _, train in self.block_lines():
+            short = title.split(" ", 1)[0]
+            mark = {OCCUPIED: "OCC", FREE: "free", UNKNOWN: "?", NO_DETECTOR: "-"}[state]
+            blocks.append(f"{short} {mark}{' ' + train if train else ''}")
+        return f"LAYOUT | {' '.join(blocks)} | {self.turnout_text()}"
