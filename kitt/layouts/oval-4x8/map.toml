@@ -1,0 +1,38 @@
+# Dispatch map for the 4' x 8' oval (kitt/layouts/oval-4x8/README.md).
+# Template only, cross-checked against kitt/layouts/oval-4x8/myAutomation.ino:
+#   python3 -m services.pi_services.dispatch_map --map kitt/layouts/oval-4x8/map.toml \
+#       --sketch kitt/layouts/oval-4x8/myAutomation.ino
+# No targets yet: the candidate sketch has no train-moving routes or automations. No block
+# has an occupancy sensor, so the dispatcher would refuse any live move through it.
+
+schema_version = 1
+
+[site]
+csb1_port = "/dev/kitt/csb1-serial"   # TODO: udev rule is commented out (deploy/udev/99-kitt-devices.rules:11)
+csb1_baud = 115200
+command_timeout_s = 5
+heartbeat_interval_s = 10
+heartbeat_stale_s = 30
+confirm_timeout_s = 120
+request_ttl_s = 300
+live_signoff = ""                     # empty means dry-run only
+automation_start_verified = false
+
+[blocks.west_curve]
+ex_id = 1                             # BLOCK_WEST_CURVE (B1), includes turnouts T1 and T4
+# occupancy_sensor =                  # TODO: detector VPIN
+
+[blocks.east_curve]
+ex_id = 2                             # BLOCK_EAST_CURVE (B2), includes turnouts T2 and T3
+
+[blocks.north_main]
+ex_id = 3                             # BLOCK_NORTH_MAIN (B3), isolated between T1 and T2
+
+[blocks.north_bypass]
+ex_id = 4                             # BLOCK_NORTH_BYPASS (B4), isolated between T1 and T2
+
+[blocks.south_main]
+ex_id = 5                             # BLOCK_SOUTH_MAIN (B5), isolated between T4 and T3
+
+[blocks.south_bypass]
+ex_id = 6                             # BLOCK_SOUTH_BYPASS (B6), isolated between T4 and T3
