@@ -61,7 +61,8 @@ DONE
 //
 // Start only route 101, never sequence 201 directly. Sequence 201 gets its loco
 // from SENDLOCO, so a bare </ START 201> drives nothing, but its FREE would
-// still release the main-loop block.
+// still release the main-loop block, and with no loco its MOMENTUM lines would
+// change the default momentum for every loco.
 //
 // LAP_TIME_MS stands in for a real lap until train location can be sensed.
 // When the RFID tags and NCE BD20 detectors work, replace DELAY(LAP_TIME_MS)
@@ -81,14 +82,16 @@ DONE
 // - Values live in RAM only. After a restart every loco has no momentum, so stops are abrupt.
 // - Every sequence that moves a loco sets its own momentum first, with decel given explicitly:
 //   MOMENTUM(accel) alone copies accel into decel.
-// - Delivery runs use MOMENTUM(ACCEL_MS, 0), so they stop exactly where STOP is called. Set it at
+// - A sequence resets its momentum only if it runs to the end. KILL ALL or an abort skips that, so
+//   the Pi's supervised clear and stop steps also send <m 6313 0 0> (supervised_lap.MOMENTUM_RESET).
+// - Delivery runs use MOMENTUM(ACCEL_MS, 0), so STOP takes effect with no ramp. Set it at
 //   the start and again just before the stopping STOP, so a gentle value left by another run
 //   cannot carry over.
 // - MOMENTUM in a task with no loco sets the default for ALL locos. Use it only after SENDLOCO or
 //   SETLOCO has given the task a loco.
 // Keep each value under 1785 (255 x 7), or MOMENTUM is silently ignored.
 #define ACCEL_MS 120        // gentle start: 0 to LAP_SPEED in about 2.5-3 s
-#define LAP_DECEL_MS 56     // gentle stop on the test lap: about 1.5 s from LAP_SPEED; must finish
+#define LAP_DECEL_MS 56     // gentle stop on the test lap: about 1.6 s from LAP_SPEED; must finish
                             // inside the DELAY(2000) after STOP (and supervised_lap STOP_SETTLE_S)
 
 ROUTE(101, "Lap test (6313)")
@@ -128,7 +131,7 @@ SEQUENCE(201)
   DELAY(LAP_TIME_MS)
   STOP
   DELAY(2000)              // let the loco come to rest before the bell stops
-  MOMENTUM(ACCEL_MS, 0)    // leave 6313 in abrupt-stop mode for whatever runs next
+  MOMENTUM(ACCEL_MS, 0)    // back to abrupt stops (runs only if the lap is not killed first)
 
   // Leave the loco in a known state
   FOFF(1)                  // bell off

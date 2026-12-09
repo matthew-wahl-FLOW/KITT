@@ -148,7 +148,7 @@ class RunTests(unittest.TestCase):
         t = FakeTransport(self.clock)
         runner(t, self.clock, "ON", "GO").run()
         on = t.sent.index(sl.POWER_ON)
-        self.assertEqual(t.sent[:on], [sl.POWER_OFF, sl.KILL_ALL, sl.ESTOP_ALL, sl.FREE_BLOCK])
+        self.assertEqual(t.sent[:on], [sl.POWER_OFF, sl.KILL_ALL, sl.ESTOP_ALL, sl.MOMENTUM_RESET, sl.FREE_BLOCK])
 
     def test_failed_clear_means_no_power_on(self) -> None:
         t = FakeTransport(self.clock, fail_on={sl.ESTOP_ALL})
@@ -161,6 +161,12 @@ class RunTests(unittest.TestCase):
         self.assertLess(sl.STOP_SEQUENCE.index(sl.ESTOP_ALL), sl.STOP_SEQUENCE.index(sl.POWER_OFF))
         self.assertLess(sl.STOP_SEQUENCE.index(sl.KILL_ALL), sl.STOP_SEQUENCE.index(sl.ESTOP_ALL))
         self.assertIn(sl.PAUSE, sl.STOP_SEQUENCE[sl.STOP_SEQUENCE.index(sl.ESTOP_ALL):sl.STOP_SEQUENCE.index(sl.POWER_OFF)])
+
+    def test_momentum_reset_in_clear_and_stop(self) -> None:
+        self.assertEqual(sl.MOMENTUM_RESET, "<m 6313 0 0>")
+        self.assertIn(sl.MOMENTUM_RESET, sl.CLEAR_SEQUENCE)
+        # In the stop sequence it comes after power-off, so it never delays the e-stop or power cut.
+        self.assertGreater(sl.STOP_SEQUENCE.index(sl.MOMENTUM_RESET), sl.STOP_SEQUENCE.index(sl.POWER_OFF))
 
     def test_restart_on_open_is_waited_out(self) -> None:
         # Banner first; <p0> arrives only after STARTUP_DELAY, beyond the first read window.
@@ -304,7 +310,7 @@ class CommandListTests(unittest.TestCase):
     def test_exact_command_list(self) -> None:
         self.assertEqual(sl.SUPERVISED_COMMANDS, frozenset({
             "<1 MAIN>", "</ START 101>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>",
-            "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>"}))
+            "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<m 6313 0 0>"}))
 
     def test_supervised_transport_refuses_anything_else(self) -> None:
         t = dcc.SupervisedSerialTransport("/nonexistent/port", allowed_commands=sl.SUPERVISED_COMMANDS,

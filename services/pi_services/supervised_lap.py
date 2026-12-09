@@ -56,10 +56,13 @@ START = f"</ START {LAP_ROUTE}>"
 KILL_ALL = "</ KILL ALL>"
 ESTOP_ALL = "<!>"
 FREE_BLOCK = f"</ FREE {LAP_BLOCK_ID}>"
+# Command-station momentum for the loco back to none (abrupt stops). Sequence 201 sets a gentle stop
+# for the lap and resets it only if it runs to the end, so an aborted lap would leave it behind.
+MOMENTUM_RESET = f"<m {LAP_LOCO} 0 0>"
 FUNCTIONS_OFF = (f"<F {LAP_LOCO} 1 0>", f"<F {LAP_LOCO} 0 0>", f"<F {LAP_LOCO} 2 0>")  # bell, lights, horn
 PAUSE = None  # marker in STOP_SEQUENCE: wait ESTOP_PAUSE_S so e-stop packets reach the rails before power-off
-CLEAR_SEQUENCE = (POWER_OFF, KILL_ALL, ESTOP_ALL, FREE_BLOCK)   # before power-on, with power off
-STOP_SEQUENCE = (KILL_ALL, ESTOP_ALL, PAUSE, POWER_OFF, FREE_BLOCK) + FUNCTIONS_OFF
+CLEAR_SEQUENCE = (POWER_OFF, KILL_ALL, ESTOP_ALL, MOMENTUM_RESET, FREE_BLOCK)   # before power-on, with power off
+STOP_SEQUENCE = (KILL_ALL, ESTOP_ALL, PAUSE, POWER_OFF, FREE_BLOCK, MOMENTUM_RESET) + FUNCTIONS_OFF
 SUPERVISED_COMMANDS = frozenset((POWER_ON, START) + CLEAR_SEQUENCE + tuple(c for c in STOP_SEQUENCE if c))
 
 PRELUDE_S = 4.3        # lights, bell and three horn blasts before the loco moves (SEQUENCE 201)
@@ -265,7 +268,8 @@ class SupervisedLap:
         return ok, power_off_sent
 
     def _clear_state(self) -> None:
-        """With power off: power off, kill tasks, stop every stored speed, free the block. Any failure aborts."""
+        """With power off: power off, kill tasks, stop every stored speed, reset the loco's momentum, free the
+        block. Any failure aborts."""
         for command in CLEAR_SEQUENCE:
             try:
                 self._send(command)

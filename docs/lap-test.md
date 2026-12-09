@@ -13,8 +13,8 @@ At 08:00, 12:00 and 17:00 (Pi local time) loco 6313 does one lap of the main loo
 3. Lights (F0) and bell (F1) on, then three short horn blasts (F2).
 4. Forward at speed 25 for 30 seconds, the placeholder lap, with bell and lights still on. The
    command station eases the start (about 2.5-3 s to speed 25).
-5. Stop gently (about 1.5 s), wait 2 s, set 6313 back to abrupt stops, bell off, lights off, and
-   release the main-loop block.
+5. Stop. The gentle stop takes about 1.6 s and runs inside a 2 s wait. Then set 6313 back to
+   abrupt stops, turn bell and lights off, and release the main-loop block.
 
 | Part | Where |
 |---|---|
@@ -48,7 +48,8 @@ What it does, step by step:
 3. Opens the CSB1 port and shows what the CSB1 prints. If the CSB1 restarted, it says so and waits
    for it to finish (see "Serial port and track power" below).
 4. With track power off, clears leftover state: `<0>` (all power off), `</ KILL ALL>` (any old lap
-   task), `<!>` (every remembered loco speed set to stop), `</ FREE 1>`. Otherwise power-on would
+   task), `<!>` (every remembered loco speed set to stop), `<m 6313 0 0>` (momentum back to none),
+   `</ FREE 1>`. Otherwise power-on would
    send the CSB1's remembered speeds to the rails at once. If any of these fails, it stops there.
 5. Type `ON`: it sends `<1 MAIN>` and continues only if the CSB1 reports power on and no overload,
    fault or power loss follows within a second.
@@ -60,7 +61,7 @@ What it does, step by step:
 **Stopping:** press Ctrl-C at any time. Ctrl-C, closing the terminal, SIGTERM, a wrong answer, a
 serial error, and the normal end all run the same stop sequence: `</ KILL ALL>`, `<!>` (sent while
 power is still on so decoders receive it), a 0.3 s pause, `<0>` (all track power off), `</ FREE 1>`,
-then bell, lights and horn off. Only the first Ctrl-C counts: later presses and Ctrl-Z are ignored
+`<m 6313 0 0>` (momentum back to none), then bell, lights and horn off. Only the first Ctrl-C counts: later presses and Ctrl-Z are ignored
 for the whole run, and output errors cannot interrupt the stop sequence. It reports that track power
 is off only when the CSB1 confirms it (`<p0>`); otherwise it says STOP NOT CONFIRMED: pull track
 power by hand.
@@ -157,7 +158,7 @@ Read and set on the CSB1 programming track on 2026-12-09:
   - CV32 is left at 3, its normal value.
 - Decoder momentum is off (CV3 = 0, CV4 = 0). The command station applies momentum instead.
 
-JMRI's roster file for 6313 is older than these values and lacks most of the function map. Read the
+JMRI's roster file for 6313 matches the function map but still has CV29 = 38 (and CV3 = 0). Read the
 loco in DecoderPro and save before any "write all", or CV29 goes back to 38.
 
 ## Momentum
@@ -167,8 +168,8 @@ per loco, with separate start (accel) and stop (decel) values in ms per DCC spee
 
 | Run | Start | Stop |
 |---|---|---|
-| Test lap (sequence 201) | `ACCEL_MS` 120: about 2.5-3 s to speed 25 | `LAP_DECEL_MS` 56: about 1.5 s |
-| Delivery runs (future) | `ACCEL_MS` | **0, instant**, so the car stops exactly where `STOP` is called |
+| Test lap (sequence 201) | `ACCEL_MS` 120: about 2.5-3 s to speed 25 | `LAP_DECEL_MS` 56: about 1.6 s |
+| Delivery runs (future) | `ACCEL_MS` | **0, instant**: `STOP` takes effect with no ramp |
 | Emergency stop (`<!>`, ESTOP, KILL ALL, a task ending) | - | **Always instant**, whatever is set |
 
 Rules:
@@ -176,7 +177,10 @@ Rules:
   `SETLOCO`, and always with both values. `MOMENTUM(accel)` alone copies accel into decel.
 - A delivery sequence sets `MOMENTUM(ACCEL_MS, 0)` at its start and again just before the stopping
   `STOP`. A gentle value left by another run then cannot carry over.
-- The test lap puts 6313 back to `MOMENTUM(ACCEL_MS, 0)` after it stops.
+- The test lap puts 6313 back to `MOMENTUM(ACCEL_MS, 0)` after it stops, but only if it runs to the
+  end. A killed or aborted lap skips that line. The supervised run's clear step (before power-on)
+  and stop sequence (after power-off) therefore also send `<m 6313 0 0>`. After a manual
+  `</ KILL ALL>`, send `<m 6313 0 0>` yourself or restart the CSB1.
 - The values live in RAM only. After a restart every loco has no momentum, so stops are abrupt.
 - `MOMENTUM` in a task with no loco changes the default for all locos. This is one more reason
   never to start sequence 201 directly.
@@ -184,7 +188,8 @@ Rules:
   speed from the command station. Its CV4 could also stretch a delivery stop.
 - Do not use the decoder's F14 momentum override for this. It shares F14 with half speed, and a
   missed key press would let a delivery stop coast past the spot.
-- Precise delivery stops also need a spot sensor (`SENSOR_DELIVERY_EXIT` 42 is not declared yet).
+- With decel 0, where the train stops depends on when `STOP` runs: sensor timing, approach speed,
+  and the decoder's own response. Precise delivery stops also need a spot sensor (`SENSOR_DELIVERY_EXIT` 42 is not declared yet).
 
 ## Install on the CSB1
 
@@ -263,8 +268,9 @@ cuts track power only, releasing it restarts the train unless steps 2 and 3 come
 2. Kill the task: `</ KILL ALL>` on the CSB1 serial console.
 3. Zero the stored speed: `<!>`.
 4. Free the block: `</ FREE 1>`. Until then every later lap is dropped by `IFRESERVE`.
-5. Turn F1 (bell) and F0 (lights) off from a throttle. A killed task skips its own cleanup.
-6. Only then restore track power.
+5. Reset momentum: `<m 6313 0 0>`. A killed lap leaves its gentle stop setting behind.
+6. Turn F1 (bell) and F0 (lights) off from a throttle. A killed task skips its own cleanup.
+7. Only then restore track power.
 
 The dispatcher refuses to send any of these commands (allowlist). In live mode it also holds the
 CSB1 serial port, so stop `serve` first or use the hardware e-stop. This procedure is unverified
@@ -282,8 +288,9 @@ on the flashed firmware and needs a bench check.
   the sensor first (`AFTER`). The dispatch target can then move to `confirm = "sensor"`, so no manual `ack` is needed.
 - **Times:** `--times 08:00,12:00,17:00` on `serve`.
 - **Momentum:** `ACCEL_MS` and `LAP_DECEL_MS` in `myAutomation.ino`. A longer lap stop must still
-  finish inside the `DELAY(2000)` after `STOP` and the supervised run's `STOP_SETTLE_S` (2 s). Raise
-  those together if needed. Reflash after a change.
+  finish inside the `DELAY(2000)` after `STOP` and the supervised run's `STOP_SETTLE_S` (2 s). The
+  ramp takes about `LAP_SPEED` x `LAP_DECEL_MS` plus some overhead, so raising `LAP_SPEED` lengthens
+  it too. A unit test checks the fit. Reflash after a change.
 - **Speed:** `#define LAP_SPEED 25` (EX-RAIL speed: 0 stop, 1 emergency stop, 2-127 = DCC steps 1-126).
 
 ## Other changes in this work

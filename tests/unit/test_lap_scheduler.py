@@ -19,6 +19,7 @@ from unittest import mock
 from services.pi_services import dispatch_map as dm
 from services.pi_services import dispatcher as dp
 from services.pi_services import lap_scheduler as ls
+from services.pi_services import supervised_lap as sl
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 SKETCH = REPO / "kitt" / "ex-csb1" / "myAutomation.ino"
@@ -256,6 +257,27 @@ class SketchTests(unittest.TestCase):
         self.assertEqual(s.index("DELAY(LAP_TIME_MS)"), s.index("FWD(LAP_SPEED)") + 1)
         self.assertEqual(s.index("STOP"), s.index("DELAY(LAP_TIME_MS)") + 1)
         self.assertLess(s.index("STOP"), s.index("FOFF(1)"))
+
+    def test_momentum_set_before_moving_and_reset_after_the_stop(self) -> None:
+        s = self.s
+        self.assertEqual(s.index("MOMENTUM(ACCEL_MS, LAP_DECEL_MS)"), s.index("FWD(LAP_SPEED)") - 1)
+        stop = s.index("STOP")
+        self.assertTrue(s[stop + 1].startswith("DELAY("))
+        self.assertEqual(s[stop + 2], "MOMENTUM(ACCEL_MS, 0)")
+        self.assertLess(s.index("MOMENTUM(ACCEL_MS, 0)"), s.index("FREE(BLOCK_MAIN_LOOP)"))
+        self.assertFalse([x for x in s if re.fullmatch(r"MOMENTUM\([^,]*\)", x)],
+                         "MOMENTUM with one value copies accel into decel")
+
+    def test_lap_stop_ramp_fits_inside_the_wait_after_stop(self) -> None:
+        code = sketch_code()
+        val = lambda name: int(re.search(r"#define %s (\d+)" % name, code).group(1))
+        s = self.s
+        settle_ms = int(re.fullmatch(r"DELAY\((\d+)\)", s[s.index("STOP") + 1]).group(1))
+        # Each speed step takes LAP_DECEL_MS plus up to one reminder cycle; allow 30 % on top.
+        self.assertLessEqual(val("LAP_SPEED") * val("LAP_DECEL_MS") * 1.3, settle_ms)
+        self.assertLessEqual(settle_ms / 1000.0, sl.STOP_SETTLE_S)
+        for name in ("ACCEL_MS", "LAP_DECEL_MS"):
+            self.assertLess(val(name), 255 * 7, f"{name}: MOMENTUM ignores 1785 ms or more")
 
     def test_interlock_automations_keep_their_turnouts(self) -> None:
         expected = {10: ["CLOSE(1)", "CLOSE(2)"], 20: ["THROW(1)", "CLOSE(2)"], 30: ["THROW(1)", "THROW(2)"]}
