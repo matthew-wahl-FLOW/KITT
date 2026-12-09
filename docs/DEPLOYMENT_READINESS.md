@@ -73,7 +73,7 @@ runtime services (JMRI, Python orchestration, MQTT, and supporting hardware inte
   - [ ] Validate emergency stop wiring
 - **Safety checks**
   - [ ] Dry‑run workflow (no beverage) with full sensor validation
-  - [ ] Two‑person rule for live motion tests
+  - [ ] Two‑person rule for live motion tests on the full-size layout (the test track needs one person)
   - [ ] Confirm safe shutdown procedure for all subsystems
 - **Test plans**
   - [ ] Execute unit tests and integration simulation tests

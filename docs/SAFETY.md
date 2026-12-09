@@ -8,13 +8,14 @@ Safety in KITT relies on hardware interlocks and conservative software defaults.
 always be able to override software, and loss of communication must result in a safe state.
 
 ## Hardware Safety Checklist
-- Emergency stop wiring is present and tested before live runs.
+- Emergency stop wiring is present and tested before live runs on the full-size layout.
 - Track power and lift power circuits are independently isolatable.
 - Limit switches and sensor confirmations are verified for every actuator.
 
 ## Operational Procedures
-- Two-person rule for live tests with the train or lift energized.
-- Verify emergency stop access and announce live test start/end.
+- Full-size layout: two-person rule for live tests with the train or lift energized.
+- Full-size layout: verify emergency stop access and announce live test start/end.
+- Test track layout: one person may run live tests, and an emergency stop is not required.
 - Use a dry-run (no beverage) before any user-facing demo.
 
 ## Software Safety Expectations

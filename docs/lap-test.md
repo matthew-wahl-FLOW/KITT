@@ -28,8 +28,8 @@ dispatcher, so all dispatcher rules apply (docs/dispatch-design.md).
 
 CommandStation-EX only builds EX-RAIL from a file named `myAutomation.h`. Copy
 `kitt/ex-csb1/myAutomation.ino` into the CommandStation-EX sketch folder as `myAutomation.h`
-(README step 2). Under the `.ino` name the build fails. Flashing is a live-hardware step: two
-people and e-stop access.
+(README step 2). Under the `.ino` name the build fails. Flashing is a live-hardware step: on the
+full-size layout, two people and e-stop access; on the test track, one person.
 
 ## Test it from the terminal (any time of day)
 
@@ -65,7 +65,9 @@ it uses 08:00, 12:00 and 17:00. Use a separate `--state-file` for tests so the r
   opened: a sign-off in the map (`live_signoff`), an armed serial transport, and a persistence
   store, which is not built yet. The target also declares the main-loop block, so live is refused
   (`no_occupancy_sensor`) until the main loop has an occupancy sensor. `run-now --live` is not
-  supported at all. Live runs also need two-person sign-off and e-stop access (CONTRIBUTING.md).
+  supported at all. Live runs on the full-size layout also need two-person sign-off and e-stop
+  access; the test track needs one person and no e-stop (CONTRIBUTING.md). The map's
+  `live_signoff` format still requires two names (`YYYY-MM-DD name + name`).
 - **Never late.** A slot more than 120 s late (Pi off, clock jump) is skipped and logged. A lap the
   dispatcher does not send within 10 s of being requested (and never after slot + grace) is
   cancelled, not deferred. That window runs on the monotonic clock, so a wall-clock step cannot
@@ -134,7 +136,8 @@ on the flashed firmware and needs a bench check.
 1. The function map (F0 lights, F1 bell, F2 horn) is the common NMRA mapping. Check it against
    6313's decoder in DecoderPro.
 2. Build the sketch for the CSB1 (ESP32) with KITT's `myConfig.h`, check the firmware version on
-   the CSB1, and bench-test the lap and the stop procedure (two people, e-stop in reach).
+   the CSB1, and bench-test the lap and the stop procedure (test track: one person; full-size
+   layout: two people, e-stop in reach).
 3. The lap assumes 6313 is already on the main loop and the loop is clear. Nothing checks that
    until location sensing works. Live scheduled laps should stay off until there is a location
    check or an operator "arm" step before each slot; today they are blocked only by the missing

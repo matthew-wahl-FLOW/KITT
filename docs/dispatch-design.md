@@ -8,8 +8,9 @@ was touched, and no live entry point exists yet.
 - JMRI stays on the Pi for DecoderPro programming only. It is no longer a command path.
 - A Pi-side dispatcher receives a dispatch request, checks it against a dispatch map and the
   safety rules, and sends EX-RAIL start commands to the EX-CSB1 over USB serial.
-- Live operation needs a sign-off, two-person approval, and e-stop access (CONTRIBUTING.md:17,
-  docs/SAFETY.md:16-17). Nothing in this change enables live track commands.
+- Live operation on the full-size layout needs a sign-off, two-person approval, and e-stop access
+  (CONTRIBUTING.md, docs/SAFETY.md). The test track layout may be run live by one person without an
+  e-stop. Nothing in this change enables live track commands.
 
 This change writes these files. Nothing is committed:
 
@@ -206,7 +207,8 @@ timeout, 18 documentation wording, 19 ROW yield, 20 retention, 21 framing and fi
 New in this change:
 
 - A. Opening the CSB1 port may reset the board through DTR. Does a reset start AUTOSTART with track
-  power on? Bench-verify with track power off, two-person sign-off, and e-stop access.
+  power on? Bench-verify with track power off (on the full-size layout: two-person sign-off and
+  e-stop access; on the test track: one person).
 - B. Fixed: SEQUENCE(201) now ends with DONE (correction 2).
 - C. A bare `<Q>` reply is treated as an unparsed sensor line. It is not counted as liveness and
   does not fail a sent row unless that row tracks sensors. If the CSB1 answers `<Q>` with no
