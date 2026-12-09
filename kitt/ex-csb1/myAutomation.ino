@@ -47,30 +47,74 @@ ROUTE(3, "Route: Delivery spur")
   THROW(2)
 DONE
 
-// myAutomation.h — First automation test for loco 6313
-// Optional manual trigger from Engine Driver / WiThrottle
-ROUTE(101, "Noon Test (6313)")
-  SENDLOCO(6313, 201)      // run sequence 201 on loco 6313
+// ---- Lap test: loco 6313 -----------------------------------------------------
+// One lap of the main loop with lights and bell on, after three horn blasts.
+// Started by ROUTE(101). The Pi lap scheduler (services/pi_services/lap_scheduler.py)
+// asks the dispatcher to start route 101 at 08:00, 12:00 and 17:00. By hand, send
+// </ START 101> on the CSB1 serial console (WiFi is off in myConfig.h, so
+// Engine Driver / WiThrottle cannot reach it).
+//
+// The route takes the main-loop block with IFRESERVE, which never waits: if the
+// block is already held (another automation, a lap still running, or a lap that
+// was killed without </ FREE 1>), the start is dropped and the loco is not touched.
+// A dropped lap is not retried. Sequence 201 frees the block when the lap ends.
+//
+// Start only route 101, never sequence 201 directly. Sequence 201 gets its loco
+// from SENDLOCO, so a bare </ START 201> drives nothing, but its FREE would
+// still release the main-loop block.
+//
+// LAP_TIME_MS stands in for a real lap until train location can be sensed.
+// When the RFID tags and NCE BD20 detectors work, replace DELAY(LAP_TIME_MS)
+// with ATTIMEOUT(SENSOR_LOOP_EXIT, <a few laps in ms>) IFTIMEOUT ... ENDIF that
+// stops the loco, so a missed sensor cannot leave the train circling. ATTIMEOUT
+// ends at once if the loco starts on the sensor, so pass it first (AFTER).
+// Changing either value means reflashing the CSB1.
+#define LAP_TIME_MS 30000   // ms, plain integer literal only (DELAY does not parenthesize);
+                            // max 3276700; 30000 and up is rounded down to 100 ms steps
+#define LAP_SPEED 25        // EX-RAIL speed: 0 stop, 1 ESTOP, 2-127 = DCC steps 1-126
+
+ROUTE(101, "Lap test (6313)")
+  IFRESERVE(BLOCK_MAIN_LOOP) // take the main loop only if free; never wait
+    CLOSE(1)                 // align the main loop, same turnouts as ROUTE(1)
+    CLOSE(2)
+    SENDLOCO(6313, 201)      // start sequence 201 as a new task driving loco 6313
+  ENDIF
 DONE
 
-// The work sequence (lights + bell, horn×3, run 30 s at speed 25)
+// Function map assumed for 6313: F0 lights, F1 bell, F2 horn (NMRA common
+// mapping, not yet checked against the decoder in DecoderPro).
+// No SETLOCO here on purpose: the loco comes from SENDLOCO in ROUTE 101.
 SEQUENCE(201)
-  SETLOCO(6313)            // select loco
-
   // Lights (F0) and bell (F1) on
   FON(0)
   FON(1)
   DELAY(1500)
 
-  // Horn (F2) three short blasts
-  FON(2); DELAY(400); FOFF(2);
-  DELAY(300);
-  FON(2); DELAY(400); FOFF(2);
-  DELAY(300);
-  FON(2); DELAY(400); FOFF(2);
+  // Horn (F2): three short blasts before moving
+  FON(2)
+  DELAY(400)
+  FOFF(2)
+  DELAY(300)
+  FON(2)
+  DELAY(400)
+  FOFF(2)
+  DELAY(300)
+  FON(2)
+  DELAY(400)
+  FOFF(2)
+  DELAY(1000)
 
-  // (Optional) stop the bell before moving; comment out to keep bell ringing
-  FOFF(1)
+  // One lap, bell and lights still on
+  FWD(LAP_SPEED)
+  DELAY(LAP_TIME_MS)
+  STOP
+  DELAY(2000)              // let the loco come to rest before the bell stops
+
+  // Leave the loco in a known state
+  FOFF(1)                  // bell off
+  FOFF(0)                  // lights off
+  FREE(BLOCK_MAIN_LOOP)     // taken by IFRESERVE in ROUTE 101
+DONE
 
 // ---- Automation --------------------------------------------------------------
 // Automations should only coordinate safe movement on the command station.
@@ -79,7 +123,8 @@ SEQUENCE(201)
 AUTOMATION(10, "Interlock: main loop")
   // Reserve the main loop before setting the loop route.
   RESERVE(BLOCK_MAIN_LOOP)
-  ROUTE(1)
+  CLOSE(1)                 // main loop path, same turnouts as ROUTE(1)
+  CLOSE(2)
   // Release only after the train clears the loop exit.
   AFTER(SENSOR_LOOP_EXIT)
   FREE(BLOCK_MAIN_LOOP)
@@ -89,7 +134,8 @@ AUTOMATION(20, "Interlock: staging siding")
   // Reserve the shared loop plus the staging block before entry.
   RESERVE(BLOCK_MAIN_LOOP)
   RESERVE(BLOCK_STAGING_SIDING)
-  ROUTE(2)
+  THROW(1)                 // staging path, same turnouts as ROUTE(2)
+  CLOSE(2)
   AFTER(SENSOR_STAGING_EXIT)
   FREE(BLOCK_STAGING_SIDING)
   FREE(BLOCK_MAIN_LOOP)
@@ -99,7 +145,8 @@ AUTOMATION(30, "Interlock: delivery spur")
   // Reserve the shared loop plus the delivery block before entry.
   RESERVE(BLOCK_MAIN_LOOP)
   RESERVE(BLOCK_DELIVERY_SPUR)
-  ROUTE(3)
+  THROW(1)                 // delivery path, same turnouts as ROUTE(3)
+  THROW(2)
   AFTER(SENSOR_DELIVERY_EXIT)
   FREE(BLOCK_DELIVERY_SPUR)
   FREE(BLOCK_MAIN_LOOP)

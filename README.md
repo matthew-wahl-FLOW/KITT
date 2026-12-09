@@ -24,7 +24,7 @@ Each layer has a single responsibility and communicates only through explicit in
 
 ### Rail Control (EX‑CommandStation)
 
-- Hardware: EX‑CSB1 + EX‑MotorShield8874
+- Hardware: EX‑CSB1 (built-in track outputs); an EX‑MotorShield8874 is planned but not fitted yet
 - Executes EX‑RAIL logic directly on the command station
 - Sole authority for DCC track power and locomotive motion
 - Provides deterministic, real‑time train control

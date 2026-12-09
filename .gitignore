@@ -54,6 +54,8 @@ local_settings.py
 db.sqlite3
 db.sqlite3-journal
 services/data/*.db*
+services/data/lap_scheduler_state.json*
+services/data/supervised_laps.log
 
 instance/
 .webassets-cache

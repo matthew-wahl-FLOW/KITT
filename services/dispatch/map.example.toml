@@ -1,0 +1,72 @@
+# Dispatch map example. Committed as a template only.
+# The live map is kept outside git, for example /etc/kitt/dispatch_map.toml.
+# Every ID below must exist in kitt/ex-csb1/myAutomation.ino. TODO marks values
+# that are unverified or have no source document yet.
+
+schema_version = 1
+
+[site]
+csb1_port = "/dev/kitt/csb1-serial"   # TODO: udev rule is commented out (deploy/udev/99-kitt-devices.rules:11)
+csb1_baud = 115200                    # TODO: baud not stated in repo; 9600 or 115200 only
+command_timeout_s = 5                 # COMMAND_TIMEOUT in services/pi_services/.env.example
+heartbeat_interval_s = 10             # SENSOR_HEARTBEAT_INTERVAL in services/pi_services/.env.example
+heartbeat_stale_s = 30                # TODO: no source document; must be >= 2 x heartbeat_interval_s
+confirm_timeout_s = 120               # TODO: no source document
+request_ttl_s = 300                   # TODO: no source document
+live_signoff = ""                     # empty means dry-run only; see docs/dispatch-design.md open question 10
+automation_start_verified = false     # TODO: START on automation IDs is not in the protocol report
+
+[blocks.main_loop]
+ex_id = 1                             # BLOCK_MAIN_LOOP, myAutomation.ino:12
+# occupancy_sensor = 50               # TODO: new VPIN, not in sketch; absent means occupancy UNKNOWN
+
+[blocks.staging_siding]
+ex_id = 2                             # BLOCK_STAGING_SIDING, myAutomation.ino:13
+
+[blocks.delivery_spur]
+ex_id = 3                             # BLOCK_DELIVERY_SPUR, myAutomation.ino:14
+
+[sensors.loop_exit]
+vpin = 40                             # SENSOR_LOOP_EXIT, myAutomation.ino:18 (TODO: no SENSOR() declaration)
+
+[sensors.staging_exit]
+vpin = 41                             # SENSOR_STAGING_EXIT, myAutomation.ino:19 (TODO: no SENSOR() declaration)
+
+[sensors.delivery_exit]
+vpin = 42                             # SENSOR_DELIVERY_EXIT, myAutomation.ino:20 (TODO: no SENSOR() declaration)
+
+[targets.lap_test]
+description = "Lap test, loco 6313: lights, bell, horn x3, one timed lap (sequence 201)"
+ex_kind = "route"
+ex_id = 101                           # ROUTE(101) in myAutomation.ino, uses SENDLOCO(6313, 201)
+blocks = ["main_loop"]                # IFRESERVE(BLOCK_MAIN_LOOP) in ROUTE(101); live is refused (P6) until main_loop has an occupancy sensor
+confirm = "operator"                  # no sensor reports sequence 201 finishing (timed lap for now)
+enabled = true                        # dry-run only while live_signoff is empty
+loco = 6313                           # documentation only; the Pi never sends loco commands
+
+[targets.loop_run]
+description = "Main loop, interlock automation 10"
+ex_kind = "automation"
+ex_id = 10                            # AUTOMATION(10), myAutomation.ino:123-131
+blocks = ["main_loop"]
+confirm = "sensor"
+confirm_sensor = "loop_exit"          # AFTER(SENSOR_LOOP_EXIT), myAutomation.ino:129
+enabled = false                       # TODO: START on automation IDs unverified
+
+[targets.staging_run]
+description = "Staging siding, interlock automation 20"
+ex_kind = "automation"
+ex_id = 20                            # AUTOMATION(20), myAutomation.ino:133-142
+blocks = ["main_loop", "staging_siding"]
+confirm = "sensor"
+confirm_sensor = "staging_exit"       # AFTER(SENSOR_STAGING_EXIT), myAutomation.ino:139
+enabled = false                       # TODO: START on automation IDs unverified
+
+[targets.delivery_run]
+description = "Delivery spur, interlock automation 30"
+ex_kind = "automation"
+ex_id = 30                            # AUTOMATION(30), myAutomation.ino:144-153
+blocks = ["main_loop", "delivery_spur"]
+confirm = "sensor"
+confirm_sensor = "delivery_exit"      # AFTER(SENSOR_DELIVERY_EXIT), myAutomation.ino:150
+enabled = false                       # TODO: START on automation IDs unverified

@@ -14,7 +14,8 @@ project safety expectations.
 - Firmware: keep pin constants and safety limits explicit.
 
 ## Safety Rules
-- No live tests without two-person sign-off and emergency stop access.
+- Full-size layout: no live tests without two-person sign-off and emergency stop access.
+- Test track layout: one person may run live tests; an emergency stop is not required.
 - Document any safety-impacting changes in the PR description.
 
 ## Tests

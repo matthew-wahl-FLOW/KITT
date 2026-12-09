@@ -1,0 +1,352 @@
+"""Supervised live lap: one run of the loco 6313 lap test on real hardware, with a person watching.
+
+For early testing, before any occupancy sensor exists. It does not use the dispatcher, which stays
+locked for unattended runs. Instead a person at the terminal confirms each step:
+
+1. Layout and names. Test track: one person. Full-size layout: two people and an emergency stop
+   within reach (CONTRIBUTING.md).
+2. Checklist: 6313 on the main loop and stopped, loop clear, the person watches the whole lap.
+3. The CSB1 serial port is opened. That may restart the CSB1 (CommandStation-EX 5.6.6 starts with
+   track power OFF). A restart is detected and waited out. Everything the CSB1 prints is shown.
+4. With track power off, leftover state is cleared: all power off (also undoes JOIN), every EX-RAIL
+   task killed, every stored loco speed set to stop, the main-loop block freed. Power is never turned
+   on with a remembered speed or an old lap task still in place.
+5. Typing ON turns main-track power on (<1 MAIN>). It continues only if the CSB1 reports power on
+   and no overload or fault follows within a second.
+6. Typing GO sends </ START 101>. It continues only if the CSB1 reports loco 6313 changing (the lap
+   turns the lights on at once) and does not reply with an error.
+7. The run is watched for the expected time plus a margin, then the stop sequence runs.
+
+Stopping: Ctrl-C, closing the terminal (SIGHUP), SIGTERM, a wrong answer, a serial error, and the
+normal end all run the stop sequence: kill all EX-RAIL tasks, emergency-stop all locos (sent while
+power is still on so decoders receive it), a short pause, all track power off, free the main-loop
+block, bell/lights/horn off. Only the first Ctrl-C counts; later presses, and Ctrl-Z, are ignored
+for the whole run, so nothing can cut the stop sequence short. Output errors cannot stop it either.
+Power-off is reported only when the CSB1 confirms it.
+
+Only the exact commands in SUPERVISED_COMMANDS can be sent (SupervisedSerialTransport).
+
+Python 3.11 compatible. Standard library only.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import pathlib
+import signal
+import threading
+import time
+from typing import Callable, List, Optional, Sequence, Tuple
+
+from services.pi_services import dispatch_map as dm
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+DEFAULT_LOG = REPO / "services" / "data" / "supervised_laps.log"
+
+LAP_TARGET = "lap_test"
+LAP_ROUTE = 101
+LAP_LOCO = 6313
+LAP_BLOCK = "main_loop"
+LAP_BLOCK_ID = 1
+
+POWER_ON = "<1 MAIN>"
+POWER_OFF = "<0>"
+START = f"</ START {LAP_ROUTE}>"
+KILL_ALL = "</ KILL ALL>"
+ESTOP_ALL = "<!>"
+FREE_BLOCK = f"</ FREE {LAP_BLOCK_ID}>"
+FUNCTIONS_OFF = (f"<F {LAP_LOCO} 1 0>", f"<F {LAP_LOCO} 0 0>", f"<F {LAP_LOCO} 2 0>")  # bell, lights, horn
+PAUSE = None  # marker in STOP_SEQUENCE: wait ESTOP_PAUSE_S so e-stop packets reach the rails before power-off
+CLEAR_SEQUENCE = (POWER_OFF, KILL_ALL, ESTOP_ALL, FREE_BLOCK)   # before power-on, with power off
+STOP_SEQUENCE = (KILL_ALL, ESTOP_ALL, PAUSE, POWER_OFF, FREE_BLOCK) + FUNCTIONS_OFF
+SUPERVISED_COMMANDS = frozenset((POWER_ON, START) + CLEAR_SEQUENCE + tuple(c for c in STOP_SEQUENCE if c))
+
+PRELUDE_S = 4.3        # lights, bell and three horn blasts before the loco moves (SEQUENCE 201)
+STOP_SETTLE_S = 2.0    # SEQUENCE 201 waits this long after STOP before bell and lights off
+MARGIN_S = 5.0
+SETTLE_S = 3.0         # read time after opening the port, to catch the start of a CSB1 restart
+RESTART_WAIT_S = 8.0   # after a restart marker, wait this long for the CSB1 to finish (STARTUP_DELAY 3 s)
+CLEAR_READ_S = 1.0
+POWER_REPLY_S = 3.0    # wait this long for <p1 ...> after <1 MAIN>
+POWER_WATCH_S = 1.0    # then watch this long for overload or fault messages
+START_REPLY_S = 2.0    # wait this long for <l 6313 ...> after START
+ESTOP_PAUSE_S = 0.3
+POWER_OFF_CONFIRM_S = 1.0
+PROGRESS_EVERY_S = 5.0
+
+RESTART_MARKERS = ("<iDCC-EX", "<* License", "<p0")
+FAULT_WORDS = ("OVERLOAD", "FAULT", "ALERT")
+
+log = logging.getLogger("kitt.supervised_lap")
+
+
+class Aborted(Exception):
+    """The operator cancelled, or a check failed. The stop sequence runs if the port was open."""
+
+
+class Hangup(BaseException):
+    """SIGHUP or SIGTERM during a run: handled like Ctrl-C."""
+
+
+def check_lap_target(dmap: dm.DispatchMap) -> None:
+    """The supervised run is only for the lap test: route 101, loco 6313, main-loop block 1."""
+    target = dmap.targets.get(LAP_TARGET)
+    if target is None or not target.enabled:
+        raise Aborted(f"target {LAP_TARGET!r} is missing or disabled in the map")
+    if target.ex_kind != "route" or target.ex_id != LAP_ROUTE:
+        raise Aborted(f"target {LAP_TARGET!r} must be route {LAP_ROUTE} for a supervised run")
+    if getattr(target, "loco", None) not in (None, LAP_LOCO):
+        raise Aborted(f"target {LAP_TARGET!r} must be loco {LAP_LOCO} for a supervised run")
+    block = dmap.blocks.get(LAP_BLOCK)
+    if block is None or block.ex_id != LAP_BLOCK_ID:
+        raise Aborted(f"block {LAP_BLOCK!r} must be EX-RAIL block {LAP_BLOCK_ID}")
+
+
+def expected_run_s(lap_ms: int) -> float:
+    return PRELUDE_S + lap_ms / 1000.0 + STOP_SETTLE_S
+
+
+def _name(ask: Callable[[str], str], prompt: str) -> str:
+    name = ask(prompt).strip()
+    if not name or name.lower() == "unknown":
+        raise Aborted("a name is required")
+    return name
+
+
+def _yes(ask: Callable[[str], str], prompt: str) -> None:
+    if ask(prompt + " (y/n): ").strip().lower() not in ("y", "yes"):
+        raise Aborted("checklist item not confirmed")
+
+
+def preflight(ask: Callable[[str], str], say: Callable[[str], None]) -> Tuple[str, List[str]]:
+    """Ask the layout, names and checklist. Returns (layout, names). Raises Aborted. Opens nothing."""
+    layout = ask("Which layout is this, test or full? ").strip().lower()
+    if layout not in ("test", "full"):
+        raise Aborted("answer test or full")
+    names = [_name(ask, "Your name: ")]
+    if layout == "full":
+        say("Full-size layout: two people and an emergency stop within reach are required.")
+        second = _name(ask, "Second person's name: ")
+        if second.lower() == names[0].lower():
+            raise Aborted("the second person must be someone else")
+        names.append(second)
+        _yes(ask, "Is an emergency stop within reach")
+    _yes(ask, f"Is loco {LAP_LOCO} on the main loop and stopped")
+    _yes(ask, "Is the main loop clear of people, hands, tools and other trains")
+    _yes(ask, "Will you watch the whole lap, ready to press Ctrl-C or pull track power")
+    say("Opening the CSB1 serial port may restart the CSB1. A restart leaves track power off.")
+    _yes(ask, "Open the port now")
+    return layout, names
+
+
+class _RunSignals:
+    """Signal handling for the whole run (main thread only). The first Ctrl-C raises KeyboardInterrupt and
+    the first SIGHUP/SIGTERM raises Hangup; after that all three are ignored. Ctrl-Z is ignored throughout."""
+
+    def __init__(self) -> None:
+        self._previous = {}
+        self._active = threading.current_thread() is threading.main_thread()
+
+    def _first(self, signum, frame) -> None:
+        self.ignore_all()
+        raise KeyboardInterrupt if signum == signal.SIGINT else Hangup(signal.Signals(signum).name)
+
+    def install(self) -> None:
+        if not self._active:
+            return
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            self._previous[sig] = signal.signal(sig, self._first)
+        self._previous[signal.SIGTSTP] = signal.signal(signal.SIGTSTP, signal.SIG_IGN)
+
+    def ignore_all(self) -> None:
+        if not self._active:
+            return
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)
+
+    def restore(self) -> None:
+        for sig, handler in self._previous.items():
+            signal.signal(sig, handler)
+        self._previous.clear()
+
+
+class SupervisedLap:
+    """Runs the hardware part of one supervised lap on a transport that can be opened."""
+
+    def __init__(self, transport, lap_ms: int, *, ask: Callable[[str], str], say: Callable[[str], None],
+                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
+                 logger: Optional[logging.Logger] = None) -> None:
+        self._t = transport
+        self._lap_ms = lap_ms
+        self._ask = ask
+        self._say_raw = say
+        self._clock = clock
+        self._sleep = sleep
+        self._log = logger or log
+        self.opened = False
+        self.restarted_on_open = False
+        self.stop_ok: Optional[bool] = None
+        self.power_off_confirmed = False
+        self.sent: List[str] = []
+
+    def _say(self, msg: str) -> None:
+        try:  # output must never stop the run or the stop sequence (closed terminal, broken pipe)
+            self._say_raw(msg)
+        except BaseException:
+            pass
+
+    def _send(self, command: str) -> None:
+        self._t.send_command(command)
+        self.sent.append(command)
+        self._say(f"  sent {command}")
+
+    def _read_for(self, seconds: float, stop_when: Optional[Callable[[str], bool]] = None) -> List[str]:
+        """Show CSB1 output for up to `seconds`. Returns the lines read. Stops early on stop_when."""
+        lines = []
+        deadline = self._clock() + seconds
+        while True:
+            remaining = deadline - self._clock()
+            if remaining <= 0:
+                return lines
+            line = self._t.read_line(min(0.5, remaining))
+            if line is None:
+                continue
+            lines.append(line)
+            self._say(f"  CSB1: {line}")
+            if stop_when is not None and stop_when(line):
+                return lines
+
+    def stop(self) -> bool:
+        """Send the whole stop sequence, carrying on past failures. Signals are ignored while it runs.
+        Sets stop_ok and power_off_confirmed. Never raises."""
+        ok = True
+        power_off_sent = False
+        saved = {}
+        if threading.current_thread() is threading.main_thread():
+            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                saved[sig] = signal.signal(sig, signal.SIG_IGN)
+        try:
+            ok, power_off_sent = self._stop_commands()
+            if power_off_sent:
+                try:
+                    lines = self._read_for(POWER_OFF_CONFIRM_S, stop_when=lambda line: line.startswith("<p0"))
+                    self.power_off_confirmed = any(line.startswith("<p0") for line in lines)
+                except BaseException:
+                    self.power_off_confirmed = False
+        finally:
+            for sig, handler in saved.items():
+                signal.signal(sig, handler)
+        self.stop_ok = ok
+        if not ok or not self.power_off_confirmed:
+            self._say("STOP NOT CONFIRMED: pull track power by hand and check the train.")
+        return ok
+
+    def _stop_commands(self) -> Tuple[bool, bool]:
+        ok = True
+        power_off_sent = False
+        for command in STOP_SEQUENCE:
+            if command is PAUSE:
+                try:
+                    self._sleep(ESTOP_PAUSE_S)
+                except BaseException:
+                    pass
+                continue
+            try:
+                self._send(command)
+                power_off_sent = power_off_sent or command == POWER_OFF
+            except BaseException as exc:  # keep going: the later commands still help
+                ok = False
+                self._say(f"  could not send {command}: {exc}")
+                try:
+                    self._log.error("stop sequence: %s failed: %s", command, exc)
+                except BaseException:
+                    pass
+        return ok, power_off_sent
+
+    def _clear_state(self) -> None:
+        """With power off: power off, kill tasks, stop every stored speed, free the block. Any failure aborts."""
+        for command in CLEAR_SEQUENCE:
+            try:
+                self._send(command)
+            except BaseException as exc:
+                raise Aborted(f"could not clear leftover state ({command}: {exc}); power was not turned on") from exc
+        self._read_for(CLEAR_READ_S)
+
+    def run(self) -> str:
+        """Open, clear, power on, start, watch, stop. Returns 'completed' or 'stop not confirmed', or raises.
+        The stop sequence runs on every path once the port is open."""
+        signals = _RunSignals()
+        signals.install()
+        try:
+            self._t.open()
+            self.opened = True
+            try:
+                return self._run_open()
+            except BaseException:
+                signals.ignore_all()
+                self.stop()
+                self._say("Stopped: the stop sequence has run.")
+                raise
+            finally:
+                try:
+                    self._t.close()
+                except BaseException:
+                    pass
+        finally:
+            signals.restore()
+
+    def _run_open(self) -> str:
+        boot = self._read_for(SETTLE_S)
+        if any(line.startswith(RESTART_MARKERS) for line in boot):
+            self.restarted_on_open = True
+            self._say("The CSB1 is restarting (it restarts with track power off). Waiting for it to finish.")
+            if not any(line.startswith("<p0") for line in boot):
+                rest = self._read_for(RESTART_WAIT_S, stop_when=lambda line: line.startswith("<p0"))
+                if not any(line.startswith("<p0") for line in rest):
+                    raise Aborted("the CSB1 restarted but did not report ready (<p0>)")
+        self._say("Clearing leftover tasks and speeds with track power off.")
+        self._clear_state()
+        if self._ask("Type ON to turn main-track power on (anything else cancels): ").strip() != "ON":
+            raise Aborted("power-on not confirmed")
+        self._send(POWER_ON)
+        replies = self._read_for(POWER_REPLY_S, stop_when=lambda line: line.startswith("<p1"))
+        if not any(line.startswith("<p1") for line in replies):
+            raise Aborted("the CSB1 did not report track power on; the lap was not started")
+        after = self._read_for(POWER_WATCH_S)
+        if any(word in line.upper() for line in after for word in FAULT_WORDS) or any(
+                line.startswith("<p0") for line in after):
+            raise Aborted("the CSB1 reported an overload, fault or power loss after power-on")
+        if self._ask("Type GO to start the lap (anything else cancels): ").strip() != "GO":
+            raise Aborted("start not confirmed")
+        self._send(START)
+        started = self._read_for(START_REPLY_S, stop_when=lambda line: line.startswith(f"<l {LAP_LOCO} ")
+                                 or line.startswith("<X"))
+        if any(line.startswith("<X") for line in started):
+            raise Aborted("the CSB1 rejected the start (<X>): is the sketch with ROUTE 101 flashed?")
+        if not any(line.startswith(f"<l {LAP_LOCO} ") for line in started):
+            raise Aborted("no sign the lap started (block 1 may be held, or the sketch is not flashed)")
+        total = expected_run_s(self._lap_ms) + MARGIN_S
+        self._say(f"Lap started. Watching for {total:.0f} s. Press Ctrl-C to stop the train at any time.")
+        end = self._clock() + total
+        next_note = self._clock() + PROGRESS_EVERY_S
+        while self._clock() < end:
+            lines = self._read_for(min(0.5, end - self._clock()))
+            if any(line.startswith(RESTART_MARKERS[:2]) for line in lines):
+                raise Aborted("the CSB1 restarted during the lap")
+            if self._clock() >= next_note and self._clock() < end:
+                self._say(f"  {end - self._clock():.0f} s left")
+                next_note += PROGRESS_EVERY_S
+        self._say("Expected run time is over. Running the stop sequence.")
+        ok = self.stop()
+        return "completed" if ok and self.power_off_confirmed else "stop not confirmed"
+
+
+def append_log(path: pathlib.Path, layout: str, names: Sequence[str], result: str, restarted: Optional[bool],
+               wall: Callable[[], dt.datetime] = dt.datetime.now) -> None:
+    path = pathlib.Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    restart = "unknown" if restarted is None else ("yes" if restarted else "no")
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(f"{wall().isoformat(timespec='seconds')} layout={layout} operators={'+'.join(names)} "
+                 f"result={result} csb1_restart_on_open={restart}\n")
