@@ -12,6 +12,11 @@ SerialTransport sends nothing and does not open the device unless arm_live=True 
 passed explicitly. Opening a USB serial device can reset an Arduino-based board, so the
 open is gated as well as the writes. This module never touches hardware at import time.
 
+Both transports take an optional ``tap`` (services/pi_services/link_tap.py) that receives a copy of
+every line for the KITT Link Monitor. The tap is called only after each decision is made (a sent
+line after its bytes are written, a refused command after the refusal) and through
+link_tap.safe_emit, so a missing, slow or broken tap cannot change what the transport does.
+
 Python 3.11 compatible. Standard library only.
 """
 
@@ -24,6 +29,8 @@ import re
 import select
 import time
 from typing import Callable, List, Optional, Tuple
+
+from services.pi_services.link_tap import safe_emit
 
 ALLOWED_PATTERNS = (
     re.compile(r"^</ START [0-9]{1,5}>$"),  # route or sequence start, no cab argument
@@ -158,6 +165,7 @@ class SerialTransport:
         arm_live: bool = False,
         clock: Callable[[], float] = time.monotonic,
         logger: Optional[logging.Logger] = None,
+        tap=None,
     ) -> None:
         if baud not in SUPPORTED_BAUDS:
             raise ValueError(f"unsupported baud rate {baud}")
@@ -170,6 +178,11 @@ class SerialTransport:
         self._fd: Optional[int] = None
         self._framer = ReplyFramer(self._log)
         self._pending: List[str] = []
+        self._tap = tap
+
+    def _emit(self, direction: str, line: str = "", note: str = "") -> None:
+        """Copy one event to the link monitor. Never raises, never blocks."""
+        safe_emit(self._tap, direction, line, note)
 
     @property
     def armed(self) -> bool:
@@ -178,9 +191,18 @@ class SerialTransport:
     def open(self) -> None:
         """Open and configure the device. Raises TransportNotArmed unless armed."""
         if not self._armed:
+            self._emit("refused", "(open)", "not armed")
             raise TransportNotArmed("serial transport not armed; pass arm_live=True explicitly")
         if self._fd is not None:
             return
+        try:
+            self._open_device()
+        except Exception as exc:
+            self._emit("linkdown", "(open)", f"open failed: {exc}")
+            raise
+        self._emit("open", self._path, f"{self._baud} baud, flock held")
+
+    def _open_device(self) -> None:
         import termios  # Unix only; imported here so the module imports on other platforms
 
         speeds = {9600: termios.B9600, 115200: termios.B115200}
@@ -211,11 +233,25 @@ class SerialTransport:
 
     def send_command(self, command: str) -> None:
         """Write one allowlisted command. Raises CommandRefused (nothing written) or LinkDown."""
-        self._check(command)
+        try:
+            self._check(command)
+        except CommandRefused as exc:
+            self._emit("refused", command, str(exc))
+            raise
         if not self._armed:
+            self._emit("refused", command, "not armed; nothing written")
             raise TransportNotArmed("serial transport not armed; nothing written")
         if self._fd is None:
+            self._emit("linkdown", command, "port not open; nothing written")
             raise LinkDown("serial port is not open")
+        try:
+            self._write_all(command)
+        except TransportError as exc:
+            self._emit("linkdown", command, f"write failed: {exc}")
+            raise
+        self._emit("tx", command)
+
+    def _write_all(self, command: str) -> None:
         data = command.encode("ascii")
         deadline = self._clock() + self._timeout
         written = 0
@@ -247,6 +283,13 @@ class SerialTransport:
             return self._pending.pop(0)
         if self._fd is None:
             raise LinkDown("serial port is not open")
+        try:
+            return self._read_line(timeout)
+        except LinkDown as exc:
+            self._emit("linkdown", "", str(exc))
+            raise
+
+    def _read_line(self, timeout: float) -> Optional[str]:
         deadline = self._clock() + max(0.0, float(timeout))
         while True:
             remaining = max(0.0, deadline - self._clock())
@@ -261,7 +304,10 @@ class SerialTransport:
                 raise LinkDown(f"read failed: {exc}") from exc
             if not chunk:
                 raise LinkDown("serial port closed (EOF)")
-            self._pending.extend(self._framer.feed(chunk))
+            replies = self._framer.feed(chunk)
+            for reply in replies:
+                self._emit("rx", reply)
+            self._pending.extend(replies)
             if self._pending:
                 return self._pending.pop(0)
 
@@ -274,7 +320,10 @@ class SerialTransport:
             fcntl.flock(fd, fcntl.LOCK_UN)
         except OSError:
             pass
-        os.close(fd)
+        try:
+            os.close(fd)
+        finally:
+            self._emit("close", self._path)
 
 
 class SupervisedSerialTransport(SerialTransport):
@@ -284,8 +333,9 @@ class SupervisedSerialTransport(SerialTransport):
 
     def __init__(self, path: str, baud: int = 115200, command_timeout_s: float = 5.0, *,
                  allowed_commands, arm_live: bool = False,
-                 clock: Callable[[], float] = time.monotonic, logger: Optional[logging.Logger] = None) -> None:
-        super().__init__(path, baud, command_timeout_s, arm_live=arm_live, clock=clock, logger=logger)
+                 clock: Callable[[], float] = time.monotonic, logger: Optional[logging.Logger] = None,
+                 tap=None) -> None:
+        super().__init__(path, baud, command_timeout_s, arm_live=arm_live, clock=clock, logger=logger, tap=tap)
         self._allowed_commands = frozenset(allowed_commands)
         if not self._allowed_commands or not all(isinstance(c, str) for c in self._allowed_commands):
             raise ValueError("allowed_commands must be a non-empty set of command strings")

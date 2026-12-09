@@ -190,6 +190,12 @@ No single software failure can trigger unsafe motion.
 
 See `docs/` for detailed specifications.
 
+### KITT Link Monitor
+
+A read-only window on the Pi showing Pi↔CSB1 and Pi↔Arduino serial traffic. Try it without
+hardware with `python3 -m services.pi_services.link_monitor --demo`. It is **not a safety device**:
+never use it to decide track power is off. See [docs/link-monitor.md](docs/link-monitor.md).
+
 ---
 
 ## License

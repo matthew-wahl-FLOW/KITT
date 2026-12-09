@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=KITT Link Monitor
+Comment=Read-only view of the Pi's serial links to the CSB1 and the RFID Mega. Not a safety device.
+# Copy to ~/.config/autostart/ (see docs/link-monitor.md). Edit the path if the repo is not at
+# /home/flowtrain/KITT. lwrespawn reopens the window if it is closed, for as long as the desktop runs.
+# --no-remote keeps each lxterminal in its own process, so lwrespawn sees the window close.
+Exec=/usr/bin/lwrespawn /usr/bin/lxterminal --no-remote --title=KITT-LINK -e /home/flowtrain/KITT/deploy/link-monitor/run-link-monitor.sh
+Terminal=false
+X-GNOME-Autostart-enabled=true
