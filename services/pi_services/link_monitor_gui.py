@@ -87,16 +87,17 @@ def header_markup(state: lm.MonitorState, now: float) -> Tuple[str, str]:
     def power_colour(v: str) -> str:
         return "#C62828" if v.startswith("ON") else "#1A7F37" if v.startswith("OFF") else "#B45309"
 
-    blind = state.blind_reason("csb1")
-
     def board_fact(label: str, value: Optional[ld.Fact], colour_of: Callable[[str], str], why: bool) -> str:
-        """Power and loco: shown only while a tapped program has the CSB1 port open. Otherwise the
-        board may have changed without the monitor seeing it, so say so and dim the old value."""
-        if not blind:
+        """Power and loco: shown while the CSB1 link is watched (usbmon, or a tapped program with the
+        port open) and the board has reported since. Otherwise the board may have changed without
+        the monitor seeing it, so say so and dim the old value."""
+        view, reason = state.board_view("csb1", value)
+        if view == "live":
             return fact(f"{label} (last seen)", value, colour_of)
-        text = _span(f"{label}: ", DIM) + _span("NOT VISIBLE", "#B45309", True)
+        word = "NOT VISIBLE" if view == "blind" else "NOT REPORTED YET"
+        text = _span(f"{label}: ", DIM) + _span(word, "#B45309", True)
         if why:
-            text += _span(f" ({blind})", "#B45309")
+            text += _span(f" ({reason})", "#B45309")
         if value is not None:
             text += _span(f"  was {value.value} {lm.fmt_age(now - value.ts)}", DIM)
         return text
@@ -137,6 +138,8 @@ def watch_markup(state: lm.MonitorState) -> str:
     layout = state.layout
     if layout is None:
         return ""
+    if state.usb_watching("csb1"):
+        return _span("CSB1 watched over USB (usbmon): detector and turnout replies are live", "#1A7F37")
     if state.untapped["csb1"]:
         return _span(f"CSB1: {state.blind_reason('csb1')}: showing LAST SEEN, may be stale", "#B45309", True)
     if layout.csb1_link == "open":
@@ -473,6 +476,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         Gtk.main()
     finally:
         source.close()
+        if state.usb is not None:
+            state.usb.close()
         if log is not None:
             log.close()
     return result["code"]

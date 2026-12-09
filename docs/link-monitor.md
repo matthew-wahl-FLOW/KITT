@@ -33,23 +33,27 @@ lap_scheduler / supervised lap ──SerialTransport──▶ /dev/ttyUSB0 ─�
 - `services/pi_services/link_layout.py`: what each block and turnout was last seen doing (below).
 - `services/pi_services/link_plan.py`: recolours the layout's track-plan SVG from that state.
 - `services/pi_services/link_monitor_gui.py`: the graphical window (GTK 3), `--gui`.
+- `services/pi_services/link_usbmon.py`: read-only copy of the CSB1's USB traffic from the
+  kernel's USB monitor, whoever has the port ([below](#seeing-the-csb1-whoever-has-the-port-usbmon)).
 - `services/pi_services/link_monitor.py`: the window. It listens on the socket, never opens a serial
   port, never writes to a board and has no command that changes power or motion.
 
 Only one program can hold a serial port at a time (KITT's transports `flock` it), so the monitor
-cannot sniff a port on its own. That is deliberate: a sniffer would need root (usbmon), and a hub
-daemon that owned the ports would put new code between the stop commands and the train.
+never opens a port. A hub daemon that owned the ports would put new code between the stop commands
+and the train. Instead, once you have run the one-time usbmon setup, the monitor reads a passive
+kernel copy of the CSB1's USB traffic, which needs no change to any program that talks to it.
 
 ## What it shows
 
 - **Header, "last seen"**: track power (from the CSB1's `<p...>` replies), loco 6313 state (from
   `<l 6313 ...>` broadcasts), the last RFID tag, when a CSB1 restart banner or an e-stop was last
   seen, with how long ago. These are what the board last *said*, not live truth.
-  Track power and loco 6313 are shown only while a tapped KITT program has the CSB1 port open.
-  Otherwise they read **NOT VISIBLE**, with the reason (for example *chromium has the port, not
-  tapped* while the DCC-EX WebThrottle is connected over Web Serial, or *no program has the port
-  open*) and the old value dimmed as *was OFF 2 h ago*: the board can change without the monitor
-  seeing it.
+  Track power and loco 6313 are shown while the CSB1 link is watched: by usbmon (below), whichever
+  program has the port, or else while a tapped KITT program has the port open. Otherwise they read
+  **NOT VISIBLE**, with the reason (for example *chromium has the port, not tapped*, or *no program
+  has the port open*) and the old value dimmed as *was OFF 2 h ago*. A value from before watching
+  began reads **NOT REPORTED YET** until the CSB1 says it again (it does on every power change and
+  whenever a program asks for status).
 - **Track diagram** (top half): see [Track diagram](#track-diagram).
 - **Two panes** (bottom half): every tapped line with a millisecond timestamp and its meaning.
   - cyan `→` Pi to board, green `←` board to Pi
@@ -181,11 +185,40 @@ Nothing in the code changes. In the layout folder:
 names tag `0A1B2C3D4E` as 6313, so the demo shows a train going round. The title says
 *DEMO wiring*.
 
+## Seeing the CSB1 whoever has the port (usbmon)
+
+The monitor never opens the CSB1's serial port, and a program that opens it itself (the DCC-EX
+WebThrottle in Chromium over Web Serial, JMRI, a terminal) bypasses KITT's tap. To see that
+traffic anyway, the monitor reads the kernel's USB monitor: `services/pi_services/link_usbmon.py`
+opens `/dev/usbmonN` (N = the CSB1 adapter's bus) **read-only**, keeps only the CH340 adapter's
+(`1a86:7523`) bulk transfers, and splits them into `<...>` lines: data the CSB1 sent is `←`, data
+any program sent to it is `→`. Those lines are marked `usbmon`. It is a passive copy: nothing on
+the link changes, and if the monitor falls behind only its own copy is dropped.
+
+While usbmon watches the CSB1 it is the one record of that link, so the tap's copies of the same
+lines are dropped; the tap still adds refusals, port open/close and link down. The CSB1 pane's
+holder line ends with *traffic seen over USB (usbmon)*, or says why usbmon is not working.
+
+One-time setup, run by you (it changes system settings, so it is never run automatically):
+
+```bash
+sudo sh deploy/link-monitor/setup-usbmon.sh
+```
+
+It loads `usbmon` at boot and lets your user's group read `/dev/usbmonN`; `--undo` removes both.
+The monitor picks it up within a few seconds. **Trade-off:** any program running as your user can
+then read all USB traffic on the Pi, including a USB keyboard's. `--no-usbmon` turns the capture
+off in the monitor.
+
 ## What it cannot show
 
-- **JMRI traffic, or a browser throttle's.** When JMRI (DecoderPro) or the DCC-EX WebThrottle in
-  Chromium (Web Serial) holds a port, its traffic does not pass through KITT's code, so nothing is
-  seen. The header says NOT VISIBLE and names the program.
+- **JMRI traffic, or a browser throttle's, without usbmon.** When JMRI (DecoderPro) or the DCC-EX
+  WebThrottle in Chromium (Web Serial) holds a port, its traffic does not pass through KITT's
+  code. With usbmon set up (above) the CSB1's traffic is still seen; without it the header says
+  NOT VISIBLE and names the program. The RFID Mega is not watched over USB.
+- **Power the CSB1 has not reported.** usbmon shows what crosses the cable. If power was switched
+  before the monitor started and nothing has been said since, it reads NOT REPORTED YET. Only a
+  sense circuit on the rails shows the rails themselves.
 - **The Arduino/RFID link, until PR 20 gets the tap hook** (below). The right pane is ready for
   `rfid` events but `rfid_bridge.py` does not send them yet.
 - **The reader's own serial line**, unless the Mega forwards its bytes (see
@@ -304,6 +337,6 @@ or a display, as on CI). `tests/unit/test_link_signals.py` checks the signal rul
 occupancy, turnout and train-label rules, and that the window puts the diagram above the panes at
 80 x 24, 132 x 40 and 180 x 50. `tests/unit/test_link_monitor.py` checks that the transports behave identically with no tap, a
 broken tap and a real tap; the decoder case table; a static check that `link_monitor`,
-`link_decode`, `link_tap`, `link_layout`, `link_plan`, `link_signals` and `link_monitor_gui` never open `/dev/tty*` or import a write path; and that the viewer runs
+`link_decode`, `link_tap`, `link_layout`, `link_plan`, `link_signals`, `link_usbmon` and `link_monitor_gui` never open `/dev/tty*` or import a write path; and that the viewer runs
 headless in `--demo` and live from the socket. No test opens a real serial device (the transport
 tests use an `os.openpty()` pair, as `test_dispatch.py` does).
