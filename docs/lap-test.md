@@ -70,15 +70,20 @@ layout, names, result, and whether the CSB1 restarted when the port opened.
 ## Serial port and track power
 
 **Why opening the port can restart the CSB1.** When a program opens a USB serial port, Linux raises
-the DTR and RTS control lines, and lowers them again on close. Many boards wire those lines to reset
+the DTR and RTS control lines. Many boards wire those lines to reset
 so they can be flashed without pressing buttons: an Arduino through a capacitor on RESET, an ESP32
 board (the CSB1, a CH340 adapter on `/dev/ttyUSB0`) through two transistors on EN and GPIO0.
-**Checked on 2026-12-09: opening the port does not restart this CSB1.** After the port was opened
-from the Pi (pyserial, 115200), the CSB1 sent nothing for 6 seconds, which means no boot banner
-and no `<p0>`. It answered `<J A>` straight away. This matches the usual two-transistor circuit,
-where raising both lines together does not reset the chip. A program that changes DTR and RTS one
-at a time could still cause a reset, so the supervised run keeps watching for a restart and reports
-it if one happens.
+**Checked on 2026-12-09: one open from the Pi did not restart this CSB1.** The port was opened once
+with pyserial at 115200 and nothing was sent. The CSB1 sent nothing for 6 seconds: no boot banner
+and no `<p0>`. It then answered `<J A>` straight away. A reset would have printed the banner within
+1-2 seconds. KITT's own transport opens the port the same way (the kernel raises both lines
+together), so this is a fair stand-in for it. That matches the usual two-transistor circuit, where
+raising both lines together does not reset the chip. The Arduino IDE serial monitor and `screen`
+were not tested, and a program that changes DTR and RTS one at a time could still cause a reset.
+The supervised run therefore keeps watching for a restart and reports it if one happens.
+
+On close, pyserial lowers DTR and RTS. KITT's transport clears `HUPCL`, so it leaves them raised
+when it closes the port.
 
 **What a restart does (CommandStation-EX 5.6.6, checked in the source).**
 - Every track output starts with power OFF (`TrackManager.cpp:139`). Nothing in start-up turns it
@@ -94,9 +99,10 @@ it if one happens.
 - After a restart, the CSB1 has forgotten 6313's speed, so most decoders stay stopped when power
   returns. Some sound decoders can be set to resume their last speed after a power loss; check
   6313's settings in DecoderPro.
-- Flashing always restarts the CSB1 (the uploader pulses the reset lines on purpose). Other programs
-  that open the port did not restart it in the check above, but only one program can hold the port
-  at a time; KITT's transports lock it.
+- Flashing always restarts the CSB1, because the uploader pulses the reset lines on purpose.
+  Opening the port with pyserial did not restart it. Other tools (the Arduino IDE serial monitor,
+  `screen`) were not checked. Only one program can hold the port at a time; KITT's transports lock
+  it.
 
 **Bench check before the first live run.** The firmware facts above do not show what the track
 outputs do while the CSB1 boots, before the firmware takes control of them. With no loco on the
@@ -119,10 +125,14 @@ sent:
 - Board: ESP32-D0WD-V3 (revision v3.1) on `/dev/ttyUSB0` (CH340). The uploader verified the hash of
   every block it wrote.
 - The CSB1 reports itself as `<iDCC-EX V-5.6.6 / ESP32 / EXCSB1 G-master-202609231425Z>`.
-- Power after boot: `<p0 A>`, `<p0 B>`, `<p0>`, so both outputs are off. The display reads "PWR Off".
+- Power after boot: `<p0 A>`, `<p0 B>`, `<p0>`, so both outputs are off. The status message `<@ 0 2 "PWR Off">` agrees.
 - `<J A>` lists routes 1, 2, 3, 101, 10, 20 and 30. Route 101 is "Lap test (6313)".
-- Turnouts 1 and 2 report thrown (`<H 1 1>`, `<H 2 1>`) after boot. Route 101 closes both before
-  the lap starts.
+- Turnouts 1 and 2 report thrown (`<H 1 1>`, `<H 2 1>`) after boot. This is only the command
+  station's remembered state: they are DCC accessory turnouts with no feedback, so it does not show
+  where the points actually sit. Route 101 sends close commands to both before the lap starts. The
+  commands reach the turnouts only while track power is on, and nothing confirms the points moved.
+- These lines came from the `<s>` status reply (sent after the `<J A>` queries), not from boot
+  output.
 
 The bench check of the track outputs during boot (above) has not been done yet.
 
@@ -239,8 +249,8 @@ on the flashed firmware and needs a bench check.
 1. The function map (F0 lights, F1 bell, F2 horn) is the common NMRA mapping. Check it against
    6313's decoder in DecoderPro.
 2. Done 2026-12-09: the sketch is built and flashed, and the firmware version is checked (see
-   "Flashed build"). Still to do: the boot bench check, then bench-test the lap and the stop procedure (test track: one person; full-size
-   layout: two people, e-stop in reach).
+   "Flashed build"). Still to do: the boot bench check, then bench-test the lap and the stop
+   procedure (test track: one person; full-size layout: two people, e-stop in reach).
 3. The lap assumes 6313 is already on the main loop and the loop is clear. Nothing checks that
    until location sensing works; the supervised run asks the person to confirm it. Live scheduled laps should stay off until there is a location
    check or an operator "arm" step before each slot; today they are blocked only by the missing
