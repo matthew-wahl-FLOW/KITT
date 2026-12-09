@@ -45,6 +45,11 @@ daemon that owned the ports would put new code between the stop commands and the
 - **Header, "last seen"**: track power (from the CSB1's `<p...>` replies), loco 6313 state (from
   `<l 6313 ...>` broadcasts), the last RFID tag, when a CSB1 restart banner or an e-stop was last
   seen, with how long ago. These are what the board last *said*, not live truth.
+  Track power and loco 6313 are shown only while a tapped KITT program has the CSB1 port open.
+  Otherwise they read **NOT VISIBLE**, with the reason (for example *chromium has the port, not
+  tapped* while the DCC-EX WebThrottle is connected over Web Serial, or *no program has the port
+  open*) and the old value dimmed as *was OFF 2 h ago*: the board can change without the monitor
+  seeing it.
 - **Track diagram** (top half): see [Track diagram](#track-diagram).
 - **Two panes** (bottom half): every tapped line with a millisecond timestamp and its meaning.
   - cyan `→` Pi to board, green `←` board to Pi
@@ -178,8 +183,9 @@ names tag `0A1B2C3D4E` as 6313, so the demo shows a train going round. The title
 
 ## What it cannot show
 
-- **JMRI traffic.** When JMRI (DecoderPro) holds a port, its traffic does not pass through KITT's
-  code, so nothing is seen.
+- **JMRI traffic, or a browser throttle's.** When JMRI (DecoderPro) or the DCC-EX WebThrottle in
+  Chromium (Web Serial) holds a port, its traffic does not pass through KITT's code, so nothing is
+  seen. The header says NOT VISIBLE and names the program.
 - **The Arduino/RFID link, until PR 20 gets the tap hook** (below). The right pane is ready for
   `rfid` events but `rfid_bridge.py` does not send them yet.
 - **The reader's own serial line**, unless the Mega forwards its bytes (see
