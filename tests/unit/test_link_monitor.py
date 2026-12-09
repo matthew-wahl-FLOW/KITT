@@ -374,6 +374,22 @@ class DecodeTableTests(unittest.TestCase):
                 self.assertEqual(meaning.kind, kind)
                 self.assertEqual(meaning.noise, noise)
 
+    def test_power_burst_reads_as_one_word(self) -> None:
+        """What the CSB1 sent when the WebThrottle switched power (captured over usbmon)."""
+        cases = (
+            (["<p1 A>", "<p1 B>", "<p1>", "<p1 MAIN>", "<p1 PROG>"], "ON"),
+            (["<p0 A>", "<p0 B>", "<p0>"], "OFF"),
+            (["<p1 MAIN>"], "ON MAIN"),
+            (["<p1>", "<p0 PROG>"], "ON, PROG OFF"),
+            (["<p1 MAIN>", "<p0 PROG>"], "MAIN ON, PROG OFF"),
+            (["<p1>", "<iDCC-EX V-5.6.6>", "<p0 A>"], "OFF A"),
+        )
+        for lines, expected in cases:
+            last = ld.LastSeen()
+            for line in lines:
+                last.update("csb1", "rx", line, 1.0)
+            self.assertEqual(last.power.value, expected, lines)
+
     def test_last_seen_uses_board_replies(self) -> None:
         last = ld.LastSeen()
         last.update("csb1", "tx", "<1 MAIN>", 1.0)          # a command is not what the board said
