@@ -9,7 +9,9 @@ README. Its track pieces carry ``data-block``; turnout legs also carry ``data-tu
 - a block with a detector but no report yet drawn faded; free and no-detector blocks as drawn;
 - for each turnout, the leg it is set to in the turnout's colour (blue closed, amber thrown) and
   the other leg pale grey, with the turnout's name in the same colour. A turnout that is reported
-  but not yet seen keeps the drawing's colours and a grey name.
+  but not yet seen keeps the drawing's colours and a grey name;
+- each block-entrance signal lamp (``data-signal="block.A"``) lit red, yellow or green, as the real
+  lamp would be (rules in link_signals.py).
 
 Text only: no GUI toolkit, no device. Python 3.11 compatible. Standard library only.
 """
@@ -21,6 +23,7 @@ import xml.etree.ElementTree as ET
 from typing import Dict, List, Optional, Tuple
 
 from services.pi_services import link_layout as lay
+from services.pi_services import link_signals as sig
 
 SVG_NS = "http://www.w3.org/2000/svg"
 ET.register_namespace("", SVG_NS)
@@ -31,6 +34,12 @@ THROWN_AMBER = "#E69500"
 UNSET_GREY = "#C9C7BF"
 UNKNOWN_GREY = "#9A9890"
 TRAIN_MAGENTA = "#8E24AA"
+SIGNAL_COLOURS = {sig.RED: "#E53935", sig.YELLOW: "#FBC02D", sig.GREEN: "#2E9E44"}
+SIGNAL_KEY: Tuple[Tuple[str, str], ...] = (
+    (SIGNAL_COLOURS[sig.GREEN], "signal: block and the next one clear"),
+    (SIGNAL_COLOURS[sig.YELLOW], "signal: next block occupied/unknown"),
+    (SIGNAL_COLOURS[sig.RED], "signal: block occupied/unknown, or a turnout set against"),
+)
 
 # For the key beside the plan: (colour, meaning).
 KEY: Tuple[Tuple[str, str], ...] = (
@@ -58,8 +67,14 @@ def load_plan(path: pathlib.Path, diagram: lay.Diagram) -> str:
         raise PlanError(f"cannot read plan {path}: {exc}") from exc
     if root.tag != _tag("svg"):
         raise PlanError(f"{path} is not an SVG drawing")
-    blocks, legs = set(), set()
+    blocks, legs, lamps = set(), set(), set()
+    heads = {h.name for h in diagram.signals.heads} if diagram.signals is not None else set()
     for el in root.iter():
+        lamp = el.get("data-signal")
+        if lamp is not None:
+            if lamp not in heads or lamp in lamps:
+                raise PlanError(f"{path}: data-signal {lamp!r} is not a block end in [signals], or is drawn twice")
+            lamps.add(lamp)
         block = el.get("data-block")
         if block is not None:
             if block not in diagram.blocks:
@@ -76,6 +91,8 @@ def load_plan(path: pathlib.Path, diagram: lay.Diagram) -> str:
     missing_legs = {(t, leg) for t in diagram.turnouts for leg in ("closed", "thrown")} - legs
     if missing_legs:
         raise PlanError(f"{path}: turnout legs {sorted(missing_legs)} are not drawn")
+    if heads - lamps:
+        raise PlanError(f"{path}: signal lamps {sorted(heads - lamps)} are not drawn")
     return text
 
 
@@ -104,7 +121,11 @@ def styled_svg(svg_text: str, state: lay.LayoutState) -> str:
     """A copy of the plan coloured for ``state``."""
     root = ET.fromstring(svg_text)
     trains: Dict[str, str] = {name: seen.train for name, seen in state.blocks.items() if seen.train}
+    aspects = state.signal_aspects()
     for el in root.iter():
+        lamp = el.get("data-signal")
+        if lamp in aspects:
+            el.set("fill", SIGNAL_COLOURS[aspects[lamp]])
         if el.get("data-block") is not None:
             _style_track(el, state)
         label = el.get("data-label")
@@ -147,6 +168,14 @@ def info_lines(state: lay.LayoutState, now: float, fmt_age) -> List[Tuple[str, O
         out.append((state.turnout_word(name), colour, True))
     if not state.diagram.turnouts_reported:
         out.append(("* assumed: no turnout servos yet", UNKNOWN_GREY, False))
+    aspects = state.signal_aspects()
+    if aspects:
+        out.append(("", None, False))
+        counts = {a: sum(1 for v in aspects.values() if v == a) for a in (sig.GREEN, sig.YELLOW, sig.RED)}
+        out.append(("SIGNALS", None, True))
+        dark = any(state.block_state(n) in (lay.NO_DETECTOR, lay.UNKNOWN) for n in state.diagram.blocks)
+        out.append((f"{len(aspects)} lamps: " + ", ".join(f"{n} {a}" for a, n in counts.items() if n)
+                    + ("  (unknown block = red)" if dark else ""), None, False))
     out.append(("", None, False))
     reader = state.diagram.rfid_block
     out.append((f"RFID reader in {state.diagram.blocks[reader].title}" if reader

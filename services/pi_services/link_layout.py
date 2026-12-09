@@ -18,6 +18,10 @@ the track plus a same-shaped mask saying which block, turnout leg or label each 
   occupied, the label is copied to it; when a block is reported free, its label goes. So the name
   follows one train around. With two trains in neighbouring blocks it is ambiguous and is dropped.
 
+``LayoutState.signal_aspects()`` says what each block-entrance signal lamp would show, from the same
+occupancy and turnout states, with the block signal controller's rules (link_signals.py, connections
+from ``[signals]`` in diagram.toml).
+
 Like the rest of the monitor this is LAST SEEN, not live truth: nothing is seen while no tapped
 program holds the CSB1 port, and a block without a detector is never shown as free.
 
@@ -34,6 +38,7 @@ from dataclasses import dataclass, field, replace
 from typing import Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
 
 from services.pi_services import dispatch_map as dm
+from services.pi_services import link_signals as sig
 from services.pi_services.dccex_serial import parse_sensor_event
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -43,7 +48,7 @@ SCHEMA_VERSION = 1
 _TURNOUT_RE = re.compile(r"^<H (\d{1,5}) ([01])>$")
 _TAG_RE = re.compile(r"^TAG ([0-9A-Fa-f]{10})$")
 _CODE_KEYS = {"block", "label", "turnout", "leg", "turnout_label", "gap"}
-_TOP_KEYS = {"schema_version", "title", "plan", "turnouts_reported", "views", "turnouts", "rfid", "codes"}
+_TOP_KEYS = {"schema_version", "title", "plan", "turnouts_reported", "views", "turnouts", "rfid", "codes", "signals"}
 
 # Occupied track is drawn with heavy lines and a block with no detector or unknown state with
 # dashed lines, so the state reads without colour too.
@@ -106,6 +111,7 @@ class Diagram:
     plan: Optional[pathlib.Path] = None    # the track-plan SVG drawn by the graphical window
     rfid_block: str = ""
     tags: Mapping[str, str] = field(default_factory=dict)   # upper-case tag -> train name
+    signals: Optional[sig.Track] = None    # block-entrance lamps, from [signals]
 
     def view_for(self, width: int, height: int) -> View:
         """The largest view that fits, else the smallest."""
@@ -215,9 +221,16 @@ def parse_diagram(data: dict, dmap: dm.DispatchMap) -> Diagram:
     plan = data.get("plan")
     if plan is not None and (not isinstance(plan, str) or not plan.endswith(".svg") or "/" in plan):
         raise LayoutError("plan must be the name of an .svg file in the layout folder")
+    signals = None
+    if "signals" in data:
+        try:
+            signals = sig.parse_signals(data["signals"], list(blocks), list(turnouts))
+        except sig.SignalError as exc:
+            raise LayoutError(str(exc)) from exc
     return Diagram(title=str(title), views=tuple(views), codes=codes, blocks=blocks, turnouts=turnouts,
                    turnouts_reported=reported, plan=pathlib.Path(plan) if plan else None,
-                   adjacent={k: frozenset(v) for k, v in adjacent.items()}, rfid_block=rfid_block, tags=tags)
+                   adjacent={k: frozenset(v) for k, v in adjacent.items()}, rfid_block=rfid_block, tags=tags,
+                   signals=signals)
 
 
 def _parse_view(raw, index: int, codes: Mapping[str, Cell], blocks: Mapping[str, BlockInfo]) -> View:
@@ -391,6 +404,19 @@ class LayoutState:
             return NO_DETECTOR
         occupied = self.blocks[name].occupied
         return UNKNOWN if occupied is None else OCCUPIED if occupied else FREE
+
+    def signal_aspects(self) -> Dict[str, str]:
+        """What each block-entrance lamp would show now (see link_signals). Empty without [signals].
+        A block with no detector, or no report yet, is unknown, so its lamps show red; turnouts are
+        as shown on the plan (closed when assumed)."""
+        track = self.diagram.signals
+        if track is None:
+            return {}
+        occupancy = {name: {OCCUPIED: sig.OCCUPIED, FREE: sig.CLEAR}.get(self.block_state(name), sig.UNKNOWN)
+                     for name in self.diagram.blocks}
+        turnouts = {name: None if seen is None else sig.DIVERGING if seen.thrown else sig.STRAIGHT
+                    for name, seen in self.turnouts.items()}
+        return sig.aspects(track, occupancy, turnouts)
 
     @property
     def watching(self) -> bool:

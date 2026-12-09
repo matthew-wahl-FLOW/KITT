@@ -33,6 +33,7 @@ RESTART = "restart"
 ERROR = "error"
 DIAG = "diag"
 TAG = "tag"
+READER = "reader"      # bytes the RFID reader sent the Mega, forwarded by the Mega
 LINK = "link"
 OTHER = "other"
 
@@ -52,6 +53,8 @@ _TURNOUT_RE = re.compile(r"^<H (\d{1,5}) ([01])>$")
 _EXRAIL_RE = re.compile(r"^</ ?(START|FREE|RESERVE|KILL|PAUSE|RESUME|LATCH|UNLATCH)(?: (.*))?>$")
 _THROTTLE_RE = re.compile(r"^<t (\d{1,5}) (-?\d{1,3}) ([01])>$")
 _TAG_RE = re.compile(r"^TAG ([0-9A-Fa-f]{10})$")
+_BYTES_RE = re.compile(r"^BYTES:((?:\s+[0-9A-Fa-f]{2})+)\s*$")
+_STX, _ETX = 0x02, 0x03
 
 _RFID_ERRORS = {
     "frame_length": "a tag frame had the wrong length",
@@ -171,8 +174,33 @@ def describe_csb1(direction: str, line: str) -> Meaning:
     return Meaning("", OTHER)
 
 
+def describe_reader_bytes(data: bytes) -> str:
+    """What raw reader bytes say. The Grove 125 kHz reader (RDM6300 style) sends STX, 10 ASCII hex
+    ID characters, 2 ASCII hex checksum characters (XOR of the five ID bytes), ETX."""
+    start = data.find(bytes([_STX]))
+    end = data.find(bytes([_ETX]), start + 1) if start >= 0 else -1
+    if start < 0 or end < 0:
+        return f"reader → Mega: {len(data)} byte(s), no complete tag frame"
+    payload = data[start + 1:end].replace(b"\r", b"").replace(b"\n", b"")
+    try:
+        text = payload.decode("ascii")
+        values = bytes.fromhex(text) if len(text) == 12 else None
+    except (UnicodeDecodeError, ValueError):
+        values = None
+    if values is None:
+        return f"reader → Mega: tag frame with a bad payload ({len(payload)} characters)"
+    check = 0
+    for b in values[:5]:
+        check ^= b
+    verdict = "checksum ok" if check == values[5] else f"checksum BAD (sent {values[5]:02X}, expected {check:02X})"
+    return f"reader → Mega: tag frame {text[:10].upper()}, {verdict}"
+
+
 def describe_rfid(direction: str, line: str) -> Meaning:
     line = line.strip()
+    raw = _BYTES_RE.match(line) if direction == "rx" else None
+    if raw:
+        return Meaning(describe_reader_bytes(bytes(int(h, 16) for h in raw.group(1).split())), READER)
     match = _TAG_RE.match(line)
     if match:
         return Meaning(f"tag {match.group(1).upper()} read", TAG)

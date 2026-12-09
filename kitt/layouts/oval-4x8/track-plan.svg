@@ -2,7 +2,8 @@
   <title>KITT 4' x 8' oval: blocks, turnouts and insulated gaps (6 px = 1 inch)</title>
   <!-- The KITT Link Monitor recolours this drawing live. Each piece of track says which block it is
        wired with (data-block); each turnout leg says its turnout and which way it leads
-       (data-turnout, data-leg); labels say what they name (data-label, data-turnout-label). -->
+       (data-turnout, data-leg); labels say what they name (data-label, data-turnout-label); each signal lamp says which block
+       end it stands at (data-signal="block.A", for trains entering the block there). -->
   <rect width="680" height="420" fill="#ffffff"/>
   <rect x="52" y="60" width="576" height="288" rx="4" fill="#F1EFE8" stroke="#888780" stroke-width="1"/>
   <g fill="none" stroke-width="3">
@@ -22,11 +23,26 @@
     <path data-block="south_main" stroke="#0F6E56" d="M274 326 L406 326"/>
   </g>
   <path data-gaps="true" d="M274 57 V67 M274 69 V79 M406 57 V67 M406 69 V79 M274 309 V319 M274 321 V331 M406 309 V319 M406 321 V331" fill="none" stroke="#D85A30" stroke-width="2"/>
+  <g data-signals="true" stroke="#2C2C2A" stroke-width="1.5">
+    <path d="M204 73 V64 M204 315 V324 M476 73 V64 M476 315 V324 M284 55 V60 M396 55 V60 M284 81 V76 M396 81 V76 M284 307 V312 M396 307 V312 M284 333 V328 M396 333 V328" fill="none"/>
+    <circle data-signal="west_curve.A" cx="204" cy="78" r="5" fill="#5F5E5A"/>
+    <circle data-signal="west_curve.B" cx="204" cy="310" r="5" fill="#5F5E5A"/>
+    <circle data-signal="east_curve.A" cx="476" cy="78" r="5" fill="#5F5E5A"/>
+    <circle data-signal="east_curve.B" cx="476" cy="310" r="5" fill="#5F5E5A"/>
+    <circle data-signal="north_main.A" cx="284" cy="50" r="5" fill="#5F5E5A"/>
+    <circle data-signal="north_main.B" cx="396" cy="50" r="5" fill="#5F5E5A"/>
+    <circle data-signal="north_bypass.A" cx="284" cy="86" r="5" fill="#5F5E5A"/>
+    <circle data-signal="north_bypass.B" cx="396" cy="86" r="5" fill="#5F5E5A"/>
+    <circle data-signal="south_bypass.A" cx="284" cy="302" r="5" fill="#5F5E5A"/>
+    <circle data-signal="south_bypass.B" cx="396" cy="302" r="5" fill="#5F5E5A"/>
+    <circle data-signal="south_main.A" cx="284" cy="338" r="5" fill="#5F5E5A"/>
+    <circle data-signal="south_main.B" cx="396" cy="338" r="5" fill="#5F5E5A"/>
+  </g>
   <g fill="#2C2C2A" text-anchor="middle">
     <text data-turnout-label="T1" x="214" y="50">T1</text><text data-turnout-label="T2" x="466" y="50">T2</text>
     <text data-turnout-label="T3" x="466" y="366">T3</text><text data-turnout-label="T4" x="214" y="366">T4</text>
-    <text data-label="north_main" x="340" y="50">B3 north main</text><text data-label="north_bypass" x="340" y="98">B4 north bypass</text>
-    <text data-label="south_bypass" x="340" y="294">B6 south bypass</text><text data-label="south_main" x="340" y="366">B5 south main</text>
+    <text data-label="north_main" x="340" y="38">B3 north main</text><text data-label="north_bypass" x="340" y="106">B4 north bypass</text>
+    <text data-label="south_bypass" x="340" y="286">B6 south bypass</text><text data-label="south_main" x="340" y="366">B5 south main</text>
     <text data-label="west_curve" x="150" y="198" font-size="14" font-weight="bold">B1</text><text x="150" y="216">West curve</text>
     <text data-label="east_curve" x="530" y="198" font-size="14" font-weight="bold">B2</text><text x="530" y="216">East curve</text>
     <text x="340" y="198">4' x 8' table</text><text x="340" y="216">22" radius, 2" bypass centres</text>
@@ -35,5 +51,6 @@
     <line x1="60" y1="396" x2="84" y2="396" stroke="#534AB7" stroke-width="3"/><text x="92" y="400">Curve block, with turnouts</text>
     <line x1="290" y1="396" x2="314" y2="396" stroke="#0F6E56" stroke-width="3"/><text x="322" y="400">Isolated block</text>
     <line x1="470" y1="390" x2="470" y2="402" stroke="#D85A30" stroke-width="2"/><text x="480" y="400">Gap, both rails</text>
+    <circle cx="590" cy="396" r="5" fill="#5F5E5A" stroke="#2C2C2A" stroke-width="1.5"/><text x="600" y="400">Signal</text>
   </g>
 </svg>

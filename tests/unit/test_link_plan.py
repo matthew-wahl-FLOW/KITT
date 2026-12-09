@@ -52,6 +52,12 @@ class PlanFileTests(unittest.TestCase):
             bad.write_text(text.replace('data-block="north_bypass" ', ""))
             with self.assertRaisesRegex(lp.PlanError, "north_bypass"):
                 lp.load_plan(bad, diagram)
+            bad.write_text(text.replace('data-signal="south_main.B"', 'data-signal="south_main.C"'))
+            with self.assertRaisesRegex(lp.PlanError, "south_main.C"):
+                lp.load_plan(bad, diagram)
+            bad.write_text(text.replace('data-signal="south_main.B" ', ""))
+            with self.assertRaisesRegex(lp.PlanError, "south_main.B"):
+                lp.load_plan(bad, diagram)
             bad.write_text("<svg")
             with self.assertRaises(lp.PlanError):
                 lp.load_plan(bad, diagram)
@@ -162,6 +168,52 @@ class OccupancyColourTests(unittest.TestCase):
         after = [el.tag for el in ET.fromstring(svg).iter()]
         self.assertEqual(before, after)
         self.assertTrue(svg.startswith("<svg"))
+
+
+class SignalLampTests(unittest.TestCase):
+    def test_lamps_are_lit_as_the_real_lamps_would_be(self) -> None:
+        demo = lay.LayoutState(lay.load_layout(OVAL).with_demo_wiring())
+        for line in ["<H 1 0>", "<H 2 0>", "<H 3 0>", "<H 4 0>"] + [f"<q {100 + n}>" for n in range(1, 7)]:
+            demo.update("csb1", "rx", line, 1.0)
+        demo.update("csb1", "rx", "<Q 102>", 2.0)            # east curve occupied
+        svg = lp.styled_svg(plan_text(demo.diagram), demo)
+        colours = {name: element(svg, signal=name).get("fill") for name in demo.signal_aspects()}
+        self.assertEqual(colours["east_curve.A"], lp.SIGNAL_COLOURS["red"])
+        self.assertEqual(colours["north_main.A"], lp.SIGNAL_COLOURS["yellow"])
+        self.assertEqual(colours["north_main.B"], lp.SIGNAL_COLOURS["green"])
+        self.assertEqual(colours["north_bypass.A"], lp.SIGNAL_COLOURS["red"])   # T1/T2 closed: set against
+        lines = [text for text, _, _ in lp.info_lines(demo, 3.0, lambda s: f"{s:.0f} s ago")]
+        self.assertIn("12 lamps: 4 green, 2 yellow, 6 red", lines)
+
+    def test_no_detectors_yet_every_lamp_red_and_said_why(self) -> None:
+        state = lay.LayoutState(lay.load_layout(OVAL))
+        svg = lp.styled_svg(plan_text(state.diagram), state)
+        for head in state.diagram.signals.heads:
+            self.assertEqual(element(svg, signal=head.name).get("fill"), lp.SIGNAL_COLOURS["red"])
+        lines = [text for text, _, _ in lp.info_lines(state, 3.0, lambda s: f"{s:.0f} s ago")]
+        self.assertIn("12 lamps: 12 red  (unknown block = red)", lines)
+
+
+class PaneUpdateTests(unittest.TestCase):
+    """The panes append new lines only; a rescan of the port holders must not redraw them."""
+
+    def test_append_only_new_lines_and_rebuild_on_filter_or_pause(self) -> None:
+        from services.pi_services import link_monitor as lm
+        from services.pi_services import link_monitor_gui as gui
+
+        state = lm.MonitorState()
+        state.ingest(lm.Event(ts=1.0, link="csb1", dir="rx", line="<p0>"))
+        action, events = gui.new_events(None, 0, state, "csb1")
+        self.assertEqual((action, len(events)), ("rebuild", 1))
+        key, last = (state.filter, state.paused), events[-1].seq
+        state.version += 1                                   # what a holder rescan does
+        self.assertEqual(gui.new_events(key, last, state, "csb1"), ("same", []))
+        state.ingest(lm.Event(ts=2.0, link="csb1", dir="rx", line="<p1>"))
+        state.ingest(lm.Event(ts=2.0, link="rfid", dir="rx", line="TAG 0A1B2C3D4E"))
+        action, events = gui.new_events(key, last, state, "csb1")
+        self.assertEqual((action, [e.line for e in events]), ("append", ["<p1>"]))
+        state.cycle_filter()
+        self.assertEqual(gui.new_events(key, last, state, "csb1")[0], "rebuild")
 
 
 def gui_available() -> bool:

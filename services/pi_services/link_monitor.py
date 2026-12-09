@@ -54,7 +54,7 @@ TICK_S = 0.1
 
 # Device names to look for in /proc/*/fd. These are only compared as strings; never opened.
 DEFAULT_PORTS = {"csb1": "/dev/ttyUSB0", "rfid": "/dev/ttyACM0"}
-TITLES = {"csb1": "CSB1  ·  DCC-EX command station", "rfid": "ARDUINO MEGA  ·  RFID reader"}
+TITLES = {"csb1": "CSB1  ·  DCC-EX command station", "rfid": "ARDUINO MEGA  ·  RFID  (Pi ↔ Mega ↔ reader)"}
 SHORT = {"csb1": "CSB1", "rfid": "RFID"}
 FILTERS = ("all", "no noise", "important")
 DISCLAIMER = "NOT A SAFETY DEVICE: never use this screen to decide track power is off."
@@ -348,8 +348,8 @@ class SocketSource:
             pass
 
 
-# A short scripted session: open, clear, power on, a lap of the oval, RFID reads, a refusal, stop,
-# restart. The sensor numbers (100 + block ID) and the tag's train come from
+# A short scripted session: open, clear, power on, a lap of the oval, RFID reads (with the reader's
+# raw frames, as a Mega sketch that forwards them would show), a refusal, stop, restart. The sensor numbers (100 + block ID) and the tag's train come from
 # Diagram.with_demo_wiring(); the real map has no detectors yet.
 DEMO_SCRIPT: Tuple[Tuple[float, str, str, str, str], ...] = (
     (0.4, "rfid", "open", "/dev/ttyACM0", "115200 baud"),
@@ -377,7 +377,8 @@ DEMO_SCRIPT: Tuple[Tuple[float, str, str, str, str], ...] = (
     (0.6, "csb1", "tx", "</ START 101>", ""),
     (0.2, "csb1", "rx", "<l 6313 0 128 1>", ""),
     (0.3, "csb1", "rx", "<l 6313 0 128 3>", ""),
-    (0.6, "rfid", "rx", "TAG 0A1B2C3D4E", ""),
+    (0.6, "rfid", "rx", "BYTES: 02 30 41 31 42 32 43 33 44 34 45 34 45 03", ""),
+    (0.05, "rfid", "rx", "TAG 0A1B2C3D4E", ""),
     (0.4, "csb1", "rx", "<l 6313 0 151 3>", ""),
     (1.0, "csb1", "rx", "<Q 103>", ""),
     (0.6, "csb1", "rx", "<q 101>", ""),
@@ -385,12 +386,14 @@ DEMO_SCRIPT: Tuple[Tuple[float, str, str, str, str], ...] = (
     (0.6, "csb1", "refused", "<t 6313 50 1>", "command not allowed in a supervised run: '<t 6313 50 1>'"),
     (0.8, "csb1", "rx", "<Q 102>", ""),
     (0.6, "csb1", "rx", "<q 103>", ""),
-    (0.6, "rfid", "rx", "ERR checksum", ""),
+    (0.6, "rfid", "rx", "BYTES: 02 30 41 31 42 32 43 33 44 34 45 34 46 03", ""),
+    (0.05, "rfid", "rx", "ERR checksum", ""),
     (0.8, "csb1", "rx", "<Q 106>", ""),
     (0.6, "csb1", "rx", "<q 102>", ""),
     (1.2, "csb1", "rx", "<Q 101>", ""),
     (0.6, "csb1", "rx", "<q 106>", ""),
-    (0.3, "rfid", "rx", "TAG 0A1B2C3D4E", ""),
+    (0.3, "rfid", "rx", "BYTES: 02 30 41 31 42 32 43 33 44 34 45 34 45 03", ""),
+    (0.05, "rfid", "rx", "TAG 0A1B2C3D4E", ""),
     (0.6, "csb1", "rx", "<l 6313 0 128 3>", ""),
     (0.3, "csb1", "tx", "</ KILL ALL>", ""),
     (0.1, "csb1", "tx", "<!>", ""),
