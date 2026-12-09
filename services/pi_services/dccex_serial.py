@@ -4,6 +4,10 @@ Holds the command formatting, the allowlist, reply framing, reply parsing, and a
 SerialTransport built on stdlib termios. Locomotive speed and direction, turnout,
 power, and emergency-stop commands are never formatted or allowed here.
 
+SupervisedSerialTransport is a separate subclass for the supervised live lap
+(services/pi_services/supervised_lap.py). It allows only an exact list of command strings,
+which includes track power on/off and stop commands, and the dispatcher refuses it.
+
 SerialTransport sends nothing and does not open the device unless arm_live=True is
 passed explicitly. Opening a USB serial device can reset an Arduino-based board, so the
 open is gated as well as the writes. This module never touches hardware at import time.
@@ -194,14 +198,20 @@ class SerialTransport:
             attrs[6][termios.VTIME] = 0
             termios.tcsetattr(fd, termios.TCSANOW, attrs)
             termios.tcflush(fd, termios.TCIFLUSH)
+        except termios.error as exc:
+            os.close(fd)
+            raise TransportError(f"{self._path} is not a usable serial port: {exc}") from exc
         except BaseException:
             os.close(fd)
             raise
         self._fd = fd
 
+    def _check(self, command: str) -> None:
+        check_allowed(command)
+
     def send_command(self, command: str) -> None:
         """Write one allowlisted command. Raises CommandRefused (nothing written) or LinkDown."""
-        check_allowed(command)
+        self._check(command)
         if not self._armed:
             raise TransportNotArmed("serial transport not armed; nothing written")
         if self._fd is None:
@@ -265,3 +275,21 @@ class SerialTransport:
         except OSError:
             pass
         os.close(fd)
+
+
+class SupervisedSerialTransport(SerialTransport):
+    """Serial link for a supervised live run with a person watching. Allows only the exact command
+    strings it was built with (no patterns). The dispatcher refuses this class, so these commands can
+    never be sent by the unattended path."""
+
+    def __init__(self, path: str, baud: int = 115200, command_timeout_s: float = 5.0, *,
+                 allowed_commands, arm_live: bool = False,
+                 clock: Callable[[], float] = time.monotonic, logger: Optional[logging.Logger] = None) -> None:
+        super().__init__(path, baud, command_timeout_s, arm_live=arm_live, clock=clock, logger=logger)
+        self._allowed_commands = frozenset(allowed_commands)
+        if not self._allowed_commands or not all(isinstance(c, str) for c in self._allowed_commands):
+            raise ValueError("allowed_commands must be a non-empty set of command strings")
+
+    def _check(self, command: str) -> None:
+        if command not in self._allowed_commands:
+            raise CommandRefused(f"command not allowed in a supervised run: {command!r}")

@@ -277,6 +277,8 @@ def reconcile_after_restart(rows: Iterable[DispatchRequest]) -> Tuple[List[Dispa
 
 def _check_transport(transport: object, live: bool) -> None:
     """Live mode needs an armed SerialTransport. Dry-run needs a DryRunTransport. Every other pairing is refused."""
+    if isinstance(transport, dcc.SupervisedSerialTransport):
+        raise DispatchError("a supervised transport is for the supervised lap only; the dispatcher refuses it")
     if live:
         if isinstance(transport, dcc.SerialTransport) and transport.armed:
             return

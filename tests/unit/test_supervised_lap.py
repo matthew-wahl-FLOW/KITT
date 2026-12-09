@@ -1,0 +1,441 @@
+"""Unit tests for the supervised live lap. No hardware: a fake transport and a fake clock.
+
+SupervisedSerialTransport is tested only for its command check, without opening a port.
+"""
+
+import collections
+import contextlib
+import functools
+import io
+import logging
+import os
+import pathlib
+import signal
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from services.pi_services import dccex_serial as dcc
+from services.pi_services import dispatch_map as dm
+from services.pi_services import dispatcher as dp
+from services.pi_services import lap_scheduler as ls
+from services.pi_services import supervised_lap as sl
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+SKETCH = REPO / "kitt" / "ex-csb1" / "myAutomation.ino"
+EXAMPLE_MAP = REPO / "services" / "dispatch" / "map.example.toml"
+LAP_MS = 30000
+
+QUIET = logging.getLogger("kitt.test.supervised")
+QUIET.addHandler(logging.NullHandler())
+QUIET.propagate = False
+if not logging.getLogger().handlers:
+    logging.getLogger().addHandler(logging.NullHandler())
+
+
+class FakeClock:
+    def __init__(self, now: float = 0.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class FakeTransport:
+    """Records commands and answers like the CSB1: <p1 MAIN> to <1 MAIN>, <p0> to <0>, a loco broadcast
+    to START. read_line advances the fake clock when nothing is queued."""
+
+    def __init__(self, clock, *, power_reply=True, start_reply="<l 6313 0 128 1>", off_reply=True, boot=(),
+                 fail_on=(), interrupt_after=None, after_power=()):
+        self.clock = clock
+        self.power_reply = power_reply
+        self.start_reply = start_reply
+        self.off_reply = off_reply
+        self.after_power = list(after_power)
+        self.queue = collections.deque(boot)
+        self.fail_on = set(fail_on)
+        self.interrupt_after = interrupt_after  # seconds after START at which read_line raises KeyboardInterrupt
+        self.started_at = None
+        self.sent = []
+        self.opened = self.closed = False
+
+    def open(self):
+        self.opened = True
+
+    def send_command(self, command):
+        if command in self.fail_on:
+            raise dcc.LinkDown("simulated failure")
+        self.sent.append(command)
+        if command == sl.POWER_ON and self.power_reply:
+            self.queue.append("<p1 MAIN>")
+            self.queue.extend(self.after_power)
+        if command == sl.POWER_OFF and self.off_reply:
+            self.queue.append("<p0>")
+        if command == sl.START:
+            self.started_at = self.clock.now
+            if self.start_reply:
+                self.queue.append(self.start_reply)
+
+    def read_line(self, timeout):
+        if (self.interrupt_after is not None and self.started_at is not None
+                and self.clock.now - self.started_at >= self.interrupt_after):
+            self.interrupt_after = None
+            raise KeyboardInterrupt
+        if self.queue:
+            return self.queue.popleft()
+        self.clock.now += timeout
+        return None
+
+    def close(self):
+        self.closed = True
+
+
+CLEAR = list(sl.CLEAR_SEQUENCE)
+STOP = [c for c in sl.STOP_SEQUENCE if c is not None]
+
+
+def answers(*items):
+    it = iter(items)
+    return lambda prompt: next(it)
+
+
+def runner(transport, clock, *replies, say=lambda msg: None):
+    return sl.SupervisedLap(transport, LAP_MS, ask=answers(*replies), say=say, clock=clock,
+                            sleep=lambda s: None, logger=QUIET)
+
+
+class PreflightTests(unittest.TestCase):
+    def say(self, msg):
+        pass
+
+    def test_test_track_needs_one_person(self) -> None:
+        layout, names = sl.preflight(answers("test", "Matt", "y", "y", "y", "y"), self.say)
+        self.assertEqual((layout, names), ("test", ["Matt"]))
+
+    def test_full_layout_needs_two_people_and_estop(self) -> None:
+        layout, names = sl.preflight(answers("full", "Matt", "Sam", "y", "y", "y", "y", "y"), self.say)
+        self.assertEqual((layout, names), ("full", ["Matt", "Sam"]))
+        with self.assertRaises(sl.Aborted):
+            sl.preflight(answers("full", "Matt", "matt"), self.say)          # same person twice
+        with self.assertRaises(sl.Aborted):
+            sl.preflight(answers("full", "Matt", "Sam", "n"), self.say)      # no e-stop in reach
+
+    def test_bad_answers_abort(self) -> None:
+        cases = [("maybe",), ("test", ""), ("test", "unknown"), ("test", "Matt", "n"),
+                 ("test", "Matt", "y", "no"), ("test", "Matt", "y", "y", "y", "n")]
+        for case in cases:
+            with self.subTest(answers=case), self.assertRaises(sl.Aborted):
+                sl.preflight(answers(*case), self.say)
+
+
+class RunTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.clock = FakeClock(100.0)
+
+    def test_completed_lap(self) -> None:
+        t = FakeTransport(self.clock)
+        r = runner(t, self.clock, "ON", "GO")
+        self.assertEqual(r.run(), "completed")
+        self.assertEqual(t.sent, CLEAR + [sl.POWER_ON, sl.START] + STOP)
+        self.assertTrue(t.opened and t.closed)
+        self.assertFalse(r.restarted_on_open)
+        self.assertTrue(r.stop_ok and r.power_off_confirmed)
+        # The stop sequence waits for the whole expected run plus the margin.
+        self.assertGreaterEqual(self.clock.now - t.started_at, sl.expected_run_s(LAP_MS) + sl.MARGIN_S)
+
+    def test_leftover_state_is_cleared_with_power_off_before_power_on(self) -> None:
+        t = FakeTransport(self.clock)
+        runner(t, self.clock, "ON", "GO").run()
+        on = t.sent.index(sl.POWER_ON)
+        self.assertEqual(t.sent[:on], [sl.POWER_OFF, sl.KILL_ALL, sl.ESTOP_ALL, sl.FREE_BLOCK])
+
+    def test_failed_clear_means_no_power_on(self) -> None:
+        t = FakeTransport(self.clock, fail_on={sl.ESTOP_ALL})
+        with self.assertRaisesRegex(sl.Aborted, "leftover state"):
+            runner(t, self.clock, "ON", "GO").run()
+        self.assertNotIn(sl.POWER_ON, t.sent)
+        self.assertNotIn(sl.START, t.sent)
+
+    def test_stop_sends_estop_before_power_off(self) -> None:
+        self.assertLess(sl.STOP_SEQUENCE.index(sl.ESTOP_ALL), sl.STOP_SEQUENCE.index(sl.POWER_OFF))
+        self.assertLess(sl.STOP_SEQUENCE.index(sl.KILL_ALL), sl.STOP_SEQUENCE.index(sl.ESTOP_ALL))
+        self.assertIn(sl.PAUSE, sl.STOP_SEQUENCE[sl.STOP_SEQUENCE.index(sl.ESTOP_ALL):sl.STOP_SEQUENCE.index(sl.POWER_OFF)])
+
+    def test_restart_on_open_is_waited_out(self) -> None:
+        # Banner first; <p0> arrives only after STARTUP_DELAY, beyond the first read window.
+        t = FakeTransport(self.clock, boot=["<* License GPLv3 fsf.org (c) dcc-ex.com *>"])
+        late = {"done": False}
+        orig = t.read_line
+
+        def read_line(timeout):
+            if not late["done"] and self.clock.now >= 104.0:
+                late["done"] = True
+                return "<p0>"
+            return orig(timeout)
+
+        t.read_line = read_line
+        r = runner(t, self.clock, "ON", "GO")
+        self.assertEqual(r.run(), "completed")
+        self.assertTrue(r.restarted_on_open)
+
+    def test_restart_without_ready_aborts(self) -> None:
+        t = FakeTransport(self.clock, boot=["<iDCC-EX V-5.6.6 / ESP32 / EXCSB1>"])
+        with self.assertRaisesRegex(sl.Aborted, "did not report ready"):
+            runner(t, self.clock, "ON", "GO").run()
+        self.assertNotIn(sl.POWER_ON, t.sent)
+
+    def test_no_power_reply_means_no_start(self) -> None:
+        t = FakeTransport(self.clock, power_reply=False)
+        with self.assertRaisesRegex(sl.Aborted, "did not report track power on"):
+            runner(t, self.clock, "ON").run()
+        self.assertNotIn(sl.START, t.sent)
+        self.assertEqual(t.sent, CLEAR + [sl.POWER_ON] + STOP)
+
+    def test_overload_after_power_on_means_no_start(self) -> None:
+        t = FakeTransport(self.clock, after_power=["<* TRACK A POWER OVERLOAD current=3000 max=2500 *>"])
+        with self.assertRaisesRegex(sl.Aborted, "overload"):
+            runner(t, self.clock, "ON", "GO").run()
+        self.assertNotIn(sl.START, t.sent)
+
+    def test_start_rejected_or_unconfirmed(self) -> None:
+        for reply, pattern in [("<X>", "rejected"), (None, "no sign the lap started")]:
+            with self.subTest(reply=reply):
+                t = FakeTransport(self.clock, start_reply=reply)
+                with self.assertRaisesRegex(sl.Aborted, pattern):
+                    runner(t, self.clock, "ON", "GO").run()
+                self.assertEqual(t.sent[-len(STOP):], STOP)
+
+    def test_power_not_confirmed(self) -> None:
+        t = FakeTransport(self.clock)
+        with self.assertRaises(sl.Aborted):
+            runner(t, self.clock, "on").run()  # must be exactly ON
+        self.assertEqual(t.sent, CLEAR + STOP)
+
+    def test_start_not_confirmed(self) -> None:
+        t = FakeTransport(self.clock)
+        with self.assertRaises(sl.Aborted):
+            runner(t, self.clock, "ON", "go").run()  # must be exactly GO
+        self.assertEqual(t.sent, CLEAR + [sl.POWER_ON] + STOP)
+
+    def test_ctrl_c_mid_lap_runs_stop_sequence(self) -> None:
+        t = FakeTransport(self.clock, interrupt_after=10.0)
+        with self.assertRaises(KeyboardInterrupt):
+            runner(t, self.clock, "ON", "GO").run()
+        self.assertEqual(t.sent, CLEAR + [sl.POWER_ON, sl.START] + STOP)
+        self.assertTrue(t.closed)
+
+    def test_ctrl_c_at_a_prompt_runs_stop_sequence(self) -> None:
+        def ask(prompt):
+            raise KeyboardInterrupt
+
+        t = FakeTransport(self.clock)
+        r = sl.SupervisedLap(t, LAP_MS, ask=ask, say=lambda m: None, clock=self.clock, sleep=lambda s: None,
+                             logger=QUIET)
+        with self.assertRaises(KeyboardInterrupt):
+            r.run()
+        self.assertEqual(t.sent, CLEAR + STOP)
+
+    def test_output_errors_do_not_stop_the_stop_sequence(self) -> None:
+        def broken_say(msg):
+            raise BrokenPipeError("stdout gone")
+
+        t = FakeTransport(self.clock, interrupt_after=5.0)
+        with self.assertRaises(KeyboardInterrupt):
+            runner(t, self.clock, "ON", "GO", say=broken_say).run()
+        self.assertEqual(t.sent[-len(STOP):], STOP)
+
+    def test_stop_sequence_carries_on_past_a_failure(self) -> None:
+        t = FakeTransport(self.clock, fail_on={sl.KILL_ALL})
+        said = []
+        r = runner(t, self.clock, say=said.append)
+        with self.assertLogs(QUIET, "ERROR"):
+            self.assertFalse(r.stop())
+        self.assertEqual(t.sent, STOP[1:])
+        self.assertTrue(any("NOT CONFIRMED" in m for m in said))
+
+    def test_power_off_must_be_confirmed(self) -> None:
+        t = FakeTransport(self.clock, off_reply=False)
+        r = runner(t, self.clock, "ON", "GO")
+        self.assertEqual(r.run(), "stop not confirmed")
+        self.assertFalse(r.power_off_confirmed)
+
+    def test_signal_handlers_restored(self) -> None:
+        before = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGTSTP)}
+        runner(FakeTransport(self.clock), self.clock, "ON", "GO").run()
+        runner(FakeTransport(self.clock), self.clock).stop()
+        after = {s: signal.getsignal(s) for s in before}
+        self.assertEqual(before, after)
+
+    def test_signals_during_run(self) -> None:
+        seen = {}
+
+        def ask(prompt):
+            seen["int"] = signal.getsignal(signal.SIGINT)
+            seen["tstp"] = signal.getsignal(signal.SIGTSTP)
+            seen["hup"] = signal.getsignal(signal.SIGHUP)
+            return "no"
+
+        t = FakeTransport(self.clock)
+        r = sl.SupervisedLap(t, LAP_MS, ask=ask, say=lambda m: None, clock=self.clock, sleep=lambda s: None,
+                             logger=QUIET)
+        with self.assertRaises(sl.Aborted):
+            r.run()
+        self.assertIs(seen["tstp"], signal.SIG_IGN)       # Ctrl-Z ignored during the run
+        self.assertTrue(callable(seen["int"]) and seen["int"] is not signal.default_int_handler)
+        self.assertTrue(callable(seen["hup"]))            # SIGHUP is handled, not fatal
+
+    def test_first_signal_handler_ignores_later_presses(self) -> None:
+        rs = sl._RunSignals()
+        before = signal.getsignal(signal.SIGINT)
+        rs.install()
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                rs._first(signal.SIGINT, None)
+            self.assertIs(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
+            with self.assertRaises(sl.Hangup):
+                rs._first(signal.SIGHUP, None)
+        finally:
+            rs.restore()
+        self.assertIs(signal.getsignal(signal.SIGINT), before)
+
+
+class CommandListTests(unittest.TestCase):
+    def test_exact_command_list(self) -> None:
+        self.assertEqual(sl.SUPERVISED_COMMANDS, frozenset({
+            "<1 MAIN>", "</ START 101>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>",
+            "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>"}))
+
+    def test_supervised_transport_refuses_anything_else(self) -> None:
+        t = dcc.SupervisedSerialTransport("/nonexistent/port", allowed_commands=sl.SUPERVISED_COMMANDS,
+                                          arm_live=True)
+        for command in ["<t 1 6313 25 1>", "</ START 102>", "<1>", "<1 PROG>", "<F 6313 1 1>", "<Q>",
+                        "</ START 101> ", "<0 MAIN>"]:
+            with self.subTest(command=command), self.assertRaises(dcc.CommandRefused):
+                t.send_command(command)
+        with self.assertRaises(dcc.LinkDown):  # allowed, so it got past the check to the closed port
+            t.send_command("</ START 101>")
+
+    def test_supervised_transport_unarmed_writes_nothing(self) -> None:
+        t = dcc.SupervisedSerialTransport("/nonexistent/port", allowed_commands=sl.SUPERVISED_COMMANDS)
+        with self.assertRaises(dcc.TransportNotArmed):
+            t.send_command("<0>")
+        with self.assertRaises(dcc.TransportNotArmed):
+            t.open()
+        with self.assertRaises(ValueError):
+            dcc.SupervisedSerialTransport("/nonexistent/port", allowed_commands=set())
+
+    def test_dispatcher_refuses_supervised_transport(self) -> None:
+        # A signed-off map, so live mode gets past the sign-off check to the transport check.
+        text = EXAMPLE_MAP.read_text(encoding="utf-8").replace(
+            'live_signoff = ""', 'live_signoff = "2026-12-08 Alice + Bob"')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "map.toml"
+            path.write_text(text, encoding="utf-8")
+            dmap = dm.load_map(path, dm.load_sketch_manifest(SKETCH))
+        self.assertTrue(dmap.site.live_signoff)
+        t = dcc.SupervisedSerialTransport("/nonexistent/port", allowed_commands=sl.SUPERVISED_COMMANDS,
+                                          arm_live=True)
+        for live in (False, True):
+            with self.subTest(live=live), self.assertRaisesRegex(dp.DispatchError, "supervised"):
+                dp.Dispatcher(dmap, t, live=live, store=object(), logger=QUIET)
+
+
+class TargetAndLogTests(unittest.TestCase):
+    def test_example_map_passes(self) -> None:
+        sl.check_lap_target(dm.load_map(EXAMPLE_MAP, dm.load_sketch_manifest(SKETCH)))
+
+    def test_disabled_target_refused(self) -> None:
+        text = EXAMPLE_MAP.read_text(encoding="utf-8").replace(
+            "enabled = true                        # dry-run", "enabled = false  # dry-run")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "map.toml"
+            path.write_text(text, encoding="utf-8")
+            with self.assertRaises(sl.Aborted):
+                sl.check_lap_target(dm.load_map(path, dm.load_sketch_manifest(SKETCH)))
+
+    def test_log_line(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "sub" / "laps.log"
+            sl.append_log(path, "test", ["Matt"], "completed", False,
+                          wall=lambda: __import__("datetime").datetime(2026, 12, 8, 19, 0))
+            sl.append_log(path, "full", ["Matt", "Sam"], "cancelled: x", None,
+                          wall=lambda: __import__("datetime").datetime(2026, 12, 8, 19, 5))
+            lines = path.read_text().splitlines()
+        self.assertEqual(lines[0], "2026-12-08T19:00:00 layout=test operators=Matt result=completed "
+                                   "csb1_restart_on_open=no")
+        self.assertIn("operators=Matt+Sam", lines[1])
+        self.assertIn("csb1_restart_on_open=unknown", lines[1])
+
+
+class FakeTty(io.StringIO):
+    def isatty(self):
+        return True
+
+
+class CommandLineTests(unittest.TestCase):
+    def setUp(self) -> None:
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("DISPATCH_MAP_FILE", None)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.log = pathlib.Path(self.tmp.name) / "laps.log"
+        self.clock = FakeClock(0.0)
+        self.transport = FakeTransport(self.clock)
+
+    def run_cli(self, replies, stdin=None):
+        out, err = io.StringIO(), io.StringIO()
+        made = []
+
+        def fake_transport(port, baud, timeout, **kw):
+            made.append((port, baud, kw))
+            return self.transport
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(contextlib.redirect_stdout(out))
+            stack.enter_context(contextlib.redirect_stderr(err))
+            stack.enter_context(mock.patch.object(sys, "stdin", stdin if stdin is not None else FakeTty()))
+            stack.enter_context(mock.patch("builtins.input", answers(*replies)))
+            stack.enter_context(mock.patch.object(ls.dcc, "SupervisedSerialTransport", fake_transport))
+            stack.enter_context(mock.patch.object(ls.sl, "SupervisedLap",
+                                                  functools.partial(sl.SupervisedLap, clock=self.clock,
+                                                                    sleep=lambda s: None)))
+            code = ls.main(["supervised", "--map", str(EXAMPLE_MAP), "--port", "/dev/ttyUSB0",
+                            "--log", str(self.log)])
+        return code, out.getvalue(), err.getvalue(), made
+
+    def test_full_supervised_run(self) -> None:
+        code, out, _, made = self.run_cli(["test", "Matt", "y", "y", "y", "y", "ON", "GO"])
+        self.assertEqual(code, 0)
+        self.assertEqual(made[0][0], "/dev/ttyUSB0")
+        self.assertEqual(made[0][2]["allowed_commands"], sl.SUPERVISED_COMMANDS)
+        self.assertTrue(made[0][2]["arm_live"])
+        self.assertEqual(self.transport.sent, CLEAR + [sl.POWER_ON, sl.START] + STOP)
+        self.assertIn("confirmed track power is off", out)
+        self.assertIn("result=completed", self.log.read_text())
+
+    def test_cancel_before_open_sends_nothing(self) -> None:
+        code, out, _, made = self.run_cli(["test", "Matt", "n"])
+        self.assertEqual(code, 1)
+        self.assertEqual(made, [])
+        self.assertFalse(self.transport.opened)
+        self.assertIn("Nothing was sent", out)
+        self.assertFalse(self.log.exists())
+
+    def test_cancel_after_open_is_logged(self) -> None:
+        code, out, _, _ = self.run_cli(["test", "Matt", "y", "y", "y", "y", "no"])
+        self.assertEqual(code, 1)
+        self.assertEqual(self.transport.sent, CLEAR + STOP)
+        self.assertIn("result=cancelled", self.log.read_text())
+
+    def test_needs_a_terminal(self) -> None:
+        code, _, err, made = self.run_cli([], stdin=io.StringIO())
+        self.assertEqual(code, 2)
+        self.assertIn("needs a terminal", err)
+        self.assertEqual(made, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

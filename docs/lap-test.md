@@ -19,10 +19,92 @@ At 08:00, 12:00 and 17:00 (Pi local time) loco 6313 does one lap of the main loo
 | The lap itself | `ROUTE(101)` and `SEQUENCE(201)` in `kitt/ex-csb1/myAutomation.ino` |
 | When it runs | `services/pi_services/lap_scheduler.py` asks the dispatcher to start target `lap_test` |
 | Dispatch target | `[targets.lap_test]` in `services/dispatch/map.example.toml` |
-| Tests | `tests/unit/test_lap_scheduler.py` (53 tests) |
+| Supervised live lap | `services/pi_services/supervised_lap.py`, `lap_scheduler supervised` |
+| Tests | `tests/unit/test_lap_scheduler.py` (53), `tests/unit/test_supervised_lap.py` (33) |
 
 The Pi never sends throttle or function commands. It only sends `</ START 101>` through the
 dispatcher, so all dispatcher rules apply (docs/dispatch-design.md).
+
+## Supervised live lap (test track, early testing)
+
+For early testing, before any occupancy sensor exists: one timed lap on the real train, with a
+person watching. It does not use the dispatcher, which stays locked for unattended runs.
+
+```bash
+python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0
+```
+
+Before the first run: flash the CSB1 with the new sketch, and check in DecoderPro that 6313 uses
+F0 lights, F1 bell, F2 horn.
+
+What it does, step by step:
+
+1. Asks which layout. Test track: one name. Full-size layout: two different names and an
+   emergency stop within reach.
+2. Asks you to confirm: 6313 on the main loop and stopped, the loop clear, and that you will watch
+   the whole lap. Any answer other than `y` cancels before the port is opened.
+3. Opens the CSB1 port and shows what the CSB1 prints. If the CSB1 restarted, it says so and waits
+   for it to finish (see "Serial port and track power" below).
+4. With track power off, clears leftover state: `<0>` (all power off), `</ KILL ALL>` (any old lap
+   task), `<!>` (every remembered loco speed set to stop), `</ FREE 1>`. Otherwise power-on would
+   send the CSB1's remembered speeds to the rails at once. If any of these fails, it stops there.
+5. Type `ON`: it sends `<1 MAIN>` and continues only if the CSB1 reports power on and no overload,
+   fault or power loss follows within a second.
+6. Type `GO`: it sends `</ START 101>` and continues only if the CSB1 reports loco 6313 changing
+   (the lap turns the lights on at once) and does not reply `<X>`. The lap runs: lights, bell,
+   horn x3, 30 s forward, stop.
+7. It watches for the expected time plus 5 s, then runs the stop sequence.
+
+**Stopping:** press Ctrl-C at any time. Ctrl-C, closing the terminal, SIGTERM, a wrong answer, a
+serial error, and the normal end all run the same stop sequence: `</ KILL ALL>`, `<!>` (sent while
+power is still on so decoders receive it), a 0.3 s pause, `<0>` (all track power off), `</ FREE 1>`,
+then bell, lights and horn off. Only the first Ctrl-C counts: later presses and Ctrl-Z are ignored
+for the whole run, and output errors cannot interrupt the stop sequence. It reports that track power
+is off only when the CSB1 confirms it (`<p0>`); otherwise it says STOP NOT CONFIRMED: pull track
+power by hand.
+
+Only these exact commands can be sent (`SupervisedSerialTransport`), and the dispatcher refuses
+that transport. Each run is appended to `services/data/supervised_laps.log` (gitignored): time,
+layout, names, result, and whether the CSB1 restarted when the port opened.
+
+## Serial port and track power
+
+**Why opening the port can restart the CSB1.** When a program opens a USB serial port, Linux raises
+the DTR and RTS control lines, and lowers them again on close. Many boards wire those lines to reset
+so they can be flashed without pressing buttons: an Arduino through a capacitor on RESET, an ESP32
+board (the CSB1, a CH340 adapter on `/dev/ttyUSB0`) through two transistors on EN and GPIO0.
+Whether the CSB1 actually restarts when the Pi opens its port is not confirmed. With the usual
+two-transistor circuit, raising both lines together does not reset the chip, but some drivers and
+programs change them one at a time. The supervised run reports it when it happens, so the first run
+answers the question.
+
+**What a restart does (CommandStation-EX 5.6.6, checked in the source).**
+- Every track output starts with power OFF (`TrackManager.cpp:139`). Nothing in start-up turns it
+  on, and the CSB1 announces `<p0>` when it is ready.
+- EX-RAIL starts fresh: no lap task, no reserved blocks. `AUTOSTART` runs, and it is empty because
+  `POWEROFF` is commented out.
+- So a restart turns the track OFF and stops any train. It never turns power on by itself. An
+  earlier note in docs/dispatch-design.md said power "may come on"; that was wrong for 5.6.6 and
+  is corrected.
+
+**What to watch for.**
+- A restart in the middle of a lap stops the train abruptly and loses the lap.
+- After a restart, the CSB1 has forgotten 6313's speed, so most decoders stay stopped when power
+  returns. Some sound decoders can be set to resume their last speed after a power loss; check
+  6313's settings in DecoderPro.
+- Any program that opens the port can cause a restart: the Pi services, the Arduino IDE serial
+  monitor, `screen`, or these tools. Only one program can hold the port at a time; KITT's
+  transports lock it.
+
+**Bench check before the first live run.** The firmware facts above do not show what the track
+outputs do while the CSB1 boots, before the firmware takes control of them. With no loco on the
+rails and a meter on outputs A and B: press the CSB1 reset button and confirm both stay at 0 V for
+the whole boot; then turn power on (`<1 MAIN>`), press reset again, and confirm the voltage drops to
+0 V at once and stays there until the start-up messages appear.
+
+**Recommendation.** Uncomment `POWEROFF` in `AUTOSTART` (myAutomation.ino). It makes "track off
+after every restart" explicit and keeps it true if a later firmware or config changes the default.
+Not changed here.
 
 ## Install on the CSB1
 
@@ -61,7 +143,8 @@ it uses 08:00, 12:00 and 17:00. Use a separate `--state-file` for tests so the r
 ## Safety behaviour
 
 - **Dry run is the default.** Nothing is written to hardware.
-- **Live is refused today.** `serve --live` goes through every dispatcher gate before any port is
+- **Unattended live is refused today.** For early testing use the supervised lap above.
+  `serve --live` goes through every dispatcher gate before any port is
   opened: a sign-off in the map (`live_signoff`), an armed serial transport, and a persistence
   store, which is not built yet. The target also declares the main-loop block, so live is refused
   (`no_occupancy_sensor`) until the main loop has an occupancy sensor. `run-now --live` is not
@@ -139,7 +222,7 @@ on the flashed firmware and needs a bench check.
    the CSB1, and bench-test the lap and the stop procedure (test track: one person; full-size
    layout: two people, e-stop in reach).
 3. The lap assumes 6313 is already on the main loop and the loop is clear. Nothing checks that
-   until location sensing works. Live scheduled laps should stay off until there is a location
+   until location sensing works; the supervised run asks the person to confirm it. Live scheduled laps should stay off until there is a location
    check or an operator "arm" step before each slot; today they are blocked only by the missing
    store, sign-off and main-loop occupancy sensor.
 4. A dropped lap (block already held) still shows as `sent` on the Pi, because the CSB1 does not

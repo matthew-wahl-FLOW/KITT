@@ -52,6 +52,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 from services.pi_services import dccex_serial as dcc
 from services.pi_services import dispatch_map as dm
 from services.pi_services import dispatcher as dp
+from services.pi_services import supervised_lap as sl
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 DEFAULT_TIMES = ("08:00", "12:00", "17:00")
@@ -471,8 +472,8 @@ def cmd_run_now(args) -> int:
     if args.live:
         # A live dispatcher starts HALTED(startup) and needs a handshake, a typed resume and a persistence
         # store that lets a new process see an earlier unconfirmed lap. None of that fits a one-shot command.
-        raise ScheduleError("run-now --live is not supported: use 'serve --live' and type 'run' at its console "
-                            "(live mode also needs the dispatcher's persistence store, which is not built yet)")
+        raise ScheduleError("run-now --live is not supported: for a live lap with a person watching, use "
+                            "'supervised'; unattended live runs need the dispatcher's persistence store")
     dispatcher, transport = build_dispatcher(args.map, live=False)
     printer = EventPrinter(dispatcher)
     try:
@@ -588,6 +589,56 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def cmd_supervised(args) -> int:
+    """One live lap with a person at the terminal confirming each step (supervised_lap.py)."""
+    if not sys.stdin.isatty():
+        raise ScheduleError("supervised needs a terminal: a person must answer each step")
+    dmap = dm.load_map(args.map, dm.load_sketch_manifest())
+    sl.check_lap_target(dmap)
+    lap_ms, _ = read_lap_settings()
+    if lap_ms is None:
+        raise ScheduleError("LAP_TIME_MS was not found in the sketch")
+    port = args.port or dmap.site.csb1_port
+    baud = args.baud or dmap.site.csb1_baud
+    print("SUPERVISED LIVE LAP: this drives the real train. A person must watch the whole run.")
+    print(f"Lap: {describe_lap()}.")
+    print(f"CSB1 port: {port} at {baud} baud. Expected run: about {sl.expected_run_s(lap_ms):.0f} s.")
+    print("Press Ctrl-C at any time: track power goes off and the lap is killed.")
+    try:
+        layout, names = sl.preflight(input, print)
+    except (sl.Aborted, KeyboardInterrupt, EOFError) as exc:
+        print(f"\nCancelled before the port was opened: {exc or 'Ctrl-C'}. Nothing was sent.")
+        return 1
+    transport = dcc.SupervisedSerialTransport(port, baud, dmap.site.command_timeout_s,
+                                              allowed_commands=sl.SUPERVISED_COMMANDS, arm_live=True)
+    runner = sl.SupervisedLap(transport, lap_ms, ask=input, say=print)
+    result, code = "error", 2
+    try:
+        result = runner.run()
+        code = 0 if result == "completed" else 2
+    except sl.Aborted as exc:
+        result, code = f"cancelled: {exc}", 1
+        print(f"Lap cancelled: {exc}.")
+    except (KeyboardInterrupt, EOFError, sl.Hangup) as exc:
+        result, code = f"stopped by operator ({type(exc).__name__})", 1
+        print("\nStopped by the operator.")
+    except (dcc.TransportError, OSError) as exc:
+        result, code = f"error: {exc}", 2
+        print(f"Serial error: {exc}.")
+    finally:
+        if runner.opened:
+            if runner.stop_ok and runner.power_off_confirmed:
+                print("The CSB1 confirmed track power is off.")
+            else:
+                result += "; stop not confirmed"
+                code = max(code, 2)
+                print("TRACK POWER OFF WAS NOT CONFIRMED: pull track power by hand and check the train.")
+        else:
+            print("The port was not opened; nothing was sent.")
+        sl.append_log(args.log, layout, names, result, runner.restarted_on_open if runner.opened else None)
+    return code
+
+
 def main(argv: Optional[list] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m services.pi_services.lap_scheduler",
@@ -623,6 +674,14 @@ def main(argv: Optional[list] = None) -> int:
     p_serve.add_argument("--allow-unsynced-clock", action="store_true",
                          help="live only: allow scheduled laps before the clock is NTP-synchronized")
 
+    p_sup = sub.add_parser("supervised", help="one LIVE lap with a person watching (no occupancy sensor needed)")
+    p_sup.add_argument("--map", default=os.environ.get("DISPATCH_MAP_FILE", str(DEFAULT_MAP)),
+                       help="dispatch map (default: DISPATCH_MAP_FILE or the example map)")
+    p_sup.add_argument("--port", help="CSB1 serial port, overriding the map (for example /dev/ttyUSB0)")
+    p_sup.add_argument("--baud", type=int, choices=dcc.SUPPORTED_BAUDS, help="baud rate, overriding the map")
+    p_sup.add_argument("--log", type=pathlib.Path, default=sl.DEFAULT_LOG,
+                       help="append a record of each run here (default: %(default)s)")
+
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)  # status lines appear at once under pipes and systemd
@@ -632,6 +691,8 @@ def main(argv: Optional[list] = None) -> int:
             return cmd_next(args)
         if args.command == "run-now":
             return cmd_run_now(args)
+        if args.command == "supervised":
+            return cmd_supervised(args)
         return cmd_serve(args)
     except (ScheduleError, dm.MapError, dp.DispatchError, dcc.TransportError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)

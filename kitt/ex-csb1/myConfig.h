@@ -3,7 +3,9 @@
  * Keep this file small and deterministic. No networking and no dynamic runtime features.
  */
 
-// Required: EX-CSB1 base hardware.
+// Required: EX-CSB1 base hardware, using its built-in track outputs (A and B).
+// No EX-MotorShield8874 is fitted yet. When it is, change this to EXCSB1_WITH_EX8874
+// (CommandStation-EX MotorDrivers.h) and rebuild.
 #define MOTOR_SHIELD_TYPE EXCSB1
 
 // Safety: track power stays OFF until manually enabled.

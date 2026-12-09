@@ -133,9 +133,11 @@ malformed request fails even while HALTED.
   device and sends nothing unless `arm_live=True` is passed explicitly. `read_line(0.0)` still runs
   one `select()`, so a reply already waiting on the port is read. EOF or EIO raises `LinkDown`.
 
-Open-time hazard: opening a USB serial device on an Arduino-based board can assert DTR and reset
-the board. On reset, AUTOSTART runs, and `POWEROFF` is commented out at myAutomation.ino:159, so
-track power may come on. Bench-verify before any live open (see section 9).
+Open-time hazard: opening a USB serial device can raise DTR/RTS and reset the board (unconfirmed
+for the CSB1). Corrected: in CommandStation-EX 5.6.6 every track output starts OFF
+(TrackManager.cpp:139) and nothing at start-up turns it on, so a reset turns track power OFF and
+loses any running EX-RAIL task. It does not turn power on. Details in docs/lap-test.md, "Serial
+port and track power".
 
 ## 7. Safety posture in this change
 
@@ -206,9 +208,9 @@ timeout, 18 documentation wording, 19 ROW yield, 20 retention, 21 framing and fi
 
 New in this change:
 
-- A. Opening the CSB1 port may reset the board through DTR. Does a reset start AUTOSTART with track
-  power on? Bench-verify with track power off (on the full-size layout: two-person sign-off and
-  e-stop access; on the test track: one person).
+- A. Opening the CSB1 port may reset the board through DTR/RTS (unconfirmed). A reset leaves track
+  power OFF in 5.6.6 (corrected; see above). The supervised lap reports a restart on open, so its
+  first run answers whether the CSB1 resets.
 - B. Fixed: SEQUENCE(201) now ends with DONE (correction 2).
 - C. A bare `<Q>` reply is treated as an unparsed sensor line. It is not counted as liveness and
   does not fail a sent row unless that row tracks sensors. If the CSB1 answers `<Q>` with no
