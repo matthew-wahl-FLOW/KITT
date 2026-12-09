@@ -23,10 +23,13 @@ Check the map against the sketch (no hardware):
 python3 -m services.pi_services.dispatch_map --map kitt/layouts/oval-4x8/map.toml --sketch kitt/layouts/oval-4x8/myAutomation.ino
 ```
 
-## Assumptions (check these)
+## Assumptions
 
-- **HO scale, 22" radius curves.** Curve centres 46" apart, so each straight is about 46"
-  long, with roughly 2" between the track centre line and the table edge.
+- **HO scale, 22" radius curves** (confirmed 2026-12-09). Curve centres 46" apart, so each
+  straight is about 46" long, with roughly 2" between the track centre line and the table edge.
+
+Still to check against the real table and turnouts:
+
 - **Bypasses on the inside** of each straight at 2" track centres. With #4 or #5 turnouts about
   9" long, the isolated sections between the turnouts are about 22" long, enough for one
   short loco or a loco and a car or two. Measure your loco 6313 and train before cutting gaps.
