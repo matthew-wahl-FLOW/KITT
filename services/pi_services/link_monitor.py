@@ -1,0 +1,943 @@
+"""KITT Link Monitor: a read-only window on the Pi's serial links.
+
+Shows what KITT's own serial code sends to and receives from the EX-CSB1 command station (left
+pane) and the Arduino Mega RFID reader (right pane). The serial transports send a copy of every
+line to a Unix datagram socket (services/pi_services/link_tap.py); this program listens on that
+socket and draws it. It never opens a serial port, never writes to a board and never changes
+track power or motion. See docs/link-monitor.md.
+
+THIS SCREEN IS NOT A SAFETY DEVICE. It shows what was last seen on a link, which can be stale or
+missing. Never use it to decide that track power is off.
+
+Run from the repo root:
+
+    python3 -m services.pi_services.link_monitor            # live, full window
+    python3 -m services.pi_services.link_monitor --compact  # one status line per link
+    python3 -m services.pi_services.link_monitor --demo     # scripted fake traffic, no hardware
+    python3 -m services.pi_services.link_monitor --replay services/data/link_monitor.jsonl
+
+Keys: p pause, f filter, q quit.
+
+Uses `rich` for the window when it is installed and stdout is a terminal; otherwise (or with
+--headless) it prints one plain line per event. Python 3.11 compatible.
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import datetime as dt
+import json
+import os
+import pathlib
+import select
+import signal
+import socket
+import stat
+import sys
+import time
+from dataclasses import dataclass, field
+from typing import Callable, Deque, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from services.pi_services import link_decode as ld
+from services.pi_services import link_tap as lt
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+DEFAULT_LOG = REPO / "services" / "data" / "link_monitor.jsonl"
+LOG_MAX_BYTES = 5_000_000
+RELOAD_EVENTS = 200
+PANE_KEEP = 1000
+HOLDER_SCAN_S = 2.0
+TICK_S = 0.1
+
+# Device names to look for in /proc/*/fd. These are only compared as strings; never opened.
+DEFAULT_PORTS = {"csb1": "/dev/ttyUSB0", "rfid": "/dev/ttyACM0"}
+TITLES = {"csb1": "CSB1  ·  DCC-EX command station", "rfid": "ARDUINO MEGA  ·  RFID reader"}
+SHORT = {"csb1": "CSB1", "rfid": "RFID"}
+FILTERS = ("all", "no noise", "important")
+DISCLAIMER = "NOT A SAFETY DEVICE: never use this screen to decide track power is off."
+
+ARROWS = {"tx": "→", "rx": "←", "refused": "✖", "open": "◆", "close": "◇", "linkdown": "⚠"}
+STYLES = {"tx": "cyan", "rx": "green", "refused": "bold red", "open": "yellow", "close": "yellow",
+          "linkdown": "bold yellow"}
+IMPORTANT_KINDS = {ld.POWER, ld.ESTOP, ld.RESTART, ld.ERROR, ld.TAG, ld.LOCO, ld.EXRAIL}
+
+
+# --------------------------------------------------------------------------------------------
+# Events and state
+
+
+@dataclass
+class Event:
+    ts: float
+    link: str
+    dir: str
+    line: str
+    note: str = ""
+    pid: int = 0
+    prog: str = ""
+    history: bool = False
+    seq: int = 0
+    _meaning: Optional[ld.Meaning] = field(default=None, repr=False, compare=False)
+
+    @classmethod
+    def from_dict(cls, d) -> Optional["Event"]:
+        """A validated event, or None for anything malformed."""
+        try:
+            if not isinstance(d, dict):
+                return None
+            link, direction = d.get("link"), d.get("dir")
+            if link not in lt.LINKS or direction not in lt.DIRECTIONS:
+                return None
+            ts = float(d.get("ts"))
+            pid = int(d.get("pid") or 0)
+            return cls(ts=ts, link=link, dir=direction, line=str(d.get("line", ""))[:lt.MAX_LINE_CHARS],
+                       note=str(d.get("note", ""))[:lt.MAX_LINE_CHARS], pid=pid,
+                       prog=str(d.get("prog", ""))[:80])
+        except (TypeError, ValueError):
+            return None
+
+    def to_dict(self) -> dict:
+        return {"ts": self.ts, "link": self.link, "dir": self.dir, "line": self.line, "note": self.note,
+                "pid": self.pid, "prog": self.prog}
+
+    @property
+    def meaning(self) -> ld.Meaning:
+        if self._meaning is None:
+            self._meaning = ld.describe(self.link, self.dir, self.line, self.note)
+        return self._meaning
+
+
+def keep(event: Event, mode: str) -> bool:
+    if mode == "all":
+        return True
+    if mode == "no noise":
+        return not event.meaning.noise
+    return event.dir in ("refused", "open", "close", "linkdown") or event.meaning.kind in IMPORTANT_KINDS
+
+
+class MonitorState:
+    def __init__(self) -> None:
+        self.panes: Dict[str, Deque[Event]] = {link: collections.deque(maxlen=PANE_KEEP) for link in lt.LINKS}
+        self.last = ld.LastSeen()
+        self.counts: Dict[str, collections.Counter] = {link: collections.Counter() for link in lt.LINKS}
+        self.last_ts: Dict[str, float] = {}
+        self.tapped_pids: Dict[str, Dict[int, str]] = {link: {} for link in lt.LINKS}
+        self.holders: Dict[str, Tuple[str, str]] = {link: ("not scanned yet", "dim") for link in lt.LINKS}
+        self.filter_index = 0
+        self.paused = False
+        self.frozen: Dict[str, List[Event]] = {}
+        self.new_while_paused = 0
+        self.status = ""            # source status (listening on ..., demo, replay ...)
+        self.status_style = "dim"
+        self.log_error = ""
+        self.version = 0            # bumps on every change, so the window redraws only when needed
+        self.seq = 0                # numbers every ingested event
+
+    @property
+    def filter(self) -> str:
+        return FILTERS[self.filter_index]
+
+    def ingest(self, event: Event) -> None:
+        self.seq += 1
+        event.seq = self.seq
+        self.panes[event.link].append(event)
+        self.last.update(event.link, event.dir, event.line, event.ts)
+        if not event.history:
+            self.counts[event.link][event.dir] += 1
+            self.last_ts[event.link] = event.ts
+            if event.pid:
+                self.tapped_pids[event.link][event.pid] = event.prog
+        if self.paused:
+            self.new_while_paused += 1
+        self.version += 1
+
+    def toggle_pause(self) -> None:
+        self.paused = not self.paused
+        self.frozen = {link: list(pane) for link, pane in self.panes.items()} if self.paused else {}
+        self.new_while_paused = 0
+        self.version += 1
+
+    def cycle_filter(self) -> None:
+        self.filter_index = (self.filter_index + 1) % len(FILTERS)
+        self.version += 1
+
+    def visible(self, link: str, limit: int) -> List[Event]:
+        source: Iterable[Event] = self.frozen[link] if self.paused else self.panes[link]
+        shown = [e for e in source if keep(e, self.filter)]
+        return shown[-limit:] if limit > 0 else []
+
+
+# --------------------------------------------------------------------------------------------
+# Who holds each port: read /proc/<pid>/fd symlinks. The device itself is never opened.
+
+
+@dataclass(frozen=True)
+class Holder:
+    pid: int
+    comm: str
+    cmdline: str
+
+
+def _read_small(path: str) -> str:
+    try:
+        with open(path, "rb") as f:
+            return f.read(4096).replace(b"\0", b" ").decode("utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def find_port_holders(dev_path: str, proc_root: str = "/proc") -> Tuple[List[Holder], int]:
+    """Processes with ``dev_path`` open, found from /proc/<pid>/fd symlinks. Returns
+    (holders, number of processes whose fds could not be read)."""
+    targets = {dev_path, os.path.realpath(dev_path)}
+    holders: List[Holder] = []
+    unreadable = 0
+    try:
+        entries = os.listdir(proc_root)
+    except OSError:
+        return holders, 0
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        fd_dir = os.path.join(proc_root, entry, "fd")
+        try:
+            fds = os.listdir(fd_dir)
+        except OSError:
+            unreadable += 1
+            continue
+        for fd in fds:
+            try:
+                target = os.readlink(os.path.join(fd_dir, fd))
+            except OSError:
+                continue
+            if target in targets:
+                holders.append(Holder(int(entry), _read_small(os.path.join(proc_root, entry, "comm")),
+                                      _read_small(os.path.join(proc_root, entry, "cmdline"))))
+                break
+    return holders, unreadable
+
+
+def is_jmri(holder: Holder) -> bool:
+    text = f"{holder.comm} {holder.cmdline}".lower()
+    return "java" in holder.comm.lower() or "jmri" in text or "decoderpro" in text or "panelpro" in text
+
+
+def describe_holders(link: str, dev_path: str, holders: Sequence[Holder], unreadable: int,
+                     tapped: Dict[int, str]) -> Tuple[str, str]:
+    """(text, style) for the line under each pane title."""
+    if not holders:
+        hidden = f" ({unreadable} processes not readable)" if unreadable else ""
+        return f"{dev_path}: no program has it open{hidden}", "dim"
+    parts, style = [], "green"
+    for h in holders:
+        name = h.comm or "?"
+        if is_jmri(h):
+            parts.append(f"JMRI ({name}) pid {h.pid}: traffic not visible")
+            style = "bold yellow"
+        elif h.pid in tapped:
+            parts.append(f"{tapped[h.pid] or name} pid {h.pid}: tapped")
+        else:
+            hint = " (add the PR 20 tap hook)" if link == "rfid" and "rfid_bridge" in h.cmdline else ""
+            parts.append(f"{name} pid {h.pid}: not tapped, traffic not visible{hint}")
+            style = "bold yellow"
+    return f"{dev_path} held by " + "; ".join(parts), style
+
+
+# --------------------------------------------------------------------------------------------
+# Sources
+
+
+class MonitorBusy(Exception):
+    """Another monitor is already listening on the socket."""
+
+
+class SocketSource:
+    """Listens on the tap socket. If another monitor holds it, keeps retrying instead of exiting,
+    so an autostart respawn loop cannot spin."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.sock: Optional[socket.socket] = None
+        self._next_try = 0.0
+        self.error = ""
+
+    def _bind(self) -> None:
+        if os.path.lexists(self.path):
+            mode = os.lstat(self.path).st_mode
+            if not stat.S_ISSOCK(mode):
+                raise MonitorBusy(f"{self.path} exists and is not a socket")
+            probe = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            try:
+                probe.connect(self.path)
+            except (ConnectionRefusedError, FileNotFoundError):
+                os.unlink(self.path)      # stale socket left by a monitor that died
+            else:
+                raise MonitorBusy(f"another KITT Link Monitor is listening on {self.path}")
+            finally:
+                probe.close()
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC)
+        try:
+            old = os.umask(0o077)
+            try:
+                sock.bind(self.path)
+            finally:
+                os.umask(old)
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+            except OSError:
+                pass
+        except BaseException:
+            sock.close()
+            raise
+        self.sock = sock
+
+    def poll(self, now: float) -> None:
+        if self.sock is not None or now < self._next_try:
+            return
+        try:
+            self._bind()
+            self.error = ""
+        except (OSError, MonitorBusy) as exc:
+            self.error = str(exc)
+            self._next_try = now + 5.0
+
+    def fileno(self) -> Optional[int]:
+        return self.sock.fileno() if self.sock is not None else None
+
+    def drain(self, now: float) -> List[Event]:
+        self.poll(now)
+        events: List[Event] = []
+        if self.sock is None:
+            return events
+        for _ in range(2000):
+            try:
+                data = self.sock.recv(65536)
+            except (BlockingIOError, InterruptedError):
+                break
+            except OSError as exc:
+                self.error = str(exc)
+                break
+            try:
+                event = Event.from_dict(json.loads(data.decode("utf-8", errors="replace")))
+            except ValueError:
+                event = None
+            if event is not None:
+                events.append(event)
+        return events
+
+    def describe(self) -> Tuple[str, str]:
+        if self.sock is not None:
+            return f"LIVE · listening on {self.path}", "green"
+        return f"NOT LISTENING · {self.error or 'starting'} (retrying)", "bold yellow"
+
+    def close(self) -> None:
+        sock, self.sock = self.sock, None
+        if sock is None:
+            return
+        sock.close()
+        try:
+            os.unlink(self.path)
+        except OSError:
+            pass
+
+
+# A short scripted session: open, clear, power on, lap, RFID reads, a refusal, stop, restart.
+DEMO_SCRIPT: Tuple[Tuple[float, str, str, str, str], ...] = (
+    (0.4, "rfid", "open", "/dev/ttyACM0", "115200 baud"),
+    (0.2, "rfid", "rx", "READY rfid_reader_mega", ""),
+    (0.4, "csb1", "open", "/dev/ttyUSB0", "115200 baud, flock held"),
+    (0.3, "csb1", "rx", "<iDCC-EX V-5.6.6 / MEGA / EX-CSB1 G-c389fe9>", ""),
+    (0.2, "csb1", "rx", "<* LCD3:Ready *>", ""),
+    (0.6, "csb1", "tx", "<0>", ""),
+    (0.1, "csb1", "rx", "<p0>", ""),
+    (0.2, "csb1", "tx", "</ KILL ALL>", ""),
+    (0.2, "csb1", "tx", "<!>", ""),
+    (0.2, "csb1", "tx", "</ FREE 1>", ""),
+    (0.8, "csb1", "tx", "<1 MAIN>", ""),
+    (0.1, "csb1", "rx", "<p1 MAIN>", ""),
+    (0.6, "csb1", "tx", "</ START 101>", ""),
+    (0.2, "csb1", "rx", "<l 6313 0 128 1>", ""),
+    (0.3, "csb1", "rx", "<l 6313 0 128 3>", ""),
+    (1.0, "csb1", "rx", "<l 6313 0 151 3>", ""),
+    (0.4, "csb1", "rx", "<* EXRAIL(201) horn *>", ""),
+    (0.8, "rfid", "rx", "TAG 0A1B2C3D4E", ""),
+    (0.3, "csb1", "rx", "<Q 40>", ""),
+    (0.6, "csb1", "refused", "<t 6313 50 1>", "command not allowed in a supervised run: '<t 6313 50 1>'"),
+    (0.5, "csb1", "rx", "<q 40>", ""),
+    (0.9, "rfid", "rx", "ERR checksum", ""),
+    (0.4, "rfid", "rx", "TAG 00FFEE1122", ""),
+    (1.0, "csb1", "rx", "<l 6313 0 128 3>", ""),
+    (0.3, "csb1", "tx", "</ KILL ALL>", ""),
+    (0.1, "csb1", "tx", "<!>", ""),
+    (0.1, "csb1", "rx", "<l 6313 0 129 3>", ""),
+    (0.3, "csb1", "tx", "<0>", ""),
+    (0.1, "csb1", "rx", "<p0>", ""),
+    (0.1, "csb1", "tx", "</ FREE 1>", ""),
+    (0.1, "csb1", "tx", "<F 6313 1 0>", ""),
+    (0.1, "csb1", "tx", "<F 6313 0 0>", ""),
+    (0.1, "csb1", "tx", "<F 6313 2 0>", ""),
+    (0.1, "csb1", "rx", "<X>", ""),
+    (0.6, "csb1", "close", "/dev/ttyUSB0", ""),
+    (0.8, "rfid", "linkdown", "", "serial port closed (EOF)"),
+)
+DEMO_PID = 4242
+
+
+class DemoSource:
+    """Plays DEMO_SCRIPT in a loop as if it came from the socket. Fake data, labelled DEMO."""
+
+    def __init__(self, clock: Callable[[], float] = time.time, speed: float = 1.0) -> None:
+        self._clock = clock
+        self._speed = max(0.05, speed)
+        self._index = 0
+        self._due = clock() + DEMO_SCRIPT[0][0] / self._speed
+
+    def fileno(self) -> Optional[int]:
+        return None
+
+    def drain(self, now: float) -> List[Event]:
+        events: List[Event] = []
+        if now - self._due > 5.0:       # fell far behind (suspended?): skip ahead, do not flood
+            self._due = now
+        while now >= self._due and len(events) < 50:
+            _, link, direction, line, note = DEMO_SCRIPT[self._index]
+            prog = "lap_scheduler supervised (demo)" if link == "csb1" else "rfid_bridge (demo)"
+            events.append(Event(ts=self._clock(), link=link, dir=direction, line=line, note=note,
+                                pid=DEMO_PID if link == "csb1" else DEMO_PID + 1, prog=prog))
+            self._index = (self._index + 1) % len(DEMO_SCRIPT)
+            self._due += DEMO_SCRIPT[self._index][0] / self._speed
+        return events
+
+    def describe(self) -> Tuple[str, str]:
+        return "DEMO · scripted fake traffic, no hardware", "bold magenta"
+
+    def close(self) -> None:
+        pass
+
+
+def read_jsonl(path: pathlib.Path, limit: Optional[int] = None) -> List[Event]:
+    """Events from a JSONL file (malformed lines skipped). With limit, only the last ``limit``."""
+    out: Deque[Event] = collections.deque(maxlen=limit)
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            try:
+                event = Event.from_dict(json.loads(raw))
+            except ValueError:
+                continue
+            if event is not None:
+                out.append(event)
+    return list(out)
+
+
+class ReplaySource:
+    def __init__(self, path: pathlib.Path) -> None:
+        self.path = path
+        self._events = read_jsonl(path)
+
+    def fileno(self) -> Optional[int]:
+        return None
+
+    def drain(self, now: float) -> List[Event]:
+        events, self._events = self._events, []
+        return events
+
+    @property
+    def finished(self) -> bool:
+        return not self._events
+
+    def describe(self) -> Tuple[str, str]:
+        return f"REPLAY · {self.path}", "bold magenta"
+
+    def close(self) -> None:
+        pass
+
+
+class JsonlLog:
+    """Appends live events to a JSONL file. Rotates to <name>.1 past LOG_MAX_BYTES. Never raises."""
+
+    def __init__(self, path: pathlib.Path, max_bytes: int = LOG_MAX_BYTES) -> None:
+        self.path = path
+        self.max_bytes = max_bytes
+        self.error = ""
+        self._f = None
+
+    def append(self, event: Event) -> None:
+        try:
+            if self._f is None:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self._f = open(self.path, "a", encoding="utf-8")
+            self._f.write(json.dumps(event.to_dict(), separators=(",", ":")) + "\n")
+            self._f.flush()
+            if self._f.tell() > self.max_bytes:
+                self._f.close()
+                self._f = None
+                os.replace(self.path, self.path.with_name(self.path.name + ".1"))
+        except OSError as exc:
+            self.error = f"log not written: {exc}"
+
+    def close(self) -> None:
+        try:
+            if self._f is not None:
+                self._f.close()
+        except OSError:
+            pass
+        self._f = None
+
+
+# --------------------------------------------------------------------------------------------
+# Formatting
+
+
+def fmt_ts(ts: float) -> str:
+    t = dt.datetime.fromtimestamp(ts)
+    return t.strftime("%H:%M:%S.") + f"{t.microsecond // 1000:03d}"
+
+
+def fmt_age(seconds: float) -> str:
+    if seconds < 0:
+        seconds = 0.0
+    if seconds < 10:
+        return f"{seconds:.1f} s ago"
+    if seconds < 120:
+        return f"{seconds:.0f} s ago"
+    if seconds < 7200:
+        return f"{seconds / 60:.0f} min ago"
+    if seconds < 172800:
+        return f"{seconds / 3600:.0f} h ago"
+    return f"{seconds / 86400:.0f} days ago"
+
+
+def event_style(event: Event) -> str:
+    if event.dir in ("tx", "rx") and event.meaning.noise:
+        return "dim"
+    style = STYLES[event.dir]
+    if event.dir == "rx" and event.meaning.kind in (ld.ERROR, ld.RESTART):
+        style = "bold green"
+    return style
+
+
+def plain_line(event: Event) -> str:
+    meaning = event.meaning.text
+    tail = f"  {meaning}" if meaning else ""
+    return f"{fmt_ts(event.ts)} {SHORT[event.link]:<4} {ARROWS[event.dir]} {event.line}{tail}"
+
+
+def fact_text(fact: Optional[ld.Fact], now: float) -> str:
+    return f"{fact.value} ({fmt_age(now - fact.ts)})" if fact else "not seen"
+
+
+def compact_line(state: MonitorState, link: str, now: float) -> str:
+    holder, _ = state.holders[link]
+    counts = state.counts[link]
+    last = state.panes[link][-1] if state.panes[link] else None
+    last_text = f"last {ARROWS[last.dir]} {last.line or last.meaning.text} {fmt_age(now - last.ts)}" if last else "no traffic"
+    if link == "csb1":
+        seen = f"power {fact_text(state.last.power, now)} | loco {ld.WATCH_LOCO} {fact_text(state.last.loco, now)}"
+    else:
+        seen = f"tag {fact_text(state.last.tag, now)}"
+    return (f"{SHORT[link]} | {holder} | last seen: {seen} | {last_text} | "
+            f"tx {counts['tx']} rx {counts['rx']} refused {counts['refused']}")
+
+
+# --------------------------------------------------------------------------------------------
+# Renderers
+
+
+class PlainRenderer:
+    """One line per event. Used headless, when stdout is not a terminal, or without rich."""
+
+    def __init__(self, out, compact: bool = False) -> None:
+        self.out = out
+        self.compact = compact
+        self.printed_seq = 0
+        self._last_status = 0.0
+        self._started = False
+
+    def start(self, state: MonitorState) -> None:
+        self.out.write(f"KITT LINK MONITOR · {state.status}\n{DISCLAIMER}\n")
+        self.out.flush()
+
+    def update(self, state: MonitorState, now: float, force: bool = False) -> None:
+        if self.compact:
+            if force or now - self._last_status >= 1.0:
+                self._last_status = now
+                for link in lt.LINKS:
+                    self.out.write(compact_line(state, link, now) + "\n")
+                self.out.flush()
+            return
+        if state.paused:
+            return
+        pending = [e for link in lt.LINKS for e in state.panes[link]
+                   if e.seq > self.printed_seq and keep(e, state.filter)]
+        self.printed_seq = state.seq
+        for event in sorted(pending, key=lambda e: e.seq):
+            self.out.write(plain_line(event) + "\n")
+        if pending:
+            self.out.flush()
+
+    def stop(self) -> None:
+        try:
+            self.out.flush()
+        except (OSError, ValueError):
+            pass
+
+
+class RichRenderer:
+    def __init__(self, compact: bool = False, console=None) -> None:
+        from rich.console import Console
+        from rich.live import Live
+
+        self.compact = compact
+        self.console = console or Console()
+        self.live = Live(console=self.console, screen=not compact, auto_refresh=False, transient=False,
+                         redirect_stdout=False, redirect_stderr=False)
+        self._drawn = (-1, -1.0)
+
+    def start(self, state: MonitorState) -> None:
+        self.live.start()
+
+    def stop(self) -> None:
+        self.live.stop()
+
+    def update(self, state: MonitorState, now: float, force: bool = False) -> None:
+        # Redraw on change, and twice a second so the "ago" times stay current.
+        key = (state.version, round(now * 2))
+        if not force and key == self._drawn:
+            return
+        self._drawn = key
+        self.live.update(self.render(state, now), refresh=True)
+
+    # -- building the picture --
+
+    def render(self, state: MonitorState, now: float):
+        if self.compact:
+            return self._render_compact(state, now)
+        return self._render_full(state, now)
+
+    def _render_compact(self, state: MonitorState, now: float):
+        from rich.text import Text
+
+        lines = []
+        for link in lt.LINKS:
+            _, style = state.holders[link]
+            text = Text(compact_line(state, link, now), style=style if style != "green" else "")
+            text.no_wrap, text.overflow = True, "ellipsis"
+            lines.append(text)
+        joined = Text("\n").join(lines)
+        joined.no_wrap, joined.overflow = True, "ellipsis"
+        return joined
+
+    def _header(self, state: MonitorState, now: float):
+        from rich.table import Table
+        from rich.text import Text
+
+        grid = Table.grid(expand=True, padding=(0, 2))
+        for _ in range(4):
+            grid.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
+        last = state.last
+
+        def cell(label: str, fact: Optional[ld.Fact], hot: Callable[[str], str]) -> Text:
+            text = Text(f"{label}\n", style="dim")
+            if fact is None:
+                text.append("not seen", style="dim")
+            else:
+                text.append(fact.value, style=hot(fact.value))
+                text.append(f"  {fmt_age(now - fact.ts)}", style="dim")
+            return text
+
+        def power_style(v: str) -> str:
+            return "bold red" if v.startswith("ON") else "bold green" if v.startswith("OFF") else "bold yellow"
+
+        restart = last.csb1_restart
+        estop = last.estop_sent
+        extra = Text("CSB1 restart / e-stop sent\n", style="dim")
+        extra.append(fmt_age(now - restart.ts) if restart else "none seen", style="yellow" if restart else "dim")
+        extra.append(" / ", style="dim")
+        extra.append(fmt_age(now - estop.ts) if estop else "none seen", style="yellow" if estop else "dim")
+        grid.add_row(cell("TRACK POWER (last seen)", last.power, power_style),
+                     cell(f"LOCO {ld.WATCH_LOCO} (last seen)", last.loco,
+                          lambda v: "bold red" if "EMERGENCY" in v else "bold cyan"),
+                     cell("LAST RFID TAG (last seen)", last.tag, lambda v: "bold magenta"),
+                     extra)
+        status = Text()
+        status.append(" KITT LINK ", style="bold black on cyan")
+        status.append("  ")
+        status.append(state.status, style=state.status_style)
+        if state.paused:
+            status.append(f"   ⏸ PAUSED ({state.new_while_paused} new)", style="bold black on yellow")
+        status.append(f"   filter: {state.filter}", style="bold" if state.filter != "all" else "dim")
+        if state.log_error:
+            status.append(f"   {state.log_error}", style="yellow")
+        outer = Table.grid(expand=True)
+        outer.add_column(no_wrap=True, overflow="ellipsis")
+        outer.add_row(status)
+        outer.add_row(grid)
+        return outer
+
+    def _pane(self, state: MonitorState, link: str, rows: int, now: float):
+        from rich.panel import Panel
+        from rich.text import Text
+
+        holder_text, holder_style = state.holders[link]
+        body = Text(no_wrap=True, overflow="ellipsis")
+        body.append(holder_text + "\n", style=holder_style)
+        events = state.visible(link, max(0, rows - 1))
+        if not events:
+            body.append("no traffic seen" if link == "csb1" else
+                        "no traffic seen (the RFID bridge needs the tap hook from PR 20)", style="dim")
+        for i, event in enumerate(events):
+            style = "dim" if event.history else event_style(event)
+            line = Text(no_wrap=True, overflow="ellipsis")
+            line.append(fmt_ts(event.ts), style="dim")
+            line.append(f" {ARROWS[event.dir]} ", style=style)
+            if event.line:
+                line.append(event.line + "  ", style=style if not event.history else "dim")
+            meaning = event.meaning.text
+            if meaning:
+                line.append(meaning, style="dim" if event.history or event.meaning.noise else
+                            ("bold red" if event.dir == "refused" else "white"))
+            body.append_text(line)
+            if i < len(events) - 1:
+                body.append("\n")
+        counts = state.counts[link]
+        subtitle = f"tx {counts['tx']} · rx {counts['rx']} · refused {counts['refused']}"
+        border = "red" if counts["refused"] and events and events[-1].dir == "refused" else "bright_black"
+        return Panel(body, title=f"[bold]{TITLES[link]}[/]", subtitle=subtitle, border_style=border,
+                     title_align="left", subtitle_align="right")
+
+    def _render_full(self, state: MonitorState, now: float):
+        from rich.layout import Layout
+        from rich.text import Text
+
+        height = self.console.size.height
+        header_rows, footer_rows = 3, 1
+        pane_rows = max(1, height - header_rows - footer_rows - 2)
+        layout = Layout()
+        layout.split_column(Layout(name="header", size=header_rows), Layout(name="body"),
+                            Layout(name="footer", size=footer_rows))
+        layout["header"].update(self._header(state, now))
+        layout["body"].split_row(Layout(self._pane(state, "csb1", pane_rows, now)),
+                                 Layout(self._pane(state, "rfid", pane_rows, now)))
+        footer = Text(no_wrap=True, overflow="ellipsis")
+        footer.append(" p ", style="bold black on white")
+        footer.append(" pause  ")
+        footer.append(" f ", style="bold black on white")
+        footer.append(" filter  ")
+        footer.append(" q ", style="bold black on white")
+        footer.append(" quit   ")
+        footer.append("→ Pi to board  ", style="cyan")
+        footer.append("← board to Pi  ", style="green")
+        footer.append("✖ refused  ", style="red")
+        footer.append("◆◇⚠ link  ", style="yellow")
+        footer.append(DISCLAIMER, style="bold red")
+        layout["footer"].update(footer)
+        return layout
+
+
+# --------------------------------------------------------------------------------------------
+# Keyboard: only the monitor's own terminal (stdin), in cbreak mode, restored on exit.
+
+
+class Keys:
+    def __init__(self) -> None:
+        self.fd: Optional[int] = None
+        self._saved = None
+
+    def start(self) -> None:
+        if not sys.stdin.isatty():
+            return
+        import termios
+        import tty
+
+        self.fd = sys.stdin.fileno()
+        self._saved = termios.tcgetattr(sys.stdin.fileno())
+        tty.setcbreak(sys.stdin.fileno())
+
+    def read(self) -> str:
+        if self.fd is None:
+            return ""
+        try:
+            readable, _, _ = select.select([self.fd], [], [], 0)
+            return os.read(self.fd, 32).decode("utf-8", errors="ignore") if readable else ""
+        except OSError:
+            return ""
+
+    def stop(self) -> None:
+        if self.fd is None or self._saved is None:
+            return
+        import termios
+
+        try:
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, self._saved)
+        except termios.error:
+            pass
+        self.fd = None
+
+
+# --------------------------------------------------------------------------------------------
+# Main loop
+
+
+def scan_holders(state: MonitorState, ports: Dict[str, str], proc_root: str = "/proc") -> None:
+    for link, dev in ports.items():
+        holders, unreadable = find_port_holders(dev, proc_root)
+        state.holders[link] = describe_holders(link, dev, holders, unreadable, state.tapped_pids[link])
+    state.version += 1
+
+
+def demo_holders(state: MonitorState) -> None:
+    state.holders["csb1"] = (f"/dev/ttyUSB0 held by lap_scheduler supervised (demo) pid {DEMO_PID}: tapped", "green")
+    state.holders["rfid"] = (f"/dev/ttyACM0 held by rfid_bridge (demo) pid {DEMO_PID + 1}: tapped", "green")
+
+
+class _Stop(Exception):
+    pass
+
+
+def _on_signal(signum, frame):
+    raise _Stop()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="KITT Link Monitor: read-only view of the Pi's serial links. "
+                                            "Not a safety device.")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--demo", action="store_true", help="show scripted fake traffic (no hardware, no socket)")
+    mode.add_argument("--replay", type=pathlib.Path, metavar="FILE", help="show a saved JSONL log")
+    p.add_argument("--compact", action="store_true", help="one status line per link")
+    p.add_argument("--headless", action="store_true", help="plain text lines, no window (also used without rich)")
+    p.add_argument("--duration", type=float, help="exit after this many seconds")
+    p.add_argument("--socket", default=None, help="tap socket path (default: as link_tap.default_socket_path)")
+    p.add_argument("--log", type=pathlib.Path, default=DEFAULT_LOG, help="JSONL log of live events")
+    p.add_argument("--no-log", action="store_true", help="do not write or reload the JSONL log")
+    p.add_argument("--csb1-port", default=DEFAULT_PORTS["csb1"], help="CSB1 device name to look for in /proc")
+    p.add_argument("--rfid-port", default=DEFAULT_PORTS["rfid"], help="RFID Mega device name to look for in /proc")
+    p.add_argument("--demo-speed", type=float, default=1.0, help=argparse.SUPPRESS)
+    return p
+
+
+def _rich_available() -> bool:
+    try:
+        import rich  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def run(args, out=None, clock: Callable[[], float] = time.time) -> int:
+    out = out or sys.stdout
+    state = MonitorState()
+    ports = {"csb1": args.csb1_port, "rfid": args.rfid_port}
+    log: Optional[JsonlLog] = None
+
+    if args.demo:
+        source = DemoSource(clock, speed=args.demo_speed)
+        demo_holders(state)
+    elif args.replay is not None:
+        try:
+            source = ReplaySource(args.replay)
+        except OSError as exc:
+            print(f"cannot read {args.replay}: {exc}", file=sys.stderr)
+            return 1
+        for link in lt.LINKS:
+            state.holders[link] = ("replay: port holders not shown", "dim")
+    else:
+        source = SocketSource(args.socket or lt.default_socket_path())
+        if not args.no_log:
+            log = JsonlLog(args.log)
+            if args.log.exists():
+                try:
+                    for event in read_jsonl(args.log, RELOAD_EVENTS):
+                        event.history = True
+                        state.ingest(event)
+                except OSError:
+                    pass
+
+    interactive = out is sys.stdout and sys.stdout.isatty() and not args.headless
+    if interactive and _rich_available():
+        renderer = RichRenderer(compact=args.compact)
+    else:
+        renderer = PlainRenderer(out, compact=args.compact)
+        renderer.printed_seq = state.seq     # do not reprint reloaded history in plain mode
+
+    keys = Keys()
+    old_handlers = {}
+    if threading_is_main():
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            try:
+                old_handlers[sig] = signal.signal(sig, _on_signal)
+            except (ValueError, OSError):
+                pass
+
+    if isinstance(source, SocketSource):
+        source.poll(clock())
+    start = time.monotonic()
+    next_scan = 0.0
+    state.status, state.status_style = source.describe()
+    try:
+        if interactive:
+            keys.start()
+        renderer.start(state)
+        while True:
+            now_mono = time.monotonic()
+            now = clock()
+            for event in source.drain(now):
+                state.ingest(event)
+                if log is not None:
+                    log.append(event)
+            if log is not None and log.error:
+                state.log_error = log.error
+            state.status, state.status_style = source.describe()
+            if isinstance(source, SocketSource) and now_mono >= next_scan:
+                scan_holders(state, ports)
+                next_scan = now_mono + HOLDER_SCAN_S
+            for ch in keys.read():
+                if ch in "qQ":
+                    return 0
+                if ch in "pP ":
+                    state.toggle_pause()
+                elif ch in "fF":
+                    state.cycle_filter()
+            renderer.update(state, now)
+            if isinstance(source, ReplaySource) and not interactive and source.finished:
+                renderer.update(state, now, force=True)
+                return 0
+            if args.duration is not None and now_mono - start >= args.duration:
+                renderer.update(state, now, force=True)
+                return 0
+            fds = [fd for fd in (source.fileno(), keys.fd) if fd is not None]
+            try:
+                select.select(fds, [], [], TICK_S)
+            except (OSError, ValueError):
+                time.sleep(TICK_S)
+    except (KeyboardInterrupt, _Stop):
+        return 0
+    finally:
+        keys.stop()
+        try:
+            renderer.stop()
+        finally:
+            source.close()
+            if log is not None:
+                log.close()
+            for sig, handler in old_handlers.items():
+                try:
+                    signal.signal(sig, handler)
+                except (ValueError, OSError):
+                    pass
+
+
+def threading_is_main() -> bool:
+    import threading
+
+    return threading.current_thread() is threading.main_thread()
+
+
+def main(argv: Optional[list] = None) -> int:
+    args = build_parser().parse_args(argv)
+    return run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

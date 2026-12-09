@@ -52,6 +52,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 from services.pi_services import dccex_serial as dcc
 from services.pi_services import dispatch_map as dm
 from services.pi_services import dispatcher as dp
+from services.pi_services import link_tap as lt
 from services.pi_services import supervised_lap as sl
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -342,7 +343,8 @@ def build_dispatcher(map_path, *, live: bool, target: str = DEFAULT_TARGET,
     # exists yet (docs/dispatch-design.md), so this raises DispatchError today. The port is opened
     # only after the dispatcher accepts the configuration.
     transport = dcc.SerialTransport(dmap.site.csb1_port, dmap.site.csb1_baud, dmap.site.command_timeout_s,
-                                    arm_live=True, logger=logger)
+                                    arm_live=True, logger=logger,
+                                    tap=lt.LinkTap("csb1", program="lap_scheduler dispatcher"))
     dispatcher = dp.Dispatcher(dmap, transport, live=True, store=None, logger=logger)
     transport.open()
     return dispatcher, transport
@@ -610,7 +612,8 @@ def cmd_supervised(args) -> int:
         print(f"\nCancelled before the port was opened: {exc or 'Ctrl-C'}. Nothing was sent.")
         return 1
     transport = dcc.SupervisedSerialTransport(port, baud, dmap.site.command_timeout_s,
-                                              allowed_commands=sl.SUPERVISED_COMMANDS, arm_live=True)
+                                              allowed_commands=sl.SUPERVISED_COMMANDS, arm_live=True,
+                                              tap=lt.LinkTap("csb1", program="lap_scheduler supervised"))
     runner = sl.SupervisedLap(transport, lap_ms, ask=input, say=print)
     result, code = "error", 2
     try:
