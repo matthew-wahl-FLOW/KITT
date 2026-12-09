@@ -11,8 +11,10 @@ At 08:00, 12:00 and 17:00 (Pi local time) loco 6313 does one lap of the main loo
    already held, the lap is dropped and the loco is not touched.
 2. The route sets turnouts 1 and 2 for the main loop and starts `SEQUENCE(201)` driving 6313.
 3. Lights (F0) and bell (F1) on, then three short horn blasts (F2).
-4. Forward at speed 25 for 30 seconds, the placeholder lap, with bell and lights still on.
-5. Stop, wait 2 s, bell off, lights off, release the main-loop block.
+4. Forward at speed 25 for 30 seconds, the placeholder lap, with bell and lights still on. The
+   command station eases the start (about 2.5-3 s to speed 25).
+5. Stop gently (about 1.5 s), wait 2 s, set 6313 back to abrupt stops, bell off, lights off, and
+   release the main-loop block.
 
 | Part | Where |
 |---|---|
@@ -34,8 +36,8 @@ person watching. It does not use the dispatcher, which stays locked for unattend
 python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0
 ```
 
-The CSB1 was flashed with this sketch on 2026-12-09 (see "Flashed build" below). Before the first
-run, check in DecoderPro that 6313 uses F0 lights, F1 bell, F2 horn.
+The CSB1 was flashed with this sketch on 2026-12-09 (see "Flashed build" below). 6313's function
+map was read from the decoder the same day: F0 lights, F1 bell, F2 horn (see "Loco 6313 decoder").
 
 What it does, step by step:
 
@@ -136,6 +138,54 @@ sent:
 
 The bench check of the track outputs during boot (above) has not been done yet.
 
+## Loco 6313 decoder
+
+Read and set on the CSB1 programming track on 2026-12-09:
+
+- The decoder is a SoundTraxx Tsunami2 (CV8 = 141) with firmware version 71 (CV7). The JMRI
+  roster lists it as a TSU-21PNEM8 SD40-2.
+- The long address is 6313 (CV17/18 = 216/169).
+- CV29 is now 34, changed from 38. The long address and 28/128 speed steps are kept, and **DC
+  (analog) mode is off**, so the decoder cannot run on plain DC from a wiring fault.
+- The function map uses the Tsunami2 extended map, on the page selected by CV31 = 16 and CV32 = 1:
+  - F0: headlight and backup light (CV257/258 = 0).
+  - F1: bell (CV298 = 1).
+  - F2: horn (CV297 = 2).
+  - The short horn is not mapped (CV300 = 255).
+  - F7: dimmer. F8: mute.
+  - F14: half speed and momentum override (CV276/277 = 14). Not used: see "Momentum" below.
+  - CV32 is left at 3, its normal value.
+- Decoder momentum is off (CV3 = 0, CV4 = 0). The command station applies momentum instead.
+
+JMRI's roster file for 6313 is older than these values and lacks most of the function map. Read the
+loco in DecoderPro and save before any "write all", or CV29 goes back to 38.
+
+## Momentum
+
+Momentum comes from the command station, not the decoder. CommandStation-EX 5.5.1 and later sets it
+per loco, with separate start (accel) and stop (decel) values in ms per DCC speed step.
+
+| Run | Start | Stop |
+|---|---|---|
+| Test lap (sequence 201) | `ACCEL_MS` 120: about 2.5-3 s to speed 25 | `LAP_DECEL_MS` 56: about 1.5 s |
+| Delivery runs (future) | `ACCEL_MS` | **0, instant**, so the car stops exactly where `STOP` is called |
+| Emergency stop (`<!>`, ESTOP, KILL ALL, a task ending) | - | **Always instant**, whatever is set |
+
+Rules:
+- Every sequence that moves a loco sets `MOMENTUM(accel, decel)` first, after `SENDLOCO` or
+  `SETLOCO`, and always with both values. `MOMENTUM(accel)` alone copies accel into decel.
+- A delivery sequence sets `MOMENTUM(ACCEL_MS, 0)` at its start and again just before the stopping
+  `STOP`. A gentle value left by another run then cannot carry over.
+- The test lap puts 6313 back to `MOMENTUM(ACCEL_MS, 0)` after it stops.
+- The values live in RAM only. After a restart every loco has no momentum, so stops are abrupt.
+- `MOMENTUM` in a task with no loco changes the default for all locos. This is one more reason
+  never to start sequence 201 directly.
+- Keep the decoder's CV3 and CV4 at 0. Decoder momentum would add to this ramp and hide the real
+  speed from the command station. Its CV4 could also stretch a delivery stop.
+- Do not use the decoder's F14 momentum override for this. It shares F14 with half speed, and a
+  missed key press would let a delivery stop coast past the spot.
+- Precise delivery stops also need a spot sensor (`SENSOR_DELIVERY_EXIT` 42 is not declared yet).
+
 ## Install on the CSB1
 
 CommandStation-EX only builds EX-RAIL from a file named `myAutomation.h`. Copy
@@ -231,6 +281,9 @@ on the flashed firmware and needs a bench check.
   Plain `AT()` has no timeout. `ATTIMEOUT` ends at once if the loco starts on the sensor, so pass
   the sensor first (`AFTER`). The dispatch target can then move to `confirm = "sensor"`, so no manual `ack` is needed.
 - **Times:** `--times 08:00,12:00,17:00` on `serve`.
+- **Momentum:** `ACCEL_MS` and `LAP_DECEL_MS` in `myAutomation.ino`. A longer lap stop must still
+  finish inside the `DELAY(2000)` after `STOP` and the supervised run's `STOP_SETTLE_S` (2 s). Raise
+  those together if needed. Reflash after a change.
 - **Speed:** `#define LAP_SPEED 25` (EX-RAIL speed: 0 stop, 1 emergency stop, 2-127 = DCC steps 1-126).
 
 ## Other changes in this work
@@ -246,8 +299,9 @@ on the flashed firmware and needs a bench check.
 
 ## Open items
 
-1. The function map (F0 lights, F1 bell, F2 horn) is the common NMRA mapping. Check it against
-   6313's decoder in DecoderPro.
+1. Done 2026-12-09: the function map was read from 6313's decoder (see "Loco 6313 decoder"). Still
+   to do: bench-test the momentum. Time the start and the stop, and confirm that `<!>` sent during
+   the gentle stop halts the loco at once.
 2. Done 2026-12-09: the sketch is built and flashed, and the firmware version is checked (see
    "Flashed build"). Still to do: the boot bench check, then bench-test the lap and the stop
    procedure (test track: one person; full-size layout: two people, e-stop in reach).
