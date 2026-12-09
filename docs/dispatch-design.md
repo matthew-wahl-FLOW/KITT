@@ -184,7 +184,8 @@ Corrections to the design record:
 2. Fixed by the lap test: SEQUENCE(201) had no DONE and ran on into AUTOMATION(10). It now ends
    with DONE (line 117). AUTOMATION 10, 20 and 30 also called one-argument `ROUTE(n)`, which does
    not compile; they now set turnouts with CLOSE/THROW. The sketch was compiled against
-   CommandStation-EX 5.6.6 for AVR (not yet for the CSB1's ESP32).
+   CommandStation-EX 5.6.6 for AVR at the time. It has since been built for the CSB1's ESP32 and
+   flashed (lap-test.md, "Flashed build").
 3. Open question 16 says the RFID bridge reads through the JMRI JSON server. That is wrong. The
    bridge reads the Mega's own USB serial port (`/dev/kitt/rfid0` by default, rfid_bridge.py:217).
    It writes to JMRI over JSON. If JMRI is stopped, reads continue and JMRI writes fail with a

@@ -1,7 +1,8 @@
 # Scheduled lap test (loco 6313)
 
-Status: code and tests, uncommitted. Dry-run only. The sketch compiles against CommandStation-EX
-5.6.6 for AVR (checked here, compile only); not yet built for the CSB1's ESP32 or run on hardware.
+Status: on `main`. The sketch is built for the CSB1's ESP32 and flashed (see "Flashed build"). The
+scheduler and supervised lap still default to dry run, and no live lap has been run yet: the bench
+checks below come first.
 
 ## What it does
 
@@ -119,12 +120,12 @@ Not changed here.
 
 ## Flashed build
 
-Flashed on 2026-12-09 from `main` at 77a45fd, on the test track, with no power or motion commands
-sent:
+Flashed on 2026-12-09 from `main` at 8d20286 (the command-station momentum change), on the test
+track, with no power or motion commands sent:
 
 - Firmware: CommandStation-EX 5.6.6, built with `arduino-cli` and `esp32:esp32@2.0.16`
   (FQBN `esp32:esp32:esp32`). The `config.h` is `kitt/ex-csb1/myConfig.h` and the `myAutomation.h`
-  is `kitt/ex-csb1/myAutomation.ino`. It uses 459,165 bytes of flash (35%).
+  is `kitt/ex-csb1/myAutomation.ino`. It uses 459,181 bytes of flash (35%).
 - Board: ESP32-D0WD-V3 (revision v3.1) on `/dev/ttyUSB0` (CH340). The uploader verified the hash of
   every block it wrote.
 - The CSB1 reports itself as `<iDCC-EX V-5.6.6 / ESP32 / EXCSB1 G-master-202609231425Z>`.
@@ -134,10 +135,12 @@ sent:
   station's remembered state: they are DCC accessory turnouts with no feedback, so it does not show
   where the points actually sit. Route 101 sends close commands to both before the lap starts. The
   commands reach the turnouts only while track power is on, and nothing confirms the points moved.
-- These lines came from the `<s>` status reply (sent after the `<J A>` queries), not from boot
+- These lines came from the `<s>` status reply (sent just after boot, alongside the `<J A>` query), not from boot
   output.
 
-The bench check of the track outputs during boot (above) has not been done yet.
+The bench check of the track outputs during boot (above) has not been done yet. Nor has the
+momentum bench test: timing the gentle start and stop on the test lap, and sending `<!>` partway
+through the gentle stop to confirm the loco halts at once.
 
 ## Loco 6313 decoder
 
