@@ -559,8 +559,9 @@ def run(args) -> int:
             return
         from services.pi_services import link_monitor_gui as gui
 
-        focus, note = gui.loco_focus(state, roster, args.loco, time.time())
-        svg = lp.styled_svg(plan_text, state.layout, focus)
+        now = time.time()
+        focus, note = gui.loco_focus(state, roster, args.loco, now)
+        svg = lp.styled_svg(plan_text, state.layout, focus, gui.loco_marks(state, roster, now, args.loco))
         alloc = plan_box.get_allocation()
         key = (svg, (alloc.width, alloc.height))
         if key != ui["plan"] and alloc.width > 10 and alloc.height > 10:
