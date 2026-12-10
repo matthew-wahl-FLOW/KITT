@@ -128,8 +128,13 @@ it says so.
 - **Timed lap:** the running `lap_scheduler serve` command line (`--times`, `--live`,
   `--state-file`), else the default times; the last run from `services/data/lap_scheduler_state.json`.
 - **Supervised laps:** `services/data/supervised_laps.log`.
-- **Beers and leaderboards:** the web app's `webapp/backend/data/leaderboard_weekly.json` and
-  `leaderboard_all_time.json`, written when an order is recorded.
+- **Beers and leaderboards:** the order database `services/data/orders.db` (orders from KITT LINK
+  and the web app) plus the admin corrections in `services/data/kitt_adjustments.jsonl`, counted by
+  `kitt_users.py`. Each order counts its `metadata.beers` (1 if it does not say); cancelled orders do
+  not count. "This week" starts on Monday at 00:00 local time. Deleted users are left off the
+  leaderboards but their beers stay in the total. Only while the database has no orders and there
+  are no corrections, the web app's `webapp/backend/data/leaderboard_weekly.json` and
+  `leaderboard_all_time.json` are shown instead.
 - **Deliveries, volume and distance:** `services/data/deliveries.jsonl`, one JSON object per
   completed delivery. Nothing writes it yet; the delivery service will. Format:
 
@@ -143,6 +148,33 @@ it says so.
 
 `--data-dir` and `--webapp-data` point the two tabs at other folders (for example to try them with
 sample files).
+
+### Users, orders and backups
+
+`kitt_users.py` keeps the one user registry and records beer orders; `kitt_backup.py` backs the data
+up. Both only read and write files in `services/data` on the Pi; none of these files is in git.
+
+- **Users:** `services/data/kitt_users.json`. If it does not exist, it starts from the web app's staff
+  list (`webapp/backend/data/staff_roster.json`). Names are trimmed, extra spaces are removed, and
+  capitals do not make a different name. A rename keeps the old name with the time it changed, so
+  older orders still count for the same person. A deleted user is hidden from the name box and the
+  leaderboards; their orders are kept and still count in the grand total.
+- **Orders:** recorded through the order service (`services/data/orders.db`) with the person's saved
+  name and `{"beers": n, "source": "KITT LINK", "by": ...}`. 1 to 24 beers. A name that is not saved
+  is refused; add it first.
+- **Corrections:** an admin change to a total is saved as a correction in
+  `services/data/kitt_adjustments.jsonl` (amount, reason, who, when). Orders are never changed.
+- **Audit log:** every admin change (rename, delete, correction, bringing back a deleted name,
+  restore) is added to `services/data/admin_audit.jsonl` with who, when, before and after.
+- **Backups:** `services/data/backups/YYYY-MM-DD/`, at most one per day, kept 30 days. A restore first
+  saves the current state as `backups/pre-restore-<time>/`. The audit log is never rolled back.
+
+From a terminal on the Pi:
+
+```bash
+python3 -m services.pi_services.kitt_users add "Name"     # also: list, suggest text
+python3 -m services.pi_services.kitt_backup --now         # also: --list, --restore 2026-12-09
+```
 
 ## How it works
 

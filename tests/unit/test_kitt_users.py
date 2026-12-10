@@ -1,0 +1,223 @@
+"""Tests for kitt_users.py: the user registry, orders from KITT LINK, corrections, totals and the
+audit log. Temporary folders only; no hardware."""
+
+import datetime as dt
+import io
+import json
+import pathlib
+import sqlite3
+import tempfile
+import unittest
+
+from services.orders.storage import OrderStorage
+from services.pi_services import kitt_users as ku
+
+THU = dt.datetime(2026, 12, 10, 9, 30).astimezone()          # a Thursday, local time
+MONDAY = dt.datetime(2026, 12, 7, 0, 0).astimezone()
+
+
+class Clock:
+    def __init__(self, when: dt.datetime) -> None:
+        self.when = when
+
+    def __call__(self) -> dt.datetime:
+        return self.when
+
+
+class Base(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self._tmp.name)
+        self.data = self.root / "data"
+        self.seed = self.root / "staff_roster.json"
+        self.seed.write_text(json.dumps({"staff": ["Alex  Smith", "sam", "Sam", " Jordan ", "", 7]}))
+        self.clock = Clock(THU)
+        self.users = ku.Users(self.data, seed_file=self.seed, clock=self.clock)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def order_at(self, name: str, when: dt.datetime, beers=None, status: str = "requested") -> None:
+        """Put an order in the database at a chosen time (the order service always uses now)."""
+        OrderStorage(self.users.db_path)
+        metadata = {} if beers is None else {"beers": beers}
+        conn = sqlite3.connect(self.users.db_path)
+        with conn:
+            conn.execute("INSERT INTO orders (timestamp, user_id, status, metadata) VALUES (?, ?, ?, ?)",
+                         (when.astimezone(dt.timezone.utc).isoformat(), name, status, json.dumps(metadata)))
+        conn.close()
+
+    def audit_lines(self):
+        records, bad = ku.read_jsonl(self.data / ku.AUDIT_FILE)
+        self.assertEqual(bad, 0)
+        return records
+
+
+class RegistryTests(Base):
+    def test_seeded_from_the_staff_list_without_writing(self) -> None:
+        self.assertEqual(self.users.names(), ["Alex Smith", "Jordan", "sam"])
+        self.assertFalse((self.data / ku.USERS_FILE).exists())
+
+    def test_add_trims_collapses_and_refuses_duplicates(self) -> None:
+        self.assertEqual(self.users.add("  Kim   Lee ", by="KITT LINK"), "Kim Lee")
+        self.assertTrue((self.data / ku.USERS_FILE).exists())
+        with self.assertRaises(ku.UserError):
+            self.users.add("kim lee")
+        with self.assertRaises(ku.UserError):
+            self.users.add("   ")
+        with self.assertRaises(ku.UserError):
+            self.users.add("x" * (ku.MAX_NAME + 1))
+        self.assertIn("Kim Lee", self.users.names())
+        self.assertFalse(list(self.data.glob(".*tmp*")))     # the atomic write left no temporary file
+
+    def test_find_ignores_capitals_and_spaces(self) -> None:
+        self.assertEqual(self.users.find("ALEX   smith"), "Alex Smith")
+        self.assertIsNone(self.users.find("Alexa"))
+        self.assertIsNone(self.users.find(""))
+
+    def test_suggest_prefix_then_word_then_similar(self) -> None:
+        self.users.add("Samantha Ray")
+        self.assertEqual(self.users.suggest("sam"), ["sam", "Samantha Ray"])
+        self.assertEqual(self.users.suggest("smith"), ["Alex Smith"])
+        self.assertIn("Jordan", self.users.suggest("Jordon"))
+        self.assertEqual(self.users.suggest(""), [])
+
+    def test_rename_keeps_old_orders_and_is_audited(self) -> None:
+        self.order_at("sam", THU - dt.timedelta(hours=1), beers=3)
+        self.clock.when = THU
+        self.users.rename("SAM", "Sam Taylor", by="admin")
+        self.assertEqual(self.users.find("sam taylor"), "Sam Taylor")
+        self.assertIsNone(self.users.find("sam"))
+        self.assertEqual(self.users.totals(THU).row("Sam Taylor").all_time, 3)
+        # A new person may now use the old name; old orders stay with the renamed user.
+        self.users.add("Sam")
+        self.order_at("Sam", THU + dt.timedelta(minutes=5), beers=1)
+        totals = self.users.totals(THU + dt.timedelta(hours=1))
+        self.assertEqual(totals.row("Sam Taylor").all_time, 3)
+        self.assertEqual(totals.row("Sam").all_time, 1)
+        rec = self.audit_lines()[-1]
+        self.assertEqual((rec["action"], rec["by"], rec["before"], rec["after"]),
+                         ("rename", "admin", {"name": "sam"}, {"name": "Sam Taylor"}))
+        with self.assertRaises(ku.UserError):
+            self.users.rename("Jordan", "alex smith", by="admin")
+        with self.assertRaises(ku.UserError):
+            self.users.rename("Nobody", "X", by="admin")
+        with self.assertRaises(ku.UserError):
+            self.users.rename("Jordan", "Jo", by="")
+
+    def test_delete_hides_but_keeps_orders(self) -> None:
+        self.order_at("Jordan", THU - dt.timedelta(hours=2), beers=4)
+        self.order_at("Alex Smith", THU - dt.timedelta(hours=2), beers=1)
+        self.users.delete("jordan", by="admin")
+        self.assertNotIn("Jordan", self.users.names())
+        self.assertEqual(self.users.suggest("jor"), [])
+        totals = self.users.totals(THU)
+        self.assertIsNone(totals.row("Jordan"))
+        self.assertEqual(totals.leaderboard("all_time"), [("Alex Smith", 1)])
+        self.assertEqual((totals.all_time, totals.deleted_all_time), (5, 4))
+        self.assertEqual(len(ku.read_orders(self.users.db_path)[0]), 2)
+        rec = self.audit_lines()[-1]
+        self.assertEqual(rec["action"], "delete")
+        self.assertEqual(rec["before"]["all_time"], 4)
+        self.assertEqual(rec["after"]["status"], "deleted")
+        # Adding the name again brings the user back, and that is audited too.
+        self.assertEqual(self.users.add("JORDAN"), "Jordan")
+        self.assertEqual(self.users.totals(THU).row("Jordan").all_time, 4)
+        self.assertEqual(self.audit_lines()[-1]["action"], "undelete")
+
+    def test_damaged_registry_is_a_problem_not_a_crash(self) -> None:
+        self.data.mkdir()
+        (self.data / ku.USERS_FILE).write_text("{oops")
+        with self.assertRaises(ku.UserError):
+            self.users.add("Kim")
+        self.assertTrue(self.users.totals(THU).problems)
+
+
+class OrderTests(Base):
+    def test_place_order_goes_through_the_order_service(self) -> None:
+        record = self.users.place_order("alex SMITH", 2, by="KITT LINK (touch screen)")
+        self.assertEqual(record.user_id, "Alex Smith")
+        self.assertEqual(record.metadata, {"beers": 2, "source": "KITT LINK", "by": "KITT LINK (touch screen)"})
+        from services.orders.api import OrderService
+
+        history = OrderService(db_path=self.users.db_path).get_history()
+        self.assertEqual([(o.user_id, o.metadata["beers"]) for o in history], [("Alex Smith", 2)])
+        totals = self.users.totals(dt.datetime.now().astimezone())
+        self.assertEqual((totals.row("Alex Smith").all_time, totals.row("Alex Smith").week), (2, 2))
+
+    def test_unknown_name_and_bad_quantities_are_refused(self) -> None:
+        with self.assertRaises(ku.UserError) as ctx:
+            self.users.place_order("Stranger", 1)
+        self.assertIn("Add the name first", str(ctx.exception))
+        for beers in (0, 25, -1, 2.5, "3", True):
+            with self.assertRaises(ku.UserError):
+                self.users.place_order("Jordan", beers)
+        self.assertFalse(self.users.db_path.exists())
+
+    def test_week_starts_monday_and_cancelled_orders_do_not_count(self) -> None:
+        self.order_at("Jordan", MONDAY - dt.timedelta(minutes=1), beers=5)   # Sunday night: last week
+        self.order_at("Jordan", MONDAY, beers=2)
+        self.order_at("Jordan", THU - dt.timedelta(hours=1))                  # no beers given: 1
+        self.order_at("Jordan", THU - dt.timedelta(hours=1), beers=9, status="cancelled")
+        self.order_at("Web Visitor", THU - dt.timedelta(hours=1), beers=1)   # from the web app, not saved
+        totals = self.users.totals(THU)
+        self.assertEqual(totals.week_start, MONDAY)
+        row = totals.row("Jordan")
+        self.assertEqual((row.all_time, row.week, row.orders), (8, 3, 3))
+        self.assertFalse(totals.row("Web Visitor").registered)
+        self.assertEqual(totals.leaderboard("week"), [("Jordan", 3), ("Web Visitor", 1)])
+        self.assertEqual((totals.all_time, totals.week), (9, 4))
+
+
+class AdjustmentTests(Base):
+    def test_corrections_are_records_and_audited(self) -> None:
+        self.order_at("Jordan", THU - dt.timedelta(days=10), beers=6)
+        record = self.users.adjust_total("jordan", -2, "  counted   twice ", by="admin")
+        self.assertEqual((record["name"], record["delta"], record["reason"]), ("Jordan", -2, "counted twice"))
+        totals = self.users.totals(THU)
+        row = totals.row("Jordan")
+        self.assertEqual((row.all_time, row.ordered, row.adjusted), (4, 6, -2))
+        self.assertEqual(row.week, 0)                       # never below 0
+        self.assertEqual(len(ku.read_orders(self.users.db_path)[0]), 1)   # the order is untouched
+        rec = self.audit_lines()[-1]
+        self.assertEqual(rec["action"], "adjust_total")
+        self.assertEqual((rec["before"]["all_time"], rec["after"]["all_time"]), (6, 4))
+        self.assertEqual(rec["by"], "admin")
+        self.assertEqual(rec["ts"], ku.iso(THU))
+
+    def test_corrections_follow_a_rename(self) -> None:
+        self.users.adjust_total("sam", 3, "paper tally", by="admin")
+        self.users.rename("sam", "Sam Taylor", by="admin")
+        self.assertEqual(self.users.totals(THU).row("Sam Taylor").all_time, 3)
+
+    def test_bad_corrections_are_refused(self) -> None:
+        for delta in (0, True, 1.5, ku.MAX_ADJUST + 1):
+            with self.assertRaises(ku.UserError):
+                self.users.adjust_total("Jordan", delta, "x", by="admin")
+        with self.assertRaises(ku.UserError):
+            self.users.adjust_total("Jordan", 1, "  ", by="admin")
+        with self.assertRaises(ku.UserError):
+            self.users.adjust_total("Jordan", -1, "below zero", by="admin")
+        with self.assertRaises(ku.UserError):
+            self.users.adjust_total("Nobody", 1, "x", by="admin")
+        self.assertFalse((self.data / ku.ADJUSTMENTS_FILE).exists())
+
+
+class CliTests(Base):
+    def test_add_list_suggest(self) -> None:
+        def run(*argv):
+            out, err = io.StringIO(), io.StringIO()
+            code = ku.main(["--data-dir", str(self.data), *argv], out=out, err=err)
+            return code, out.getvalue() + err.getvalue()
+
+        code, text = run("add", "Kim  Lee")
+        self.assertEqual((code, text.strip()), (0, "Saved: Kim Lee"))
+        self.assertEqual(run("add", "kim lee")[0], 1)
+        code, text = run("list")
+        self.assertIn("Kim Lee", text)
+        code, text = run("suggest", "ki")
+        self.assertEqual(text.strip(), "Kim Lee")
+
+
+if __name__ == "__main__":
+    unittest.main()
