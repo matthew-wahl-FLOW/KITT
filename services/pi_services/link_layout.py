@@ -20,7 +20,7 @@ the track plus a same-shaped mask saying which block, turnout leg or label each 
 
 ``LayoutState.signal_aspects()`` says what each block-entrance signal lamp would show, from the same
 occupancy and turnout states, with the block signal controller's rules (link_signals.py, connections
-from ``[signals]`` in diagram.toml).
+from block_signals.toml in the layout folder).
 
 Like the rest of the monitor this is LAST SEEN, not live truth: nothing is seen while no tapped
 program holds the CSB1 port, and a block without a detector is never shown as free.
@@ -48,7 +48,7 @@ SCHEMA_VERSION = 1
 _TURNOUT_RE = re.compile(r"^<H (\d{1,5}) ([01])>$")
 _TAG_RE = re.compile(r"^TAG ([0-9A-Fa-f]{10})$")
 _CODE_KEYS = {"block", "label", "turnout", "leg", "turnout_label", "gap"}
-_TOP_KEYS = {"schema_version", "title", "plan", "turnouts_reported", "views", "turnouts", "rfid", "codes", "signals"}
+_TOP_KEYS = {"schema_version", "title", "plan", "turnouts_reported", "views", "turnouts", "rfid", "codes"}
 
 # Occupied track is drawn with heavy lines and a block with no detector or unknown state with
 # dashed lines, so the state reads without colour too.
@@ -111,7 +111,7 @@ class Diagram:
     plan: Optional[pathlib.Path] = None    # the track-plan SVG drawn by the graphical window
     rfid_block: str = ""
     tags: Mapping[str, str] = field(default_factory=dict)   # upper-case tag -> train name
-    signals: Optional[sig.Track] = None    # block-entrance lamps, from [signals]
+    signals: Optional[sig.Track] = None    # block-entrance lamps, from block_signals.toml
 
     def view_for(self, width: int, height: int) -> View:
         """The largest view that fits, else the smallest."""
@@ -166,8 +166,13 @@ def _parse_codes(raw, blocks: Mapping[str, BlockInfo], turnouts: Mapping[str, in
     return out
 
 
-def parse_diagram(data: dict, dmap: dm.DispatchMap) -> Diagram:
-    """Validate diagram.toml data against the dispatch map. Pure function, no I/O."""
+def parse_diagram(data: dict, dmap: dm.DispatchMap, signals_table: Optional[dict] = None) -> Diagram:
+    """Validate diagram.toml data against the dispatch map. Pure function, no I/O.
+
+    signals_table is the connections from the layout folder's block_signals.toml, or None for no lamps.
+    """
+    if "signals" in data:
+        raise LayoutError("diagram: [signals] now lives in block_signals.toml in this folder; remove it from diagram.toml")
     unknown = set(data) - _TOP_KEYS
     if unknown:
         raise LayoutError(f"diagram: unknown key(s) {sorted(unknown)}")
@@ -222,9 +227,9 @@ def parse_diagram(data: dict, dmap: dm.DispatchMap) -> Diagram:
     if plan is not None and (not isinstance(plan, str) or not plan.endswith(".svg") or "/" in plan):
         raise LayoutError("plan must be the name of an .svg file in the layout folder")
     signals = None
-    if "signals" in data:
+    if signals_table is not None:
         try:
-            signals = sig.parse_signals(data["signals"], list(blocks), list(turnouts))
+            signals = sig.parse_signals(signals_table, list(blocks), list(turnouts))
         except sig.SignalError as exc:
             raise LayoutError(str(exc)) from exc
     return Diagram(title=str(title), views=tuple(views), codes=codes, blocks=blocks, turnouts=turnouts,
@@ -283,8 +288,25 @@ def _neighbours(view: View, codes: Mapping[str, Cell]):
                     yield a, b
 
 
+def _read_signals(path: pathlib.Path) -> Optional[dict]:
+    """The connections of the block signal controller's layout file, or None when there is no such file.
+
+    Only `connections` is read here. The rest of that file belongs to the controller.
+    """
+    if not path.exists():
+        return None
+    try:
+        with open(path, "rb") as handle:
+            data = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise LayoutError(f"cannot read {path}: {exc}") from exc
+    if "connections" not in data:
+        raise LayoutError(f"{path}: connections is required")
+    return {"connections": data["connections"]}
+
+
 def load_layout(folder=DEFAULT_LAYOUT) -> Diagram:
-    """Read <folder>/map.toml and <folder>/diagram.toml. Raises LayoutError."""
+    """Read <folder>/map.toml, <folder>/diagram.toml and, for the signal lamps, <folder>/block_signals.toml."""
     folder = pathlib.Path(folder)
     try:
         dmap = dm.load_map(folder / "map.toml")
@@ -295,7 +317,7 @@ def load_layout(folder=DEFAULT_LAYOUT) -> Diagram:
             data = tomllib.load(handle)
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise LayoutError(f"cannot read {folder / 'diagram.toml'}: {exc}") from exc
-    diagram = parse_diagram(data, dmap)
+    diagram = parse_diagram(data, dmap, _read_signals(folder / "block_signals.toml"))
     if diagram.plan is not None:
         diagram = replace(diagram, plan=folder / diagram.plan)
     return diagram

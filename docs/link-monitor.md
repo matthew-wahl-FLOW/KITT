@@ -133,9 +133,10 @@ the real lamps would be. Turnouts are taken as shown on the plan (closed while *
 all turnouts closed the four bypass lamps are red, because their routes enter a turnout by the
 thrown branch.
 
-How the track joins up is `[signals] connections` in `diagram.toml`, in the same form as the block
-signal controller's layout file: pairs of a block end (`north_main.A`) and a turnout leg
-(`T1.trunk`, `T1.straight` = closed, `T1.diverging` = thrown). Each lamp is a circle with
+How the track joins up is `connections` in `block_signals.toml` in the layout folder: the layout file
+the block signal controller reads, so the screen and the real lamps use one description. Each pair
+joins a block end (`north_main.A`, named as in `map.toml`) to a turnout leg (`T1.trunk`,
+`T1.straight` = closed, `T1.diverging` = thrown). Each lamp is a circle with
 `data-signal="<block>.<end>"` in `track-plan.svg`; the plan is refused if a lamp is missing.
 
 ### Turnouts: assumed closed until the servos are fitted

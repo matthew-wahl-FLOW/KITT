@@ -90,26 +90,10 @@ block = ""            # e.g. "west_curve": the block the reader sits in
 [rfid.tags]
 # "0A1B2C3D4E" = "6313"
 
-# Block-entrance signals. How the track joins up, in the block signal controller's form: each
-# pair joins a block end (.A / .B) to a turnout leg (.trunk, .straight = closed/main,
-# .diverging = thrown/bypass). Every connected block end gets a lamp (12 here), drawn in
-# track-plan.svg as data-signal="<block>.<end>". The lamp at a block's A end is for trains
-# entering at A, heading for B. Straights: A is the west end. Curves: A is the north end.
-[signals]
-connections = [
-  ["west_curve.A", "T1.trunk"],
-  ["west_curve.B", "T4.trunk"],
-  ["east_curve.A", "T2.trunk"],
-  ["east_curve.B", "T3.trunk"],
-  ["north_main.A", "T1.straight"],
-  ["north_main.B", "T2.straight"],
-  ["north_bypass.A", "T1.diverging"],
-  ["north_bypass.B", "T2.diverging"],
-  ["south_main.A", "T4.straight"],
-  ["south_main.B", "T3.straight"],
-  ["south_bypass.A", "T4.diverging"],
-  ["south_bypass.B", "T3.diverging"],
-]
+# Block-entrance signals: how the track joins up is in block_signals.toml in this folder, the layout
+# file the block signal controller reads. The Link Monitor takes its connections from there, so the
+# drawing and the real lamps cannot disagree. Every connected block end gets a lamp (12 here), drawn
+# in track-plan.svg as data-signal="<block>.<end>".
 
 # One entry per mask character.
 #   block = "..."            track of that block
