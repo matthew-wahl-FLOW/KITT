@@ -10,8 +10,11 @@ README. Its track pieces carry ``data-block``; turnout legs also carry ``data-tu
 - for each turnout, the leg it is set to in the turnout's colour (blue closed, amber thrown) and
   the other leg pale grey, with the turnout's name in the same colour. A turnout that is reported
   but not yet seen keeps the drawing's colours and a grey name;
-- each block-entrance signal lamp (``data-signal="block.A"``) lit red, yellow or green, as the real
-  lamp would be (rules in link_signals.py).
+- no signal lamps: the plan file marks where the real block-entrance lamps will stand
+  (``data-signal``), but trains run both ways, so KITT LINK leaves them off its map;
+- with a ``Focus`` (a loco picked in the loco table): its block outlined in magenta with the loco's
+  number, the clear blocks on its path ahead in green, and the first block that is not clear in
+  amber.
 
 Text only: no GUI toolkit, no device. Python 3.11 compatible. Standard library only.
 """
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import pathlib
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from services.pi_services import link_layout as lay
@@ -34,13 +38,25 @@ THROWN_AMBER = "#E69500"
 UNSET_GREY = "#C9C7BF"
 UNKNOWN_GREY = "#9A9890"
 TRAIN_MAGENTA = "#8E24AA"
-SIGNAL_COLOURS = {sig.RED: "#E53935", sig.YELLOW: "#FBC02D", sig.GREEN: "#2E9E44"}
-SIGNAL_KEY: Tuple[Tuple[Optional[str], str], ...] = (
-    (SIGNAL_COLOURS[sig.GREEN], "signal: this and next block clear"),
-    (SIGNAL_COLOURS[sig.YELLOW], "signal: next block occupied/unknown"),
-    (SIGNAL_COLOURS[sig.RED], "signal: block occupied/unknown,"),
-    (None, "    or a turnout set against it"),
+PATH_GREEN = "#2E9E44"
+STOP_AMBER = "#E69500"
+FOCUS_MAGENTA = TRAIN_MAGENTA
+# For the key beside the plan when a loco is picked.
+FOCUS_KEY: Tuple[Tuple[str, str], ...] = (
+    (FOCUS_MAGENTA, "picked loco's block"),
+    (PATH_GREEN, "clear block on its path ahead"),
+    (STOP_AMBER, "first block ahead not clear"),
 )
+
+
+@dataclass
+class Focus:
+    """A loco picked in the table: where it is and its path ahead (see link_locos.paths)."""
+
+    loco: str
+    block: Optional[str]
+    clear: List[str] = field(default_factory=list)
+    stop: List[str] = field(default_factory=list)
 
 # For the key beside the plan: (colour, meaning).
 KEY: Tuple[Tuple[str, str], ...] = (
@@ -120,23 +136,60 @@ def _style_track(el: ET.Element, state: lay.LayoutState) -> None:
         el.set("stroke-opacity", "0.35")
 
 
-def styled_svg(svg_text: str, state: lay.LayoutState) -> str:
-    """A copy of the plan coloured for ``state``."""
+def _strip_signals(root: ET.Element) -> None:
+    for parent in list(root.iter()):
+        for child in list(parent):
+            if child.get("data-signal") is not None or child.get("data-signals") is not None \
+                    or child.get("data-legend") == "signal":
+                parent.remove(child)
+
+
+def _style_focus(el: ET.Element, state: lay.LayoutState, focus: Focus) -> None:
+    block = el.get("data-block")
+    turnout = el.get("data-turnout")
+    if turnout is not None:
+        seen = state.turnouts.get(turnout)
+        if seen is not None and (el.get("data-leg") == "thrown") != seen.thrown:
+            return                              # the leg the points are not set for
+    if block == focus.block:
+        el.set("stroke", FOCUS_MAGENTA)
+        el.set("stroke-width", "7")
+        el.set("stroke-opacity", "1")
+    elif block in focus.clear:
+        el.set("stroke", PATH_GREEN)
+        el.set("stroke-width", "6")
+        el.set("stroke-opacity", "1")
+    elif block in focus.stop:
+        el.set("stroke", STOP_AMBER)
+        el.set("stroke-width", "6")
+        el.set("stroke-dasharray", "6 4")
+        el.set("stroke-opacity", "1")
+
+
+def styled_svg(svg_text: str, state: lay.LayoutState, focus: Optional[Focus] = None) -> str:
+    """A copy of the plan coloured for ``state``, with ``focus`` (a picked loco) on top."""
     root = ET.fromstring(svg_text)
+    _strip_signals(root)
     trains: Dict[str, str] = {name: seen.train for name, seen in state.blocks.items() if seen.train}
-    aspects = state.signal_aspects()
     for el in root.iter():
-        lamp = el.get("data-signal")
-        if lamp in aspects:
-            el.set("fill", SIGNAL_COLOURS[aspects[lamp]])
         if el.get("data-block") is not None:
             _style_track(el, state)
+            if focus is not None:
+                _style_focus(el, state, focus)
         label = el.get("data-label")
         if label is not None and label in state.diagram.blocks:
             if state.block_state(label) == lay.OCCUPIED:
                 el.set("fill", OCCUPIED_RED)
                 el.set("font-weight", "bold")
-            if label in trains:
+            if focus is not None and label == focus.block:
+                el.set("fill", FOCUS_MAGENTA)
+                el.set("font-weight", "bold")
+                picked = ET.SubElement(el, _tag("tspan"))
+                picked.set("fill", FOCUS_MAGENTA)
+                picked.set("font-weight", "bold")
+                picked.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+                picked.text = f" ◆ {focus.loco}"
+            elif label in trains:
                 train = ET.SubElement(el, _tag("tspan"))
                 train.set("fill", TRAIN_MAGENTA)
                 train.set("font-weight", "bold")
@@ -194,14 +247,6 @@ def info_lines(state: lay.LayoutState, now: float, fmt_age) -> List[Tuple[str, O
         out.append((state.turnout_word(name), colour, True))
     if not state.diagram.turnouts_reported:
         out.append(("* assumed: no turnout servos yet", UNKNOWN_GREY, False))
-    aspects = state.signal_aspects()
-    if aspects:
-        out.append(("", None, False))
-        counts = {a: sum(1 for v in aspects.values() if v == a) for a in (sig.GREEN, sig.YELLOW, sig.RED)}
-        out.append(("SIGNALS", None, True))
-        dark = any(state.block_state(n) in (lay.NO_DETECTOR, lay.UNKNOWN) for n in state.diagram.blocks)
-        out.append((f"{len(aspects)} lamps: " + ", ".join(f"{n} {a}" for a, n in counts.items() if n)
-                    + ("  (unknown block = red)" if dark else ""), None, False))
     out.append(("", None, False))
     reader = state.diagram.rfid_block
     out.append((f"RFID reader in {state.diagram.blocks[reader].title}" if reader

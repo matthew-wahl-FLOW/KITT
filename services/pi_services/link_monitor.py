@@ -42,6 +42,7 @@ from typing import Callable, Deque, Dict, Iterable, List, Optional, Sequence, Tu
 
 from services.pi_services import link_decode as ld
 from services.pi_services import link_layout as lay
+from services.pi_services import link_locos as llo
 from services.pi_services import link_sensors as lsn
 from services.pi_services import link_tap as lt
 from services.pi_services import link_usbmon as um
@@ -144,6 +145,7 @@ class MonitorState:
         self.port_free: Dict[str, bool] = {link: False for link in lt.LINKS}    # last scan: nobody has it
         self.usb: Optional[um.UsbmonCapture] = None    # passive USB capture of the CSB1 link, live mode
         self.sensors = lsn.SensorBook()                # newest and previous reading per sensor
+        self.locos = llo.LocoBook()                    # every loco the CSB1 reported or was told about
 
     @property
     def filter(self) -> str:
@@ -155,6 +157,7 @@ class MonitorState:
         self.panes[event.link].append(event)
         self.last.update(event.link, event.dir, event.line, event.ts)
         self.sensors.update(event.link, event.dir, event.line, event.ts)
+        self.locos.update(event.link, event.dir, event.line, event.ts, event.prog)
         if self.layout is not None:
             self.layout.update(event.link, event.dir, event.line, event.ts)
         if not event.history:
@@ -1030,7 +1033,8 @@ def build_parser() -> argparse.ArgumentParser:
                    default="monitor",
                    help="--gui: the tab to open on")
     p.add_argument("--demo-speed", type=float, default=1.0, help=argparse.SUPPRESS)
-    p.add_argument("--snapshot", type=pathlib.Path, help=argparse.SUPPRESS)   # --gui: save a PNG, off screen
+    p.add_argument("--snapshot", type=pathlib.Path, help=argparse.SUPPRESS)
+    p.add_argument("--pick-loco", type=int, help=argparse.SUPPRESS)        # --snapshot: a loco picked   # --gui: save a PNG, off screen
     return p
 
 
