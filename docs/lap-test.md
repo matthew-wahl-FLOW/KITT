@@ -12,7 +12,7 @@ At 08:00, 12:00 and 17:00 (Pi local time) loco 6313 does one lap of the main loo
    already held, the lap is dropped and the loco is not touched.
 2. The route sets turnouts 1 and 2 for the main loop and starts `SEQUENCE(201)` driving 6313.
 3. Lights (F0) and bell (F1) on, then three short horn blasts (F2).
-4. Forward at speed 25 for 30 seconds, the placeholder lap, with bell and lights still on. The
+4. Forward at speed 25 for 45 seconds, the placeholder lap, with bell and lights still on. The
    command station eases the start (about 2.5-3 s to speed 25).
 5. Stop. The gentle stop takes about 1.6 s and runs inside a 2 s wait. Then set 6313 back to
    abrupt stops, turn bell and lights off, and release the main-loop block.
@@ -34,18 +34,27 @@ For early testing, before any occupancy sensor exists: one timed lap on the real
 person watching. It does not use the dispatcher, which stays locked for unattended runs.
 
 ```bash
-python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0
+python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0 --checked
 ```
+
+It assumes the test track. `--checked` means you confirm the test-track checklist (below) by typing the
+command, so the only prompts are `ON` and `GO`. Leave it off to be asked the checklist as one `y`.
+The name in the log comes from `--name`, else the `KITT_OPERATOR` environment variable (for example
+`export KITT_OPERATOR=Matthew` in `~/.bashrc`), else your login name. For the full-size layout use
+`--layout full`: it asks for two names, the e-stop and each checklist item one at a time, and refuses
+`--checked` (CONTRIBUTING.md).
 
 The CSB1 was flashed with this sketch on 2026-12-09 (see "Flashed build" below). 6313's function
 map was read from the decoder the same day: F0 lights, F1 bell, F2 horn (see "Loco 6313 decoder").
 
 What it does, step by step:
 
-1. Asks which layout. Test track: one name. Full-size layout: two different names and an
-   emergency stop within reach.
-2. Asks you to confirm: 6313 on the main loop and stopped, the loop clear, and that you will watch
-   the whole lap. Any answer other than `y` cancels before the port is opened.
+1. Layout: the test track unless `--layout full`. Test track: one name (`--name`, `KITT_OPERATOR` or
+   the login). Full-size layout: a second, different name and an emergency stop within reach.
+2. Checklist: 6313 on the main loop and stopped, the loop clear, and you watching the whole lap. On
+   the test track it is printed as one statement, answered by one `y` (which also opens the port) or
+   by `--checked`. On the full-size layout each item is asked separately. Any answer other than `y`
+   cancels before the port is opened. The log records `checklist=typed` or `checklist=flag`.
 3. Opens the CSB1 port and shows what the CSB1 prints. If the CSB1 restarted, it says so and waits
    for it to finish (see "Serial port and track power" below).
 4. With track power off, clears leftover state: `<0>` (all power off), `</ KILL ALL>` (any old lap
@@ -53,10 +62,13 @@ What it does, step by step:
    `</ FREE 1>`. Otherwise power-on would
    send the CSB1's remembered speeds to the rails at once. If any of these fails, it stops there.
 5. Type `ON`: it sends `<1 MAIN>` and continues only if the CSB1 reports power on and no overload,
-   fault or power loss follows within a second.
+   fault or main-track power loss follows within a second. The CSB1 answers `<1 MAIN>` with
+   `<p1 A>`, `<p0 B>`, `<p1 MAIN>` (seen 2026-12-10): `<p0 B>` only says output B, which `<1 MAIN>`
+   does not power, stays off. Any other `<p0 ...>` (bare `<p0>`, `<p0 A>`, `<p0 MAIN>`) still cancels
+   the lap. Before this was fixed on 2026-12-10, `<p0 B>` cancelled every lap at this step.
 6. Type `GO`: it sends `</ START 101>` and continues only if the CSB1 reports loco 6313 changing
    (the lap turns the lights on at once) and does not reply `<X>`. The lap runs: lights, bell,
-   horn x3, 30 s forward, stop.
+   horn x3, 45 s forward, stop.
 7. It watches for the expected time plus 5 s, then runs the stop sequence.
 
 **Stopping:** press Ctrl-C at any time. Ctrl-C, closing the terminal, SIGTERM, a wrong answer, a
@@ -119,6 +131,13 @@ after every restart" explicit and keeps it true if a later firmware or config ch
 Not changed here.
 
 ## Flashed build
+
+**Reflashed 2026-12-10 for the 45 s lap** (`LAP_TIME_MS` 30000 -> 45000, nothing else changed). Same
+toolchain, FQBN and `config.h` as below. It uses 459,197 bytes of flash (35%), and the uploader
+verified the hash of every block it wrote. After the reset the CSB1 reported the same
+`<iDCC-EX V-5.6.6 / ESP32 / EXCSB1 G-master-202609231425Z>`, both outputs off (`<p0 A>`, `<p0 B>`,
+`<p0>`, `"PWR Off"`), and routes `<jA 1 2 3 101 10 20 30>`. No power or motion commands were sent.
+The 45 s lap has not been run on the track yet. The 2026-12-09 flash is recorded below.
 
 Flashed on 2026-12-09 from `main` at 8d20286 (the command-station momentum change), on the test
 track, with no power or motion commands sent:
@@ -281,7 +300,7 @@ on the flashed firmware and needs a bench check.
 
 ## Changing it later
 
-- **Lap length:** `#define LAP_TIME_MS 30000` in `myAutomation.ino`. Keep it a plain integer: EX-RAIL's
+- **Lap length:** `#define LAP_TIME_MS 45000` in `myAutomation.ino` (30000 until 2026-12-10). Keep it a plain integer: EX-RAIL's
   `DELAY` does not parenthesize its argument, so `20000+15000` would mean about 34 minutes. Maximum
   3,276,700 ms. Reflash the CSB1 after a change.
 - **Sensor-based lap:** once the RFID tags and NCE BD20 detectors report location, replace

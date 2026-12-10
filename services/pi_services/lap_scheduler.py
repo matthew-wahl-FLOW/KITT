@@ -591,6 +591,13 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def _login_name() -> Optional[str]:
+    try:
+        return getpass.getuser()
+    except Exception:
+        return None
+
+
 def cmd_supervised(args) -> int:
     """One live lap with a person at the terminal confirming each step (supervised_lap.py)."""
     if not sys.stdin.isatty():
@@ -606,8 +613,10 @@ def cmd_supervised(args) -> int:
     print(f"Lap: {describe_lap()}.")
     print(f"CSB1 port: {port} at {baud} baud. Expected run: about {sl.expected_run_s(lap_ms):.0f} s.")
     print("Press Ctrl-C at any time: track power goes off and the lap is killed.")
+    print(f"Layout: {args.layout}" + (" (use --layout full for the full-size layout)" if args.layout == "test" else ""))
+    layout, names = args.layout, []
     try:
-        layout, names = sl.preflight(input, print)
+        layout, names = sl.preflight(input, print, layout=args.layout, name=args.name, checked=args.checked)
     except (sl.Aborted, KeyboardInterrupt, EOFError) as exc:
         print(f"\nCancelled before the port was opened: {exc or 'Ctrl-C'}. Nothing was sent.")
         return 1
@@ -638,7 +647,8 @@ def cmd_supervised(args) -> int:
                 print("TRACK POWER OFF WAS NOT CONFIRMED: pull track power by hand and check the train.")
         else:
             print("The port was not opened; nothing was sent.")
-        sl.append_log(args.log, layout, names, result, runner.restarted_on_open if runner.opened else None)
+        sl.append_log(args.log, layout, names, result, runner.restarted_on_open if runner.opened else None,
+                      checklist="flag" if args.checked else "typed")
     return code
 
 
@@ -682,6 +692,12 @@ def main(argv: Optional[list] = None) -> int:
                        help="dispatch map (default: DISPATCH_MAP_FILE or the example map)")
     p_sup.add_argument("--port", help="CSB1 serial port, overriding the map (for example /dev/ttyUSB0)")
     p_sup.add_argument("--baud", type=int, choices=dcc.SUPPORTED_BAUDS, help="baud rate, overriding the map")
+    p_sup.add_argument("--layout", choices=("test", "full"), default="test",
+                       help="test track (one person) or full-size layout (two people, e-stop) (default: %(default)s)")
+    p_sup.add_argument("--name", default=os.environ.get("KITT_OPERATOR") or _login_name(),
+                       help="operator name for the log (default: KITT_OPERATOR, else your login: %(default)s)")
+    p_sup.add_argument("--checked", action="store_true",
+                       help="test track only: you confirm the checklist on the command line instead of typing y")
     p_sup.add_argument("--log", type=pathlib.Path, default=sl.DEFAULT_LOG,
                        help="append a record of each run here (default: %(default)s)")
 

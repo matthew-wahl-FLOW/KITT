@@ -25,7 +25,7 @@ from services.pi_services import supervised_lap as sl
 REPO = pathlib.Path(__file__).resolve().parents[2]
 SKETCH = REPO / "kitt" / "ex-csb1" / "myAutomation.ino"
 EXAMPLE_MAP = REPO / "services" / "dispatch" / "map.example.toml"
-LAP_MS = 30000
+LAP_MS = 45000
 
 QUIET = logging.getLogger("kitt.test.supervised")
 QUIET.addHandler(logging.NullHandler())
@@ -110,8 +110,35 @@ class PreflightTests(unittest.TestCase):
         pass
 
     def test_test_track_needs_one_person(self) -> None:
-        layout, names = sl.preflight(answers("test", "Matt", "y", "y", "y", "y"), self.say)
+        layout, names = sl.preflight(answers("test", "Matt", "y"), self.say)
         self.assertEqual((layout, names), ("test", ["Matt"]))
+
+    def test_test_track_checklist_is_one_question(self) -> None:
+        said = []
+        layout, names = sl.preflight(answers("y"), said.append, layout="test", name="Matt")
+        self.assertEqual((layout, names), ("test", ["Matt"]))
+        self.assertIn(sl.TEST_CHECKLIST, said)
+
+    def test_checked_flag_asks_nothing_on_the_test_track(self) -> None:
+        said = []
+        layout, names = sl.preflight(answers(), said.append, layout="test", name="Matt", checked=True)
+        self.assertEqual((layout, names), ("test", ["Matt"]))
+        self.assertIn(sl.TEST_CHECKLIST, said)
+        self.assertTrue(any("--checked" in line for line in said))
+
+    def test_checked_flag_refused_on_the_full_layout(self) -> None:
+        with self.assertRaisesRegex(sl.Aborted, "test track only"):
+            sl.preflight(answers(), self.say, layout="full", name="Matt", checked=True)
+
+    def test_full_layout_still_asks_every_item(self) -> None:
+        asked = []
+
+        def ask(prompt):
+            asked.append(prompt)
+            return {"Second person's name: ": "Sam"}.get(prompt, "y")
+
+        self.assertEqual(sl.preflight(ask, self.say, layout="full", name="Matt"), ("full", ["Matt", "Sam"]))
+        self.assertEqual(len(asked), 6)   # second name, e-stop, loco, loop clear, watching, open port
 
     def test_full_layout_needs_two_people_and_estop(self) -> None:
         layout, names = sl.preflight(answers("full", "Matt", "Sam", "y", "y", "y", "y", "y"), self.say)
@@ -122,8 +149,8 @@ class PreflightTests(unittest.TestCase):
             sl.preflight(answers("full", "Matt", "Sam", "n"), self.say)      # no e-stop in reach
 
     def test_bad_answers_abort(self) -> None:
-        cases = [("maybe",), ("test", ""), ("test", "unknown"), ("test", "Matt", "n"),
-                 ("test", "Matt", "y", "no"), ("test", "Matt", "y", "y", "y", "n")]
+        cases = [("maybe",), ("test", ""), ("test", "unknown"), ("test", "Matt", "n"), ("test", "Matt", "no"),
+                 ("test", "Matt", "")]
         for case in cases:
             with self.subTest(answers=case), self.assertRaises(sl.Aborted):
                 sl.preflight(answers(*case), self.say)
@@ -203,6 +230,32 @@ class RunTests(unittest.TestCase):
         with self.assertRaisesRegex(sl.Aborted, "overload"):
             runner(t, self.clock, "ON", "GO").run()
         self.assertNotIn(sl.START, t.sent)
+
+    def test_csb1_power_on_replies_start_the_lap(self) -> None:
+        # The CSB1's real answer to <1 MAIN> (2026-12-10): per-output lines, then the summary and display.
+        # <p0 B> arrives after the first <p1 ...> and only says output B stays off.
+        t = FakeTransport(self.clock, power_reply=False)
+        orig = t.send_command
+
+        def send_command(command):
+            orig(command)
+            if command == sl.POWER_ON:
+                t.queue.extend(["<p1 A>", "<p0 B>", "<p1 MAIN>", '<@ 0 2 "PWR Ab">'])
+
+        t.send_command = send_command
+        r = runner(t, self.clock, "ON", "GO")
+        self.assertEqual(r.run(), "completed")
+        self.assertIn(sl.START, t.sent)
+
+    def test_main_power_off_after_power_on_means_no_start(self) -> None:
+        for lines in (["<p0>"], ["<p0 A>"], ["<p0 MAIN>"]):
+            with self.subTest(lines=lines):
+                clock = FakeClock(100.0)
+                t = FakeTransport(clock, after_power=lines)
+                with self.assertRaisesRegex(sl.Aborted, "main-track power off"):
+                    runner(t, clock, "ON", "GO").run()
+                self.assertNotIn(sl.START, t.sent)
+
 
     def test_start_rejected_or_unconfirmed(self) -> None:
         for reply, pattern in [("<X>", "rejected"), (None, "no sign the lap started")]:
@@ -306,6 +359,20 @@ class RunTests(unittest.TestCase):
         self.assertIs(signal.getsignal(signal.SIGINT), before)
 
 
+class MainPowerLostTests(unittest.TestCase):
+    def test_other_output_off_is_not_a_loss(self) -> None:
+        for lines in (["<p1 A>", "<p0 B>", "<p1 MAIN>"], ["<p1>"],
+                      ['<@ 0 2 "PWR Ab">', "<* New DCC queue slot *>", "<l 6313 0 129 0>"], []):
+            with self.subTest(lines=lines):
+                self.assertFalse(sl.main_power_lost(lines))
+
+    def test_main_off_is_a_loss(self) -> None:
+        for lines in (["<p1 A>", "<p0 B>", "<p1 MAIN>", "<p0 A>"], ["<p1 MAIN>", "<p0>"], ["<p0 MAIN>"],
+                      ["<p0 JOIN>"], ["<p1 MAIN>", "<p0 PROG>"], ["<p0 B>"], ["<p1 a>", "<p0 A>"], ["<p2>"], ["<p1 A>", "<p2 A>"]):
+            with self.subTest(lines=lines):
+                self.assertTrue(sl.main_power_lost(lines))
+
+
 class CommandListTests(unittest.TestCase):
     def test_exact_command_list(self) -> None:
         self.assertEqual(sl.SUPERVISED_COMMANDS, frozenset({
@@ -368,8 +435,8 @@ class TargetAndLogTests(unittest.TestCase):
             sl.append_log(path, "full", ["Matt", "Sam"], "cancelled: x", None,
                           wall=lambda: __import__("datetime").datetime(2026, 12, 8, 19, 5))
             lines = path.read_text().splitlines()
-        self.assertEqual(lines[0], "2026-12-08T19:00:00 layout=test operators=Matt result=completed "
-                                   "csb1_restart_on_open=no")
+        self.assertEqual(lines[0], "2026-12-08T19:00:00 layout=test operators=Matt checklist=typed "
+                                   "result=completed csb1_restart_on_open=no")
         self.assertIn("operators=Matt+Sam", lines[1])
         self.assertIn("csb1_restart_on_open=unknown", lines[1])
 
@@ -385,13 +452,14 @@ class CommandLineTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         os.environ.pop("DISPATCH_MAP_FILE", None)
+        os.environ["KITT_OPERATOR"] = "Matt"
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.log = pathlib.Path(self.tmp.name) / "laps.log"
         self.clock = FakeClock(0.0)
         self.transport = FakeTransport(self.clock)
 
-    def run_cli(self, replies, stdin=None):
+    def run_cli(self, replies, stdin=None, extra=()):
         out, err = io.StringIO(), io.StringIO()
         made = []
 
@@ -409,21 +477,39 @@ class CommandLineTests(unittest.TestCase):
                                                   functools.partial(sl.SupervisedLap, clock=self.clock,
                                                                     sleep=lambda s: None)))
             code = ls.main(["supervised", "--map", str(EXAMPLE_MAP), "--port", "/dev/ttyUSB0",
-                            "--log", str(self.log)])
+                            "--log", str(self.log), *extra])
         return code, out.getvalue(), err.getvalue(), made
 
     def test_full_supervised_run(self) -> None:
-        code, out, _, made = self.run_cli(["test", "Matt", "y", "y", "y", "y", "ON", "GO"])
+        code, out, _, made = self.run_cli(["y", "ON", "GO"])
         self.assertEqual(code, 0)
         self.assertEqual(made[0][0], "/dev/ttyUSB0")
         self.assertEqual(made[0][2]["allowed_commands"], sl.SUPERVISED_COMMANDS)
         self.assertTrue(made[0][2]["arm_live"])
         self.assertEqual(self.transport.sent, CLEAR + [sl.POWER_ON, sl.START] + STOP)
         self.assertIn("confirmed track power is off", out)
-        self.assertIn("result=completed", self.log.read_text())
+        self.assertIn("layout=test operators=Matt checklist=typed result=completed", self.log.read_text())
+
+    def test_checked_run_asks_only_on_and_go(self) -> None:
+        code, out, _, _ = self.run_cli(["ON", "GO"], extra=["--checked"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.transport.sent, CLEAR + [sl.POWER_ON, sl.START] + STOP)
+        self.assertIn(sl.TEST_CHECKLIST, out)
+        self.assertIn("checklist=flag result=completed", self.log.read_text())
+
+    def test_name_flag_overrides_kitt_operator(self) -> None:
+        code, _, _, _ = self.run_cli(["ON", "GO"], extra=["--checked", "--name", "Sam"])
+        self.assertEqual(code, 0)
+        self.assertIn("operators=Sam ", self.log.read_text())
+
+    def test_full_layout_refuses_checked(self) -> None:
+        code, out, _, made = self.run_cli([], extra=["--layout", "full", "--checked"])
+        self.assertEqual(code, 1)
+        self.assertEqual(made, [])
+        self.assertIn("Nothing was sent", out)
 
     def test_cancel_before_open_sends_nothing(self) -> None:
-        code, out, _, made = self.run_cli(["test", "Matt", "n"])
+        code, out, _, made = self.run_cli(["n"])
         self.assertEqual(code, 1)
         self.assertEqual(made, [])
         self.assertFalse(self.transport.opened)
@@ -431,7 +517,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
     def test_cancel_after_open_is_logged(self) -> None:
-        code, out, _, _ = self.run_cli(["test", "Matt", "y", "y", "y", "y", "no"])
+        code, out, _, _ = self.run_cli(["y", "no"])
         self.assertEqual(code, 1)
         self.assertEqual(self.transport.sent, CLEAR + STOP)
         self.assertIn("result=cancelled", self.log.read_text())

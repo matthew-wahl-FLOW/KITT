@@ -12,7 +12,9 @@ locked for unattended runs. Instead a person at the terminal confirms each step:
    task killed, every stored loco speed set to stop, the main-loop block freed. Power is never turned
    on with a remembered speed or an old lap task still in place.
 5. Typing ON turns main-track power on (<1 MAIN>). It continues only if the CSB1 reports power on
-   and no overload or fault follows within a second.
+   and no overload, fault or main-track power loss follows within a second. The CSB1 answers with one
+   line per output and a summary (<p1 A>, <p0 B>, <p1 MAIN>): <p0 B> only says output B, which <1 MAIN>
+   does not power, stays off, so it is not a power loss (see main_power_lost).
 6. Typing GO sends </ START 101>. It continues only if the CSB1 reports loco 6313 changing (the lap
    turns the lights on at once) and does not reply with an error.
 7. The run is watched for the expected time plus a margin, then the stop sequence runs.
@@ -34,6 +36,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import pathlib
+import re
 import signal
 import threading
 import time
@@ -80,8 +83,33 @@ PROGRESS_EVERY_S = 5.0
 
 RESTART_MARKERS = ("<iDCC-EX", "<* License", "<p0")
 FAULT_WORDS = ("OVERLOAD", "FAULT", "ALERT")
+POWER_LINE = re.compile(r"<p([0-9])(?:\s+([^\s>]+))?\s*>")   # <p1>, <p0 B>, <p1 MAIN>
+MAIN_NAMES = ("MAIN", "JOIN")
 
 log = logging.getLogger("kitt.supervised_lap")
+
+
+def main_power_lost(lines: Sequence[str]) -> bool:
+    """True if the CSB1's power reports, read in order, show main-track power going off.
+
+    <1 MAIN> is answered with one line per output and then a summary, for example <p1 A>, <p0 B>,
+    <p1 MAIN>. Output B is not powered by <1 MAIN>, so <p0 B> is not a loss. <p0 X> is ignored only
+    when the CSB1 has already named the outputs that are on (<p1 A>) and X is not one of them. Everything
+    else is a loss: a bare <p0>, <p0 MAIN> or <p0 JOIN>, <p0 X> for an output reported on, <p0 X> before
+    any output was named, and any state other than 0 or 1 (DCC++ used <p2> for an overload)."""
+    on = set()
+    for line in lines:
+        m = POWER_LINE.match(line.strip())
+        if m is None:
+            continue
+        state, track = m.group(1), (m.group(2) or "").upper()
+        if state == "1":
+            if track and track not in MAIN_NAMES:
+                on.add(track)
+            continue
+        if state != "0" or not track or track in MAIN_NAMES or track in on or not on:
+            return True
+    return False
 
 
 class Aborted(Exception):
@@ -122,12 +150,35 @@ def _yes(ask: Callable[[str], str], prompt: str) -> None:
         raise Aborted("checklist item not confirmed")
 
 
-def preflight(ask: Callable[[str], str], say: Callable[[str], None]) -> Tuple[str, List[str]]:
-    """Ask the layout, names and checklist. Returns (layout, names). Raises Aborted. Opens nothing."""
-    layout = ask("Which layout is this, test or full? ").strip().lower()
+TEST_CHECKLIST = (f"Test track checklist: loco {LAP_LOCO} is on the main loop and stopped, the loop is clear "
+                  "of people, hands, tools and other trains, and you are watching the whole lap, ready to "
+                  "press Ctrl-C or pull track power. Opening the CSB1 port may restart it (power stays off).")
+
+
+def preflight(ask: Callable[[str], str], say: Callable[[str], None], *, layout: Optional[str] = None,
+              name: Optional[str] = None, checked: bool = False) -> Tuple[str, List[str]]:
+    """Layout, names and checklist. Returns (layout, names). Raises Aborted. Opens nothing.
+
+    layout and name are asked only when not given. On the test track (one person, CONTRIBUTING.md) the
+    checklist is one statement answered once, and `checked` (the command line's --checked) answers it.
+    The full-size layout always asks every item, one at a time, and refuses `checked`."""
+    if layout is None:
+        layout = ask("Which layout is this, test or full? ").strip().lower()
     if layout not in ("test", "full"):
         raise Aborted("answer test or full")
-    names = [_name(ask, "Your name: ")]
+    if layout == "full" and checked:
+        raise Aborted("--checked is for the test track only; the full-size layout asks every item")
+    if name is not None and name.strip() and name.strip().lower() != "unknown":
+        names = [name.strip()]
+    else:
+        names = [_name(ask, "Your name: ")]
+    if layout == "test":
+        say(TEST_CHECKLIST)
+        if checked:
+            say(f"Confirmed on the command line (--checked) by {names[0]}.")
+        else:
+            _yes(ask, "All true, open the port now")
+        return layout, names
     if layout == "full":
         say("Full-size layout: two people and an emergency stop within reach are required.")
         second = _name(ask, "Second person's name: ")
@@ -318,9 +369,10 @@ class SupervisedLap:
         if not any(line.startswith("<p1") for line in replies):
             raise Aborted("the CSB1 did not report track power on; the lap was not started")
         after = self._read_for(POWER_WATCH_S)
-        if any(word in line.upper() for line in after for word in FAULT_WORDS) or any(
-                line.startswith("<p0") for line in after):
-            raise Aborted("the CSB1 reported an overload, fault or power loss after power-on")
+        if any(word in line.upper() for line in replies + after for word in FAULT_WORDS):
+            raise Aborted("the CSB1 reported an overload or fault after power-on")
+        if main_power_lost(replies + after):
+            raise Aborted("the CSB1 reported main-track power off after power-on")
         if self._ask("Type GO to start the lap (anything else cancels): ").strip() != "GO":
             raise Aborted("start not confirmed")
         self._send(START)
@@ -347,10 +399,10 @@ class SupervisedLap:
 
 
 def append_log(path: pathlib.Path, layout: str, names: Sequence[str], result: str, restarted: Optional[bool],
-               wall: Callable[[], dt.datetime] = dt.datetime.now) -> None:
+               wall: Callable[[], dt.datetime] = dt.datetime.now, checklist: str = "typed") -> None:
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     restart = "unknown" if restarted is None else ("yes" if restarted else "no")
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(f"{wall().isoformat(timespec='seconds')} layout={layout} operators={'+'.join(names)} "
-                 f"result={result} csb1_restart_on_open={restart}\n")
+                 f"checklist={checklist} result={result} csb1_restart_on_open={restart}\n")

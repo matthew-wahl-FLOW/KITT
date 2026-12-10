@@ -222,7 +222,7 @@ class SketchTests(unittest.TestCase):
         self.s = steps(self.seq)
 
     def test_lap_settings_read_from_sketch(self) -> None:
-        self.assertEqual(ls.read_lap_settings(SKETCH), (30000, 25))
+        self.assertEqual(ls.read_lap_settings(SKETCH), (45000, 25))
 
     def test_route_101_takes_block_without_waiting(self) -> None:
         route = steps(body_of(r'^ROUTE\(101, "[^"]*"\)'))
@@ -524,7 +524,7 @@ class CommandLineTests(unittest.TestCase):
         code, out, _ = self.run_main(["next", "--state-file", str(self.state)])
         self.assertEqual(code, 0)
         self.assertIn("Next runs:", out)
-        self.assertIn("30 s", out)
+        self.assertIn("45 s", out)
 
     def test_next_shows_a_slot_due_now(self) -> None:
         now = dt.datetime.now()

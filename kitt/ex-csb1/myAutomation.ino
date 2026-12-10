@@ -70,7 +70,7 @@ DONE
 // stops the loco, so a missed sensor cannot leave the train circling. ATTIMEOUT
 // ends at once if the loco starts on the sensor, so pass it first (AFTER).
 // Changing either value means reflashing the CSB1.
-#define LAP_TIME_MS 30000   // ms, plain integer literal only (DELAY does not parenthesize);
+#define LAP_TIME_MS 45000   // ms, plain integer literal only (DELAY does not parenthesize);
                             // max 3276700; 30000 and up is rounded down to 100 ms steps
 #define LAP_SPEED 25        // EX-RAIL speed: 0 stop, 1 ESTOP, 2-127 = DCC steps 1-126
 
