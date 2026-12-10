@@ -238,14 +238,15 @@ class ManifestAndLoaderTests(unittest.TestCase):
 
 
 class CommandLayerTests(unittest.TestCase):
-    def test_allowlist_accepts_only_start_query_and_sensor_list(self) -> None:
-        for command in ("</ START 101>", "</ START 201>", "<Q>", "<S>"):
+    def test_allowlist_accepts_only_start_query_sensor_list_and_prog_read(self) -> None:
+        for command in ("</ START 101>", "</ START 201>", "<Q>", "<S>", "<R>"):
             dcc.check_allowed(command)
+        self.assertEqual(dcc.format_read_loco(), "<R>")
 
     def test_allowlist_refuses_motion_power_and_turnout_commands(self) -> None:
         refused = [
             "<t 1 6313 25 1>", "<1>", "<0>", "<1 MAIN>", "<!>", "</PAUSE>", "</ KILL 201>",
-            "<D 1>", "<T 1 1>", "<J>", "<R 1 2>", "<W 1>", "LATCH 1", "</ START 101> <1>", "<Q> ",
+            "<D 1>", "<T 1 1>", "<J>", "<R 1 2>", "<R 3>", "<R> ", "<W 1>", "LATCH 1", "</ START 101> <1>", "<Q> ",
         ]
         for command in refused:
             with self.subTest(command=command):

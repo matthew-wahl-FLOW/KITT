@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=KITT PROG track reader
+Comment=Asks the CSB1 which loco is on the programming track when the port is free (see docs/link-monitor.md).
+# Copy to ~/.config/autostart/ to run it at login. It runs in the background (no window) and logs to
+# services/data/prog_reader.log. It sends only <R>, only when no other program has the CSB1 port,
+# and never while a KITT lap is running. Delete the copy to stop it at the next login.
+Exec=sh -c 'cd /home/flowtrain/KITT && exec python3 -m services.pi_services.prog_reader --arm-live >>services/data/prog_reader.log 2>&1'
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

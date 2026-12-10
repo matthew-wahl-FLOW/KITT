@@ -305,8 +305,10 @@ class LapSchedulerWiringTests(unittest.TestCase):
     def test_allowlists_unchanged(self) -> None:
         from services.pi_services import supervised_lap as sl
 
+        # <R> (read the PROG track loco address) was added on 2026-12-09 at the owner's request, for
+        # prog_reader. Any other change needs the owner's say-so as well.
         self.assertEqual([p.pattern for p in dcc.ALLOWED_PATTERNS],
-                         [r"^</ START [0-9]{1,5}>$", r"^<Q>$", r"^<S>$"])
+                         [r"^</ START [0-9]{1,5}>$", r"^<Q>$", r"^<S>$", r"^<R>$"])
         self.assertEqual(sl.SUPERVISED_COMMANDS, frozenset({
             "<1 MAIN>", "</ START 101>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>",
             "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<m 6313 0 0>"}))

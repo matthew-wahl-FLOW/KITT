@@ -165,7 +165,34 @@ loco is on it, from what the CSB1 says to any program (with usbmon, whichever ha
 The current reading is a hint, not proof: anything that draws current on the PROG output counts,
 and the CSB1 only prints it after a power-on alert. An address read is definite. Which output is
 the programming track comes from `[prog] track` in `diagram.toml` (B) and follows the CSB1's track
-manager replies (`<= B PROG>`). The monitor never sends `<R>` itself.
+manager replies (`<= B PROG>`). The monitor itself never sends anything.
+
+#### Reading it automatically: prog_reader
+
+Nobody has to type `R`: `services/pi_services/prog_reader.py` asks the CSB1 (`<R>`) by itself, but
+only when that is possible and useful:
+
+- once each time the CSB1 port becomes free (no WebThrottle, JMRI or KITT lap has it open),
+  including at start-up;
+- again as soon as the port is free after the CSB1 reported current on the programming track at
+  power-on (seen over usbmon while, say, the WebThrottle had the port): something may be new on it.
+
+It never reads on a timer: a decoder answers a read by pulsing its motor, so the loco would jolt
+every time. A read holds the port for about a second, in exclusive mode, so a WebThrottle that
+connects in that second gets "port busy" (connect again) instead of silently losing its replies. It
+never reads while `lap_scheduler`, `supervised_lap`, the dispatcher or the orchestrator runs, and
+after finding the port busy it waits 30 s. `<R>` is the only command it sends; it was added to
+`ALLOWED_PATTERNS` on 2026-12-09 at the owner's request (exactly `<R>`; `<R cv ...>` stays refused).
+
+```bash
+python3 -m services.pi_services.prog_reader                       # dry run: opens nothing
+python3 -m services.pi_services.prog_reader --arm-live --once     # one read now, if the port is free
+mkdir -p ~/.config/autostart && cp deploy/link-monitor/kitt-prog-reader.desktop ~/.config/autostart/
+```
+
+The autostart entry runs it in the background at login (`--arm-live`), logging to
+`services/data/prog_reader.log`. Its reads appear in the CSB1 pane like any tapped command
+(`prog_reader`), and the plan shows the loco number on the programming track.
 
 ### Turnouts: assumed closed until the servos are fitted
 

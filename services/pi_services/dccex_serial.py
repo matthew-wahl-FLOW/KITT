@@ -36,6 +36,7 @@ ALLOWED_PATTERNS = (
     re.compile(r"^</ START [0-9]{1,5}>$"),  # route or sequence start, no cab argument
     re.compile(r"^<Q>$"),                    # sensor state list and heartbeat probe
     re.compile(r"^<S>$"),                    # defined-sensor list for the startup handshake
+    re.compile(r"^<R>$"),                    # read the loco address on the PROG track (prog_reader); added 2026-12-09 at the owner's request
 )
 SUPPORTED_BAUDS = (9600, 115200)
 MAX_UNFRAMED_BYTES = 256
@@ -73,6 +74,11 @@ def format_query() -> str:
 
 def format_sensor_list() -> str:
     return "<S>"
+
+
+def format_read_loco() -> str:
+    """Ask the CSB1 which loco is on the programming track. It answers <r cab>, or <r -1>."""
+    return "<R>"
 
 
 def check_allowed(command: str) -> None:
@@ -166,6 +172,7 @@ class SerialTransport:
         clock: Callable[[], float] = time.monotonic,
         logger: Optional[logging.Logger] = None,
         tap=None,
+        exclusive: bool = False,
     ) -> None:
         if baud not in SUPPORTED_BAUDS:
             raise ValueError(f"unsupported baud rate {baud}")
@@ -179,6 +186,7 @@ class SerialTransport:
         self._framer = ReplyFramer(self._log)
         self._pending: List[str] = []
         self._tap = tap
+        self._exclusive = exclusive       # TIOCEXCL: other programs' opens fail while this one holds it
 
     def _emit(self, direction: str, line: str = "", note: str = "") -> None:
         """Copy one event to the link monitor. Never raises, never blocks."""
@@ -209,6 +217,10 @@ class SerialTransport:
         fd = os.open(self._path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if self._exclusive:
+                # flock only stops programs that also flock (KITT's). A browser's Web Serial does not;
+                # exclusive mode makes its open fail with EBUSY instead of sharing the byte stream.
+                fcntl.ioctl(fd, termios.TIOCEXCL)
             attrs = termios.tcgetattr(fd)
             attrs[0] = 0  # iflag: raw input
             attrs[1] = 0  # oflag: raw output
