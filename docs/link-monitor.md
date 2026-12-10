@@ -142,9 +142,10 @@ the real lamps would be. Turnouts are taken as shown on the plan (closed while *
 all turnouts closed the four bypass lamps are red, because their routes enter a turnout by the
 thrown branch.
 
-How the track joins up is `[signals] connections` in `diagram.toml`, in the same form as the block
-signal controller's layout file: pairs of a block end (`north_main.A`) and a turnout leg
-(`T1.trunk`, `T1.straight` = closed, `T1.diverging` = thrown). Each lamp is a circle with
+How the track joins up is `connections` in `block_signals.toml` in the layout folder: the layout file
+the block signal controller reads, so the screen and the real lamps use one description. Each pair
+joins a block end (`north_main.A`, named as in `map.toml`) to a turnout leg (`T1.trunk`,
+`T1.straight` = closed, `T1.diverging` = thrown). Each lamp is a circle with
 `data-signal="<block>.<end>"` in `track-plan.svg`; the plan is refused if a lamp is missing.
 
 ### Turnouts: assumed closed until the servos are fitted
@@ -174,7 +175,8 @@ Nothing in the code changes. In the layout folder:
 1. **Block detectors (e.g. BD20s).** Wire each detector to a CSB1 sensor input, define the sensor
    in the sketch (`SENSOR_` alias), and set that number as the block's `occupancy_sensor` in
    `map.toml`. The block lights up on the next `<Q n>` / `<q n>`. (This is also what the dispatcher
-   needs before it allows a live move through the block.)
+   needs before it allows a live move through the block.) A BD20 on an Arduino Mega reports instead
+   through the rfid link (see *Mega block detector* below).
 2. **RFID.** In `diagram.toml`, set `[rfid] block` to the block the reader sits in and list each
    tag under `[rfid.tags]` (`"0A1B2C3D4E" = "6313"`). An unlisted tag is shown by its number. The
    reader's lines reach the monitor once the PR 20 tap hook (below) is in `rfid_bridge.py`.
@@ -210,6 +212,22 @@ The monitor picks it up within a few seconds. **Trade-off:** any program running
 then read all USB traffic on the Pi, including a USB keyboard's. `--no-usbmon` turns the capture
 off in the monitor.
 
+## Mega block detector (B1 on the oval)
+
+A BD20 on an Arduino Mega reports through `firmware/arduino/bd20_occupancy` (pin 24): `OCC B1 OCCUPIED`
+or `OCC B1 CLEAR` on each change, and once a second. The monitor takes these from the rfid link, so a
+program has to hold the Mega's port and tap its lines:
+
+```bash
+python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
+```
+
+`mega_feed` sends every line the Mega prints (`TAG` and `OCC`) to the monitor and sends nothing back.
+It holds the port exclusively, so the lamp controller (`block_signals run`) cannot read the same port
+while it runs. The block's channel is the `mega` occupancy of `west_curve` in `block_signals.toml`.
+A cleared block drops its train label, as a CSB1 report does. The monitor shows the block as occupied,
+and a train name only when a tag or an occupied neighbour gives one.
+
 ## What it cannot show
 
 - **JMRI traffic, or a browser throttle's, without usbmon.** When JMRI (DecoderPro) or the DCC-EX
@@ -219,8 +237,8 @@ off in the monitor.
 - **Power the CSB1 has not reported.** usbmon shows what crosses the cable. If power was switched
   before the monitor started and nothing has been said since, it reads NOT REPORTED YET. Only a
   sense circuit on the rails shows the rails themselves.
-- **The Arduino/RFID link, until PR 20 gets the tap hook** (below). The right pane is ready for
-  `rfid` events but `rfid_bridge.py` does not send them yet.
+- **The Arduino/RFID link, until PR 20 gets the tap hook** (below). `mega_feed` taps the Mega's lines
+  while it runs; without it running, nothing from the Mega is seen.
 - **The reader's own serial line**, unless the Mega forwards its bytes (see
   [RFID pane](#rfid-pane-pi--mega--reader)).
 - **The real signal lamps.** The plan's lamps are computed from what the CSB1 last reported, with

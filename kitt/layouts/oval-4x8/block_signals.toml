@@ -1,0 +1,176 @@
+# Block signal layout for the 4' x 8' oval (kitt/layouts/oval-4x8/README.md). DRAFT.
+#
+# Two programs read this file:
+#   * the block signal controller (services/pi_services/block_signals), which drives the real lamps:
+#       python3 -m services.pi_services.block_signals validate kitt/layouts/oval-4x8/block_signals.toml
+#       python3 -m services.pi_services.block_signals run      kitt/layouts/oval-4x8/block_signals.toml --turnout T1=straight ...
+#   * the KITT Link Monitor (services/pi_services/link_layout.py), which draws the same lamps on screen.
+#     It reads only `connections` below, so the screen and the real lamps use one track description.
+#
+# Block IDs are the dispatch map's names (map.toml: west_curve, north_main, ...), so the drawing, the
+# dispatcher and the lamps all use one set of names. The Mega's channel name ("B1" in the occupancy
+# line) is the name the sketch prints. It is not a block ID.
+#
+# Track plan (the six blocks and four turnouts of the README, not the flashed CSB1 sketch):
+#   Ring, clockwise from the north-west turnout:
+#     T1 -> north_main / north_bypass -> T2 -> east_curve -> T3
+#        -> south_main / south_bypass -> T4 -> west_curve -> T1
+#   Turnout legs: "straight" is the main (closed) route, "diverging" is the bypass (thrown).
+#   Each turnout's "trunk" faces its curve, as the README says the turnouts belong to the curves.
+#
+# What is real and what is not:
+#   * west_curve reads its BD20 through an Arduino Mega on USB (kind = "mega"). The Mega runs
+#     firmware/arduino/bd20_occupancy, which reports "OCC B1 OCCUPIED" / "OCC B1 CLEAR" on pin 24.
+#     port is the Mega's serial device. Check it with `ls /dev/ttyACM* /dev/ttyUSB*` before running.
+#   * The other five blocks have no detector yet. Their heads show red (unknown) until one is wired and set here.
+#   * Track power is not sensed and short detection is not wired. The power lamp flashes red and the
+#     yellow (short) lamp never lights.
+#   * Driver boards, their addresses and invert are placeholders. Check them with `selftest` before
+#     trusting any lamp.
+#   * Turnout positions are not read from the CSB1 yet. The controller takes them from --turnout, and the
+#     Link Monitor takes them from the CSB1 once turnouts_reported is true. A head whose route enters a
+#     turnout by a branch shows red while that position is unknown.
+
+schema_version = 1
+name = "4' x 8' oval (draft)"
+
+connections = [
+  ["west_curve.A", "T1.trunk"],     # north end
+  ["west_curve.B", "T4.trunk"],     # south end
+  ["east_curve.A", "T2.trunk"],     # north end
+  ["east_curve.B", "T3.trunk"],     # south end
+  ["north_main.A", "T1.straight"],  # west end
+  ["north_main.B", "T2.straight"],  # east end
+  ["north_bypass.A", "T1.diverging"],
+  ["north_bypass.B", "T2.diverging"],
+  ["south_main.A", "T4.straight"],  # west end
+  ["south_main.B", "T3.straight"],  # east end
+  ["south_bypass.A", "T4.diverging"],
+  ["south_bypass.B", "T3.diverging"],
+]
+
+[[drivers]]
+name = "led1"
+kind = "pca9685"
+bus = 1
+address = 0x40
+invert = false             # true if lamps on this board are dark when commanded on
+
+[[drivers]]
+name = "led2"
+kind = "pca9685"
+bus = 1
+address = 0x41             # A0 jumpered on the second board
+invert = false
+
+[[blocks]]
+id = "west_curve"
+name = "West curve (B1)"
+occupancy = { kind = "mega", port = "/dev/ttyACM0", name = "B1" }
+
+[[blocks]]
+id = "east_curve"
+name = "East curve (B2)"
+occupancy = { kind = "none" }   # no detector yet
+
+[[blocks]]
+id = "north_main"
+name = "North main (B3)"
+occupancy = { kind = "none" }
+
+[[blocks]]
+id = "north_bypass"
+name = "North bypass (B4)"
+occupancy = { kind = "none" }
+
+[[blocks]]
+id = "south_main"
+name = "South main (B5)"
+occupancy = { kind = "none" }
+
+[[blocks]]
+id = "south_bypass"
+name = "South bypass (B6)"
+occupancy = { kind = "none" }
+
+[[turnouts]]
+id = "T1"
+name = "North-west"
+
+[[turnouts]]
+id = "T2"
+name = "North-east"
+
+[[turnouts]]
+id = "T3"
+name = "South-east"
+
+[[turnouts]]
+id = "T4"
+name = "South-west"
+
+# One head per block end. Names default to BLOCK-END, for example west_curve-A.
+[[heads]]
+block = "west_curve"
+end = "A"
+lamp = { driver = "led1", red = 0, green = 1 }
+
+[[heads]]
+block = "west_curve"
+end = "B"
+lamp = { driver = "led1", red = 2, green = 3 }
+
+[[heads]]
+block = "east_curve"
+end = "A"
+lamp = { driver = "led1", red = 4, green = 5 }
+
+[[heads]]
+block = "east_curve"
+end = "B"
+lamp = { driver = "led1", red = 6, green = 7 }
+
+[[heads]]
+block = "north_main"
+end = "A"
+lamp = { driver = "led1", red = 8, green = 9 }
+
+[[heads]]
+block = "north_main"
+end = "B"
+lamp = { driver = "led1", red = 10, green = 11 }
+
+[[heads]]
+block = "north_bypass"
+end = "A"
+lamp = { driver = "led1", red = 12, green = 13 }
+
+[[heads]]
+block = "north_bypass"
+end = "B"
+lamp = { driver = "led1", red = 14, green = 15 }
+
+[[heads]]
+block = "south_main"
+end = "A"
+lamp = { driver = "led2", red = 0, green = 1 }
+
+[[heads]]
+block = "south_main"
+end = "B"
+lamp = { driver = "led2", red = 2, green = 3 }
+
+[[heads]]
+block = "south_bypass"
+end = "A"
+lamp = { driver = "led2", red = 4, green = 5 }
+
+[[heads]]
+block = "south_bypass"
+end = "B"
+lamp = { driver = "led2", red = 6, green = 7 }
+
+[power]
+track = { kind = "none" }     # not sensed yet
+short = { kind = "none" }     # not wired yet
+lamp = { driver = "led2", red = 8, green = 9 }

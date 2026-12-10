@@ -15,9 +15,9 @@ the real lamps will show:
 position passes only the route it is set for; an unknown one, entered from its trunk, passes both.
 Unknown is never shown as clear.
 
-The track is described in diagram.toml's ``[signals]`` table as connections between ports: a block
-end (``"north_main.A"``) or a turnout leg (``"T1.trunk"``, ``"T1.straight"``, ``"T1.diverging"``),
-in the same form as block_signals' layout files. Every connected block end gets a lamp.
+The track is described by the ``connections`` in the layout folder's block_signals.toml, the file the
+block signal controller reads, as pairs of ports: a block end (``"north_main.A"``) or a turnout leg
+(``"T1.trunk"``, ``"T1.straight"``, ``"T1.diverging"``). Every connected block end gets a lamp.
 
 Pure functions: no I/O, no clock, no device. Python 3.11 compatible. Standard library only.
 """
@@ -35,7 +35,7 @@ TURNOUT_LEGS = ("trunk", STRAIGHT, DIVERGING)
 
 
 class SignalError(ValueError):
-    """diagram.toml's [signals] table is not a valid track description."""
+    """The connections in block_signals.toml are not a valid track description."""
 
 
 @dataclass(frozen=True)
@@ -85,15 +85,15 @@ def _port(text, blocks, turnouts, where: str) -> Port:
 
 
 def parse_signals(raw, blocks, turnouts) -> Track:
-    """Validate the ``[signals]`` table. ``blocks`` and ``turnouts`` are the known names, in order."""
+    """Validate the connections. ``blocks`` and ``turnouts`` are the known names, in order."""
     if not isinstance(raw, dict) or set(raw) != {"connections"}:
-        raise SignalError("[signals] takes exactly connections = [[port, port], ...]")
+        raise SignalError("signals take exactly connections = [[port, port], ...]")
     connections = raw["connections"]
     if not isinstance(connections, list) or not connections:
-        raise SignalError("[signals].connections must be a non-empty list of [port, port] pairs")
+        raise SignalError("connections must be a non-empty list of [port, port] pairs")
     peers: Dict[Port, Port] = {}
     for i, pair in enumerate(connections, start=1):
-        where = f"[signals].connections #{i}"
+        where = f"connections #{i}"
         if not isinstance(pair, list) or len(pair) != 2:
             raise SignalError(f"{where}: must be a pair [port, port]")
         a, b = (_port(p, blocks, turnouts, where) for p in pair)

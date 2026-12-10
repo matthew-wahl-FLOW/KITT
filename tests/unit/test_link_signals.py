@@ -4,6 +4,9 @@ The rules match the block signal controller's (block_signals/logic.py). Text onl
 """
 
 import pathlib
+import shutil
+import tempfile
+import tomllib
 import unittest
 
 from services.pi_services import link_layout as lay
@@ -110,6 +113,29 @@ class LayoutStateSignalTests(unittest.TestCase):
         state.update("csb1", "rx", "<H 2 1>", 3.0)          # T2 thrown: north main's route is set against it
         self.assertEqual(state.signal_aspects()["north_main.A"], sig.RED)
         self.assertEqual(state.signal_aspects()["north_bypass.A"], sig.YELLOW)
+
+    def test_the_lamps_come_from_block_signals_toml(self) -> None:
+        with open(OVAL / "block_signals.toml", "rb") as handle:
+            raw = tomllib.load(handle)
+        expected = sig.parse_signals({"connections": raw["connections"]}, BLOCKS, TURNOUTS)
+        self.assertEqual(lay.load_layout(OVAL).signals.peers, expected.peers)
+
+    def test_a_signals_table_in_diagram_toml_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            shutil.copy(OVAL / "map.toml", folder / "map.toml")
+            text = (OVAL / "diagram.toml").read_text(encoding="utf-8")
+            (folder / "diagram.toml").write_text(text + '\n[signals]\nconnections = [["north_main.A", "T1.straight"]]\n',
+                                                 encoding="utf-8")
+            with self.assertRaisesRegex(lay.LayoutError, "block_signals.toml"):
+                lay.load_layout(folder)
+
+    def test_no_block_signals_file_means_no_lamps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            shutil.copy(OVAL / "map.toml", folder / "map.toml")
+            shutil.copy(OVAL / "diagram.toml", folder / "diagram.toml")
+            self.assertIsNone(lay.load_layout(folder).signals)
 
     def test_no_signals_table_means_no_lamps(self) -> None:
         import dataclasses
