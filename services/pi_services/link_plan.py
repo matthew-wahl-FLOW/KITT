@@ -12,8 +12,8 @@ README. Its track pieces carry ``data-block``; turnout legs also carry ``data-tu
   but not yet seen keeps the drawing's colours and a grey name;
 - no signal lamps: the plan file marks where the real block-entrance lamps will stand
   (``data-signal``), but trains run both ways, so KITT LINK leaves them off its map;
-- with a ``Focus`` (a loco picked in the loco table): its block outlined in magenta with the loco's
-  number, the clear blocks on its path ahead in green, and the first block that is not clear in
+- each active loco's ID on its block (``LocoMark``);
+- with a ``Focus`` (a loco picked in the loco table): its block outlined in magenta, the clear blocks on its path ahead in green, and the first block that is not clear in
   amber.
 
 Text only: no GUI toolkit, no device. Python 3.11 compatible. Standard library only.
@@ -51,7 +51,8 @@ FOCUS_KEY: Tuple[Tuple[str, str], ...] = (
 
 @dataclass(frozen=True)
 class LocoMark:
-    """An active loco drawn on its block: a small side view, nose ``facing`` "right" or "left"."""
+    """An active loco shown on its block by its ID. ``facing`` is kept for when the map shows which
+    way a loco points; the map does not use it now."""
 
     label: str
     block: str
@@ -60,42 +61,22 @@ class LocoMark:
     picked: bool = False
 
 
-LOCO_GREY = "#5F6B78"
-ICON_SCALE = 1.3
+LOCO_GREY = "#3D4752"
 
 
 def _loco_icon(parent: ET.Element, x: float, y: float, mark: LocoMark, side: str) -> None:
-    """A 30 x 10 side view centred on (x, y), nose to the right unless facing left, number beside it."""
-    group = ET.SubElement(parent, _tag("g"))
-    group.set("data-loco", mark.label)
-    flip = -1 if mark.facing == "left" else 1
-    group.set("transform", f"translate({x:g},{y:g}) scale({flip * ICON_SCALE:g},{ICON_SCALE:g})")
-    body = mark.colour or LOCO_GREY
-    edge = FOCUS_MAGENTA if mark.picked else "#1C1C1C"
-    width = "1.4" if mark.picked else "0.5"
-    parts = (
-        ("rect", {"x": "-15", "y": "1.6", "width": "30", "height": "1.8", "fill": "#1C1C1C"}),     # frame
-        ("rect", {"x": "-14", "y": "-3.4", "width": "19", "height": "5", "fill": body}),          # long hood
-        ("rect", {"x": "5", "y": "-5", "width": "5", "height": "6.6", "fill": body}),             # cab
-        ("rect", {"x": "10", "y": "-1.4", "width": "4.2", "height": "3", "fill": body}),          # nose
-        ("rect", {"x": "6", "y": "-4", "width": "3", "height": "1.6", "fill": "#CFE3F5"}),        # window
-        ("rect", {"x": "-12", "y": "3.4", "width": "8", "height": "1.8", "fill": "#262626"}),     # trucks
-        ("rect", {"x": "4", "y": "3.4", "width": "8", "height": "1.8", "fill": "#262626"}),
-    )
-    for name, attrs in parts:
-        el = ET.SubElement(group, _tag(name))
-        for key, value in attrs.items():
-            el.set(key, value)
-        if name == "rect" and attrs.get("fill") == body:
-            el.set("stroke", edge)
-            el.set("stroke-width", width)
+    """The loco's ID on its block, centred on the anchor (no picture: that is in the loco table)."""
     text = ET.SubElement(parent, _tag("text"))
-    text.set("x", f"{x + (22 if side == 'right' else -22):g}")
-    text.set("y", f"{y + 3.5:g}")
-    text.set("font-size", "9")
+    text.set("data-loco", mark.label)
+    text.set("x", f"{x:g}")
+    text.set("y", f"{y + 4:g}")
+    text.set("font-size", "12")
     text.set("font-weight", "bold")
-    text.set("fill", FOCUS_MAGENTA if mark.picked else "#202020")
-    text.set("text-anchor", "start" if side == "right" else "end")
+    text.set("text-anchor", "middle")
+    text.set("fill", FOCUS_MAGENTA if mark.picked else (mark.colour or LOCO_GREY))
+    text.set("stroke", "#FFFFFF")
+    text.set("stroke-width", "3")
+    text.set("paint-order", "stroke")
     text.text = mark.label
 
 
@@ -234,7 +215,7 @@ def styled_svg(svg_text: str, state: lay.LayoutState, focus: Optional[Focus] = N
             n = placed.get(mark.block, 0)          # a second loco in the same block sits beside the first
             placed[mark.block] = n + 1
             side = anchor.get("data-text-side", "right")
-            x = float(anchor.get("cx")) + (44 * n if side == "left" else -44 * n)
+            x = float(anchor.get("cx")) + (40 * n if side == "left" else -40 * n)
             _loco_icon(layer, x, float(anchor.get("cy")), mark, side)
     trains: Dict[str, str] = {name: seen.train for name, seen in state.blocks.items() if seen.train}
     for el in root.iter():
@@ -248,13 +229,8 @@ def styled_svg(svg_text: str, state: lay.LayoutState, focus: Optional[Focus] = N
                 el.set("fill", OCCUPIED_RED)
                 el.set("font-weight", "bold")
             if focus is not None and label == focus.block:
-                el.set("fill", FOCUS_MAGENTA)
+                el.set("fill", FOCUS_MAGENTA)          # the picked loco's ID is drawn on the block itself
                 el.set("font-weight", "bold")
-                picked = ET.SubElement(el, _tag("tspan"))
-                picked.set("fill", FOCUS_MAGENTA)
-                picked.set("font-weight", "bold")
-                picked.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
-                picked.text = f" ◆ {focus.loco}"
             elif label in trains:
                 train = ET.SubElement(el, _tag("tspan"))
                 train.set("fill", TRAIN_MAGENTA)

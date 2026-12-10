@@ -138,12 +138,12 @@ class LocateAndFocusTests(unittest.TestCase):
         svg = lp.styled_svg(lp.load_plan(state.layout.diagram.plan, state.layout.diagram), state.layout, focus)
         self.assertIn(lp.FOCUS_MAGENTA, svg)
         self.assertIn(lp.PATH_GREEN, svg)
-        self.assertIn("◆ 6313", svg)
+        self.assertNotIn("◆", svg)                            # the ID is drawn on the block, not in the label
         rows = gui.loco_rows(state, {}, 2.0)
         self.assertEqual((rows[0].cab, rows[0].speed, rows[0].direction), (6313, "22/126", "FWD"))
         self.assertEqual(rows[0].where, "B1 west curve (assumed)")
 
-    def test_active_locos_are_drawn_on_their_block_nose_right(self) -> None:
+    def test_active_locos_are_shown_on_their_block_by_id(self) -> None:
         from services.pi_services import link_monitor_gui as gui
         import xml.etree.ElementTree as ET
 
@@ -154,11 +154,10 @@ class LocateAndFocusTests(unittest.TestCase):
         marks = gui.loco_marks(state, roster, 2.0, picked=6303)
         self.assertEqual(marks, (lp.LocoMark("6303", "west_curve", "right", "#2F6EBF", True),))
         svg = lp.styled_svg(lp.load_plan(state.layout.diagram.plan, state.layout.diagram), state.layout, None, marks)
-        icon = next(el for el in ET.fromstring(svg).iter() if el.get("data-loco") == "6303")
-        self.assertEqual(icon.get("transform"), "translate(116,252) scale(1.3,1.3)")   # nose right
-        left = lp.styled_svg(lp.load_plan(state.layout.diagram.plan, state.layout.diagram), state.layout, None,
-                             (lp.LocoMark("6303", "west_curve", "left"),))
-        self.assertIn("scale(-1.3,1.3)", left)
+        label = next(el for el in ET.fromstring(svg).iter() if el.get("data-loco") == "6303")
+        self.assertEqual((label.tag.split("}")[1], label.text, label.get("x")), ("text", "6303", "116"))
+        self.assertNotIn("<rect", ET.tostring(label, encoding="unicode"))    # the ID only, no picture
+        self.assertEqual(label.get("fill"), lp.FOCUS_MAGENTA)                  # picked
 
     def test_roster_colour_must_be_hex(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

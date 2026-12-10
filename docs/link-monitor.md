@@ -196,15 +196,12 @@ last 30 minutes, with:
 `[rfid.tags]` in `diagram.toml`. If it is the only active loco and exactly one block is occupied,
 that block, marked *assumed*. Otherwise it is unknown.
 
-**On the plan**, every active loco with a known block is drawn on it as a small side view with its
-number, in its roster `colour`. Its nose faces right. The owner's rule is to face left when going
-forward counter-clockwise, right when reversing counter-clockwise, and the mirror for clockwise.
-That needs the way round and which end leads, which can't be checked on the test track yet, so for
-now every loco faces right (`link_locos.facing`). Where each block's loco sits is
-`data-loco-anchor` in `track-plan.svg`.
+**On the plan**, every active loco with a known block shows its **ID** on that block, in its
+roster `colour` (magenta when picked). The picture is only in the table. Where the ID sits on each
+block is `data-loco-anchor` in `track-plan.svg`.
 
 **Click a loco** to see it on the plan:
-- its block is outlined in magenta with ◆ and its number;
+- its block is outlined in magenta and its ID turns magenta;
 - the clear blocks on its path ahead are green;
 - the first block ahead that is not clear (occupied, or no detector) is dashed amber.
 
