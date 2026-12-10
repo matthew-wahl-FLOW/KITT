@@ -609,11 +609,13 @@ def cmd_supervised(args) -> int:
         raise ScheduleError("LAP_TIME_MS was not found in the sketch")
     port = args.port or dmap.site.csb1_port
     baud = args.baud or dmap.site.csb1_baud
-    print("SUPERVISED LIVE LAP: this drives the real train. A person must watch the whole run.")
-    print(f"Lap: {describe_lap()}.")
-    print(f"CSB1 port: {port} at {baud} baud. Expected run: about {sl.expected_run_s(lap_ms):.0f} s.")
-    print("Press Ctrl-C at any time: track power goes off and the lap is killed.")
-    print(f"Layout: {args.layout}" + (" (use --layout full for the full-size layout)" if args.layout == "test" else ""))
+    layout_note = " (use --layout full for the full-size layout)" if args.layout == "test" else ""
+    print("SUPERVISED LIVE LAP: this drives the real train.")
+    lap = describe_lap()
+    print(sl.bullets("The lap:", (f"{lap[:1].upper()}{lap[1:]}.", f"Expected run: about {sl.expected_run_s(lap_ms):.0f} s.",
+                                  f"CSB1 port: {port} at {baud} baud.", f"Layout: {args.layout}{layout_note}.")))
+    print(sl.bullets("Safety:", ("A person must watch the whole run.",
+                                 "Press Ctrl-C at any time: track power goes off and the lap is killed.")))
     layout, names = args.layout, []
     try:
         layout, names = sl.preflight(input, print, layout=args.layout, name=args.name, checked=args.checked)

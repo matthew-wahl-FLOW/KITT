@@ -150,9 +150,20 @@ def _yes(ask: Callable[[str], str], prompt: str) -> None:
         raise Aborted("checklist item not confirmed")
 
 
-TEST_CHECKLIST = (f"Test track checklist: loco {LAP_LOCO} is on the main loop and stopped, the loop is clear "
-                  "of people, hands, tools and other trains, and you are watching the whole lap, ready to "
-                  "press Ctrl-C or pull track power. Opening the CSB1 port may restart it (power stays off).")
+TEST_CHECKLIST_ITEMS = (
+    f"Loco {LAP_LOCO} is on the main loop and stopped.",
+    "The main loop is clear of people, hands, tools and other trains.",
+    "You will watch the whole lap, ready to press Ctrl-C or pull track power.",
+)
+PORT_NOTE = "Opening the CSB1 port may restart it. A restart leaves track power off."
+
+
+def bullets(title: str, items: Sequence[str]) -> str:
+    """A titled block of bullet lines with a blank line before it, for the terminal."""
+    return "\n" + title + "\n" + "\n".join(f"  \u2022 {item}" for item in items)
+
+
+TEST_CHECKLIST = bullets("Test track checklist:", TEST_CHECKLIST_ITEMS)
 
 
 def preflight(ask: Callable[[str], str], say: Callable[[str], None], *, layout: Optional[str] = None,
@@ -174,13 +185,14 @@ def preflight(ask: Callable[[str], str], say: Callable[[str], None], *, layout: 
         names = [_name(ask, "Your name: ")]
     if layout == "test":
         say(TEST_CHECKLIST)
+        say("\n" + PORT_NOTE)
         if checked:
-            say(f"Confirmed on the command line (--checked) by {names[0]}.")
+            say(f"Confirmed on the command line (--checked) by {names[0]}.\n")
         else:
-            _yes(ask, "All true, open the port now")
+            _yes(ask, "All true? Open the port now")
         return layout, names
     if layout == "full":
-        say("Full-size layout: two people and an emergency stop within reach are required.")
+        say(bullets("Full-size layout:", ("Two different people.", "An emergency stop within reach.")))
         second = _name(ask, "Second person's name: ")
         if second.lower() == names[0].lower():
             raise Aborted("the second person must be someone else")
@@ -189,7 +201,7 @@ def preflight(ask: Callable[[str], str], say: Callable[[str], None], *, layout: 
     _yes(ask, f"Is loco {LAP_LOCO} on the main loop and stopped")
     _yes(ask, "Is the main loop clear of people, hands, tools and other trains")
     _yes(ask, "Will you watch the whole lap, ready to press Ctrl-C or pull track power")
-    say("Opening the CSB1 serial port may restart the CSB1. A restart leaves track power off.")
+    say("\n" + PORT_NOTE)
     _yes(ask, "Open the port now")
     return layout, names
 
