@@ -105,7 +105,7 @@ STOP = [c for c in sl.STOP_SEQUENCE if c is not None]
 
 def answers(*items):
     it = iter(items)
-    return lambda prompt: next(it)
+    return lambda prompt, default="": next(it)
 
 
 def runner(transport, clock, *replies, say=lambda msg: None):
@@ -118,19 +118,19 @@ class PreflightTests(unittest.TestCase):
         pass
 
     def test_test_track_needs_one_person(self) -> None:
-        layout, names = sl.preflight(answers("test", "Matt", "y"), self.say)
-        self.assertEqual((layout, names), ("test", ["Matt"]))
+        layout, names, mute = sl.preflight(answers("test", "Matt", "N", "y"), self.say)
+        self.assertEqual((layout, names, mute), ("test", ["Matt"], False))
 
     def test_test_track_checklist_is_one_question(self) -> None:
         said = []
-        layout, names = sl.preflight(answers("y"), said.append, layout="test", name="Matt")
-        self.assertEqual((layout, names), ("test", ["Matt"]))
+        layout, names, mute = sl.preflight(answers("Y", "Y"), said.append, layout="test", name="Matt")
+        self.assertEqual((layout, names, mute), ("test", ["Matt"], True))
         self.assertIn(sl.TEST_CHECKLIST, said)
 
     def test_checked_flag_asks_nothing_on_the_test_track(self) -> None:
         said = []
-        layout, names = sl.preflight(answers(), said.append, layout="test", name="Matt", checked=True)
-        self.assertEqual((layout, names), ("test", ["Matt"]))
+        layout, names, mute = sl.preflight(answers("N"), said.append, layout="test", name="Matt", checked=True)
+        self.assertEqual((layout, names, mute), ("test", ["Matt"], False))   # only the mute question
         self.assertIn(sl.TEST_CHECKLIST, said)
         self.assertTrue(any("--checked" in line for line in said))
 
@@ -141,24 +141,24 @@ class PreflightTests(unittest.TestCase):
     def test_full_layout_still_asks_every_item(self) -> None:
         asked = []
 
-        def ask(prompt):
+        def ask(prompt, default=""):
             asked.append(prompt)
-            return {"Second person's name: ": "Sam"}.get(prompt, "y")
+            return {"Second person's name: ": "Sam"}.get(prompt, default or "y")
 
-        self.assertEqual(sl.preflight(ask, self.say, layout="full", name="Matt"), ("full", ["Matt", "Sam"]))
-        self.assertEqual(len(asked), 6)   # second name, e-stop, loco, loop clear, watching, open port
+        self.assertEqual(sl.preflight(ask, self.say, layout="full", name="Matt"), ("full", ["Matt", "Sam"], False))
+        self.assertEqual(len(asked), 7)   # second name, e-stop, loco, loop clear, watching, mute, open port
 
     def test_full_layout_needs_two_people_and_estop(self) -> None:
-        layout, names = sl.preflight(answers("full", "Matt", "Sam", "y", "y", "y", "y", "y"), self.say)
-        self.assertEqual((layout, names), ("full", ["Matt", "Sam"]))
+        layout, names, mute = sl.preflight(answers("full", "Matt", "Sam", "y", "y", "y", "y", "N", "y"), self.say)
+        self.assertEqual((layout, names, mute), ("full", ["Matt", "Sam"], False))
         with self.assertRaises(sl.Aborted):
             sl.preflight(answers("full", "Matt", "matt"), self.say)          # same person twice
         with self.assertRaises(sl.Aborted):
             sl.preflight(answers("full", "Matt", "Sam", "n"), self.say)      # no e-stop in reach
 
     def test_bad_answers_abort(self) -> None:
-        cases = [("maybe",), ("test", ""), ("test", "unknown"), ("test", "Matt", "n"), ("test", "Matt", "no"),
-                 ("test", "Matt", "")]
+        cases = [("maybe",), ("test", ""), ("test", "unknown"), ("test", "Matt", "maybe"), ("test", "Matt", ""),
+                 ("test", "Matt", "N", "n"), ("test", "Matt", "N", "no"), ("test", "Matt", "N", "")]
         for case in cases:
             with self.subTest(answers=case), self.assertRaises(sl.Aborted):
                 sl.preflight(answers(*case), self.say)
@@ -293,7 +293,7 @@ class RunTests(unittest.TestCase):
         self.assertTrue(t.closed)
 
     def test_ctrl_c_at_a_prompt_runs_stop_sequence(self) -> None:
-        def ask(prompt):
+        def ask(prompt, default=""):
             raise KeyboardInterrupt
 
         t = FakeTransport(self.clock)
@@ -337,7 +337,7 @@ class RunTests(unittest.TestCase):
     def test_signals_during_run(self) -> None:
         seen = {}
 
-        def ask(prompt):
+        def ask(prompt, default=""):
             seen["int"] = signal.getsignal(signal.SIGINT)
             seen["tstp"] = signal.getsignal(signal.SIGTSTP)
             seen["hup"] = signal.getsignal(signal.SIGHUP)
@@ -454,7 +454,7 @@ class CommandListTests(unittest.TestCase):
     def test_exact_command_list(self) -> None:
         self.assertEqual(sl.SUPERVISED_COMMANDS, frozenset({
             "<1 MAIN>", "</ START 101>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>",
-            "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<m 6313 0 0>"}))
+            "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<m 6313 0 0>", "<F 6313 8 1>", "<F 6313 8 0>"}))
 
     def test_supervised_transport_refuses_anything_else(self) -> None:
         t = dcc.SupervisedSerialTransport("/nonexistent/port", allowed_commands=sl.SUPERVISED_COMMANDS,
@@ -512,7 +512,7 @@ class TargetAndLogTests(unittest.TestCase):
             sl.append_log(path, "full", ["Matt", "Sam"], "cancelled: x", None,
                           wall=lambda: __import__("datetime").datetime(2026, 12, 8, 19, 5))
             lines = path.read_text().splitlines()
-        self.assertEqual(lines[0], "2026-12-08T19:00:00 layout=test operators=Matt checklist=typed "
+        self.assertEqual(lines[0], "2026-12-08T19:00:00 layout=test operators=Matt checklist=typed mute=unknown "
                                    "result=completed csb1_restart_on_open=no")
         self.assertIn("operators=Matt+Sam", lines[1])
         self.assertIn("csb1_restart_on_open=unknown", lines[1])
@@ -558,32 +558,52 @@ class CommandLineTests(unittest.TestCase):
         return code, out.getvalue(), err.getvalue(), made
 
     def test_full_supervised_run(self) -> None:
-        code, out, _, made = self.run_cli(["y", "ON", "GO"])
+        code, out, _, made = self.run_cli(["N", "y", "ON", "GO"])
         self.assertEqual(code, 0)
         self.assertEqual(made[0][0], "/dev/ttyUSB0")
         self.assertEqual(made[0][2]["allowed_commands"], sl.SUPERVISED_COMMANDS)
         self.assertTrue(made[0][2]["arm_live"])
-        self.assertEqual(self.transport.sent, CLEAR + [sl.POWER_ON, sl.START] + STOP)
+        self.assertEqual(self.transport.sent, CLEAR + [sl.POWER_ON, sl.MUTE_OFF, sl.START] + STOP)
         self.assertIn("confirmed track power is off", out)
-        self.assertIn("layout=test operators=Matt checklist=typed result=completed", self.log.read_text())
+        self.assertIn("layout=test operators=Matt checklist=typed mute=N result=completed", self.log.read_text())
+
+    def test_mute_sends_f8_on_after_power_on_and_before_start(self) -> None:
+        code, out, _, _ = self.run_cli(["Y", "y", "ON", "GO"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.transport.sent, CLEAR + [sl.POWER_ON, sl.MUTE_ON, sl.START] + STOP)
+        self.assertNotIn(sl.MUTE_OFF, self.transport.sent)   # the stop sequence leaves the mute as chosen
+        self.assertIn("mute=Y", self.log.read_text())
+
+    def test_prompts_have_their_defaults_pre_typed(self) -> None:
+        seen = []
+
+        def fake_ask(prompt, default=""):
+            seen.append((prompt.strip(), default))
+            return default or "Matt"
+
+        with mock.patch.object(ls, "ask_with_default", fake_ask):
+            code, out, _, _ = self.run_cli([])
+        self.assertEqual(code, 0)
+        self.assertEqual([d for _, d in seen], ["N", "Y", "ON", "GO"])   # mute, checklist, ON, GO
+        self.assertTrue(all("(Y/N)" in p for p, d in seen if d in ("Y", "N")))
 
     def test_short_during_lap_is_logged_as_cancelled(self) -> None:
         self.transport.during_lap = [(10.0, SHORT_START[2])] + [(10.5 + i, FAULT_AGAIN) for i in range(8)]
-        code, out, _, _ = self.run_cli(["y", "ON", "GO"])
+        code, out, _, _ = self.run_cli(["N", "y", "ON", "GO"])
         self.assertEqual(code, 1)
         self.assertIn("Lap cancelled: a short or overload on the track did not clear within 5 s", out)
         self.assertIn("confirmed track power is off", out)
         self.assertIn("result=cancelled: a short or overload", self.log.read_text())
 
-    def test_checked_run_asks_only_on_and_go(self) -> None:
-        code, out, _, _ = self.run_cli(["ON", "GO"], extra=["--checked"])
+    def test_checked_run_asks_only_mute_on_and_go(self) -> None:
+        code, out, _, _ = self.run_cli(["N", "ON", "GO"], extra=["--checked"])
         self.assertEqual(code, 0)
-        self.assertEqual(self.transport.sent, CLEAR + [sl.POWER_ON, sl.START] + STOP)
+        self.assertEqual(self.transport.sent, CLEAR + [sl.POWER_ON, sl.MUTE_OFF, sl.START] + STOP)
         self.assertIn(sl.TEST_CHECKLIST, out)
-        self.assertIn("checklist=flag result=completed", self.log.read_text())
+        self.assertIn("checklist=flag mute=N result=completed", self.log.read_text())
 
     def test_name_flag_overrides_kitt_operator(self) -> None:
-        code, _, _, _ = self.run_cli(["ON", "GO"], extra=["--checked", "--name", "Sam"])
+        code, _, _, _ = self.run_cli(["N", "ON", "GO"], extra=["--checked", "--name", "Sam"])
         self.assertEqual(code, 0)
         self.assertIn("operators=Sam ", self.log.read_text())
 
@@ -594,7 +614,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("Nothing was sent", out)
 
     def test_cancel_before_open_sends_nothing(self) -> None:
-        code, out, _, made = self.run_cli(["n"])
+        code, out, _, made = self.run_cli(["N", "n"])
         self.assertEqual(code, 1)
         self.assertEqual(made, [])
         self.assertFalse(self.transport.opened)
@@ -602,7 +622,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
     def test_cancel_after_open_is_logged(self) -> None:
-        code, out, _, _ = self.run_cli(["y", "no"])
+        code, out, _, _ = self.run_cli(["N", "y", "no"])
         self.assertEqual(code, 1)
         self.assertEqual(self.transport.sent, CLEAR + STOP)
         self.assertIn("result=cancelled", self.log.read_text())
