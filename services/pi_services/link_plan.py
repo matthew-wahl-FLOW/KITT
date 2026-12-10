@@ -35,10 +35,11 @@ UNSET_GREY = "#C9C7BF"
 UNKNOWN_GREY = "#9A9890"
 TRAIN_MAGENTA = "#8E24AA"
 SIGNAL_COLOURS = {sig.RED: "#E53935", sig.YELLOW: "#FBC02D", sig.GREEN: "#2E9E44"}
-SIGNAL_KEY: Tuple[Tuple[str, str], ...] = (
-    (SIGNAL_COLOURS[sig.GREEN], "signal: block and the next one clear"),
+SIGNAL_KEY: Tuple[Tuple[Optional[str], str], ...] = (
+    (SIGNAL_COLOURS[sig.GREEN], "signal: this and next block clear"),
     (SIGNAL_COLOURS[sig.YELLOW], "signal: next block occupied/unknown"),
-    (SIGNAL_COLOURS[sig.RED], "signal: block occupied/unknown, or a turnout set against"),
+    (SIGNAL_COLOURS[sig.RED], "signal: block occupied/unknown,"),
+    (None, "    or a turnout set against it"),
 )
 
 # For the key beside the plan: (colour, meaning).
