@@ -194,6 +194,23 @@ class SignalLampTests(unittest.TestCase):
         self.assertIn("12 lamps: 12 red  (unknown block = red)", lines)
 
 
+class KeyColumnTests(unittest.TestCase):
+    def test_key_is_its_own_column_not_under_the_list(self) -> None:
+        from services.pi_services import link_monitor as lm
+        from services.pi_services import link_monitor_gui as gui
+
+        state = lm.MonitorState()
+        state.layout = lay.LayoutState(lay.load_layout(OVAL))
+        side, key = gui.side_markup(state, 1.0), gui.key_markup(state)
+        self.assertIn("BLOCKS", side)
+        self.assertNotIn("KEY", side)
+        self.assertTrue(key.startswith("<span weight=\"bold\">KEY"))
+        for _, meaning in lp.KEY + lp.SIGNAL_KEY:
+            self.assertIn(meaning, key)
+        state.layout = None
+        self.assertEqual(gui.key_markup(state), "")
+
+
 class PaneUpdateTests(unittest.TestCase):
     """The panes append new lines only; a rescan of the port holders must not redraw them."""
 
