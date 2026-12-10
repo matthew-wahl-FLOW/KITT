@@ -436,6 +436,181 @@ class FaultDuringLapTests(unittest.TestCase):
         self.assertFalse(sl.FaultWatch.is_normal("<* TRACK A POWER RESTORE (after   40msec) *>"))
 
 
+class FakeControl:
+    """KITT LINK's MUTE button, as the lap sees it: requests that arrive at set times on the fake clock."""
+
+    def __init__(self, clock, requests=(), broken=False):
+        self.clock = clock
+        self.requests = sorted(requests)       # (clock time, True mute / False sound on)
+        self.broken = broken
+        self.polls = 0
+
+    def poll(self):
+        self.polls += 1
+        if self.broken:
+            raise OSError("socket gone")
+        newest = None
+        while self.requests and self.requests[0][0] <= self.clock.now:
+            newest = self.requests.pop(0)[1]
+        return newest
+
+
+class MuteButtonTests(unittest.TestCase):
+    """KITT LINK's MUTE button reaching a running lap (kitt_mute.ControlListener in real runs)."""
+
+    def setUp(self) -> None:
+        self.clock = FakeClock(100.0)
+
+    def run_lap(self, control, mute=False, **kw):
+        t = FakeTransport(self.clock, **kw)
+        r = sl.SupervisedLap(t, LAP_MS, ask=answers("ON", "GO"), say=lambda m: None, clock=self.clock,
+                             sleep=lambda s: None, logger=QUIET, mute=mute, control=control)
+        return t, r, r.run()
+
+    def test_request_before_power_on_changes_what_power_on_sends(self) -> None:
+        t, r, result = self.run_lap(FakeControl(self.clock, [(100.0, True)]), mute=False)
+        self.assertEqual(result, "completed")
+        self.assertEqual(t.sent, CLEAR + [sl.POWER_ON, sl.MUTE_ON, sl.START] + STOP)
+        self.assertTrue(r.mute)
+
+    def test_request_during_the_lap_sends_only_f8_at_once(self) -> None:
+        control = FakeControl(self.clock)
+        t = FakeTransport(self.clock)
+        control.requests = [(10_000.0, True)]       # placeholder: set once START time is known
+        r = sl.SupervisedLap(t, LAP_MS, ask=answers("ON", "GO"), say=lambda m: None, clock=self.clock,
+                             sleep=lambda s: None, logger=QUIET, mute=False, control=control)
+        original = t.send_command
+
+        def send(command):
+            original(command)
+            if command == sl.START:
+                control.requests = [(self.clock.now + 10.0, True), (self.clock.now + 20.0, True),
+                                    (self.clock.now + 30.0, False)]
+        t.send_command = send
+        self.assertEqual(r.run(), "completed")
+        lap = t.sent[t.sent.index(sl.START) + 1: t.sent.index(sl.KILL_ALL, t.sent.index(sl.START))]
+        self.assertEqual(lap, [sl.MUTE_ON, sl.MUTE_OFF])     # the repeated mute is not sent twice
+        self.assertEqual(t.sent[:len(CLEAR) + 3], CLEAR + [sl.POWER_ON, sl.MUTE_OFF, sl.START])
+        self.assertEqual(t.sent[-len(STOP):], STOP)          # the stop sequence is unchanged
+        self.assertFalse(r.mute)
+
+    def test_request_during_stop_sequence_is_ignored(self) -> None:
+        control = FakeControl(self.clock)
+        t = FakeTransport(self.clock, interrupt_after=5.0)
+        r = sl.SupervisedLap(t, LAP_MS, ask=answers("ON", "GO"), say=lambda m: None, clock=self.clock,
+                             sleep=lambda s: None, logger=QUIET, mute=False, control=control)
+        original = t.send_command
+
+        def send(command):
+            original(command)
+            if command == sl.KILL_ALL and sl.START in t.sent:    # the stop sequence has begun
+                control.requests = [(0.0, True)]
+        t.send_command = send
+        with self.assertRaises(KeyboardInterrupt):
+            r.run()
+        self.assertNotIn(sl.MUTE_ON, t.sent)                 # not sent during the stop sequence
+        self.assertFalse(r.mute)                             # nor taken as the lap's mute
+        self.assertEqual(t.sent[-len(STOP):], STOP)
+        self.assertTrue(r.power_off_confirmed)
+
+    def test_broken_control_socket_never_stops_the_lap(self) -> None:
+        t, r, result = self.run_lap(FakeControl(self.clock, broken=True), mute=True)
+        self.assertEqual(result, "completed")
+        self.assertEqual(t.sent, CLEAR + [sl.POWER_ON, sl.MUTE_ON, sl.START] + STOP)
+
+    def test_no_answer_and_a_request_after_power_on_is_sent(self) -> None:
+        control = FakeControl(self.clock)
+        t = FakeTransport(self.clock)
+        r = sl.SupervisedLap(t, LAP_MS, ask=answers("ON", "GO"), say=lambda m: None, clock=self.clock,
+                             sleep=lambda s: None, logger=QUIET, mute=None, control=control)
+        original = t.send_command
+
+        def send(command):
+            original(command)
+            if command == sl.START:
+                control.requests = [(self.clock.now + 5.0, False)]
+        t.send_command = send
+        self.assertEqual(r.run(), "completed")
+        self.assertIn(sl.MUTE_OFF, t.sent)
+
+    def f8_transport(self, **kw):
+        """A CSB1 that answers an F8 change with a loco broadcast, as DCC-EX does."""
+        t = FakeTransport(self.clock, **kw)
+        original = t.send_command
+
+        def send(command):
+            original(command)
+            if command in (sl.MUTE_ON, sl.MUTE_OFF):
+                t.queue.append("<l 6313 3 128 256>")
+        t.send_command = send
+        return t
+
+    def test_f8_reply_after_power_on_is_not_taken_as_the_start(self) -> None:
+        t = self.f8_transport(start_reply="<X>")
+        r = sl.SupervisedLap(t, LAP_MS, ask=answers("ON", "GO"), say=lambda m: None, clock=self.clock,
+                             sleep=lambda s: None, logger=QUIET, mute=True)
+        with self.assertRaisesRegex(sl.Aborted, "rejected the start"):
+            r.run()
+
+    def test_button_press_at_the_go_prompt_cannot_fake_the_start(self) -> None:
+        control = FakeControl(self.clock)
+        t = self.f8_transport(start_reply=None)
+
+        def ask(prompt, default=""):
+            if "GO" in prompt:
+                control.requests = [(0.0, True)]            # pressed while GO waits
+            return default
+        r = sl.SupervisedLap(t, LAP_MS, ask=ask, say=lambda m: None, clock=self.clock, sleep=lambda s: None,
+                             logger=QUIET, mute=False, control=control)
+        with self.assertRaisesRegex(sl.Aborted, "no sign the lap started"):
+            r.run()
+        self.assertNotIn(sl.MUTE_ON, t.sent)                 # nothing sent between GO and the start evidence
+
+    def test_press_at_the_go_prompt_is_sent_once_the_lap_has_started(self) -> None:
+        control = FakeControl(self.clock)
+        t = self.f8_transport()
+
+        def ask(prompt, default=""):
+            if "GO" in prompt:
+                control.requests = [(0.0, True)]
+            return default
+        r = sl.SupervisedLap(t, LAP_MS, ask=ask, say=lambda m: None, clock=self.clock, sleep=lambda s: None,
+                             logger=QUIET, mute=False, control=control)
+        self.assertEqual(r.run(), "completed")
+        start = t.sent.index(sl.START)
+        self.assertEqual(t.sent[start + 1], sl.MUTE_ON)
+        self.assertTrue(r.mute)
+
+    def test_failed_mute_send_is_not_recorded_as_muted(self) -> None:
+        control = FakeControl(self.clock)
+        t = FakeTransport(self.clock, fail_on={sl.MUTE_ON})
+        r = sl.SupervisedLap(t, LAP_MS, ask=answers("ON", "GO"), say=lambda m: None, clock=self.clock,
+                             sleep=lambda s: None, logger=QUIET, mute=False, control=control)
+        original = t.send_command
+
+        def send(command):
+            original(command)
+            if command == sl.START:
+                control.requests = [(self.clock.now + 5.0, True)]
+        t.send_command = send
+        with self.assertRaises(dcc.TransportError):
+            r.run()
+        self.assertFalse(r.mute)
+        self.assertEqual(t.sent[-len(STOP):], STOP)
+
+    def test_mute_question_starts_at_the_saved_setting(self) -> None:
+        seen = []
+
+        def ask(prompt, default=""):
+            seen.append(default)
+            return default
+        self.assertTrue(sl.ask_mute(ask, True))
+        self.assertFalse(sl.ask_mute(ask, False))
+        self.assertEqual(seen, ["Y", "N"])
+        _, _, mute = sl.preflight(ask, lambda m: None, layout="test", name="Matt", checked=True, mute_default=True)
+        self.assertTrue(mute)
+
+
 class MainPowerLostTests(unittest.TestCase):
     def test_other_output_off_is_not_a_loss(self) -> None:
         for lines in (["<p1 A>", "<p0 B>", "<p1 MAIN>"], ["<p1>"],
@@ -533,6 +708,8 @@ class CommandLineTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.log = pathlib.Path(self.tmp.name) / "laps.log"
+        self.mute_state = pathlib.Path(self.tmp.name) / "mute_state.json"
+        os.environ["KITT_LAP_CONTROL_SOCKET"] = str(pathlib.Path(self.tmp.name) / "lap-control.sock")
         self.clock = FakeClock(0.0)
         self.transport = FakeTransport(self.clock)
 
@@ -554,7 +731,7 @@ class CommandLineTests(unittest.TestCase):
                                                   functools.partial(sl.SupervisedLap, clock=self.clock,
                                                                     sleep=lambda s: None)))
             code = ls.main(["supervised", "--map", str(EXAMPLE_MAP), "--port", "/dev/ttyUSB0",
-                            "--log", str(self.log), *extra])
+                            "--log", str(self.log), "--mute-state", str(self.mute_state), *extra])
         return code, out.getvalue(), err.getvalue(), made
 
     def test_full_supervised_run(self) -> None:
@@ -573,6 +750,89 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(self.transport.sent, CLEAR + [sl.POWER_ON, sl.MUTE_ON, sl.START] + STOP)
         self.assertNotIn(sl.MUTE_OFF, self.transport.sent)   # the stop sequence leaves the mute as chosen
         self.assertIn("mute=Y", self.log.read_text())
+
+    def test_saved_mute_is_the_default_and_the_answer_is_saved(self) -> None:
+        from services.pi_services import kitt_mute as km
+        km.write_state(True, "KITT LINK", self.mute_state)
+        seen = []
+
+        def fake_ask(prompt, default=""):
+            seen.append(default)
+            return default or "Matt"
+
+        with mock.patch.object(ls, "ask_with_default", fake_ask):
+            code, out, _, _ = self.run_cli([])
+        self.assertEqual(code, 0)
+        self.assertEqual(seen[0], "Y")                       # the Mute question starts at the saved setting
+        self.assertIn(sl.MUTE_ON, self.transport.sent)
+        saved, problem = km.read_state(self.mute_state)
+        self.assertEqual((saved.muted, saved.by, problem), (True, "supervised lap (Matt)", ""))
+        self.assertIn("mute=Y", self.log.read_text())
+
+    def test_typed_answer_is_saved_for_the_mute_button(self) -> None:
+        from services.pi_services import kitt_mute as km
+        code, _, _, _ = self.run_cli(["N", "y", "ON", "GO"])
+        self.assertEqual(code, 0)
+        self.assertFalse(km.read_state(self.mute_state)[0].muted)
+
+    def test_mute_button_reaches_the_running_lap(self) -> None:
+        from services.pi_services import kitt_mute as km
+        original = self.transport.send_command
+
+        def send(command):
+            original(command)
+            if command == sl.START:      # KITT LINK's button, pressed while the lap runs
+                self.assertTrue(km.send_request(True))
+        self.transport.send_command = send
+        code, out, _, _ = self.run_cli(["N", "y", "ON", "GO"])
+        self.assertEqual(code, 0)
+        start = self.transport.sent.index(sl.START)
+        self.assertEqual(self.transport.sent[start + 1], sl.MUTE_ON)
+        self.assertIn("mute=Y", self.log.read_text())       # the log records the mute as it ended
+        self.assertFalse(os.path.exists(os.environ["KITT_LAP_CONTROL_SOCKET"]))   # closed after the lap
+        self.assertFalse(km.send_request(False))            # nobody listening any more
+
+    def test_button_press_before_the_typed_answer_is_dropped(self) -> None:
+        from services.pi_services import kitt_mute as km
+        sent_early = []
+
+        def fake_ask(prompt, default=""):
+            if "Mute" in prompt:
+                sent_early.append(km.send_request(True))      # pressed while the question is on screen
+                return "N"                                    # ...but the person then types N
+            return default or "Matt"
+
+        with mock.patch.object(ls, "ask_with_default", fake_ask):
+            code, _, _, _ = self.run_cli([])
+        self.assertEqual((code, sent_early), (0, [True]))
+        self.assertNotIn(sl.MUTE_ON, self.transport.sent)
+
+    def test_button_press_after_the_answer_reaches_the_lap(self) -> None:
+        from services.pi_services import kitt_mute as km
+
+        def fake_ask(prompt, default=""):
+            if "Open the port" in prompt:                     # the Mute question was already answered N
+                km.write_state(True, "KITT LINK", self.mute_state)   # what KITT LINK's button does
+                self.assertTrue(km.send_request(True))
+            return default or "Matt"
+
+        with mock.patch.object(ls, "ask_with_default", fake_ask):
+            code, _, _, _ = self.run_cli([])
+        self.assertEqual(code, 0)
+        power = self.transport.sent.index(sl.POWER_ON)
+        self.assertEqual(self.transport.sent[power + 1], sl.MUTE_ON)     # applied at power-on
+        self.assertTrue(km.read_state(self.mute_state)[0].muted)          # and the button's setting stands
+        self.assertIn("mute=Y", self.log.read_text())
+
+    def test_second_lap_does_not_overwrite_the_setting(self) -> None:
+        from services.pi_services import kitt_mute as km
+        km.write_state(True, "KITT LINK", self.mute_state)
+        first = km.ControlListener()                          # another lap is already listening
+        first.open()
+        self.addCleanup(first.close)
+        code, out, _, _ = self.run_cli(["N", "y", "ON", "GO"])
+        self.assertIn("cannot reach this lap", out)
+        self.assertTrue(km.read_state(self.mute_state)[0].muted)          # this lap's N was not saved
 
     def test_prompts_have_their_defaults_pre_typed(self) -> None:
         seen = []

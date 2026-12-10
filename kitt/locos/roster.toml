@@ -8,12 +8,16 @@
 # tag      the RFID tag id on this loco, 10 hex digits (optional). KITT LINK uses it to put the
 #          loco on the block where the reader saw it.
 # colour   body colour for its icon on the layout map, "#RRGGBB" (optional; grey when not given)
+# mute     the function number that mutes all its sound, read from the decoder or its JMRI roster entry
+#          (optional). Only set it once it has been checked: KITT LINK's MUTE button skips, and names,
+#          every loco without it. Never assume F8.
 
 [[locos]]
 id = 6313
 name = ""
 model = ""
 road = ""
+mute = 8                 # checked 2026-12-09 on the decoder and in the JMRI roster ("Mute" on F8)
 # Tsunami2 decoder: F0 lights, F1 bell, F2 horn, F8 mute (docs/lap-test.md, "Loco 6313 decoder").
 
 [[locos]]

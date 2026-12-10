@@ -1,0 +1,62 @@
+# Descriptive names for the CSB1's routes and automations, shown in KITT LINK (Debug, Schedule and the
+# loco table) in place of bare numbers.
+#
+# These names live on the Pi only. The CSB1 keeps the short title written in the sketch
+# (kitt/ex-csb1/myAutomation.ino, for example ROUTE(1, "Route: Main loop")), which is what throttles
+# show. Changing a name here changes nothing on the CSB1 and needs no reflash.
+#
+# id       the EX-RAIL id, as in the sketch and in </ START id>
+# kind     "ROUTE" or "AUTOMATION", as in the sketch
+# name     what KITT LINK calls it: say what it does, in a few words
+# about    one or two sentences for the details panel (optional)
+# pinned   true puts it in the Debug tab's quick-access row until someone unpins it there (optional)
+#
+# A route or automation that is in the sketch but not listed here is still shown, under the sketch's
+# own title. One listed here but missing from the sketch is shown as "not in the flashed sketch".
+#
+# Renaming and creating routes from KITT LINK (behind the Pi password) is planned: see
+# docs/routes.md. Until then, edit this file.
+
+[[routes]]
+id = 101
+kind = "ROUTE"
+name = "Test lap: 6313 once round the main loop"
+about = "Lights and bell on, three horn blasts, one timed lap of the main loop, stop, three horn blasts, bell and lights off. Takes the main-loop block only if it is free."
+pinned = true
+
+[[routes]]
+id = 1
+kind = "ROUTE"
+name = "Line up the main loop"
+about = "Sets turnouts 1 and 2 straight (closed), so a train stays on the main loop. Moves no train."
+pinned = true
+
+[[routes]]
+id = 2
+kind = "ROUTE"
+name = "Line up the staging siding"
+about = "Throws turnout 1 and closes turnout 2: the main loop leads into the staging siding. Moves no train."
+
+[[routes]]
+id = 3
+kind = "ROUTE"
+name = "Line up the delivery spur"
+about = "Throws turnouts 1 and 2: the main loop leads through to the delivery spur. Moves no train."
+
+[[routes]]
+id = 10
+kind = "AUTOMATION"
+name = "Hold the main loop until a train leaves it"
+about = "Reserves the main-loop block, lines up the main loop, and frees the block when the loop-exit sensor sees a train."
+
+[[routes]]
+id = 20
+kind = "AUTOMATION"
+name = "Hold the way into the staging siding"
+about = "Reserves the main loop and the staging siding, lines up the siding, and frees both when the staging-exit sensor sees a train."
+
+[[routes]]
+id = 30
+kind = "AUTOMATION"
+name = "Hold the way into the delivery spur"
+about = "Reserves the main loop and the delivery spur, lines up the spur, and frees both when the delivery-exit sensor sees a train."

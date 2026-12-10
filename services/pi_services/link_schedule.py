@@ -25,6 +25,8 @@ import re
 from dataclasses import dataclass, field
 from typing import List, Optional, Sequence, Tuple
 
+from services.pi_services import link_routes as lro
+
 REPO = pathlib.Path(__file__).resolve().parents[2]
 DATA_DIR = REPO / "services" / "data"
 SKETCH = REPO / "kitt" / "ex-csb1" / "myAutomation.ino"
@@ -40,7 +42,8 @@ _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _DEFINE_RE = re.compile(r"^\s*#define\s+(LAP_TIME_MS|LAP_SPEED)\s+(\d+)\b", re.M)
 _ENTRY_RE = re.compile(r'^\s*(ROUTE|AUTOMATION|SEQUENCE)\((\d+)(?:\s*,\s*"([^"]*)")?\)', re.M)
 _SENDLOCO_RE = re.compile(r"SENDLOCO\((\d+),\s*(\d+)\)")
-_SUPERVISED_RE = re.compile(r"^(\S+) layout=(\S+) operators=(\S*)(?: checklist=\S+)? result=(.*?) csb1_restart_on_open=\S+$")
+_SUPERVISED_RE = re.compile(r"^(\S+) layout=(\S+) operators=(\S*)(?: checklist=\S+)?(?: mute=(\S+))? result=(.*?) "
+                            r"csb1_restart_on_open=\S+$")
 
 
 @dataclass
@@ -62,6 +65,7 @@ class LapRun:
     layout: str
     operators: str
     result: str
+    mute: str = ""          # "Y", "N", "unknown", or "" for laps logged before the Mute question
 
     @property
     def completed(self) -> bool:
@@ -151,7 +155,8 @@ def read_supervised(path: pathlib.Path) -> List[LapRun]:
             when = dt.datetime.fromisoformat(match.group(1))
         except ValueError:
             continue
-        runs.append(LapRun(when, match.group(2), match.group(3).replace("+", ", "), match.group(4)))
+        runs.append(LapRun(when, match.group(2), match.group(3).replace("+", ", "), match.group(5),
+                           match.group(4) or ""))
     return runs
 
 
@@ -193,7 +198,7 @@ def _when(value: Optional[dt.datetime], now: dt.datetime) -> str:
 
 
 def jobs(now: dt.datetime, data_dir: pathlib.Path = DATA_DIR, sketch: pathlib.Path = SKETCH,
-         proc_root: str = "/proc") -> List[Job]:
+         proc_root: str = "/proc", names: pathlib.Path = lro.NAMES) -> List[Job]:
     data_dir = pathlib.Path(data_dir)
     out: List[Job] = []
     lap_ms, speed = read_lap_settings(sketch)
@@ -257,12 +262,18 @@ def jobs(now: dt.datetime, data_dir: pathlib.Path = DATA_DIR, sketch: pathlib.Pa
                                  "spur, lift and fridge are not wired.",
                                  "Once it runs, each delivery appears here and in the Statistics tab."]))
 
-    # The CSB1's own routes and automations
+    # The CSB1's own routes and automations, under their descriptive names (kitt/routes/routes.toml)
+    named, _ = lro.read_names(names)
     for kind, ident, title, train in sketch_entries(sketch):
         word = "EX-RAIL route" if kind == "ROUTE" else "EX-RAIL automation"
         what = ("starts a train" if train else "sets turnouts") if kind == "ROUTE" else "reserves blocks, sets turnouts"
-        out.append(Job(f"exrail:{kind}:{ident}", title or f"{kind} {ident}", word, train or "any",
-                       "when started (by the Pi, a throttle or JMRI)", "—", "not reported", ON_CSB1,
-                       [f"{kind}({ident}) in the flashed sketch kitt/ex-csb1/myAutomation.ino: {what}.",
-                        "The CSB1 runs it; KITT LINK cannot see when it last ran."]))
+        extra = named.get((kind, ident))
+        name = f"{ident} · {extra['name']}" if extra else (title or f"{kind} {ident}")
+        details = [f"{kind}({ident}) in the flashed sketch kitt/ex-csb1/myAutomation.ino: {what}."]
+        if extra:
+            details += [f"Title on the CSB1 (what throttles show): {title or 'none'}."] + (
+                [extra["about"]] if extra["about"] else [])
+        details.append("The CSB1 runs it. The Debug tab shows the last time the Pi started it.")
+        out.append(Job(f"exrail:{kind}:{ident}", name, word, train or "any",
+                       "when started (by the Pi, a throttle or JMRI)", "—", "not reported", ON_CSB1, details))
     return out

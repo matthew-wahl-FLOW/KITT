@@ -41,6 +41,10 @@ person watching. It does not use the dispatcher, which stays locked for unattend
 python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0 --checked
 ```
 
+Or from KITT LINK: the **Debug** tab's **▶ Run supervised test lap** button runs the same command
+(without `--checked`) in a terminal on the tab, with a **■ STOP LAP** button that sends it Ctrl-C
+(`docs/link-monitor.md`, "Debug tab").
+
 It assumes the test track. `--checked` means you confirm the test-track checklist (below) by typing the
 command, so the only prompts are `ON` and `GO`. Leave it off to be asked the checklist as one `y`.
 The name in the log comes from `--name`, else the `KITT_OPERATOR` environment variable (for example
@@ -55,11 +59,17 @@ What it does, step by step:
 
 1. Layout: the test track unless `--layout full`. Test track: one name (`--name`, `KITT_OPERATOR` or
    the login). Full-size layout: a second, different name and an emergency stop within reach.
-2. Mute: `Mute loco 6313's sound for this lap (Y/N)`, default `N`. `Y` sends `<F 6313 8 1>` (F8,
-   the Tsunami2's mute) once track power is on and before `GO`; `N` sends `<F 6313 8 0>`. Only F8
-   changes: speed, route, lights, bell and horn commands run as usual, just silent. The stop
-   sequence leaves the mute as chosen, and the next lap sets it again. The log records `mute=Y` or
-   `mute=N`. Asked on every lap, with `--checked` too.
+2. Mute: `Mute loco 6313's sound for this lap (Y/N)`. The pre-typed answer is the saved MUTE
+   setting (KITT LINK's MUTE button or the last lap; `N` when nothing is saved), and the answer is
+   saved back. `Y` sends `<F 6313 8 1>` (F8, the Tsunami2's mute) once track power is on and before
+   `GO`; `N` sends `<F 6313 8 0>`. Only F8 changes: speed, route, lights, bell and horn commands
+   run as usual, just silent. The stop sequence leaves the mute as chosen. Asked on every lap,
+   with `--checked` too. KITT LINK's MUTE button can change it after the answer: pressed before
+   power-on, it replaces what power-on sends. Pressed later, it's sent once the lap has visibly
+   started (never between `GO` and the start evidence, so the CSB1's reply to F8 can't be taken for
+   the start). A press before the answer is replaced by the answer. The log records the mute as it
+   stood on the CSB1 at the end, `mute=Y` or `mute=N`. After a CSB1 restart, a mute change (and
+   so its `<l 6313 …>` reply) is read and set aside before `GO`.
    Checklist: 6313 on the main loop and stopped, the loop clear, and you watching the whole lap. On
    the test track it is printed as one statement, answered by one `Y` (which also opens the port) or
    by `--checked`. On the full-size layout each item is asked separately. Any answer other than `Y`

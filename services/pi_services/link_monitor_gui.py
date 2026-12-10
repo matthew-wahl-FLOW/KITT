@@ -6,14 +6,22 @@
   what KITT LINK sees now. Click a device for details. View only;
 - Wiring: the power and logic wiring drawings, a draft with placeholders;
 - Schedule: every timed or automatic job and the train it drives;
-- Statistics: beers, volume, delivery distance, the leaderboards and the test laps.
+- Statistics: beers, volume, delivery distance, the leaderboards and the test laps;
+- Debug: every route under a descriptive name, the last one run and quick-access pins; the supervised
+  lap in a terminal on the tab, with a Stop button; a live readout of both links and every sensor.
+
+Along the top, on every tab: the MUTE button (kitt_mute.py), one remembered on/off for the sound of
+every loco with a checked mute function.
 
 The plan is the layout's own SVG drawing (for example kitt/layouts/oval-4x8/track-plan.svg),
 recoloured live by services/pi_services/link_plan.py from the same tapped lines the panes show.
 Everything else (sources, log, port holders, decoding) is shared with link_monitor.py.
 
-Read-only like the terminal monitor: it never opens a serial port, never writes to a board and
-has no control that changes power or motion. NOT A SAFETY DEVICE.
+Read-only like the terminal monitor: it never opens a serial port and never writes to a board.
+Two buttons reach other programs, and only them: the Debug tab starts the supervised lap as its own
+program (which owns the CSB1 port, asks for the checklist, ON and GO, and runs its own stop sequence)
+and can send that lap Ctrl-C; the MUTE button saves the setting and asks a running lap to apply it.
+NOT A SAFETY DEVICE.
 
     python3 -m services.pi_services.link_monitor --gui          # live
     python3 -m services.pi_services.link_monitor --gui --demo   # scripted fake traffic
@@ -26,16 +34,21 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import pathlib
+import re
 from dataclasses import dataclass
 import signal
 import sys
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
+from services.pi_services import kitt_mute as km
+from services.pi_services import link_debug as ldb
 from services.pi_services import link_decode as ld
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
 from services.pi_services import link_plan as lp
+from services.pi_services import link_routes as lro
 from services.pi_services import link_schedule as lsc
 from services.pi_services import link_stats as lst
 from services.pi_services import link_sensors as lsn
@@ -59,9 +72,13 @@ EMPTY_NOTES = {
              "reader → Mega bytes also need the Mega sketch to forward them as BYTES: lines."),
 }
 HOLDER_COLOURS = {"green": "#1A7F37", "dim": DIM, "bold yellow": "#B45309"}
-TABS = ("monitor", "sensors", "system", "wiring", "schedule", "statistics")
+TABS = ("monitor", "sensors", "system", "wiring", "schedule", "statistics", "debug")
 TAB_TITLES = {"monitor": "Monitor", "sensors": "Sensors", "system": "System", "wiring": "Wiring (draft)",
-              "schedule": "Schedule", "statistics": "Statistics"}
+              "schedule": "Schedule", "statistics": "Statistics", "debug": "Debug"}
+ROUTE_COLOURS = {lro.LAP: "#1A7F37", lro.NEEDS_DEBUG: "#B45309", lro.BLOCKED: "#C62828"}
+LAP_SCAN_S = 1.0          # how often the Debug tab and the MUTE button look for a running lap in /proc
+STOP_RED = "#C62828"
+CLOSE_WAIT_S = 30.0       # closing KITT LINK during a lap: wait this long for the lap's stop sequence
 SLOW_REFRESH_S = 5.0      # Schedule and Statistics read files and /proc: not every half second
 JOB_COLOURS = {lsc.RUNNING: "#1A7F37", lsc.STOPPED: "#B45309", lsc.ON_DEMAND: "#0B6E99", lsc.ON_CSB1: "#5F5F5F",
                lsc.PLACEHOLDER: ls.PLACEHOLDER_GREY, lsc.PROBLEM: "#C62828"}
@@ -248,8 +265,9 @@ class LocoRow:
     age: str
 
 
-def loco_rows(state: lm.MonitorState, roster, now: float) -> List[LocoRow]:
-    """One row per active loco for the table on the Monitor tab."""
+def loco_rows(state: lm.MonitorState, roster, now: float, names: Optional[Dict[int, str]] = None) -> List[LocoRow]:
+    """One row per active loco for the table on the Monitor tab. ``names``: route id -> descriptive name
+    (kitt/routes/routes.toml); a route without one shows the sketch's title."""
     book = state.locos
     active = book.active(now)
     holders = state.untapped.get("csb1", [])
@@ -267,7 +285,8 @@ def loco_rows(state: lm.MonitorState, roster, now: float) -> List[LocoRow]:
         last = max(t for t in (seen.ts, seen.commanded_ts, -1.0) if t is not None)
         label = f"{seen.cab}" + (f" · {entry.model}" if entry and entry.model else "")
         rows.append(LocoRow(seen.cab, label, str(entry.picture) if entry and entry.picture else None, speed, direction,
-                            auto.name if auto else "—", control, level, place,
+                            f"{auto.route} · {(names or {}).get(auto.route) or auto.name}" if auto else "—",
+                            control, level, place,
                             lm.fmt_age(now - last) if last >= 0 else ""))
     return rows
 
@@ -355,6 +374,103 @@ def new_events(shown_key, last_seq: int, state: lm.MonitorState, link: str):
     return ("append", fresh) if fresh else ("same", [])
 
 
+# -- Debug tab and MUTE button (no GTK here, so they can be tested) ---------------------------------
+
+@dataclass
+class RouteRow:
+    key: str
+    ident: str
+    name: str
+    about: str          # tooltip markup: kind, id, sketch title and what it does
+    last: str
+    can: str
+    colour: str
+
+
+def latest_lap(runs: List[lsc.LapRun]) -> Optional[Tuple[dt.datetime, str]]:
+    return (runs[-1].when, runs[-1].result) if runs else None
+
+
+def route_rows(routes: List[lro.Route], history: lro.RouteHistory, lap_runs: List[lsc.LapRun],
+               now: dt.datetime) -> List[RouteRow]:
+    rows = []
+    lap = latest_lap(lap_runs)
+    for route in routes:
+        run = history.last(route.id)        # routes and automations share one </ START n> numbering
+        found = lro.last_run(run, now, lap if route.kind == "ROUTE" and route.id == lro.LAP_ROUTE else None)
+        last = found[1] if found is not None else "never seen"
+        can, _ = lro.run_rule(route)
+        about = _esc(f"EX-RAIL {route.kind.lower()} {route.id} ({route.title or 'not in the sketch'}): {route.does()}")
+        rows.append(RouteRow(route.key, str(route.id), route.name, about, last, can, ROUTE_COLOURS[can]))
+    return rows
+
+
+def route_detail_markup(route: lro.Route, last: str) -> str:
+    can, why = lro.run_rule(route)
+    lines = [_span(f"{route.kind} {route.id}", DIM, True), _span(route.name, None, True, "large"), ""]
+    if route.about:
+        lines += [_esc(route.about), ""]
+    lines.append(_span("Title on the CSB1: ", DIM) + _esc(route.title or "none (not in the sketch)"))
+    lines.append(_span("What it does: ", DIM) + _esc(route.does()))
+    lines.append(_span("Last run: ", DIM) + _esc(last))
+    lines += ["", _span(can.upper(), ROUTE_COLOURS[can], True) + _span(": " + why, DIM)]
+    lines += ["", _span("KITT LINK sees only routes the Pi starts. A route that another EX-RAIL task starts "
+                        "inside the CSB1 never crosses the serial link.", DIM)]
+    return "\n".join(lines)
+
+
+_MUTE_RE = re.compile(r"^<F (\d{1,5}) (\d{1,2}) ([01])>$")
+
+
+def last_mute_command(state: lm.MonitorState, reach: ldb.MuteReach) -> Optional[lm.Event]:
+    """The newest mute or unmute command the Pi sent to the CSB1 for a loco the button reaches."""
+    for event in reversed(state.panes["csb1"]):
+        if event.dir != "tx":
+            continue
+        match = _MUTE_RE.match(event.line.strip())
+        if match and reach.muted_by.get(int(match.group(1))) == int(match.group(2)):
+            return event
+    return None
+
+
+def mute_markup(muted: bool, reach: ldb.MuteReach, laps: List[int], sent: Optional[Tuple[bool, bool]],
+                last: Optional[lm.Event], problem: str = "") -> Tuple[str, str]:
+    """(one line beside the MUTE button, its tooltip). ``sent`` is the last press: (muted, a lap took it)."""
+    who = ", ".join(f"{cab} (F{fn})" for cab, fn in sorted(reach.muted_by.items())) or "no loco"
+    head = _span("SOUND MUTED" if muted else "Sound on", "#C62828" if muted else "#1A7F37", True)
+    if not reach.muted_by:
+        where = "no loco in kitt/locos/roster.toml has a checked mute function"
+    elif laps and sent is not None and sent[0] == muted and sent[1]:
+        where = "sent to the running lap"
+    elif laps:
+        where = "saved; the running lap is not listening, so the next lap applies it"
+    else:
+        where = "saved; the next supervised lap applies it after power-on"
+    line = head + _span(f" · {who} · {where}", DIM)
+    if reach.not_reached:
+        line += _span(" · not reached yet: " + ", ".join(map(str, reach.not_reached)), "#B45309")
+    if reach.skipped:
+        line += _span(" · skipped: " + ", ".join(map(str, reach.skipped)), "#B45309")
+    for text in reach.problems + ([problem] if problem else []):
+        line += _span(f" · {text}", "#C62828", True)
+    tip = [("All sound muted" if muted else "Sound on") + f" for {who}. Nothing else changes: route, speed, "
+           "direction, lights and turnouts carry on.",
+           "Remembered (services/data/mute_state.json) until pressed again.",
+           "KITT LINK never writes to the CSB1: a running supervised lap sends the command; with no lap running "
+           "it is applied by the next one, right after track power goes on."]
+    if reach.not_reached:
+        tip.append("Not reached yet: " + ", ".join(map(str, reach.not_reached)) + ". Their mute function is "
+                   "checked, but only the supervised lap sends a mute today, and only to loco 6313. The Throttle "
+                   "window and the dispatch service will apply the same setting when they own the port.")
+    if reach.skipped:
+        tip.append("Skipped, no checked mute function: " + ", ".join(map(str, reach.skipped))
+                   + ". Add 'mute = <function>' to kitt/locos/roster.toml once it has been read from the decoder.")
+    if last is not None:
+        tip.append(f"Last mute command seen on the CSB1 link: {last.line.strip()} at {lm.fmt_ts(last.ts)}"
+                   + (f" ({last.prog})" if last.prog else ""))
+    return line, "\n".join(tip)
+
+
 def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     try:
         import gi
@@ -366,6 +482,11 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     except (ImportError, ValueError) as exc:
         print(f"KITT Link Monitor: the graphical window needs GTK 3 (python3-gi): {exc}", file=sys.stderr)
         return 1
+    try:    # the terminal widget for the supervised lap (gir1.2-vte-2.91); lxterminal is used without it
+        gi.require_version("Vte", "2.91")
+        from gi.repository import Vte
+    except (ImportError, ValueError):
+        Vte = None
     if args.snapshot is None and not Gtk.init_check(sys.argv)[0]:
         print("KITT Link Monitor: no display for the graphical window", file=sys.stderr)
         return 1
@@ -550,8 +671,23 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     status_label = Gtk.Label(xalign=0)
     facts_label = Gtk.Label(xalign=0)
     facts_label.set_ellipsize(Pango.EllipsizeMode.END)
-    outer.pack_start(status_label, False, False, 0)
+    # Along the top, on every tab: the status line, and the MUTE button with what it reaches.
+    top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    top_bar.pack_start(status_label, True, True, 0)
+    mute_label = Gtk.Label(xalign=1)
+    mute_label.set_ellipsize(Pango.EllipsizeMode.START)
+    top_bar.pack_start(mute_label, False, False, 0)
+    mute_button = Gtk.ToggleButton()
+    mute_button_label = Gtk.Label()
+    mute_button.add(mute_button_label)
+    top_bar.pack_start(mute_button, False, False, 0)
+    outer.pack_start(top_bar, False, False, 0)
     outer.pack_start(facts_label, False, False, 0)
+    css = Gtk.CssProvider()
+    css.load_from_data(b"button.kitt-stop { background-image: none; background-color: #C62828; color: #FFFFFF; }"
+                       b" button.kitt-stop:disabled { background-color: #E0B4B4; }"
+                       b" button.kitt-muted { background-image: none; background-color: #B45309; color: #FFFFFF; }")
+    Gtk.StyleContext.add_provider_for_screen(window.get_screen(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     notebook = Gtk.Notebook()
     outer.pack_start(notebook, True, True, 0)
@@ -588,6 +724,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     top_box.pack_start(key_label, False, False, 0)
     # -- the locomotives under the plan: single click highlights, double click controls --
     roster, roster_problem = llo.load_roster()
+    route_names: Dict[int, str] = {}      # route id -> descriptive name (filled with the Debug tab's routes)
     top_v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     top_v.pack_start(top_box, True, True, 0)
     loco_head = Gtk.Label(xalign=0)
@@ -653,7 +790,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     halves.pack_start(bottom, True, True, 0)
 
     ui = {"sensor": None, "device": None, "job": None, "loco": None, "tab": TABS.index(args.tab),
-          "wiring": "power", "note": ""}
+          "wiring": "power", "note": "", "route": None}
 
     def open_throttle(cab: int) -> None:
         """The Throttle window is its own program: KITT LINK only starts it and never sends anything."""
@@ -864,6 +1001,349 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     stats_page.pack_start(stats_footer, False, False, 0)
     notebook.append_page(stats_page, Gtk.Label(label=TAB_TITLES["statistics"]))
 
+    # -- Debug tab: routes on the left; the supervised lap's terminal and a live readout on the right --
+    routes, route_problems = lro.load_routes()
+    route_by_key = {r.key: r for r in routes}
+    route_names.update({r.id: r.name for r in routes if r.kind == "ROUTE" and r.in_sketch})
+    default_pins = [r.key for r in routes if r.pinned]
+    prefs, prefs_problem = ldb.load_prefs(pathlib.Path(args.data_dir) / ldb.PREFS.name)
+    debug_page = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+    debug_page.set_border_width(6)
+    routes_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    routes_box.set_size_request(580, -1)
+    routes_head = Gtk.Label(xalign=0)
+    routes_head.set_markup(_span("ROUTES", None, True) + "   "
+                           + _span("names: kitt/routes/routes.toml (Pi only, not sent to the CSB1)", DIM))
+    routes_box.pack_start(routes_head, False, False, 0)
+    pins_bar = Gtk.FlowBox()
+    pins_bar.set_selection_mode(Gtk.SelectionMode.NONE)
+    pins_bar.set_min_children_per_line(2)
+    pins_bar.set_max_children_per_line(3)
+    pins_bar.set_homogeneous(True)
+    pins_bar.set_column_spacing(6)
+    pins_bar.set_row_spacing(4)
+    routes_box.pack_start(pins_bar, False, False, 0)
+    last_route_label = Gtk.Label(xalign=0)
+    last_route_label.set_line_wrap(True)
+    last_route_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    routes_box.pack_start(last_route_label, False, False, 0)
+    # key, id, name, tooltip, last run, start, start colour
+    route_store = Gtk.ListStore(str, str, str, str, str, str, str)
+    route_table = Gtk.TreeView(model=route_store)
+    route_table.set_tooltip_column(3)
+    for index, heading in ((1, "ID"), (2, "Name"), (4, "Last run"), (5, "Start")):
+        renderer = Gtk.CellRendererText()
+        column = Gtk.TreeViewColumn(heading, renderer, text=index)
+        if index == 5:
+            column.add_attribute(renderer, "foreground", 6)
+            renderer.set_property("weight", Pango.Weight.BOLD)
+        if index in (2, 4):
+            renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
+            column.set_expand(True)
+        if index == 2:
+            column.set_min_width(250)
+        column.set_resizable(True)
+        route_table.append_column(column)
+    route_scroll = Gtk.ScrolledWindow()
+    route_scroll.add(route_table)
+    routes_box.pack_start(route_scroll, True, True, 0)
+    route_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    run_button = Gtk.Button(label="Run this route")
+    pin_button = Gtk.Button(label="Pin")
+    route_buttons.pack_start(run_button, False, False, 0)
+    route_buttons.pack_start(pin_button, False, False, 0)
+    routes_box.pack_start(route_buttons, False, False, 0)
+    route_detail = Gtk.Label(xalign=0, yalign=0)
+    route_detail.set_line_wrap(True)
+    route_detail.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    route_detail.set_selectable(True)
+    detail_scroll = Gtk.ScrolledWindow()
+    detail_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    detail_scroll.set_size_request(-1, 220)
+    detail_scroll.add(route_detail)
+    routes_box.pack_start(detail_scroll, False, False, 0)
+    debug_page.pack1(routes_box, False, False)
+
+    debug_right = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
+    lap_frame = Gtk.Frame()
+    lap_title = Gtk.Label(xalign=0)
+    lap_title.set_markup(_span("SUPERVISED TEST LAP", None, True))
+    lap_frame.set_label_widget(lap_title)
+    lap_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    lap_box.set_border_width(4)
+    lap_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    start_lap_button = Gtk.Button(label="▶  Run supervised test lap")
+    stop_lap_button = Gtk.Button()
+    stop_lap_label = Gtk.Label()
+    stop_lap_label.set_markup(_span("■  STOP LAP", None, True, "large"))
+    stop_lap_button.add(stop_lap_label)
+    stop_lap_button.get_style_context().add_class("kitt-stop")
+    stop_lap_button.set_tooltip_text("Sends the lap Ctrl-C: it kills its EX-RAIL tasks, e-stops, turns track power "
+                                     "off and reports whether the CSB1 confirmed power off.")
+    lap_status = Gtk.Label(xalign=0)
+    lap_status.set_line_wrap(True)
+    lap_bar.pack_start(start_lap_button, False, False, 0)
+    lap_bar.pack_start(stop_lap_button, False, False, 0)
+    lap_bar.pack_start(lap_status, True, True, 0)
+    lap_box.pack_start(lap_bar, False, False, 0)
+    lap_about = Gtk.Label(xalign=0)
+    lap_about.set_line_wrap(True)
+    lap_about.set_markup(_span("The lap is its own program: it owns the CSB1 port, asks for the checklist, ON and "
+                               "GO, and runs its own stop sequence. KITT LINK only starts it and can send it Ctrl-C.",
+                               DIM))
+    lap_box.pack_start(lap_about, False, False, 0)
+    terminal = None
+    if Vte is not None and args.snapshot is None:
+        terminal = Vte.Terminal()
+        terminal.set_scrollback_lines(5000)
+        terminal.set_font(Pango.FontDescription("Monospace 11"))
+        term_scroll = Gtk.ScrolledWindow()
+        term_scroll.add(terminal)
+        lap_box.pack_start(term_scroll, True, True, 0)
+    else:
+        no_term = Gtk.Label(xalign=0, yalign=0)
+        no_term.set_line_wrap(True)
+        no_term.set_markup(_span("The lap opens in its own terminal window (lxterminal). ", None, True)
+                           + _span("To have it here instead, install the terminal widget once:\n"
+                                   "    sudo apt install gir1.2-vte-2.91\nthen reopen KITT LINK.", DIM))
+        lap_box.pack_start(no_term, True, True, 0)
+    lap_frame.add(lap_box)
+    debug_right.pack1(lap_frame, True, True)
+    # The readout: the CSB1 link on the left; the Mega link over the sensor list on the right. Panes that
+    # may shrink, so the long pane titles never make the window wider than the other tabs.
+    readout = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+    readout_right = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
+    debug_panes: Dict[str, Pane] = {link: Pane(link) for link in lt.LINKS}
+    readout.pack1(debug_panes["csb1"], True, True)
+    readout_right.pack1(debug_panes["rfid"], True, True)
+    sensor_frame_small = Gtk.Frame()
+    sensors_title = Gtk.Label(xalign=0)
+    sensors_title.set_markup(_span("SENSORS", None, True) + "  " + _span("live; details on the Sensors tab", DIM))
+    sensor_frame_small.set_label_widget(sensors_title)
+    sensor_mini = Gtk.TreeView(model=sensor_store)    # the same rows as the Sensors tab
+    for index, heading in ((1, "Sensor"), (3, "Status"), (4, "Now"), (5, "Last report")):
+        renderer = Gtk.CellRendererText()
+        column = Gtk.TreeViewColumn(heading, renderer, text=index)
+        if index in (3, 4):
+            column.add_attribute(renderer, "foreground", 7)
+            renderer.set_property("weight", Pango.Weight.BOLD)
+        renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
+        column.set_resizable(True)
+        column.set_expand(index == 4)
+        sensor_mini.append_column(column)
+    sensor_mini_scroll = Gtk.ScrolledWindow()
+    sensor_mini_scroll.add(sensor_mini)
+    sensor_frame_small.add(sensor_mini_scroll)
+    readout_right.pack2(sensor_frame_small, True, True)
+    readout.pack2(readout_right, True, True)
+    debug_right.pack2(readout, True, True)
+    debug_page.pack2(debug_right, True, True)
+
+    def split_once(paned, fraction: float) -> None:
+        """Put a divider at `fraction` of the space the first time the pane is laid out; then it is the user's."""
+        def place(widget, alloc) -> None:
+            size = alloc.width if widget.get_orientation() == Gtk.Orientation.HORIZONTAL else alloc.height
+            if size > 50:
+                widget.set_position(int(size * fraction))
+                widget.disconnect(handler[0])
+        handler = [paned.connect("size-allocate", place)]
+
+    split_once(readout, 0.5)
+    split_once(readout_right, 0.45)
+    split_once(debug_right, 0.55)
+    notebook.append_page(debug_page, Gtk.Label(label=TAB_TITLES["debug"]))
+    debug = {"laps": [], "lap_scan": 0.0, "lap_pid": None, "lap_note": "", "closing": None, "lap_runs": [],
+             "runs_read": 0.0, "pins": None, "mute_sent": None, "mute_problem": "", "mute_read": 0.0,
+             "muted": False, "close_auto": False, "starting": 0.0}
+    STARTING_S = 5.0        # after a start, the button stays off this long while the lap appears in /proc
+
+    def rebuild_pins() -> None:
+        keys = [k for k in ldb.pinned_keys(prefs, default_pins) if k in route_by_key]
+        if keys == debug["pins"]:
+            return
+        debug["pins"] = keys
+        for child in pins_bar.get_children():
+            pins_bar.remove(child)
+        for key in keys:
+            route = route_by_key[key]
+            button = Gtk.Button(label=f"★ {route.id} · {route.name}")
+            button.set_tooltip_text(f"{route.title or route.name}: {route.does()}")
+            button.get_child().set_ellipsize(Pango.EllipsizeMode.END)
+            button.connect("clicked", lambda _b, k=key: select_route(k))
+            pins_bar.add(button)
+        if not keys:
+            empty = Gtk.Label(xalign=0)
+            empty.set_markup(_span("No pinned routes. Select one and press Pin.", DIM))
+            pins_bar.add(empty)
+        pins_bar.show_all()
+
+    def select_route(key: str) -> None:
+        for row in route_store:
+            if row[0] == key:
+                route_table.get_selection().select_iter(row.iter)
+                route_table.scroll_to_cell(row.path, None, False, 0, 0)
+                return
+
+    def route_selected(selection) -> None:
+        model, it = selection.get_selected()
+        ui["route"] = model[it][0] if it is not None else None
+        refresh(clock(), force=True)
+
+    def run_selected(_button) -> None:
+        route = route_by_key.get(ui["route"] or "")
+        if route is not None and lro.run_rule(route)[0] == lro.LAP:
+            start_lap(None)
+
+    def pin_selected(_button) -> None:
+        nonlocal prefs
+        key = ui["route"]
+        if key is None:
+            return
+        changed = ldb.toggle_pin(prefs, key, default_pins)
+        try:
+            ldb.save_prefs(changed, pathlib.Path(args.data_dir) / ldb.PREFS.name)
+        except OSError as exc:
+            debug["lap_note"] = f"pins not saved: {exc}"
+        prefs = changed
+        rebuild_pins()
+        refresh(clock(), force=True)
+
+    def demo_or_replay() -> bool:
+        return bool(args.demo) or args.replay is not None
+
+    def scan_laps(force: bool = False) -> List[int]:
+        mono = time.monotonic()
+        if force or mono >= debug["lap_scan"]:
+            debug["lap_scan"] = mono + LAP_SCAN_S
+            debug["laps"] = [] if demo_or_replay() else ldb.running_laps()
+        return debug["laps"]
+
+    def start_lap(_button) -> None:
+        if time.monotonic() < debug["starting"]:
+            return                          # a second click while the first lap is still starting
+        laps = scan_laps(force=True)
+        if not demo_or_replay():
+            lm.scan_holders(state, ports)
+        holder, _ = state.holders["csb1"]
+        ok, why = ldb.start_check(laps, state.port_free["csb1"], demo_or_replay(), holder)
+        if not ok:
+            debug["lap_note"] = f"Not started: {why}."
+            refresh(clock(), force=True)
+            return
+        try:
+            argv = ldb.lap_argv(ports["csb1"], pathlib.Path(args.data_dir))
+        except ValueError as exc:
+            debug["lap_note"] = f"Not started: {exc}."
+            refresh(clock(), force=True)
+            return
+        if terminal is not None:
+            terminal.reset(True, True)
+            terminal.spawn_async(Vte.PtyFlags.DEFAULT, str(lm.REPO), argv, None, GLib.SpawnFlags.DEFAULT,
+                                 None, None, -1, None, lap_spawned, None)
+            terminal.grab_focus()
+            debug["lap_note"] = "Starting the lap here: answer its questions in the terminal below."
+        else:
+            import subprocess
+
+            try:
+                subprocess.Popen(ldb.terminal_argv(argv), cwd=str(lm.REPO), start_new_session=True)
+                debug["lap_note"] = "Started the lap in its own terminal window: answer its questions there."
+            except OSError as exc:
+                debug["lap_note"] = f"Could not open a terminal for the lap: {exc}."
+        debug["starting"] = time.monotonic() + STARTING_S
+        debug["lap_scan"] = 0.0
+        refresh(clock(), force=True)
+
+    def lap_spawned(_terminal, pid, error, _data=None) -> None:
+        if error is not None or pid is None or pid < 0:
+            debug["lap_note"] = f"The lap did not start: {error.message if error is not None else 'unknown error'}."
+        else:
+            debug["lap_pid"] = pid
+        debug["starting"] = 0.0
+        debug["lap_scan"] = 0.0
+        refresh(clock(), force=True)
+
+    def lap_exited(_terminal, status) -> None:
+        debug["lap_pid"] = None
+        debug["lap_scan"] = 0.0
+        debug["starting"] = 0.0
+        debug["lap_note"] = "The lap has ended: read its last lines in the terminal (power off confirmed or not)."
+        if debug["closing"] is not None:
+            if debug["close_auto"]:          # KITT LINK was told to quit (SIGTERM, logout): nobody is reading
+                finish()
+                return
+            # Closed by a person: keep the window open on the lap's last lines (power off confirmed or not).
+            debug["closing"] = None
+            debug["lap_note"] = ("The lap has stopped. Read its last lines below (power off confirmed or not), "
+                                 "then close KITT LINK again.")
+            notebook.set_current_page(TABS.index("debug"))
+        refresh(clock(), force=True)
+
+    def stop_lap(_button) -> None:
+        sent, failed = ldb.stop_laps()
+        notes = []
+        if sent:
+            notes.append(f"Ctrl-C sent to the lap (pid {', '.join(map(str, sent))}). It runs the stop sequence "
+                         "now: check that it reports track power off.")
+        for pid, why in failed:
+            notes.append(f"COULD NOT STOP pid {pid}: {why}. Press Ctrl-C in its own terminal, or pull track power.")
+        debug["lap_note"] = " ".join(notes) or "No supervised lap is running."
+        debug["lap_scan"] = 0.0
+        refresh(clock(), force=True)
+
+    route_table.get_selection().connect("changed", route_selected)
+    run_button.connect("clicked", run_selected)
+    pin_button.connect("clicked", pin_selected)
+    start_lap_button.connect("clicked", start_lap)
+    stop_lap_button.connect("clicked", stop_lap)
+    if terminal is not None:
+        terminal.connect("child-exited", lap_exited)
+
+    # -- the MUTE button --
+    mute_state_path = pathlib.Path(args.data_dir) / km.STATE_FILE.name
+
+    def show_mute(muted: bool) -> None:
+        debug["muted"] = muted
+        mute_button.handler_block(mute_handler)
+        mute_button.set_active(muted)
+        mute_button.handler_unblock(mute_handler)
+        mute_button_label.set_markup(_span("🔇  MUTED" if muted else "🔊  MUTE", None, True))
+        context = mute_button.get_style_context()
+        (context.add_class if muted else context.remove_class)("kitt-muted")
+
+    def mute_toggled(button) -> None:
+        want = button.get_active()
+        try:
+            km.write_state(want, "KITT LINK", mute_state_path)
+        except OSError as exc:
+            show_mute(not want)
+            debug["mute_problem"] = f"not saved: {exc}"
+            refresh(clock(), force=True)
+            return
+        debug["mute_problem"] = ""
+        laps = scan_laps(force=True)
+        debug["mute_sent"] = (want, km.send_request(want) if laps else False)
+        show_mute(want)
+        refresh(clock(), force=True)
+
+    mute_handler = mute_button.connect("toggled", mute_toggled)
+
+    def refresh_mute(now: float) -> None:
+        mono = time.monotonic()
+        if mono >= debug["mute_read"]:
+            debug["mute_read"] = mono + LAP_SCAN_S
+            saved, problem = km.read_state(mute_state_path)
+            if saved.muted != debug["muted"] or not mute_button_label.get_text():
+                show_mute(saved.muted)
+            debug["mute_problem"] = problem or (debug["mute_problem"] if debug["mute_problem"].startswith("not saved")
+                                                else "")
+        reach = ldb.mute_reach(roster, [seen.cab for seen in state.locos.active(now)])
+        line, tip = mute_markup(debug["muted"], reach, scan_laps(), debug["mute_sent"],
+                                last_mute_command(state, reach), debug["mute_problem"])
+        mute_label.set_markup(line)
+        mute_label.set_tooltip_text(tip)
+        mute_button.set_tooltip_text(tip)
+
     def tab_switched(_notebook, _page, number: int) -> None:
         ui["tab"] = number
         timing["slow"] = 0.0
@@ -875,7 +1355,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     footer.set_ellipsize(Pango.EllipsizeMode.END)
     footer.set_markup(_span(lm.DISCLAIMER, "#C62828", True) + "     "
                       + _span("p", None, True) + " pause   " + _span("f", None, True) + " filter   "
-                      + _span("q", None, True) + " quit   " + _span("1-6", None, True) + " tabs     "
+                      + _span("q", None, True) + " quit   " + _span("1-7", None, True) + " tabs     "
                       + _span("→ Pi to board  ", TEXT_COLOURS["tx"]) + _span("← board to Pi  ", TEXT_COLOURS["rx"])
                       + _span("✖ refused  ", TEXT_COLOURS["refused"]) + _span("◆◇⚠ link", TEXT_COLOURS["open"]))
     outer.pack_start(footer, False, False, 0)
@@ -905,12 +1385,18 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                                  if (ui["note"] or note) else
                                  _span(roster_problem, "#B45309") if roster_problem else "")
         refresh_locos(now)
+        refresh_mute(now)
         if state.version != timing["panes_version"]:
             timing["panes_version"] = state.version
             for pane in panes.values():
                 pane.refresh(state)
+            for pane in debug_panes.values():
+                pane.refresh(state)
         tab = TABS[ui["tab"]]
-        if tab == "sensors":
+        if tab == "debug":
+            refresh_sensors(now)
+            refresh_debug(now)
+        elif tab == "sensors":
             refresh_sensors(now)
         elif tab == "system":
             refresh_system(now)
@@ -931,6 +1417,65 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                     for number, src, dst, what, status, placeholder in rows:
                         colour = ls.PLACEHOLDER_GREY if placeholder else ls.INK
                         wire_store.append([number, src, dst, what, status, colour])
+
+    def refresh_debug(now: float) -> None:
+        mono = time.monotonic()
+        if mono >= debug["runs_read"]:
+            debug["runs_read"] = mono + SLOW_REFRESH_S
+            debug["lap_runs"] = lsc.read_supervised(pathlib.Path(args.data_dir) / lsc.SUPERVISED_LOG)
+        rebuild_pins()
+        wall = dt.datetime.fromtimestamp(now)
+        rows = route_rows(routes, state.routes, debug["lap_runs"], wall)
+        values = [[r.key, r.ident, r.name, r.about, r.last, r.can, r.colour] for r in rows]
+        if [v[0] for v in values] != [row[0] for row in route_store]:
+            route_store.clear()
+            for v in values:
+                route_store.append(v)
+        else:
+            for row, v in zip(route_store, values):
+                if list(row) != v:
+                    route_store[row.iter] = v
+        overall = lro.last_run_text(state.routes.last(), routes, wall, latest_lap(debug["lap_runs"]))
+        problems = route_problems + ([prefs_problem] if prefs_problem else [])
+        last_route_label.set_markup(_span("LAST ROUTE RUN: ", None, True) + _esc(overall)
+                                    + "".join("\n" + _span(p, "#C62828", True) for p in problems))
+        chosen = route_by_key.get(ui["route"] or "")
+        if chosen is None:
+            route_detail.set_markup(_span("Select a route (or a ★ pin) to see what it does and how to start it.", DIM))
+            run_button.set_sensitive(False)
+            run_button.set_tooltip_text("Select a route first.")
+            pin_button.set_sensitive(False)
+        else:
+            row = next(r for r in rows if r.key == chosen.key)
+            route_detail.set_markup(route_detail_markup(chosen, row.last))
+            can, why = lro.run_rule(chosen)
+            run_button.set_sensitive(can == lro.LAP)
+            run_button.set_tooltip_text(why)
+            pin_button.set_sensitive(True)
+            pin_button.set_label("Unpin" if chosen.key in (debug["pins"] or []) else "Pin")
+        laps = scan_laps()
+        here = debug["lap_pid"] is not None
+        holder, _ = state.holders["csb1"]
+        ok, why = ldb.start_check(laps, state.port_free["csb1"], demo_or_replay(), holder)
+        try:
+            tip = "Starts: " + " ".join(ldb.lap_argv(ports["csb1"], pathlib.Path(args.data_dir))[1:])
+        except ValueError as exc:
+            ok, why = False, str(exc)
+        if ok and time.monotonic() < debug["starting"]:
+            ok, why = False, "the lap is starting"
+        start_lap_button.set_sensitive(ok and debug["closing"] is None)
+        start_lap_button.set_tooltip_text(tip if ok else why)
+        stop_lap_button.set_sensitive(bool(laps))
+        if laps:
+            running = (f"LAP RUNNING (pid {', '.join(map(str, laps))})" + (" in the terminal below" if here
+                                                                          else " in another terminal"))
+            status = _span(running, "#C62828", True)
+        else:
+            status = _span("No lap running.", DIM)
+        if debug["closing"] is not None:
+            status += "  " + _span("Closing KITT LINK once the lap has stopped…", "#B45309", True)
+        note = debug["lap_note"]
+        lap_status.set_markup(status + ("\n" + _span(note, DIM) if note else ""))
 
     def refresh_schedule() -> None:
         found = lsc.jobs(dt.datetime.now(), args.data_dir)
@@ -973,7 +1518,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         stats_footer.set_markup("\n".join(footer))
 
     def refresh_locos(now: float) -> None:
-        rows = loco_rows(state, roster, now)
+        rows = loco_rows(state, roster, now, route_names)
         values = [[picture(r.picture), r.cab, r.label, r.speed, r.direction, r.route, r.control,
                    CONTROL_COLOURS[r.control_level], r.where, r.age] for r in rows]
         if [v[1] for v in values] != [row[1] for row in loco_store]:
@@ -1032,6 +1577,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             lm.scan_holders(state, ports)
             timing["next_scan"] = mono + lm.HOLDER_SCAN_S
         refresh(now)
+        if debug["closing"] is not None and mono - debug["closing"] >= CLOSE_WAIT_S:
+            finish()        # the lap still gets SIGHUP when its terminal closes, which runs its stop sequence
+            return False
         if args.duration is not None and mono - timing["start"] >= args.duration:
             finish()
             return False
@@ -1043,21 +1591,56 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         if result["done"]:
             return
         result["done"] = True
-        refresh(clock(), force=True)
-        if args.snapshot is not None:
-            while Gtk.events_pending():
-                Gtk.main_iteration_do(False)
-            pixbuf = window.get_pixbuf()
-            if pixbuf is None:
-                result["code"] = 1
-            else:
-                pixbuf.savev(str(args.snapshot), "png", [], [])
-        Gtk.main_quit()
+        try:
+            refresh(clock(), force=True)
+            if args.snapshot is not None:
+                while Gtk.events_pending():
+                    Gtk.main_iteration_do(False)
+                pixbuf = window.get_pixbuf()
+                if pixbuf is None:
+                    result["code"] = 1
+                else:
+                    pixbuf.savev(str(args.snapshot), "png", [], [])
+        finally:
+            Gtk.main_quit()             # quits even if the last refresh fails
+
+    def lap_here() -> bool:
+        return debug["lap_pid"] is not None
+
+    def request_close() -> bool:
+        """Close KITT LINK, unless a lap runs in its terminal and the person keeps it open. True: closing now."""
+        if not lap_here():
+            finish()
+            return True
+        if debug["closing"] is not None:
+            return False
+        dialog = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.WARNING,
+                                   buttons=Gtk.ButtonsType.NONE, text="A supervised lap is running on the Debug tab")
+        dialog.format_secondary_text("Closing KITT LINK stops it: the lap runs its stop sequence (kill tasks, "
+                                     "e-stop, track power off) before KITT LINK closes.")
+        dialog.add_buttons("Keep KITT LINK open", Gtk.ResponseType.CANCEL, "Stop the lap and close", Gtk.ResponseType.OK)
+        response = dialog.run()
+        dialog.destroy()
+        if response != Gtk.ResponseType.OK:
+            return False
+        if not lap_here():                  # it ended while the question was open
+            finish()
+            return True
+        debug["closing"] = time.monotonic()
+        debug["close_auto"] = False
+        stop_lap(None)
+        notebook.set_current_page(TABS.index("debug"))
+        return False
+
+    def on_delete(_widget, _event) -> bool:
+        return not request_close()      # True keeps the window open
 
     def on_key(_widget, event) -> bool:
+        if terminal is not None and terminal.has_focus():
+            return False                 # every key goes to the lap's terminal, Ctrl-C included
         name = (Gdk.keyval_name(event.keyval) or "").lower()
         if name == "q":
-            finish()
+            request_close()
         elif name in ("p", "space"):
             state.toggle_pause()
             refresh(clock(), force=True)
@@ -1068,20 +1651,35 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             loco_table.get_selection().unselect_all()
             ui["loco"], ui["note"] = None, ""
             refresh(clock(), force=True)
-        elif name in ("1", "2", "3", "4", "5", "6"):
+        elif name in ("1", "2", "3", "4", "5", "6", "7"):
             notebook.set_current_page(int(name) - 1)
         return True
 
     window.connect("key-press-event", on_key)
+    window.connect("delete-event", on_delete)
     window.connect("destroy", lambda *_: finish())
+    def on_signal(*_args) -> bool:
+        """SIGTERM, SIGHUP or SIGINT to KITT LINK. With a lap in its terminal: stop the lap first and quit when
+        its stop sequence has run (or after CLOSE_WAIT_S). A second signal quits at once."""
+        if lap_here() and debug["closing"] is None:
+            debug["closing"] = time.monotonic()
+            debug["close_auto"] = True
+            stop_lap(None)
+            return True
+        finish()
+        return False
+
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, lambda *_: (finish(), False)[1])
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, on_signal)
     GLib.timeout_add(TICK_MS, tick)
 
     window.show_all()
     notebook.set_current_page(TABS.index(args.tab))     # showing the notebook selects page 0 first
     if getattr(args, "pick_loco", None) is not None:     # snapshots: start with a loco picked
         ui["loco"] = args.pick_loco
+    if getattr(args, "pick_route", None) is not None:    # snapshots: start with a route picked on the Debug tab
+        refresh(clock(), force=True)
+        select_route(args.pick_route)
     refresh(clock(), force=True)
     try:
         Gtk.main()
