@@ -18,6 +18,8 @@ locked for unattended runs. Instead a person at the terminal confirms each step:
 6. Typing GO sends </ START 101>. It continues only if the CSB1 reports loco 6313 changing (the lap
    turns the lights on at once) and does not reply with an error.
 7. The run is watched for the expected time plus a margin, then the stop sequence runs.
+   A short or overload during the lap gets FAULT_GRACE_S (5 s) to clear; then the stop sequence runs
+   and track power is cut (FaultWatch).
 
 Stopping: Ctrl-C, closing the terminal (SIGHUP), SIGTERM, a wrong answer, a serial error, and the
 normal end all run the stop sequence: kill all EX-RAIL tasks, emergency-stop all locos (sent while
@@ -81,6 +83,7 @@ START_REPLY_S = 2.0    # wait this long for <l 6313 ...> after START
 ESTOP_PAUSE_S = 0.3
 POWER_OFF_CONFIRM_S = 1.0
 PROGRESS_EVERY_S = 5.0
+FAULT_GRACE_S = 5.0    # during the lap, a short may be retried by the CSB1 this long before the lap is stopped
 
 RESTART_MARKERS = ("<iDCC-EX", "<* License", "<p0")
 FAULT_WORDS = ("OVERLOAD", "FAULT", "ALERT")
@@ -88,6 +91,59 @@ POWER_LINE = re.compile(r"<p([0-9])(?:\s+([^\s>]+))?\s*>")   # <p1>, <p0 B>, <p1
 MAIN_NAMES = ("MAIN", "JOIN")
 
 log = logging.getLogger("kitt.supervised_lap")
+
+
+class FaultWatch:
+    """Tracks track faults reported during the lap ("<* TRACK A POWER OVERLOAD ... *>", "... FAULT PIN ...",
+    "... ALERT FAULT *>"). On a short the CSB1 cuts power and retries with growing pauses (40 ms up to 10 s),
+    reporting "<* TRACK A NORMAL ... *>" when the current is back to normal.
+
+    A fault episode starts at the first fault. It ends only when the track has reported NORMAL and then
+    stayed fault-free for FAULT_GRACE_S. If FAULT_GRACE_S passes from the start of the episode while the
+    latest report is still a fault, the short has not cleared: expired() returns True and the lap is
+    stopped (stop sequence, power off). A NORMAL report followed by another fault does not restart the
+    clock, so a short that keeps coming back cannot run on."""
+
+    def __init__(self, grace_s: float = FAULT_GRACE_S) -> None:
+        self.grace_s = grace_s
+        self.since: Optional[float] = None         # start of the current episode
+        self.normal_since: Optional[float] = None  # last NORMAL report in the current episode
+        self.episodes = 0                          # episodes that cleared on their own
+
+    @staticmethod
+    def is_fault(line: str) -> bool:
+        return any(word in line.upper() for word in FAULT_WORDS)
+
+    @staticmethod
+    def is_normal(line: str) -> bool:
+        up = line.upper()
+        return "TRACK" in up and "NORMAL" in up and not FaultWatch.is_fault(line)
+
+    def feed(self, line: str, now: float) -> Optional[str]:
+        """Note one CSB1 line. Returns "fault" when a new episode starts, else None."""
+        if self.is_fault(line):
+            started = self.since is None
+            if started:
+                self.since = now
+            self.normal_since = None
+            return "fault" if started else None
+        if self.since is not None and self.is_normal(line):
+            self.normal_since = now
+        return None
+
+    def tick(self, now: float) -> Optional[str]:
+        """Returns "cleared" when an episode has ended, "expired" when it ran out of time, else None."""
+        if self.since is None:
+            return None
+        if self.normal_since is not None:
+            if now - self.normal_since >= self.grace_s:
+                self.since = self.normal_since = None
+                self.episodes += 1
+                return "cleared"
+            return None
+        if now - self.since >= self.grace_s:
+            return "expired"
+        return None
 
 
 def main_power_lost(lines: Sequence[str]) -> bool:
@@ -253,6 +309,7 @@ class SupervisedLap:
         self._log = logger or log
         self.opened = False
         self.restarted_on_open = False
+        self.fault_episodes = 0
         self.stop_ok: Optional[bool] = None
         self.power_off_confirmed = False
         self.sent: List[str] = []
@@ -399,16 +456,33 @@ class SupervisedLap:
         self._say(f"Lap started. Watching for {total:.0f} s. Press Ctrl-C to stop the train at any time.")
         end = self._clock() + total
         next_note = self._clock() + PROGRESS_EVERY_S
+        faults = FaultWatch()
         while self._clock() < end:
-            lines = self._read_for(min(0.5, end - self._clock()))
+            lines = self._read_for(min(0.2, end - self._clock()))
             if any(line.startswith(RESTART_MARKERS[:2]) for line in lines):
                 raise Aborted("the CSB1 restarted during the lap")
-            if self._clock() >= next_note and self._clock() < end:
-                self._say(f"  {end - self._clock():.0f} s left")
+            now = self._clock()
+            for line in lines:
+                if faults.feed(line, now) == "fault":
+                    self._say(f"  TRACK FAULT (short or overload). The CSB1 is retrying; the lap stops and track "
+                              f"power is cut if it has not cleared within {faults.grace_s:.0f} s.")
+            state = faults.tick(now)
+            if state == "expired":
+                raise Aborted(f"a short or overload on the track did not clear within {faults.grace_s:.0f} s")
+            if state == "cleared":
+                self._say("  Track fault cleared: back to normal for "
+                          f"{faults.grace_s:.0f} s. The lap continues.")
+            if now >= next_note and now < end:
+                self._say(f"  {end - now:.0f} s left")
                 next_note += PROGRESS_EVERY_S
+        self.fault_episodes = faults.episodes + (1 if faults.since is not None else 0)
         self._say("Expected run time is over. Running the stop sequence.")
         ok = self.stop()
-        return "completed" if ok and self.power_off_confirmed else "stop not confirmed"
+        if not (ok and self.power_off_confirmed):
+            return "stop not confirmed"
+        if self.fault_episodes:
+            return f"completed after {self.fault_episodes} track fault(s) that cleared"
+        return "completed"
 
 
 def append_log(path: pathlib.Path, layout: str, names: Sequence[str], result: str, restarted: Optional[bool],

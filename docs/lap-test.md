@@ -72,6 +72,16 @@ What it does, step by step:
    (the lap turns the lights on at once) and does not reply `<X>`. The lap runs: lights, bell,
    horn x3, 45 s forward, stop, horn x3.
 7. It watches for the expected time plus 5 s, then runs the stop sequence.
+8. **A short during the lap gets 5 s** (`FAULT_GRACE_S`). On a short the CSB1 cuts power itself and
+   keeps retrying, with pauses growing from 40 ms to 10 s. The supervised run prints TRACK FAULT at
+   the first overload, fault-pin or alert message. If the CSB1 has not reported the track `NORMAL`
+   within 5 s, the lap is cancelled: the stop sequence runs and track power is cut. A `NORMAL`
+   followed by another fault does not restart the 5 s, so a short that keeps coming back cannot
+   run on. A fault that clears and stays clear for 5 s lets the lap finish, and the log says
+   `completed after N track fault(s) that cleared`. Before 2026-12-10 the lap ignored faults:
+   that morning's 05:48 lap shorted about 10 s in and the CSB1 retried into the short for about
+   40 s, logged as completed. The 1 s check right after `ON` (step 5) still cancels on any fault,
+   before the train moves.
 
 **Stopping:** press Ctrl-C at any time. Ctrl-C, closing the terminal, SIGTERM, a wrong answer, a
 serial error, and the normal end all run the same stop sequence: `</ KILL ALL>`, `<!>` (sent while
@@ -285,6 +295,9 @@ it uses 08:00, 12:00 and 17:00. Use a separate `--state-file` for tests so the r
   a lap: routes 2 and 3 throw turnout 1 without checking the block.
 - **Manual start.** Send `</ START 101>` only with track power already on. Otherwise the train
   starts when power comes on.
+- **Shorts.** A supervised lap cuts track power if a short or overload has not cleared within 5 s
+  (step 8 of the supervised lap). The CSB1's own retries are not a stop: on its own it keeps
+  re-powering a short every 10 s.
 
 ## Stopping a lap
 

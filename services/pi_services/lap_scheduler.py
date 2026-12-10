@@ -629,7 +629,7 @@ def cmd_supervised(args) -> int:
     result, code = "error", 2
     try:
         result = runner.run()
-        code = 0 if result == "completed" else 2
+        code = 0 if result.startswith("completed") else 2
     except sl.Aborted as exc:
         result, code = f"cancelled: {exc}", 1
         print(f"Lap cancelled: {exc}.")
