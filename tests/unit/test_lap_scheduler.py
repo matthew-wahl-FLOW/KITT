@@ -300,8 +300,8 @@ class SketchTests(unittest.TestCase):
         self.assertEqual(delay_ms(s[:s.index("FWD(LAP_SPEED)")]), round(sl.PRELUDE_S * 1000))
         settle = s.index("STOP") + 1
         self.assertEqual(delay_ms(s[settle + 1:s.index("FOFF(1)")]), round(sl.END_HORN_S * 1000))
-        for name in ("HORN_ON_MS", "HORN_GAP_MS"):
-            self.assertGreaterEqual(val(name), 500, f"{name}: shorter blasts or gaps merged on 6313")
+        self.assertGreaterEqual(val("HORN_ON_MS"), 500, "shorter blasts may not start the horn on 6313")
+        self.assertGreaterEqual(val("HORN_GAP_MS"), 1500, "gaps of 700 ms or less merged two blasts on 6313")
 
     def test_interlock_automations_keep_their_turnouts(self) -> None:
         expected = {10: ["CLOSE(1)", "CLOSE(2)"], 20: ["THROW(1)", "CLOSE(2)"], 30: ["THROW(1)", "THROW(2)"]}

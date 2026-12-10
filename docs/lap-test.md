@@ -12,12 +12,14 @@ At 08:00, 12:00 and 17:00 (Pi local time) loco 6313 does one lap of the main loo
    already held, the lap is dropped and the loco is not touched.
 2. The route sets turnouts 1 and 2 for the main loop and starts `SEQUENCE(201)` driving 6313.
 3. Lights (F0) and bell (F1) on, then three short horn blasts (F2): `HORN_ON_MS` (500) each,
-   `HORN_GAP_MS` (700) apart. At 400/300 ms 6313 sounded only two of the three (2026-12-10).
+   `HORN_GAP_MS` (1500) apart. At 400/300 ms and again at 500/700 ms 6313 sounded only two of the
+   three (2026-12-10), although the CSB1 sent all three: a blast that starts during the previous
+   one's release sound merges into it.
 4. Forward at speed 25 for 45 seconds, the placeholder lap, with bell and lights still on. The
    command station eases the start (about 2.5-3 s to speed 25).
 5. Stop. The gentle stop takes about 1.6 s and runs inside a 2 s wait. Then set 6313 back to
    abrupt stops, three horn blasts with the loco stopped, bell and lights off, and release the
-   main-loop block. The whole run is about 55 s from `GO`.
+   main-loop block. The whole run is about 58 s from `GO`.
 
 | Part | Where |
 |---|---|
@@ -72,6 +74,16 @@ What it does, step by step:
    (the lap turns the lights on at once) and does not reply `<X>`. The lap runs: lights, bell,
    horn x3, 45 s forward, stop, horn x3.
 7. It watches for the expected time plus 5 s, then runs the stop sequence.
+8. **A short during the lap gets 5 s** (`FAULT_GRACE_S`). On a short the CSB1 cuts power itself and
+   keeps retrying, with pauses growing from 40 ms to 10 s. The supervised run prints TRACK FAULT at
+   the first overload, fault-pin or alert message. If the CSB1 has not reported the track `NORMAL`
+   within 5 s, the lap is cancelled: the stop sequence runs and track power is cut. A `NORMAL`
+   followed by another fault does not restart the 5 s, so a short that keeps coming back cannot
+   run on. A fault that clears and stays clear for 5 s lets the lap finish, and the log says
+   `completed after N track fault(s) that cleared`. Before 2026-12-10 the lap ignored faults:
+   that morning's 05:48 lap shorted about 10 s in and the CSB1 retried into the short for about
+   40 s, logged as completed. The 1 s check right after `ON` (step 5) still cancels on any fault,
+   before the train moves.
 
 **Stopping:** press Ctrl-C at any time. Ctrl-C, closing the terminal, SIGTERM, a wrong answer, a
 serial error, and the normal end all run the same stop sequence: `</ KILL ALL>`, `<!>` (sent while
@@ -142,9 +154,10 @@ verified the hash of every block it wrote. After the reset the CSB1 reported the
 The 45 s lap has not been run on the track yet. The 2026-12-09 flash is recorded below.
 
 **Reflashed again 2026-12-10 for the horn change:** longer blasts (`HORN_ON_MS` 500, `HORN_GAP_MS`
-700) and three blasts after the stop. 459,229 bytes, every block hash verified. After the reset the
-CSB1 reported the same firmware, both outputs off and routes `<jA 1 2 3 101 10 20 30>`. No power or
-motion commands were sent. Not yet heard on the track.
+700) and three blasts after the stop. 6313 still sounded only two, so it was reflashed a third time
+the same morning with `HORN_GAP_MS` 1500. 459,229 bytes, every block hash verified. After the reset
+the CSB1 reported the same firmware, both outputs off and routes `<jA 1 2 3 101 10 20 30>`. No power
+or motion commands were sent. The 1500 ms gap has not been heard on the track yet.
 
 Flashed on 2026-12-09 from `main` at 8d20286 (the command-station momentum change), on the test
 track, with no power or motion commands sent:
@@ -285,6 +298,9 @@ it uses 08:00, 12:00 and 17:00. Use a separate `--state-file` for tests so the r
   a lap: routes 2 and 3 throw turnout 1 without checking the block.
 - **Manual start.** Send `</ START 101>` only with track power already on. Otherwise the train
   starts when power comes on.
+- **Shorts.** A supervised lap cuts track power if a short or overload has not cleared within 5 s
+  (step 8 of the supervised lap). The CSB1's own retries are not a stop: on its own it keeps
+  re-powering a short every 10 s.
 
 ## Stopping a lap
 

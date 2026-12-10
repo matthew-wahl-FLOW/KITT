@@ -612,7 +612,7 @@ def cmd_supervised(args) -> int:
     layout_note = " (use --layout full for the full-size layout)" if args.layout == "test" else ""
     print("SUPERVISED LIVE LAP: this drives the real train.")
     lap = describe_lap()
-    print(sl.bullets("The lap:", (f"{lap[:1].upper()}{lap[1:]}.", f"Expected run: about {sl.expected_run_s(lap_ms):.0f} s.",
+    print(sl.bullets("Route Overview:", (f"{lap[:1].upper()}{lap[1:]}.", f"Expected run: about {sl.expected_run_s(lap_ms):.0f} s.",
                                   f"CSB1 port: {port} at {baud} baud.", f"Layout: {args.layout}{layout_note}.")))
     print(sl.bullets("Safety:", ("A person must watch the whole run.",
                                  "Press Ctrl-C at any time: track power goes off and the lap is killed.")))
@@ -629,7 +629,7 @@ def cmd_supervised(args) -> int:
     result, code = "error", 2
     try:
         result = runner.run()
-        code = 0 if result == "completed" else 2
+        code = 0 if result.startswith("completed") else 2
     except sl.Aborted as exc:
         result, code = f"cancelled: {exc}", 1
         print(f"Lap cancelled: {exc}.")
