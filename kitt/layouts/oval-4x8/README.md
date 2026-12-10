@@ -103,6 +103,8 @@ B1 to B2 passes through one of the isolated straight sections.
 - **Lap test.** The candidate sketch has no ROUTE 101 / SEQUENCE 201. Merge those in (with
   `BLOCK_MAIN_LOOP` replaced by the blocks a lap passes through) before flashing anything
   built from this file.
+- **Programming track.** A 1 ft piece at the exact centre of the table, drawn parallel to the
+  straights (orientation assumed). It is not connected to the oval.
 - **Signal lamps.** The plan shows where the 12 block-entrance lamps go (grey here; the Link
   Monitor lights them). The lamp hardware is not done. The block signal controller's layout for this
   oval is a draft in `block_signals.toml`, and the Link Monitor reads its connections from there.

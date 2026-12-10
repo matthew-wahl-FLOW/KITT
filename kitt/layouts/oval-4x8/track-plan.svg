@@ -38,6 +38,13 @@
     <circle data-signal="south_main.A" cx="284" cy="338" r="5" fill="#5F5E5A"/>
     <circle data-signal="south_main.B" cx="396" cy="338" r="5" fill="#5F5E5A"/>
   </g>
+  <!-- Programming track: 1 ft (72 px), on its own, at the exact centre of the table (340, 204). -->
+  <g data-prog-group="true">
+    <path data-prog="track" d="M304 204 H376" fill="none" stroke="#5F5E5A" stroke-width="3"/>
+    <path d="M304 199 V209 M376 199 V209" fill="none" stroke="#5F5E5A" stroke-width="2"/>
+    <text data-prog-label="true" x="340" y="192" fill="#2C2C2A" text-anchor="middle">PROG track</text>
+    <text data-prog-state="true" x="340" y="224" fill="#9A9890" text-anchor="middle">?</text>
+  </g>
   <g fill="#2C2C2A" text-anchor="middle">
     <text data-turnout-label="T1" x="214" y="50">T1</text><text data-turnout-label="T2" x="466" y="50">T2</text>
     <text data-turnout-label="T3" x="466" y="366">T3</text><text data-turnout-label="T4" x="214" y="366">T4</text>
@@ -45,7 +52,7 @@
     <text data-label="south_bypass" x="340" y="286">B6 south bypass</text><text data-label="south_main" x="340" y="366">B5 south main</text>
     <text data-label="west_curve" x="150" y="198" font-size="14" font-weight="bold">B1</text><text x="150" y="216">West curve</text>
     <text data-label="east_curve" x="530" y="198" font-size="14" font-weight="bold">B2</text><text x="530" y="216">East curve</text>
-    <text x="340" y="198">4' x 8' table</text><text x="340" y="216">22" radius, 2" bypass centres</text>
+    <text x="340" y="146">4' x 8' table</text><text x="340" y="162">22" radius, 2" bypass centres</text>
   </g>
   <g data-legend="true" fill="#2C2C2A">
     <line x1="60" y1="396" x2="84" y2="396" stroke="#534AB7" stroke-width="3"/><text x="92" y="400">Curve block, with turnouts</text>

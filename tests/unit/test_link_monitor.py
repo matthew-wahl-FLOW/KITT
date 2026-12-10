@@ -305,8 +305,10 @@ class LapSchedulerWiringTests(unittest.TestCase):
     def test_allowlists_unchanged(self) -> None:
         from services.pi_services import supervised_lap as sl
 
+        # <R> (read the PROG track loco address) was added on 2026-12-09 at the owner's request, for
+        # prog_reader. Any other change needs the owner's say-so as well.
         self.assertEqual([p.pattern for p in dcc.ALLOWED_PATTERNS],
-                         [r"^</ START [0-9]{1,5}>$", r"^<Q>$", r"^<S>$"])
+                         [r"^</ START [0-9]{1,5}>$", r"^<Q>$", r"^<S>$", r"^<R>$"])
         self.assertEqual(sl.SUPERVISED_COMMANDS, frozenset({
             "<1 MAIN>", "</ START 101>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>",
             "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<m 6313 0 0>"}))
@@ -354,6 +356,9 @@ class DecodeTableTests(unittest.TestCase):
         ("rfid", "rx", "ERR checksum", "failed its checksum", ld.ERROR, False),
         ("rfid", "rx", "ERR something_new", "reader error: something_new", ld.ERROR, False),
         ("rfid", "rx", "hello", "", ld.OTHER, False),
+        ("csb1", "tx", "<R>", "read the loco address on the PROG track", ld.LOCO, False),
+        ("csb1", "rx", "<r 6313>", "PROG track loco address: 6313", ld.LOCO, False),
+        ("csb1", "rx", "<r -1>", "PROG track: no loco answered", ld.LOCO, False),
         # Raw reader bytes, forwarded by a Mega sketch as BYTES: lines (rfid_raw_dump format).
         ("rfid", "rx", "BYTES: 02 30 41 31 42 32 43 33 44 34 45 34 45 03",
          "reader → Mega: tag frame 0A1B2C3D4E, checksum ok", ld.READER, False),

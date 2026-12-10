@@ -95,6 +95,15 @@ block = ""            # e.g. "west_curve": the block the reader sits in
 # drawing and the real lamps cannot disagree. Every connected block end gets a lamp (12 here), drawn
 # in track-plan.svg as data-signal="<block>.<end>".
 
+# The programming track: a 1 ft piece at the exact centre of the table, drawn in track-plan.svg
+# (data-prog). It is on the CSB1 output that the track manager sets to PROG (<= B PROG>; the
+# monitor follows that reply). The monitor shows a loco on it when the CSB1 answers an address
+# read (<R> -> <r 6313>, from any program), or when the PROG output draws at least min_ma after
+# power-on (the CSB1's "TRACK B NORMAL ... 40mA" message).
+[prog]
+track = "B"
+min_ma = 10
+
 # One entry per mask character.
 #   block = "..."            track of that block
 #   label = "<block>"        a block's name, highlighted with the block
