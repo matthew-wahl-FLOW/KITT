@@ -1,6 +1,6 @@
 # KITT throttle: design for review
 
-Status: **proposal, nothing built.** KITT LINK stays view only until this is agreed.
+Status: **design agreed 2026-12-10, nothing built yet.** KITT LINK itself stays view only.
 
 The goal: click a loco on KITT LINK's track plan, take control of it and drive it, in one of
 three modes. This page says how, and what stays protected in every mode.
@@ -14,6 +14,11 @@ three modes. This page says how, and what stays protected in every mode.
   no password of its own.
 - **Semi-auto needs no password.** It changes only the speed of a train on a set route, with every
   interlock on.
+- **Switching the turnout interlock off (full control) asks for the password again.**
+- **Debug's raw commands come in three tiers** (below): allowed, allowed after a second typed
+  confirmation, and blocked even in debug.
+- **Testing goes bench first, then the oval** (the oval is the test track: one person), mode by
+  mode, then the full layout with two people and the e-stop (below).
 
 ## Shape
 
@@ -44,9 +49,9 @@ KITT LINK (view only)  --click a loco-->  starts the Throttle window (its own pr
 | Speed, direction | yes | yes | yes |
 | Functions (lights, bell, horn) | yes | yes | yes |
 | Route / turnouts | fixed by the schedule | throw by hand | throw by hand |
-| Turnout interlock (no throw under an occupied or reserved route) | on | on, can be switched off | off |
+| Turnout interlock (no throw under an occupied or reserved route) | on | on; off only after the password again | off |
 | Signals and block protection (stop before a red, no entering an occupied block) | on | on | off |
-| Raw DCC-EX commands | no | no | yes, logged |
+| Raw DCC-EX commands | no | no | three tiers, logged (below) |
 | Times out | when you hand back | 10 min idle | 15 min, then back to full control |
 | E-stop button, deadman, stop on fault | **always** | **always** | **always** |
 
@@ -76,8 +81,57 @@ on who drives the route:
   loco and every sequence, not just one. A per-train handover needs the sequence itself to check a
   "manual" latch. I'd add that to the beer delivery sequence when it is written.
 
-## Questions for you
+## Debug: raw DCC-EX commands
 
-1. In full control, should switching the turnout interlock off need the password again?
-2. Debug's raw-command box: any DCC-EX command, or everything except reflashing and EEPROM writes?
-3. Live tests of each mode: on the test track with one person first, as for the laps?
+Reflashing cannot happen through a DCC-EX command (it goes through the USB bootloader with a
+separate tool), so the raw-command box cannot do it. What it can do falls into three tiers. Every
+command, refused or sent, goes in the audit log.
+
+**Allowed (logged):**
+- driving and functions: `<t …>`, `<F …>`, `<!>`;
+- turnouts and routes: `<T id 0|1>`, `</ START …>`, `</ …>` EX-RAIL control;
+- track power: `<0>`, `<1 MAIN>`, `<0 MAIN>`, `<1 PROG>`, `<0 PROG>`;
+- every read and status query: `<s>`, `<R>`, `<V …>`, `<Q>`, `<J …>`, `<D CABS>` and the like.
+
+**Allowed after a second typed confirmation** (the window shows what the command does and asks you
+to type CONFIRM):
+
+| Command | What it does |
+|---|---|
+| `<w cab cv val>`, `<b …>`, `<W …>`, `<B …>` | Write decoder CVs. CV1 changes the address (the loco "disappears"); CV8 = 8 resets the decoder |
+| `<D RESET>` | Reboots the CSB1: power drops, every sequence stops |
+| `<= X MODE>` (except DC modes) | Changes what a track output is (MAIN, PROG, NONE) |
+| `<1 JOIN>` | Joins the programming track to the main: PROG goes live at full power |
+| `<T id …>`, `<S …>`, `<Z …>` definitions, `<Z id 0|1>` | Define turnouts, sensors or outputs, or drive a CSB1 output pin |
+
+**Blocked, even in debug:** do these deliberately from a laptop, not from a throttle window.
+
+| Command | Why |
+|---|---|
+| `<e>` | Erases the CSB1's stored settings. No undo |
+| `<E>` | Saves current definitions permanently: makes a temporary mistake permanent |
+| `<= X DC …>`, `<= X DCX …>` | Puts DC on the rails: every loco runs uncontrolled |
+| `<+ …>` | WiFi/AT passthrough to the radio module |
+
+Anything the box does not recognise is treated as the confirmation tier, not the allowed tier.
+
+## Testing
+
+The oval is the test track, so one person may run these tests on it (`docs/SAFETY.md`). Each
+step is written down with its expected result, like `docs/lap-test.md`, and a step is passed only
+when the result matches.
+
+1. **Bench, track power off.** The throttle opens the port and sends commands, but nothing can
+   move. Checks: the CSB1 accepts each allowed command; the confirmation tier asks; the blocked tier
+   is refused before anything is sent; the audit log has every line; a wrong password locks after 3.
+2. **The oval, one person, one mode at a time:**
+   - **Semi-auto:** start a lap, take it over, slow down, stop, hand back.
+   - **Full control:** drive 6313, use lights, bell and horn; try a turnout throw the interlock
+     refuses; switch the interlock off (password again) once real turnouts are fitted.
+   - **Debug:** a blocked command is refused; a confirmed one needs CONFIRM; the 15 min timeout
+     returns to full control.
+3. **In every mode, before it counts as working:**
+   - the e-stop button stops the loco and turns track power off;
+   - closing (or killing) the Throttle window stops the loco within 2 s (the deadman);
+   - a track fault stops driving and needs a fresh start.
+4. **Full-size layout:** two people and an e-stop within reach, only after the oval passes.
