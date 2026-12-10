@@ -3,9 +3,12 @@ distance, the leaderboards, and the test laps run so far.
 
 Sources (read only):
 
-- the web app's leaderboards, webapp/backend/data/leaderboard_weekly.json and
-  leaderboard_all_time.json (``{"leaderboard": [{"name": ..., "count": beers}]}``), written when an
-  order is recorded (POST /leaderboard/record);
+- the order database, services/data/orders.db, plus the admin corrections in
+  services/data/kitt_adjustments.jsonl, counted by kitt_users.Users.totals(): beers per person this
+  week (from Monday 00:00 local time) and all time. Deleted users are left off the leaderboards;
+- only while the order database has no orders and there are no corrections: the web app's
+  leaderboards, webapp/backend/data/leaderboard_weekly.json and leaderboard_all_time.json
+  (``{"leaderboard": [{"name": ..., "count": beers}]}``), written by POST /leaderboard/record;
 - services/data/deliveries.jsonl, one JSON object per completed delivery, written by the delivery
   service once it exists:
 
@@ -26,6 +29,7 @@ import pathlib
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
+from services.pi_services import kitt_users as ku
 from services.pi_services import link_schedule as lsc
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -107,26 +111,36 @@ def read_deliveries(path: pathlib.Path) -> Tuple[List[Delivery], int]:
 
 
 def load_stats(data_dir: pathlib.Path = lsc.DATA_DIR, webapp_data: pathlib.Path = WEBAPP_DATA,
-               sketch: pathlib.Path = lsc.SKETCH) -> Stats:
+               sketch: pathlib.Path = lsc.SKETCH, now: Optional[dt.datetime] = None) -> Stats:
     stats = Stats()
-    stats.weekly, problem = read_leaderboard(pathlib.Path(webapp_data) / "leaderboard_weekly.json")
-    if problem:
-        stats.problems.append(problem)
-    stats.all_time, problem = read_leaderboard(pathlib.Path(webapp_data) / "leaderboard_all_time.json")
-    if problem:
-        stats.problems.append(problem)
+    totals = ku.Users(pathlib.Path(data_dir)).totals(now)
+    stats.problems += totals.problems
+    if totals.has_data:
+        stats.weekly, stats.all_time = totals.leaderboard("week"), totals.leaderboard("all_time")
+        ordered = totals.all_time
+        ordered_source = "ordered (orders database" + (" and corrections)" if totals.adjustments else ")")
+        if totals.deleted_all_time:
+            ordered_source += f"; {totals.deleted_all_time} from deleted users, not on the leaderboards"
+    else:
+        stats.weekly, problem = read_leaderboard(pathlib.Path(webapp_data) / "leaderboard_weekly.json")
+        if problem:
+            stats.problems.append(problem)
+        stats.all_time, problem = read_leaderboard(pathlib.Path(webapp_data) / "leaderboard_all_time.json")
+        if problem:
+            stats.problems.append(problem)
+        ordered = sum(count for _, count in stats.all_time)
+        ordered_source = "recorded on the all-time leaderboard"
 
     deliveries, bad = read_deliveries(pathlib.Path(data_dir) / DELIVERIES)
     if bad:
         stats.problems.append(f"{DELIVERIES}: {bad} line(s) could not be read")
     stats.deliveries = len(deliveries)
     delivered = sum(d.beers for d in deliveries)
-    ordered = sum(count for _, count in stats.all_time)
     if deliveries:
         stats.beers, stats.beers_source = delivered, "delivered (deliveries log)" + (
-            f"; {ordered} on the all-time leaderboard" if ordered != delivered else "")
+            f"; {ordered} {ordered_source}" if ordered != delivered else "")
     else:
-        stats.beers, stats.beers_source = ordered, "recorded on the all-time leaderboard"
+        stats.beers, stats.beers_source = ordered, ordered_source
     if deliveries:
         measured = [d.volume_ml for d in deliveries if d.volume_ml is not None]
         assumed = sum(d.beers for d in deliveries if d.volume_ml is None)
