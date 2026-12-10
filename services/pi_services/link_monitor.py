@@ -40,6 +40,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Deque, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from services.pi_services import link_admin as lad
 from services.pi_services import link_decode as ld
 from services.pi_services import link_layout as lay
 from services.pi_services import link_locos as llo
@@ -1034,13 +1035,18 @@ def build_parser() -> argparse.ArgumentParser:
                    help="--gui: services/data folder read by the Schedule and Statistics tabs")
     p.add_argument("--webapp-data", type=pathlib.Path, default=lsn.lst.WEBAPP_DATA, metavar="DIR",
                    help="--gui: the web app's data folder (leaderboards) for the Statistics tab")
-    p.add_argument("--tab", choices=("monitor", "sensors", "system", "wiring", "schedule", "statistics", "debug"),
-                   default="monitor",
-                   help="--gui: the tab to open on")
+    p.add_argument("--tab", choices=lad.TABS, default="monitor",
+                   help="--gui: the tab to open on (test, users and roster are admin tabs: shown only in "
+                        "admin mode, which is entered on the Console tab)")
     p.add_argument("--demo-speed", type=float, default=1.0, help=argparse.SUPPRESS)
     p.add_argument("--snapshot", type=pathlib.Path, help=argparse.SUPPRESS)
     p.add_argument("--pick-route", help=argparse.SUPPRESS)                 # --snapshot: a route picked, "ROUTE:101"
     p.add_argument("--pick-loco", type=int, help=argparse.SUPPRESS)        # --snapshot: a loco picked   # --gui: save a PNG, off screen
+    # TEST ONLY, for screenshots: with --snapshot (off screen), draw the window as in admin mode so the admin
+    # tabs can be checked. Refused without --snapshot. It never turns admin mode on: nothing can be changed.
+    p.add_argument("--snapshot-admin", action="store_true", help=argparse.SUPPRESS)
+    # TEST ONLY, with --snapshot: lines typed into the Console before the picture (never sudo or a password).
+    p.add_argument("--console-input", action="append", default=[], help=argparse.SUPPRESS)
     return p
 
 

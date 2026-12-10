@@ -43,6 +43,23 @@ class BackupTests(unittest.TestCase):
         self.assertEqual([(o.user_id, o.metadata["beers"]) for o in history], [("Alex", 2)])
         self.assertFalse([p for p in (self.data / kb.BACKUP_DIR).iterdir() if p.name.startswith(".tmp")])
 
+    def test_backup_now_makes_an_extra_named_backup_and_logs_it(self) -> None:
+        kb.daily_backup(self.data, NOW)
+        first = kb.backup_now(self.data, by="admin", now=NOW)
+        second = kb.backup_now(self.data, by="admin", now=NOW)
+        self.assertEqual(first.name, "manual-" + NOW.strftime("%Y-%m-%dT%H%M%S"))
+        self.assertEqual(second.name, first.name + "-2")
+        kinds = {b.name: b.kind for b in kb.list_backups(self.data)}
+        self.assertEqual(kinds[first.name], "manual")
+        self.assertEqual(kinds[NOW.date().isoformat()], "daily")
+        self.assertIn("orders.db", next(b for b in kb.list_backups(self.data) if b.name == first.name).files)
+        audit = [json.loads(line) for line in (self.data / ku.AUDIT_FILE).read_text().splitlines()]
+        self.assertEqual([a["action"] for a in audit if a["action"] == "backup"], ["backup", "backup"])
+        with self.assertRaises(kb.BackupError):
+            kb.backup_now(self.data, by=" ", now=NOW)
+        kb.prune(self.data, NOW + dt.timedelta(days=31))
+        self.assertEqual(kb.list_backups(self.data), [])
+
     def test_keeps_thirty_days(self) -> None:
         for days in range(35, -1, -1):
             kb.daily_backup(self.data, NOW - dt.timedelta(days=days))

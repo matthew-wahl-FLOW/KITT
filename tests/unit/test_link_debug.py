@@ -1,4 +1,4 @@
-"""Unit tests for KITT LINK's Debug tab and MUTE button: the route list and names, the route history, the
+"""Unit tests for KITT LINK's Test & routes tab and MUTE button: the route list and names, the route history, the
 supervised-lap launcher and stop, the quick-access pins, the remembered MUTE setting and the request a
 running lap receives. No hardware, no GTK window, no real process is signalled.
 """

@@ -1,8 +1,8 @@
-"""The Debug tab's logic, kept apart from GTK so it can be tested: starting and stopping the supervised
-lap, the quick-access pins, and what the MUTE button can reach.
+"""The Test & routes tab's logic (an admin tab, formerly the Debug tab), kept apart from GTK so it can
+be tested: starting and stopping the supervised lap, the quick-access pins, and what the MUTE button can reach.
 
 The supervised lap is its own program (``python3 -m services.pi_services.lap_scheduler supervised``).
-KITT LINK only starts it, in a terminal on the Debug tab (or in an lxterminal window when the terminal
+KITT LINK only starts it, in a terminal on the Test & routes tab (or in an lxterminal window when the terminal
 widget is not installed), and can ask it to stop. KITT LINK never opens the CSB1 port and never sends
 to the CSB1: the lap owns the port, asks the person for the checklist, ON and GO, and runs the stop
 sequence itself.
@@ -47,7 +47,7 @@ LAP_MUTE = {6313: 8}
 def lap_argv(port: str, data_dir: Optional[pathlib.Path] = None, python: str = sys.executable) -> List[str]:
     """The supervised lap command, as typed in a terminal today. KITT LINK starts nothing else. With
     ``data_dir`` (KITT LINK's --data-dir), the lap keeps its log and the MUTE setting there too, so the
-    Debug tab and the MUTE button read the same files the lap writes."""
+    Test & routes tab and the MUTE button read the same files the lap writes."""
     if not port.startswith("/dev/") or any(c.isspace() for c in port):
         raise ValueError(f"not a serial device path: {port!r}")
     argv = [python, "-m", LAP_MODULE, LAP_COMMAND, "--port", port]
@@ -58,7 +58,7 @@ def lap_argv(port: str, data_dir: Optional[pathlib.Path] = None, python: str = s
 
 
 def terminal_argv(argv: Sequence[str], cwd: pathlib.Path = REPO) -> List[str]:
-    """lxterminal running the lap, for when the Debug tab cannot hold a terminal. The window stays open
+    """lxterminal running the lap, for when the Test & routes tab cannot hold a terminal. The window stays open
     after the lap ends, so its last lines (power off confirmed or not) can be read. Closing the window
     while the lap runs sends it SIGHUP, which runs the stop sequence like Ctrl-C."""
     script = (f"cd {shlex.quote(str(cwd))} && {shlex.join(argv)}; "
@@ -127,7 +127,7 @@ def start_check(laps: Sequence[int], port_free: bool, demo_or_replay: bool, hold
 
 @dataclass
 class Prefs:
-    """What the person chose on the Debug tab, kept across restarts in services/data/link_debug.json.
+    """What the person chose on the Test & routes tab, kept across restarts in services/data/link_debug.json.
     ``pinned`` is None until someone pins or unpins: routes.toml's ``pinned`` is used until then."""
     pinned: Optional[List[str]] = None
 

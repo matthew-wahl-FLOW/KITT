@@ -26,7 +26,7 @@ reflash. That is deliberate:
 - The number stays the key everywhere (logs, `</ START n>`, the dispatch map). KITT LINK shows
   both: `101 · Test lap: 6313 once round the main loop`.
 
-KITT LINK shows the names on the Debug tab, on the Schedule tab and in the loco table's "Automated
+KITT LINK shows the names on the Test & routes tab (admin mode), on the Schedule tab and in the loco table's "Automated
 route" column. A route in the sketch with no name in the file keeps its sketch title. A name with no
 route in the sketch is shown as "not in the flashed sketch" and can't be started. A unit test
 fails if a route in the flashed sketch has no descriptive name.
@@ -36,12 +36,12 @@ is read from the sketch itself, never typed by hand, so it can't drift from what
 
 ## Starting a route from KITT LINK
 
-KITT LINK never sends to the CSB1. The Debug tab's route list says, for each route, how it can be
+KITT LINK never sends to the CSB1. The Test & routes tab's route list says, for each route, how it can be
 started, or why it can't:
 
 | Start | Which routes | Why |
 |---|---|---|
-| **supervised lap** | 101 | Runs as the supervised lap in the Debug tab's terminal (`docs/lap-test.md`), with every gate. |
+| **supervised lap** | 101 | Runs as the supervised lap in the Test & routes tab's terminal (`docs/lap-test.md`), with every gate. |
 | **blocked** | 1, 2, 3 | They set turnouts. A turnout may be set only after its **IR foul check** confirms nothing stands over the points. That check isn't built yet, so every turnout counts as fouled. |
 | **blocked** | 10, 20, 30 | They set turnouts, and they wait for exit sensors that don't report yet, so they'd hold their blocks until someone frees them by hand. |
 | **needs debug mode** | a route with no turnouts and no sensor waits (none today) | `</ START n>` would go through the Throttle window's debug mode (Pi password, every command logged), not KITT LINK. |

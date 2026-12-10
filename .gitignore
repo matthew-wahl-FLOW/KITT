@@ -66,6 +66,7 @@ services/data/admin_audit.jsonl*
 services/data/roster_overrides.json
 services/data/backups/
 services/data/.*.tmp-*
+services/data/.*.tmp
 
 instance/
 .webassets-cache

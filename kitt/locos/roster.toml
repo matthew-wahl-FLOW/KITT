@@ -3,8 +3,9 @@
 # id       DCC address (what the CSB1 reports in <l ...>)
 # type     the train it pulls: "beer", "freight" or "passenger" (optional; no type = lowest priority).
 #          The type sets right of way: beer 1 (highest), freight 2, passenger 3, no type last.
-#          An admin can change it in KITT LINK's Roster tab. That change is kept on the Pi in
-#          services/data/roster_overrides.json (not in git) and wins over the type here.
+#          An admin can change it in KITT LINK's Roster tab (admin mode: type sudo on the Console
+#          tab). That change is kept on the Pi in services/data/roster_overrides.json (not in git)
+#          and wins over the type here.
 # name     short name for the table (optional; the address is shown when empty)
 # model    the prototype (optional)
 # road     road name / reporting marks (optional)
@@ -16,7 +17,8 @@
 #          (optional). Only set it once it has been checked: KITT LINK's MUTE button skips, and names,
 #          every loco without it. Never assume F8.
 #
-# [locos.history]  the prototype's history, shown in KITT LINK (every key optional):
+# [locos.history]  the prototype's history, shown in KITT LINK on the Roster tab and as the loco
+#          table's tooltip (every key optional):
 #   owner, serial, built, built_as, other_numbers (a list), notes, decoder, source (where the facts
 #   came from).
 #

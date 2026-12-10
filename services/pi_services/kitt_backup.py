@@ -4,7 +4,8 @@ What is backed up, from services/data: kitt_users.json, kitt_adjustments.jsonl, 
 roster_overrides.json (each only if it exists) and orders.db (copied with SQLite's backup API, so the
 copy is consistent even while the web app or KITT LINK is writing).
 
-Where: services/data/backups/YYYY-MM-DD/, one folder per day, with a manifest.json that lists what
+Where: services/data/backups/YYYY-MM-DD/, one folder per day (plus backups/manual-<time>/ for each
+"Backup now" in KITT LINK's Users & totals tab), with a manifest.json that lists what
 was copied and what did not exist yet. A backup is built in a temporary folder and renamed when
 complete, so a folder with a manifest is always a whole backup. daily_backup() makes today's backup
 once (calling it again the same day does nothing) and deletes backups older than 30 days.
@@ -51,6 +52,7 @@ NOT_RESTORED = (ku.AUDIT_FILE,)
 KEEP_DAYS = 30
 DAILY_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})$")
 PRE_RESTORE_RE = re.compile(r"^pre-restore-(\d{4}-\d{2}-\d{2})T(\d{6})(?:-\d+)?$")
+MANUAL_RE = re.compile(r"^manual-(\d{4}-\d{2}-\d{2})T(\d{6})(?:-\d+)?$")
 
 
 class BackupError(RuntimeError):
@@ -61,7 +63,7 @@ class BackupError(RuntimeError):
 class Backup:
     name: str
     path: pathlib.Path
-    kind: str                       # "daily" or "pre-restore"
+    kind: str                       # "daily", "manual" (Backup now) or "pre-restore"
     day: dt.date
     files: List[str] = field(default_factory=list)
     missing: List[str] = field(default_factory=list)
@@ -83,7 +85,7 @@ def backups_dir(data_dir: pathlib.Path) -> pathlib.Path:
 
 
 def _day_of(name: str) -> Optional[dt.date]:
-    match = DAILY_RE.match(name) or PRE_RESTORE_RE.match(name)
+    match = DAILY_RE.match(name) or PRE_RESTORE_RE.match(name) or MANUAL_RE.match(name)
     if not match:
         return None
     try:
@@ -185,6 +187,28 @@ def daily_backup(data_dir: pathlib.Path = ku.DATA_DIR, now: Optional[dt.datetime
     return made
 
 
+def _stamped(data_dir: pathlib.Path, prefix: str, now: dt.datetime) -> str:
+    """A new folder name such as manual-2026-12-10T153000 (with -2, -3 if made in the same second)."""
+    stamp = now.astimezone().strftime("%Y-%m-%dT%H%M%S")
+    name, n = f"{prefix}-{stamp}", 1
+    while (backups_dir(data_dir) / name).exists():
+        n += 1
+        name = f"{prefix}-{stamp}-{n}"
+    return name
+
+
+def backup_now(data_dir: pathlib.Path = ku.DATA_DIR, by: str = "", now: Optional[dt.datetime] = None) -> pathlib.Path:
+    """An extra backup made on request (KITT LINK's Backup now button), as backups/manual-<time>/. It is
+    kept 30 days like the daily ones, and written to the audit log."""
+    by = " ".join(str(by or "").split())
+    if not by:
+        raise BackupError("Say who is making the backup.")
+    now = ku.aware(now or ku.now_local())
+    made = _make(data_dir, _stamped(data_dir, "manual", now), "manual", now)
+    ku.audit(data_dir, "backup", by, None, {"backup": made.name}, now)
+    return made
+
+
 def list_backups(data_dir: pathlib.Path = ku.DATA_DIR) -> List[Backup]:
     """Backups, newest first. One without a readable manifest is listed with a problem."""
     out = []
@@ -195,7 +219,8 @@ def list_backups(data_dir: pathlib.Path = ku.DATA_DIR) -> List[Backup]:
         day = _day_of(path.name)
         if not path.is_dir() or day is None:
             continue
-        backup = Backup(path.name, path, "daily" if DAILY_RE.match(path.name) else "pre-restore", day)
+        kind = "daily" if DAILY_RE.match(path.name) else "manual" if MANUAL_RE.match(path.name) else "pre-restore"
+        backup = Backup(path.name, path, kind, day)
         try:
             manifest = json.loads((path / MANIFEST).read_text(encoding="utf-8"))
             backup.files = [str(f) for f in manifest.get("files", [])]
@@ -226,11 +251,7 @@ def restore(name: str, data_dir: pathlib.Path = ku.DATA_DIR, by: str = "", now: 
         if not (chosen.path / fname).is_file():
             raise BackupError(f"Backup {chosen.name} is missing {fname}; nothing was restored.")
 
-    stamp = now.astimezone().strftime("%Y-%m-%dT%H%M%S")
-    pre_name, n = f"pre-restore-{stamp}", 1
-    while (backups_dir(data_dir) / pre_name).exists():
-        n += 1
-        pre_name = f"pre-restore-{stamp}-{n}"
+    pre_name = _stamped(data_dir, "pre-restore", now)
     result = RestoreResult(chosen.name, _make(data_dir, pre_name, "pre-restore", now))
 
     for fname in FILES:

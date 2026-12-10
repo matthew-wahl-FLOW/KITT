@@ -1,14 +1,29 @@
-"""KITT Link Monitor, graphical window (GTK 3), in tabs:
+"""KITT Link Monitor, graphical window (GTK 3), in tabs. Shown to everyone:
 
-- Monitor: the layout's track plan on the top half, the CSB1 and RFID link panes below;
+- Monitor: the layout's track plan on the top half, the CSB1 and RFID link panes below; under the
+  plan, the active locos with their train type, and their history as a tooltip;
 - Sensors: every sensor, what it says now, its last report and the value before;
 - System: the whole system (Pi, CSB1, Mega, sensors, track, power and logic links) coloured by
   what KITT LINK sees now. Click a device for details. View only;
 - Wiring: the power and logic wiring drawings, a draft with placeholders;
 - Schedule: every timed or automatic job and the train it drives;
-- Statistics: beers, volume, delivery distance, the leaderboards and the test laps;
-- Debug: every route under a descriptive name, the last one run and quick-access pins; the supervised
-  lap in a terminal on the tab, with a Stop button; a live readout of both links and every sensor.
+- Statistics: beers, volume, delivery distance, the leaderboards and the test laps, and an Order beer
+  box (a saved name or a new one, 1 to 24 beers, recorded through the order service);
+- Console: a few KITT commands (kitt_admin.Console). It is not a shell. Typing ``sudo`` there (and
+  nowhere else) asks for the Pi password: admin mode turns on only if the Pi accepts it (PAM service
+  "sudo") and the user is in the Pi's "sudo" group.
+
+Admin tabs, shown only in admin mode (a banner along the top says so, with a Leave button; it re-locks
+after 15 min idle):
+
+- Test & routes: every route under a descriptive name, the last one run and quick-access pins; the
+  supervised lap in a terminal on the tab, with a Stop button; a live readout of both links and every
+  sensor. While a lap runs, this tab stays shown even outside admin mode, so STOP LAP stays in view;
+- Users & totals: rename or delete users, correct totals (recorded as corrections, with a reason),
+  backups (Backup now, Restore) and the newest admin changes. Every change goes to the audit log;
+- Roster: the four locos with model, train type (changeable), priority and history.
+
+"debug" means only the Throttle window's debug mode; there is no Debug tab.
 
 Along the top, on every tab: the MUTE button (kitt_mute.py), one remembered on/off for the sound of
 every loco with a checked mute function.
@@ -18,7 +33,7 @@ recoloured live by services/pi_services/link_plan.py from the same tapped lines 
 Everything else (sources, log, port holders, decoding) is shared with link_monitor.py.
 
 Read-only like the terminal monitor: it never opens a serial port and never writes to a board.
-Two buttons reach other programs, and only them: the Debug tab starts the supervised lap as its own
+Two buttons reach other programs, and only them: the Test & routes tab starts the supervised lap as its own
 program (which owns the CSB1 port, asks for the checklist, ON and GO, and runs its own stop sequence)
 and can send that lap Ctrl-C; the MUTE button saves the setting and asks a running lap to apply it.
 NOT A SAFETY DEVICE.
@@ -26,23 +41,32 @@ NOT A SAFETY DEVICE.
     python3 -m services.pi_services.link_monitor --gui          # live
     python3 -m services.pi_services.link_monitor --gui --demo   # scripted fake traffic
 
-Keys: p pause, f filter, q quit. Needs PyGObject with GTK 3 and the GdkPixbuf SVG loader
+KITT LINK makes the daily backup of services/data (kitt_backup.py) at start and once a day while it
+runs, in a background thread; a failure is shown on the Users & totals tab and never stops the window.
+
+Keys: p pause, f filter, q quit, number keys for the tabs shown (1 is the first). Needs PyGObject with GTK 3 and the GdkPixbuf SVG loader
 (python3-gi, gir1.2-gtk-3.0, librsvg2-common), all part of Raspberry Pi OS desktop.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import getpass
 import html
 import pathlib
 import re
 from dataclasses import dataclass
 import signal
 import sys
+import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
+from services.pi_services import kitt_admin as ka
+from services.pi_services import kitt_backup as kb
 from services.pi_services import kitt_mute as km
+from services.pi_services import kitt_users as ku
+from services.pi_services import link_admin as lad
 from services.pi_services import link_debug as ldb
 from services.pi_services import link_decode as ld
 from services.pi_services import link_locos as llo
@@ -72,11 +96,11 @@ EMPTY_NOTES = {
              "reader → Mega bytes also need the Mega sketch to forward them as BYTES: lines."),
 }
 HOLDER_COLOURS = {"green": "#1A7F37", "dim": DIM, "bold yellow": "#B45309"}
-TABS = ("monitor", "sensors", "system", "wiring", "schedule", "statistics", "debug")
-TAB_TITLES = {"monitor": "Monitor", "sensors": "Sensors", "system": "System", "wiring": "Wiring (draft)",
-              "schedule": "Schedule", "statistics": "Statistics", "debug": "Debug"}
+TABS = lad.TABS                 # the notebook's pages, in this order; admin tabs hidden outside admin mode
+TAB_TITLES = lad.TAB_TITLES
+ADMIN_PURPLE = "#6A1B9A"
 ROUTE_COLOURS = {lro.LAP: "#1A7F37", lro.NEEDS_DEBUG: "#B45309", lro.BLOCKED: "#C62828"}
-LAP_SCAN_S = 1.0          # how often the Debug tab and the MUTE button look for a running lap in /proc
+LAP_SCAN_S = 1.0          # how often the Test & routes tab and the MUTE button look for a running lap in /proc
 STOP_RED = "#C62828"
 CLOSE_WAIT_S = 30.0       # closing KITT LINK during a lap: wait this long for the lap's stop sequence
 SLOW_REFRESH_S = 5.0      # Schedule and Statistics read files and /proc: not every half second
@@ -263,6 +287,8 @@ class LocoRow:
     control_level: str
     where: str
     age: str
+    kind: str = ""          # train type and priority, "beer train · 1"
+    history: str = ""       # tooltip: model, type and history (link_locos.history_lines)
 
 
 def loco_rows(state: lm.MonitorState, roster, now: float, names: Optional[Dict[int, str]] = None) -> List[LocoRow]:
@@ -287,7 +313,8 @@ def loco_rows(state: lm.MonitorState, roster, now: float, names: Optional[Dict[i
         rows.append(LocoRow(seen.cab, label, str(entry.picture) if entry and entry.picture else None, speed, direction,
                             f"{auto.route} · {(names or {}).get(auto.route) or auto.name}" if auto else "—",
                             control, level, place,
-                            lm.fmt_age(now - last) if last >= 0 else ""))
+                            lm.fmt_age(now - last) if last >= 0 else "",
+                            lad.type_cell(entry), lad.history_tooltip(entry)))
     return rows
 
 
@@ -374,7 +401,7 @@ def new_events(shown_key, last_seq: int, state: lm.MonitorState, link: str):
     return ("append", fresh) if fresh else ("same", [])
 
 
-# -- Debug tab and MUTE button (no GTK here, so they can be tested) ---------------------------------
+# -- Test & routes tab and MUTE button (no GTK here, so they can be tested) ---------------------------------
 
 @dataclass
 class RouteRow:
@@ -472,6 +499,11 @@ def mute_markup(muted: bool, reach: ldb.MuteReach, laps: List[int], sent: Option
 
 
 def run_gui(args, clock: Callable[[], float] = time.time) -> int:
+    snapshot_admin = bool(getattr(args, "snapshot_admin", False))
+    refused = lad.check_tab_arg(args.tab, args.snapshot is not None, snapshot_admin)
+    if refused:
+        print(f"KITT Link Monitor: {refused}", file=sys.stderr)
+        return 2
     try:
         import gi
 
@@ -683,10 +715,28 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     top_bar.pack_start(mute_button, False, False, 0)
     outer.pack_start(top_bar, False, False, 0)
     outer.pack_start(facts_label, False, False, 0)
+    # The admin mode banner: shown only while admin mode is on, with the way out.
+    banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    banner.get_style_context().add_class("kitt-admin")
+    banner.set_border_width(0)
+    banner_label = Gtk.Label(xalign=0)
+    banner_label.set_margin_start(10)
+    banner.pack_start(banner_label, True, True, 0)
+    leave_button = Gtk.Button(label="Leave admin mode")
+    leave_button.set_tooltip_text("Turns admin mode off now and hides the admin tabs (same as exit in the Console).")
+    leave_button.set_margin_top(3)
+    leave_button.set_margin_bottom(3)
+    leave_button.set_margin_end(6)
+    banner.pack_start(leave_button, False, False, 0)
+    banner.set_no_show_all(True)
+    banner_label.show()
+    leave_button.show()
+    outer.pack_start(banner, False, False, 0)
     css = Gtk.CssProvider()
     css.load_from_data(b"button.kitt-stop { background-image: none; background-color: #C62828; color: #FFFFFF; }"
                        b" button.kitt-stop:disabled { background-color: #E0B4B4; }"
-                       b" button.kitt-muted { background-image: none; background-color: #B45309; color: #FFFFFF; }")
+                       b" button.kitt-muted { background-image: none; background-color: #B45309; color: #FFFFFF; }"
+                       b" box.kitt-admin { background-color: #6A1B9A; border-radius: 4px; }")
     Gtk.StyleContext.add_provider_for_screen(window.get_screen(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     notebook = Gtk.Notebook()
@@ -723,24 +773,26 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     top_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
     top_box.pack_start(key_label, False, False, 0)
     # -- the locomotives under the plan: single click highlights, double click controls --
-    roster, roster_problem = llo.load_roster()
-    route_names: Dict[int, str] = {}      # route id -> descriptive name (filled with the Debug tab's routes)
+    data_dir = pathlib.Path(args.data_dir)
+    overrides_path = data_dir / llo.OVERRIDES.name
+    roster, roster_problem = llo.load_roster(overrides=overrides_path)
+    route_names: Dict[int, str] = {}      # route id -> descriptive name (filled with the Test & routes tab's routes)
     top_v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     top_v.pack_start(top_box, True, True, 0)
     loco_head = Gtk.Label(xalign=0)
     loco_head.set_markup(_span("LOCOMOTIVES", None, True) + "   "
-                         + _span("click: show it and its clear path ahead · double-click: control it · Esc: clear",
-                                 DIM))
+                         + _span("click: show it and its clear path ahead · double-click: control it · Esc: clear"
+                                 " · point at a row: its history", DIM))
     top_v.pack_start(loco_head, False, False, 0)
-    # picture, cab, loco, speed, direction, route, control, control colour, where, last report
-    loco_store = Gtk.ListStore(GdkPixbuf.Pixbuf, int, str, str, str, str, str, str, str, str)
+    # picture, cab, loco, speed, direction, route, control, control colour, where, last report, type,
+    # history tooltip (markup)
+    loco_store = Gtk.ListStore(GdkPixbuf.Pixbuf, int, str, str, str, str, str, str, str, str, str, str)
     loco_table = Gtk.TreeView(model=loco_store)
-    loco_table.set_tooltip_text("Click to show this loco and its clear path ahead on the plan.\n"
-                                "Double-click to control it.")
+    loco_table.set_tooltip_column(11)       # each row: the loco's model, train type and history
     picture_column = Gtk.TreeViewColumn("", Gtk.CellRendererPixbuf(), pixbuf=0)
     loco_table.append_column(picture_column)
-    for index, heading in ((2, "Loco"), (3, "Speed"), (4, "Dir"), (5, "Automated route"), (6, "Control"),
-                           (8, "Where"), (9, "Last report")):
+    for index, heading in ((2, "Loco"), (10, "Type · priority"), (3, "Speed"), (4, "Dir"), (5, "Automated route"),
+                           (6, "Control"), (8, "Where"), (9, "Last report")):
         renderer = Gtk.CellRendererText()
         column = Gtk.TreeViewColumn(heading, renderer, text=index)
         if index == 6:
@@ -955,7 +1007,19 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
 
     job_table.get_selection().connect("changed", job_selected)
 
-    # -- Statistics tab: tiles, leaderboards, deliveries per train --
+    # -- users, orders and admin mode (kitt_users, kitt_admin): shared by Statistics, Console and the admin tabs --
+    pi_user = getpass.getuser()
+    users = ku.Users(data_dir)
+    session = ka.AdminSession(user=pi_user, audit=data_dir / ku.AUDIT_FILE)
+    snapshot_admin = snapshot_admin and args.snapshot is not None     # test snapshots only: never admin mode
+    admin_ui = {"shown": None, "checking": False, "history": [], "back": 0, "banner": "", "was_on": False,
+                "off_said": False}
+
+    def admin_view() -> bool:
+        """The admin tabs and banner are shown: admin mode is on (or a --snapshot-admin test picture)."""
+        return snapshot_admin or session.is_admin()
+
+    # -- Statistics tab: tiles, order beer, leaderboards, deliveries per train --
     stats_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
     stats_page.set_border_width(10)
     tiles_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10, homogeneous=True)
@@ -972,6 +1036,49 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         tiles_box.pack_start(frame, True, True, 0)
         tile_labels.append(label)
     stats_page.pack_start(tiles_box, False, False, 0)
+    order_frame = Gtk.Frame()
+    order_title = Gtk.Label(xalign=0)
+    order_title.set_markup(_span("ORDER BEER", None, True) + "  "
+                           + _span(f"a saved name (or add a new one), 1 to {lad.MAX_ORDER_QTY} beers; recorded in "
+                                   "services/data/orders.db and counted below", DIM))
+    order_frame.set_label_widget(order_title)
+    order_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    order_box.set_border_width(8)
+    order_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    order_row.pack_start(Gtk.Label(label="Name"), False, False, 0)
+    name_entry = Gtk.Entry()
+    name_entry.set_width_chars(28)
+    name_entry.set_placeholder_text("type a name")
+    name_store = Gtk.ListStore(str)
+    completion = Gtk.EntryCompletion()
+    completion.set_model(name_store)
+    completion.set_text_column(0)
+    completion.set_minimum_key_length(1)
+
+    def name_matches(_completion, key: str, it, _data=None) -> bool:
+        """A saved name matches when it, or one of its words, starts with what was typed (any capitals)."""
+        name = (name_store[it][0] or "").casefold()
+        key = key.casefold().strip()
+        return bool(key) and (name.startswith(key) or any(w.startswith(key) for w in name.split()))
+
+    completion.set_match_func(name_matches, None)
+    if args.snapshot is None:           # an off-screen window has no screen for the completion's popup
+        name_entry.set_completion(completion)
+    order_row.pack_start(name_entry, False, False, 0)
+    order_row.pack_start(Gtk.Label(label="Beers"), False, False, 6)
+    qty_spin = Gtk.SpinButton.new_with_range(1, lad.MAX_ORDER_QTY, 1)
+    qty_spin.set_value(1)
+    order_row.pack_start(qty_spin, False, False, 0)
+    order_button = Gtk.Button(label="Order")
+    order_row.pack_start(order_button, False, False, 0)
+    order_result = Gtk.Label(xalign=0)
+    order_result.set_line_wrap(True)
+    order_row.pack_start(order_result, True, True, 8)
+    order_box.pack_start(order_row, False, False, 0)
+    suggest_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    order_box.pack_start(suggest_row, False, False, 0)
+    order_frame.add(order_box)
+    stats_page.pack_start(order_frame, False, False, 0)
     boards = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10, homogeneous=True)
     board_stores = {}
     for key, heading in (("weekly", "LEADERBOARD · THIS WEEK"), ("all_time", "LEADERBOARD · ALL TIME"),
@@ -1001,7 +1108,226 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     stats_page.pack_start(stats_footer, False, False, 0)
     notebook.append_page(stats_page, Gtk.Label(label=TAB_TITLES["statistics"]))
 
-    # -- Debug tab: routes on the left; the supervised lap's terminal and a live readout on the right --
+    def order_note(text: str, colour: Optional[str] = None, bold: bool = False) -> None:
+        order_result.set_markup(_span(text, colour, bold) if text else "")
+
+    def clear_suggestions() -> None:
+        for child in suggest_row.get_children():
+            suggest_row.remove(child)
+
+    def order_done(ok: bool, message: str) -> None:
+        order_note(message, "#1A7F37" if ok else "#C62828", True)
+        if ok:
+            name_entry.set_text("")
+            qty_spin.set_value(1)
+            clear_suggestions()
+            timing["slow"] = 0.0
+            refresh_names()
+            refresh(clock(), force=True)
+
+    def order_clicked(_widget=None) -> None:
+        typed = " ".join(name_entry.get_text().split())
+        qty = qty_spin.get_value_as_int()
+        clear_suggestions()
+        if not typed:
+            order_note("Type a name first.", "#B45309", True)
+            return
+        found, similar = lad.lookup(users, typed)
+        if found is not None:
+            order_done(*lad.place_order(users, qty, found, False, lad.order_by(pi_user, "Statistics tab")))
+            return
+        # Not saved: offer close names, and adding this one.
+        head = Gtk.Label(xalign=0)
+        head.set_markup(_span(f"No saved name “{typed}”.", "#B45309", True)
+                        + (_span("  Did you mean:", DIM) if similar else ""))
+        suggest_row.pack_start(head, False, False, 0)
+        for name in similar:
+            button = Gtk.Button(label=f"{name}?")
+            button.set_tooltip_text(f"Put {name} in the name box; then press Order.")
+            button.connect("clicked", lambda _b, n=name: pick_suggestion(n))
+            suggest_row.pack_start(button, False, False, 0)
+        add_button = Gtk.Button(label=f"Add {typed}")
+        add_button.set_tooltip_text(f"Save “{typed}” as a new name, then order {qty} beer(s) for it.")
+        add_button.connect("clicked", lambda _b, n=typed, q=qty: order_done(
+            *lad.place_order(users, q, n, True, lad.order_by(pi_user, "Statistics tab"))))
+        suggest_row.pack_start(add_button, False, False, 12)
+        suggest_row.show_all()
+        order_note("")
+
+    def pick_suggestion(name: str) -> None:
+        name_entry.set_text(name)
+        clear_suggestions()
+        order_note(f"Press Order to order for {name}.", DIM)
+
+    def refresh_names() -> None:
+        try:
+            names = users.names()
+        except ku.UserError as exc:
+            names = []
+            order_note(str(exc), "#C62828", True)
+        if [r[0] for r in name_store] != names:
+            name_store.clear()
+            for name in names:
+                name_store.append([name])
+
+    order_button.connect("clicked", order_clicked)
+    name_entry.connect("activate", order_clicked)
+    name_entry.connect("changed", lambda _e: clear_suggestions() if suggest_row.get_children() else None)
+
+    # -- Console tab: kitt_admin's few commands; sudo here (and only here) turns admin mode on --
+    console_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    console_page.set_border_width(8)
+    console_head = Gtk.Label(xalign=0)
+    console_head.set_markup(_span("CONSOLE", None, True) + "   "
+                            + _span("a few KITT commands: type help. It is not a shell: nothing typed here runs "
+                                    "on the Pi.", DIM))
+    console_page.pack_start(console_head, False, False, 0)
+    console_view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
+    console_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    console_view.set_left_margin(6)
+    console_buf = console_view.get_buffer()
+    console_buf.create_tag("cmd", weight=Pango.Weight.BOLD)
+    console_buf.create_tag("dim", foreground=DIM)
+    console_buf.create_tag("admin", foreground=ADMIN_PURPLE, weight=Pango.Weight.BOLD)
+    console_end = console_buf.create_mark("end", console_buf.get_end_iter(), False)
+    console_scroll = Gtk.ScrolledWindow()
+    console_scroll.add(console_view)
+    console_page.pack_start(console_scroll, True, True, 0)
+    console_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    console_prompt = Gtk.Label(xalign=0)
+    console_entry = Gtk.Entry()
+    console_entry.set_has_frame(True)
+    console_row.pack_start(console_prompt, False, False, 0)
+    console_row.pack_start(console_entry, True, True, 0)
+    console_page.pack_start(console_row, False, False, 0)
+    console_note = Gtk.Label(xalign=0)
+    console_page.pack_start(console_note, False, False, 0)
+    notebook.append_page(console_page, Gtk.Label(label=TAB_TITLES["console"]))
+
+    def console_write(lines, tag: Optional[str] = None) -> None:
+        for line in lines:
+            if console_buf.get_char_count():
+                console_buf.insert(console_buf.get_end_iter(), "\n")
+            if tag:
+                console_buf.insert_with_tags_by_name(console_buf.get_end_iter(), line, tag)
+            else:
+                console_buf.insert(console_buf.get_end_iter(), line)
+        console_buf.move_mark(console_end, console_buf.get_end_iter())
+        GLib.idle_add(lambda: (console_view.scroll_to_mark(console_end, 0.0, True, 0.0, 1.0), False)[1])
+
+    def console_prompt_set(prompt: str, hidden: bool) -> None:
+        colour = ADMIN_PURPLE if prompt.startswith(ka.Console.ADMIN_PROMPT) else "#202020"
+        console_prompt.set_markup(f'<span font_family="monospace" weight="bold" foreground="{colour}">'
+                                  f"{_esc(prompt)}</span>")
+        console_entry.set_visibility(not hidden)          # the password is never shown
+        console_entry.set_input_purpose(Gtk.InputPurpose.PASSWORD if hidden else Gtk.InputPurpose.FREE_FORM)
+
+    def console_show(result: ka.ConsoleResult) -> None:
+        if result.action == ka.ACTION_CLEAR:
+            console_buf.set_text("")
+        tag = "admin" if result.action in (ka.ACTION_ADMIN_ON, ka.ACTION_ADMIN_OFF) else None
+        console_write(result.lines, tag)
+        console_prompt_set(result.prompt, result.hidden)
+        if result.action in (ka.ACTION_ADMIN_ON, ka.ACTION_ADMIN_OFF):
+            admin_ui["off_said"] = result.action == ka.ACTION_ADMIN_OFF
+            apply_admin_view()
+            refresh(clock(), force=True)
+
+    def console_status() -> List[str]:
+        now = clock()
+        power = state.last.power
+        active = state.locos.active(now)
+        laps = scan_laps()
+        return [f"KITT LINK: {state.status}",
+                "Track power, last seen: " + (f"{power.value}, {lm.fmt_age(now - power.ts)}" if power else "not seen"),
+                "Locos reported in the last 30 min: " + (", ".join(str(s.cab) for s in active) or "none"),
+                "Supervised lap: " + (f"running (pid {', '.join(map(str, laps))})" if laps else "not running"),
+                "KITT LINK is not a safety device: look at the layout."]
+
+    def console_order(qty: int, name: str, new: bool) -> str:
+        ok, message = lad.place_order(users, qty, name, new, lad.order_by(pi_user, "Console"))
+        if ok:
+            timing["slow"] = 0.0
+            refresh_names()
+        return message
+
+    def console_stats() -> List[str]:
+        stats = lst.load_stats(args.data_dir, args.webapp_data)
+        lines = [f"Beers: {stats.beers} ({stats.beers_source})"]
+        for title, board in (("This week", stats.weekly), ("All time", stats.all_time)):
+            top = ", ".join(f"{name} {count}" for name, count in board[:5])
+            lines.append(f"{title}: {top or 'none yet'}")
+        lines.append(f"Test laps: {stats.laps_completed} completed, {stats.laps_stopped} cancelled or stopped")
+        return lines + stats.problems
+
+    console = ka.Console(session, ka.ConsoleData(status=console_status, locos=lambda: lad.loco_lines(roster),
+                                                 users=users.names, order=console_order, stats=console_stats))
+
+    def password_checked(result: ka.ConsoleResult) -> bool:
+        admin_ui["checking"] = False
+        console_note.set_text("")
+        console_entry.set_sensitive(True)
+        console_entry.grab_focus()
+        console_show(result)
+        return False
+
+    def check_password(password: str) -> None:
+        """The Pi's check (PAM pauses about 3 s after a wrong password) runs in a thread, so the window keeps
+        updating. The password goes to the check once and is not kept, shown or logged."""
+        admin_ui["checking"] = True
+        console_entry.set_sensitive(False)
+        console_note.set_markup(_span("Checking the password with the Pi…", DIM))
+
+        def work(secret: str = password) -> None:
+            try:
+                result = console.feed(secret)
+            except Exception as exc:       # never leave the console waiting
+                result = ka.ConsoleResult([f"The password check failed: {exc}"], None, console.prompt())
+            GLib.idle_add(password_checked, result)
+
+        threading.Thread(target=work, name="kitt-admin-check", daemon=True).start()
+
+    def console_activate(entry) -> None:
+        if admin_ui["checking"]:
+            return
+        text = entry.get_text()
+        entry.set_text("")
+        if console.awaiting_password:
+            console_write([console.password_prompt()], "dim")       # the prompt only, never what was typed
+            check_password(text)
+            return
+        console_write([console.prompt() + text], "cmd")
+        if text.strip():
+            admin_ui["history"] = (admin_ui["history"] + [text])[-50:]
+        admin_ui["back"] = 0
+        console_show(console.feed(text))
+
+    def console_key(entry, event) -> bool:
+        name = (Gdk.keyval_name(event.keyval) or "").lower()
+        ctrl_c = name == "c" and event.state & Gdk.ModifierType.CONTROL_MASK
+        if console.awaiting_password and (name == "escape" or ctrl_c):
+            entry.set_text("")
+            console_show(console.cancel_password())
+            return True
+        if console.awaiting_password or name not in ("up", "down"):
+            return False
+        history = admin_ui["history"]
+        if not history:
+            return True
+        back = admin_ui["back"] + (1 if name == "up" else -1)
+        back = max(0, min(len(history), back))
+        admin_ui["back"] = back
+        entry.set_text(history[-back] if back else "")
+        entry.set_position(-1)
+        return True
+
+    console_entry.connect("activate", console_activate)
+    console_entry.connect("key-press-event", console_key)
+    console_write(["KITT LINK console. Type help for the commands.",
+                   "It is not a shell: it runs only its own commands, and nothing on the Pi."], "dim")
+    console_prompt_set(console.prompt(), False)
+
+    # -- Test & routes tab (admin): routes on the left; the supervised lap's terminal and a live readout on the right --
     routes, route_problems = lro.load_routes()
     route_by_key = {r.key: r for r in routes}
     route_names.update({r.id: r.name for r in routes if r.kind == "ROUTE" and r.in_sketch})
@@ -1151,7 +1477,439 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     split_once(readout, 0.5)
     split_once(readout_right, 0.45)
     split_once(debug_right, 0.55)
-    notebook.append_page(debug_page, Gtk.Label(label=TAB_TITLES["debug"]))
+    notebook.append_page(debug_page, Gtk.Label(label=TAB_TITLES["test"]))
+
+    # -- Users & totals tab (admin): users and totals on the left; backups and the audit log on the right --
+    users_page = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    users_page.set_border_width(6)
+    users_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    users_head = Gtk.Label(xalign=0)
+    users_head.set_markup(_span("USERS & TOTALS", None, True) + "   "
+                          + _span("every change is logged to services/data/admin_audit.jsonl (who, when, before, "
+                                  "after); orders are never rewritten", DIM))
+    users_left.pack_start(users_head, False, False, 0)
+    # name, this week, all time, on orders, corrections, note, registered
+    user_store = Gtk.ListStore(str, str, str, str, str, str, bool)
+    user_table = Gtk.TreeView(model=user_store)
+    for index, heading in enumerate(("Name", "This week", "All time", "On orders", "Corrections", "Note")):
+        renderer = Gtk.CellRendererText()
+        column = Gtk.TreeViewColumn(heading, renderer, text=index)
+        column.set_resizable(True)
+        column.set_expand(index in (0, 5))
+        if index in (1, 2, 4):
+            renderer.set_property("xalign", 1.0)
+        user_table.append_column(column)
+    user_scroll = Gtk.ScrolledWindow()
+    user_scroll.add(user_table)
+    users_left.pack_start(user_scroll, True, True, 0)
+    users_total = Gtk.Label(xalign=0)
+    users_left.pack_start(users_total, False, False, 0)
+    edit_frame = Gtk.Frame()
+    edit_title = Gtk.Label(xalign=0)
+    edit_frame.set_label_widget(edit_title)
+    edit_grid = Gtk.Grid(column_spacing=8, row_spacing=6)
+    edit_grid.set_border_width(8)
+    rename_entry = Gtk.Entry()
+    rename_entry.set_placeholder_text("new name")
+    rename_entry.set_hexpand(True)
+    rename_button = Gtk.Button(label="Rename")
+    delete_button = Gtk.Button(label="Delete user…")
+    edit_grid.attach(Gtk.Label(label="Rename to", xalign=0), 0, 0, 1, 1)
+    edit_grid.attach(rename_entry, 1, 0, 2, 1)
+    edit_grid.attach(rename_button, 3, 0, 1, 1)
+    edit_grid.attach(delete_button, 4, 0, 1, 1)
+    adjust_spin = Gtk.SpinButton.new_with_range(-ku.MAX_ADJUST, ku.MAX_ADJUST, 1)
+    adjust_spin.set_value(0)
+    reason_entry = Gtk.Entry()
+    reason_entry.set_placeholder_text("reason (required), for example: two beers missed on 9 Dec")
+    reason_entry.set_hexpand(True)
+    adjust_button = Gtk.Button(label="Record correction")
+    edit_grid.attach(Gtk.Label(label="Correct total by", xalign=0), 0, 1, 1, 1)
+    edit_grid.attach(adjust_spin, 1, 1, 1, 1)
+    edit_grid.attach(reason_entry, 2, 1, 1, 1)
+    edit_grid.attach(adjust_button, 3, 1, 2, 1)
+    edit_frame.add(edit_grid)
+    users_left.pack_start(edit_frame, False, False, 0)
+    users_result = Gtk.Label(xalign=0)
+    users_result.set_line_wrap(True)
+    users_left.pack_start(users_result, False, False, 0)
+    users_page.pack_start(users_left, True, True, 0)
+
+    users_right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    users_right.set_size_request(560, -1)
+    backups_head = Gtk.Label(xalign=0)
+    backups_head.set_markup(_span("BACKUPS", None, True) + "   "
+                            + _span(f"on the Pi, services/data/backups: one a day, kept {kb.KEEP_DAYS} days", DIM))
+    users_right.pack_start(backups_head, False, False, 0)
+    # name, kind, made, what it holds
+    backup_store = Gtk.ListStore(str, str, str, str)
+    backup_table = Gtk.TreeView(model=backup_store)
+    for index, heading in enumerate(("Backup", "Kind", "Made", "Holds")):
+        renderer = Gtk.CellRendererText()
+        column = Gtk.TreeViewColumn(heading, renderer, text=index)
+        column.set_resizable(True)
+        if index == 3:
+            renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
+            column.set_expand(True)
+        backup_table.append_column(column)
+    backup_table.set_tooltip_column(3)
+    backup_scroll = Gtk.ScrolledWindow()
+    backup_scroll.add(backup_table)
+    users_right.pack_start(backup_scroll, True, True, 0)
+    backup_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    backup_now_button = Gtk.Button(label="Backup now")
+    restore_button = Gtk.Button(label="Restore selected…")
+    backup_bar.pack_start(backup_now_button, False, False, 0)
+    backup_bar.pack_start(restore_button, False, False, 0)
+    users_right.pack_start(backup_bar, False, False, 0)
+    backup_daily = Gtk.Label(xalign=0)
+    backup_daily.set_line_wrap(True)
+    users_right.pack_start(backup_daily, False, False, 0)
+    backup_note = Gtk.Label(xalign=0)
+    backup_note.set_line_wrap(True)
+    users_right.pack_start(backup_note, False, False, 0)
+    audit_head = Gtk.Label(xalign=0)
+    audit_head.set_markup(_span("NEWEST ADMIN CHANGES", None, True) + "   "
+                          + _span("services/data/admin_audit.jsonl", DIM))
+    users_right.pack_start(audit_head, False, False, 6)
+    audit_label = Gtk.Label(xalign=0, yalign=0)
+    audit_label.set_line_wrap(True)
+    audit_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    audit_label.set_selectable(True)
+    audit_scroll = Gtk.ScrolledWindow()
+    audit_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    audit_scroll.set_size_request(-1, 190)
+    audit_scroll.add(audit_label)
+    users_right.pack_start(audit_scroll, False, False, 0)
+    users_page.pack_start(users_right, False, False, 0)
+    notebook.append_page(users_page, Gtk.Label(label=TAB_TITLES["users"]))
+    backup_state = {"day": None, "retry": 0.0, "running": False, "note": ""}
+
+    def admin_allowed(result: Gtk.Label) -> bool:
+        """Every admin edit first checks that admin mode is still on (it may have re-locked)."""
+        if session.is_admin():
+            session.touch()
+            return True
+        result.set_markup(_span("Admin mode is off: nothing was changed. Type sudo on the Console tab.",
+                                "#C62828", True))
+        apply_admin_view()
+        return False
+
+    def users_done(ok: bool, message: str) -> None:
+        users_result.set_markup(_span(message, "#1A7F37" if ok else "#C62828", True))
+        timing["slow"] = 0.0
+        refresh_names()
+        refresh(clock(), force=True)
+
+    def confirm(title: str, detail: str, yes: str) -> bool:
+        dialog = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                   buttons=Gtk.ButtonsType.NONE, text=title)
+        dialog.format_secondary_text(detail)
+        dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, yes, Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        response = dialog.run()
+        dialog.destroy()
+        return response == Gtk.ResponseType.OK
+
+    def chosen_user() -> Optional[str]:
+        name = ui.get("user")
+        row = next((r for r in user_store if r[0] == name), None)
+        return name if row is not None and row[6] else None
+
+    def rename_clicked(_button) -> None:
+        old = chosen_user()
+        if old is None or not admin_allowed(users_result):
+            return
+        try:
+            new = users.rename(old, rename_entry.get_text(), by=session.user)
+        except (ku.UserError, OSError) as exc:
+            users_done(False, f"Not renamed: {exc}")
+            return
+        ui["user"] = new
+        rename_entry.set_text("")
+        users_done(True, f"Renamed {old} to {new}. Orders under the old name still count for {new}.")
+
+    def delete_clicked(_button) -> None:
+        name = chosen_user()
+        if name is None or not admin_allowed(users_result):
+            return
+        if not confirm(f"Delete {name}?", f"{name} leaves the name box and the leaderboards. Their orders are "
+                       "kept and still count in the grand total. Adding the same name again brings them back.",
+                       "Delete user"):
+            return
+        try:
+            users.delete(name, by=session.user)
+        except (ku.UserError, OSError) as exc:
+            users_done(False, f"Not deleted: {exc}")
+            return
+        ui["user"] = None
+        users_done(True, f"Deleted {name} (orders kept).")
+
+    def adjust_clicked(_button) -> None:
+        name = chosen_user()
+        if name is None or not admin_allowed(users_result):
+            return
+        delta = adjust_spin.get_value_as_int()
+        try:
+            record = users.adjust_total(name, delta, reason_entry.get_text(), by=session.user)
+        except (ku.UserError, OSError) as exc:
+            users_done(False, f"Not recorded: {exc}")
+            return
+        adjust_spin.set_value(0)
+        reason_entry.set_text("")
+        users_done(True, f"Correction {record['delta']:+d} for {name} recorded ({record['reason']}).")
+
+    def backup_now_clicked(_button) -> None:
+        if not admin_allowed(backup_note):
+            return
+        try:
+            made = kb.backup_now(data_dir, by=session.user)
+        except (kb.BackupError, OSError, ValueError) as exc:
+            backup_note.set_markup(_span(f"Backup not made: {exc}", "#C62828", True))
+            return
+        backup_note.set_markup(_span(f"Backup made: {made.name}.", "#1A7F37", True))
+        refresh(clock(), force=True)
+
+    def restore_clicked(_button) -> None:
+        model, it = backup_table.get_selection().get_selected()
+        if it is None or not admin_allowed(backup_note):
+            return
+        name = model[it][0]
+        if not confirm(f"Restore backup {name}?", "The current users, orders, corrections and roster type changes "
+                       f"are saved first as a pre-restore backup, then replaced by those in {name}. The audit "
+                       "log is never rolled back.", f"Restore {name}"):
+            return
+        try:
+            result = kb.restore(name, data_dir, by=session.user)
+        except (kb.BackupError, OSError, ValueError) as exc:
+            backup_note.set_markup(_span(f"Not restored: {exc}", "#C62828", True))
+            return
+        text = (f"Restored {result.restored_from} ({', '.join(result.restored) or 'nothing'}). "
+                f"The state before is saved as {result.pre_restore.name}.")
+        if result.removed:
+            text += f" Removed, not in that backup: {', '.join(result.removed)}."
+        backup_note.set_markup(_span(text, "#1A7F37", True))
+        reload_roster()
+        users_done(True, "Users and totals reloaded after the restore.")
+
+    def user_selected(selection) -> None:
+        model, it = selection.get_selected()
+        ui["user"] = model[it][0] if it is not None else None
+        if session.is_admin():
+            session.touch()
+        refresh_users_edit()
+
+    def refresh_users_edit() -> None:
+        name = chosen_user()
+        can = name is not None and session.is_admin()
+        for widget in (rename_entry, rename_button, delete_button, adjust_spin, reason_entry, adjust_button):
+            widget.set_sensitive(can)
+        selected = ui.get("user")
+        if selected is None:
+            edit_title.set_markup(_span("SELECTED USER: ", None, True) + _span("none: select a row", DIM))
+        elif name is None:
+            edit_title.set_markup(_span("SELECTED: ", None, True) + _esc(selected)
+                                  + _span("  not a saved user (a web app order): it cannot be edited here", DIM))
+        else:
+            edit_title.set_markup(_span("SELECTED USER: ", None, True) + _span(name, ADMIN_PURPLE, True))
+
+    def refresh_users() -> None:
+        totals = users.totals()
+        rows = lad.user_rows(totals)
+        if [list(r) for r in user_store] != [list(r) for r in rows]:
+            selection = user_table.get_selection()
+            selection.handler_block(user_handler)       # rebuilding must not look like a new pick
+            try:
+                user_store.clear()
+                for row in rows:
+                    user_store.append(list(row))
+                for row in user_store:
+                    if row[0] == ui.get("user"):
+                        selection.select_iter(row.iter)
+            finally:
+                selection.handler_unblock(user_handler)
+        users_total.set_markup(_span(lad.totals_line(totals), None, True)
+                               + "".join("\n" + _span(p, "#C62828", True) for p in totals.problems))
+        backups = lad.backup_rows(kb.list_backups(data_dir))
+        if [list(r) for r in backup_store] != [list(r) for r in backups]:
+            backup_store.clear()
+            for row in backups:
+                backup_store.append(list(row))
+        daily = backup_state["note"] or ("Daily backup: not made in a test snapshot." if args.snapshot is not None
+                                         else "Daily backup: starting.")
+        backup_daily.set_markup(_span(daily, "#C62828" if backup_state["retry"] else DIM))
+        lines = lad.audit_lines(data_dir / ku.AUDIT_FILE)
+        audit_label.set_markup(_span("\n".join(lines), None, size="small") if lines
+                               else _span("No admin changes logged yet.", DIM))
+        can = session.is_admin()
+        backup_now_button.set_sensitive(can)
+        restore_button.set_sensitive(can)
+        refresh_users_edit()
+
+    user_handler = user_table.get_selection().connect("changed", user_selected)
+    rename_button.connect("clicked", rename_clicked)
+    delete_button.connect("clicked", delete_clicked)
+    adjust_button.connect("clicked", adjust_clicked)
+    backup_now_button.connect("clicked", backup_now_clicked)
+    restore_button.connect("clicked", restore_clicked)
+
+    # -- Roster tab (admin): the four locos, their type (changeable), priority and history --
+    roster_page = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    roster_page.set_border_width(6)
+    roster_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    roster_head = Gtk.Label(xalign=0)
+    roster_head.set_markup(_span("ROSTER", None, True) + "   "
+                           + _span("kitt/locos/roster.toml; a type changed here is kept on the Pi in "
+                                   "services/data/roster_overrides.json and logged", DIM))
+    roster_left.pack_start(roster_head, False, False, 0)
+    # picture, id, name, model, type, priority, history (one line)
+    roster_store = Gtk.ListStore(GdkPixbuf.Pixbuf, int, str, str, str, str, str)
+    roster_table = Gtk.TreeView(model=roster_store)
+    roster_table.append_column(Gtk.TreeViewColumn("", Gtk.CellRendererPixbuf(), pixbuf=0))
+    for index, heading in ((1, "ID"), (2, "Name"), (3, "Model"), (4, "Type"), (5, "Priority"), (6, "History")):
+        renderer = Gtk.CellRendererText()
+        column = Gtk.TreeViewColumn(heading, renderer, text=index)
+        column.set_resizable(True)
+        if index == 6:
+            renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
+            column.set_expand(True)
+        roster_table.append_column(column)
+    roster_scroll = Gtk.ScrolledWindow()
+    roster_scroll.add(roster_table)
+    roster_left.pack_start(roster_scroll, True, True, 0)
+    roster_rule = Gtk.Label(xalign=0)
+    roster_rule.set_line_wrap(True)
+    roster_rule.set_markup(_span("Right of way: beer 1 (highest), freight 2, passenger 3, no type last. Two trains "
+                                 "head-on: the lower one waits in a bypass. Same direction: no overtaking.", DIM))
+    roster_left.pack_start(roster_rule, False, False, 0)
+    roster_page.pack_start(roster_left, True, True, 0)
+    roster_right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    roster_frame, roster_detail = detail_panel()
+    roster_right.pack_start(roster_frame, True, True, 0)
+    type_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    type_bar.pack_start(Gtk.Label(label="Train type"), False, False, 0)
+    type_combo = Gtk.ComboBoxText()
+    for kind, label in lad.type_choices():
+        type_combo.append(kind or "none", label)
+    type_bar.pack_start(type_combo, True, True, 0)
+    type_button = Gtk.Button(label="Change type")
+    type_bar.pack_start(type_button, False, False, 0)
+    roster_right.pack_start(type_bar, False, False, 0)
+    roster_result = Gtk.Label(xalign=0)
+    roster_result.set_line_wrap(True)
+    roster_result.set_max_width_chars(48)
+    roster_right.pack_start(roster_result, False, False, 0)
+    roster_page.pack_start(roster_right, False, False, 0)
+    notebook.append_page(roster_page, Gtk.Label(label=TAB_TITLES["roster"]))
+
+    def reload_roster() -> None:
+        nonlocal roster, roster_problem
+        roster, roster_problem = llo.load_roster(overrides=overrides_path)
+
+    def roster_selected(selection) -> None:
+        model, it = selection.get_selected()
+        ui["roster"] = model[it][1] if it is not None else None
+        if session.is_admin():
+            session.touch()
+        refresh_roster(pick_type=True)
+
+    def type_clicked(_button) -> None:
+        cab = ui.get("roster")
+        if cab is None or not admin_allowed(roster_result):
+            return
+        kind = type_combo.get_active_id()
+        kind = "" if kind in (None, "none") else kind
+        ok, message = llo.set_type(cab, kind, by=session.user, overrides_path=overrides_path,
+                                   audit_path=data_dir / ku.AUDIT_FILE)
+        roster_result.set_markup(_span(message[:1].upper() + message[1:], "#1A7F37" if ok else "#C62828", True))
+        reload_roster()
+        refresh_roster(pick_type=True)
+
+    def refresh_roster(pick_type: bool = False) -> None:
+        rows = lad.roster_rows(roster)
+        values = [[picture(str(roster[r[0]].picture) if roster[r[0]].picture else None), *r] for r in rows]
+        selection = roster_table.get_selection()
+        if [list(v)[1:] for v in roster_store] != [v[1:] for v in values]:
+            selection.handler_block(roster_handler)     # rebuilding must not look like a new pick
+            try:
+                roster_store.clear()
+                for v in values:
+                    roster_store.append(v)
+                for row in roster_store:
+                    if row[1] == ui.get("roster"):
+                        selection.select_iter(row.iter)
+            finally:
+                selection.handler_unblock(roster_handler)
+        if (ui.get("roster") not in roster) and len(roster_store):
+            ui["roster"] = roster_store[0][1]           # nothing picked yet: the first loco
+            selection.handler_block(roster_handler)
+            selection.select_iter(roster_store[0].iter)
+            selection.handler_unblock(roster_handler)
+            pick_type = True
+        entry = roster.get(ui.get("roster"))
+        if entry is None:
+            roster_detail.set_markup(_span(roster_problem or "Select a loco to see its history.", DIM))
+        else:
+            lines = llo.history_lines(entry)
+            text = [_span(lines[0], None, True, "large"), ""]
+            for line in lines[1:]:
+                label, _, value = line.partition(": ")
+                text.append(_span(f"{label.upper()}  ", DIM) + _esc(value) if value else _esc(line))
+            if roster_problem:
+                text += ["", _span(roster_problem, "#C62828", True)]
+            roster_detail.set_markup("\n".join(text))
+            if pick_type:
+                type_combo.set_active_id(entry.type or "none")
+        can = entry is not None and session.is_admin()
+        type_combo.set_sensitive(can)
+        type_button.set_sensitive(can)
+
+    roster_handler = roster_table.get_selection().connect("changed", roster_selected)
+    type_button.connect("clicked", type_clicked)
+
+    # -- admin mode: which tabs are shown, and the banner --
+    pages = {"test": debug_page, "users": users_page, "roster": roster_page}
+
+    def lap_active() -> bool:
+        return bool(debug["laps"]) or debug["lap_pid"] is not None or debug["closing"] is not None
+
+    def apply_admin_view() -> None:
+        """Show the admin tabs only in admin mode (Test & routes also while a lap runs), and the banner."""
+        real = session.is_admin()
+        if real != admin_ui["was_on"]:
+            if not real and not admin_ui["off_said"]:     # re-locked while nobody was typing in the Console
+                console_write([f"Admin mode off: no activity for {ka.IDLE_S // 60} min."], "admin")
+            admin_ui["was_on"], admin_ui["off_said"] = real, False
+            console_prompt_set(console.prompt(), console.awaiting_password)
+        on = admin_view()
+        shown = lad.visible_tabs(on, lap_active())
+        if on:
+            text = lad.banner_text(session.user, session.remaining_s(), snapshot_admin and not session.is_admin())
+        else:
+            text = ""
+        if text != admin_ui["banner"]:
+            admin_ui["banner"] = text
+            banner_label.set_markup(_span(text, "#FFFFFF", True))
+        banner.set_visible(on)
+        if shown == admin_ui["shown"]:
+            return
+        admin_ui["shown"] = shown
+        for key, page in pages.items():
+            page.set_visible(key in shown)
+        current = notebook.get_current_page()
+        if 0 <= current < len(TABS) and TABS[current] not in shown:
+            notebook.set_current_page(TABS.index("console"))
+        footer.set_markup(footer_markup(shown))
+
+    def leave_clicked(_button) -> None:
+        if session.leave(reason="Leave button"):
+            admin_ui["off_said"] = True
+            console_write(["Admin mode off (Leave button)."], "admin")
+        console_prompt_set(console.prompt(), console.awaiting_password)
+        apply_admin_view()
+        refresh(clock(), force=True)
+
+    leave_button.connect("clicked", leave_clicked)
     debug = {"laps": [], "lap_scan": 0.0, "lap_pid": None, "lap_note": "", "closing": None, "lap_runs": [],
              "runs_read": 0.0, "pins": None, "mute_sent": None, "mute_problem": "", "mute_read": 0.0,
              "muted": False, "close_auto": False, "starting": 0.0}
@@ -1197,8 +1955,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     def pin_selected(_button) -> None:
         nonlocal prefs
         key = ui["route"]
-        if key is None:
+        if key is None or not session.is_admin():
             return
+        session.touch()
         changed = ldb.toggle_pin(prefs, key, default_pins)
         try:
             ldb.save_prefs(changed, pathlib.Path(args.data_dir) / ldb.PREFS.name)
@@ -1221,6 +1980,11 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     def start_lap(_button) -> None:
         if time.monotonic() < debug["starting"]:
             return                          # a second click while the first lap is still starting
+        if not session.is_admin():
+            debug["lap_note"] = "Not started: admin mode is off (type sudo on the Console tab)."
+            refresh(clock(), force=True)
+            return
+        session.touch()
         laps = scan_laps(force=True)
         if not demo_or_replay():
             lm.scan_holders(state, ports)
@@ -1276,7 +2040,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             debug["closing"] = None
             debug["lap_note"] = ("The lap has stopped. Read its last lines below (power off confirmed or not), "
                                  "then close KITT LINK again.")
-            notebook.set_current_page(TABS.index("debug"))
+            apply_admin_view()
+            notebook.set_current_page(TABS.index("test"))
         refresh(clock(), force=True)
 
     def stop_lap(_button) -> None:
@@ -1346,6 +2111,10 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
 
     def tab_switched(_notebook, _page, number: int) -> None:
         ui["tab"] = number
+        if TABS[number] in lad.ADMIN_TABS and session.is_admin():
+            session.touch()
+        if TABS[number] == "console" and args.snapshot is None:
+            GLib.idle_add(lambda: (console_entry.grab_focus(), False)[1])
         timing["slow"] = 0.0
         GLib.idle_add(lambda: (refresh(clock(), force=True), False)[1])
 
@@ -1353,11 +2122,15 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
 
     footer = Gtk.Label(xalign=0)
     footer.set_ellipsize(Pango.EllipsizeMode.END)
-    footer.set_markup(_span(lm.DISCLAIMER, "#C62828", True) + "     "
-                      + _span("p", None, True) + " pause   " + _span("f", None, True) + " filter   "
-                      + _span("q", None, True) + " quit   " + _span("1-7", None, True) + " tabs     "
-                      + _span("→ Pi to board  ", TEXT_COLOURS["tx"]) + _span("← board to Pi  ", TEXT_COLOURS["rx"])
-                      + _span("✖ refused  ", TEXT_COLOURS["refused"]) + _span("◆◇⚠ link", TEXT_COLOURS["open"]))
+
+    def footer_markup(shown) -> str:
+        return (_span(lm.DISCLAIMER, "#C62828", True) + "     "
+                + _span("p", None, True) + " pause   " + _span("f", None, True) + " filter   "
+                + _span("q", None, True) + " quit   " + _span(lad.keys_text(shown), None, True) + " tabs     "
+                + _span("→ Pi to board  ", TEXT_COLOURS["tx"]) + _span("← board to Pi  ", TEXT_COLOURS["rx"])
+                + _span("✖ refused  ", TEXT_COLOURS["refused"]) + _span("◆◇⚠ link", TEXT_COLOURS["open"]))
+
+    footer.set_markup(footer_markup(lad.visible_tabs(False)))
     outer.pack_start(footer, False, False, 0)
 
     # -- updating --
@@ -1386,6 +2159,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                                  _span(roster_problem, "#B45309") if roster_problem else "")
         refresh_locos(now)
         refresh_mute(now)
+        apply_admin_view()
         if state.version != timing["panes_version"]:
             timing["panes_version"] = state.version
             for pane in panes.values():
@@ -1393,18 +2167,19 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             for pane in debug_panes.values():
                 pane.refresh(state)
         tab = TABS[ui["tab"]]
-        if tab == "debug":
+        if tab == "test":
             refresh_sensors(now)
             refresh_debug(now)
         elif tab == "sensors":
             refresh_sensors(now)
         elif tab == "system":
             refresh_system(now)
-        elif tab in ("schedule", "statistics"):
+        elif tab in ("schedule", "statistics", "users", "roster"):
             mono = time.monotonic()
             if force or mono >= timing["slow"]:
                 timing["slow"] = mono + SLOW_REFRESH_S
-                (refresh_schedule if tab == "schedule" else refresh_stats)()
+                {"schedule": refresh_schedule, "statistics": refresh_stats, "users": refresh_users,
+                 "roster": refresh_roster}[tab]()
         elif tab == "wiring":
             if system is None:
                 wiring_view.set_svg("")
@@ -1449,9 +2224,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             row = next(r for r in rows if r.key == chosen.key)
             route_detail.set_markup(route_detail_markup(chosen, row.last))
             can, why = lro.run_rule(chosen)
-            run_button.set_sensitive(can == lro.LAP)
-            run_button.set_tooltip_text(why)
-            pin_button.set_sensitive(True)
+            run_button.set_sensitive(can == lro.LAP and session.is_admin())
+            run_button.set_tooltip_text(why if session.is_admin() else "Admin mode is off.")
+            pin_button.set_sensitive(session.is_admin())
             pin_button.set_label("Unpin" if chosen.key in (debug["pins"] or []) else "Pin")
         laps = scan_laps()
         here = debug["lap_pid"] is not None
@@ -1463,6 +2238,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             ok, why = False, str(exc)
         if ok and time.monotonic() < debug["starting"]:
             ok, why = False, "the lap is starting"
+        if ok and not session.is_admin():
+            ok, why = False, "admin mode is off: STOP LAP still works"
         start_lap_button.set_sensitive(ok and debug["closing"] is None)
         start_lap_button.set_tooltip_text(tip if ok else why)
         stop_lap_button.set_sensitive(bool(laps))
@@ -1494,6 +2271,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                               else _span("Select a job to see its details.", DIM))
 
     def refresh_stats() -> None:
+        refresh_names()
         stats = lst.load_stats(args.data_dir, args.webapp_data)
         for label, (title, value, note) in zip(tile_labels, stats_tiles(stats)):
             empty = value in ("0", "—")
@@ -1510,8 +2288,10 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                     store.append(list(row))
             empty.set_markup("" if rows else _span(empty_text, DIM))
         footer = [_span("Sources: ", DIM, True)
-                  + _span("web app leaderboards (webapp/backend/data), services/data/deliveries.jsonl, "
-                          "services/data/supervised_laps.log. Nothing here is estimated unless it says so.", DIM)]
+                  + _span("the orders database services/data/orders.db (orders from here, the Console and the web "
+                          "app) and admin corrections; the web app leaderboards only while there are no orders; "
+                          "services/data/deliveries.jsonl; services/data/supervised_laps.log. Nothing here is "
+                          "estimated unless it says so.", DIM)]
         if stats.last_lap:
             footer.append(_span("Last supervised lap: ", DIM) + _esc(stats.last_lap))
         footer += [_span(p, "#C62828", True) for p in stats.problems]
@@ -1520,7 +2300,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     def refresh_locos(now: float) -> None:
         rows = loco_rows(state, roster, now, route_names)
         values = [[picture(r.picture), r.cab, r.label, r.speed, r.direction, r.route, r.control,
-                   CONTROL_COLOURS[r.control_level], r.where, r.age] for r in rows]
+                   CONTROL_COLOURS[r.control_level], r.where, r.age, r.kind, _esc(r.history)] for r in rows]
         if [v[1] for v in values] != [row[1] for row in loco_store]:
             selected = ui["loco"]
             loco_store.clear()
@@ -1576,6 +2356,11 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         if isinstance(source, lm.SocketSource) and mono >= timing["next_scan"]:
             lm.scan_holders(state, ports)
             timing["next_scan"] = mono + lm.HOLDER_SCAN_S
+        if not admin_ui["checking"]:
+            timed_out = console.poll()          # the 15 min idle re-lock
+            if timed_out is not None:
+                console_show(timed_out)
+        daily_backup_due()
         refresh(now)
         if debug["closing"] is not None and mono - debug["closing"] >= CLOSE_WAIT_S:
             finish()        # the lap still gets SIGHUP when its terminal closes, which runs its stop sequence
@@ -1584,6 +2369,31 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             finish()
             return False
         return True
+
+    def daily_backup_due() -> None:
+        """Today's backup of services/data, at start and then once a day, in a thread so the window never
+        waits. Never in a test snapshot. A failure is shown on Users & totals and tried again in an hour."""
+        if args.snapshot is not None or backup_state["running"]:
+            return
+        today = dt.date.today()
+        if backup_state["day"] == today or time.monotonic() < backup_state["retry"]:
+            return
+        backup_state["running"] = True
+
+        def work() -> None:
+            ok, message = lad.daily_backup(data_dir)
+            GLib.idle_add(backup_done, ok, message, today)
+
+        threading.Thread(target=work, name="kitt-daily-backup", daemon=True).start()
+
+    def backup_done(ok: bool, message: str, day) -> bool:
+        backup_state["running"] = False
+        backup_state["note"] = f"{dt.datetime.now().strftime('%H:%M')}: {message}"
+        if ok:
+            backup_state["day"], backup_state["retry"] = day, 0.0
+        else:
+            backup_state["retry"] = time.monotonic() + lad.BACKUP_RETRY_S
+        return False
 
     result = {"code": 0, "done": False}
 
@@ -1615,7 +2425,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         if debug["closing"] is not None:
             return False
         dialog = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.WARNING,
-                                   buttons=Gtk.ButtonsType.NONE, text="A supervised lap is running on the Debug tab")
+                                   buttons=Gtk.ButtonsType.NONE, text="A supervised lap is running on the Test & routes tab")
         dialog.format_secondary_text("Closing KITT LINK stops it: the lap runs its stop sequence (kill tasks, "
                                      "e-stop, track power off) before KITT LINK closes.")
         dialog.add_buttons("Keep KITT LINK open", Gtk.ResponseType.CANCEL, "Stop the lap and close", Gtk.ResponseType.OK)
@@ -1629,7 +2439,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         debug["closing"] = time.monotonic()
         debug["close_auto"] = False
         stop_lap(None)
-        notebook.set_current_page(TABS.index("debug"))
+        apply_admin_view()
+        notebook.set_current_page(TABS.index("test"))
         return False
 
     def on_delete(_widget, _event) -> bool:
@@ -1638,6 +2449,11 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     def on_key(_widget, event) -> bool:
         if terminal is not None and terminal.has_focus():
             return False                 # every key goes to the lap's terminal, Ctrl-C included
+        if session.is_admin():
+            session.touch()              # any key in KITT LINK counts as activity in admin mode
+        focus = window.get_focus()
+        if isinstance(focus, Gtk.Entry) and focus.get_mapped():
+            return False                 # typing in the Console, a name box or a number box on the tab shown
         name = (Gdk.keyval_name(event.keyval) or "").lower()
         if name == "q":
             request_close()
@@ -1651,8 +2467,10 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             loco_table.get_selection().unselect_all()
             ui["loco"], ui["note"] = None, ""
             refresh(clock(), force=True)
-        elif name in ("1", "2", "3", "4", "5", "6", "7"):
-            notebook.set_current_page(int(name) - 1)
+        elif name in lad.TAB_KEYS:
+            tab = lad.tab_for_key(name, admin_ui["shown"] or lad.visible_tabs(False))
+            if tab is not None:          # only tabs that are shown: never an admin tab outside admin mode
+                notebook.set_current_page(TABS.index(tab))
         return True
 
     window.connect("key-press-event", on_key)
@@ -1674,10 +2492,20 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     GLib.timeout_add(TICK_MS, tick)
 
     window.show_all()
+    apply_admin_view()                                   # hides the admin tabs (show_all showed every page)
     notebook.set_current_page(TABS.index(args.tab))     # showing the notebook selects page 0 first
+    if args.snapshot is not None:                        # TEST ONLY: lines typed into the Console for a picture
+        for line in getattr(args, "console_input", None) or []:
+            if (line.split() or [""])[0].lower() == "sudo":
+                console_write(["(sudo is not run in a test snapshot)"], "dim")
+                continue
+            console_write([console.prompt() + line], "cmd")
+            console_show(console.feed(line))
+            if console.awaiting_password:
+                console_show(console.cancel_password())
     if getattr(args, "pick_loco", None) is not None:     # snapshots: start with a loco picked
         ui["loco"] = args.pick_loco
-    if getattr(args, "pick_route", None) is not None:    # snapshots: start with a route picked on the Debug tab
+    if getattr(args, "pick_route", None) is not None:    # snapshots: start with a route picked on the Test & routes tab
         refresh(clock(), force=True)
         select_route(args.pick_route)
     refresh(clock(), force=True)
