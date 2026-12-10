@@ -1020,7 +1020,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-layout", action="store_true", help="do not draw the track diagram")
     p.add_argument("--system", type=pathlib.Path, default=lsn.ls.DEFAULT_SYSTEM, metavar="FILE",
                    help="--gui: the system description for the System and Wiring tabs")
-    p.add_argument("--tab", choices=("monitor", "sensors", "system", "wiring"), default="monitor",
+    p.add_argument("--data-dir", type=pathlib.Path, default=lsn.lsc.DATA_DIR, metavar="DIR",
+                   help="--gui: services/data folder read by the Schedule and Statistics tabs")
+    p.add_argument("--webapp-data", type=pathlib.Path, default=lsn.lst.WEBAPP_DATA, metavar="DIR",
+                   help="--gui: the web app's data folder (leaderboards) for the Statistics tab")
+    p.add_argument("--tab", choices=("monitor", "sensors", "system", "wiring", "schedule", "statistics"),
+                   default="monitor",
                    help="--gui: the tab to open on")
     p.add_argument("--demo-speed", type=float, default=1.0, help=argparse.SUPPRESS)
     p.add_argument("--snapshot", type=pathlib.Path, help=argparse.SUPPRESS)   # --gui: save a PNG, off screen

@@ -4,7 +4,9 @@
 - Sensors: every sensor, what it says now, its last report and the value before;
 - System: the whole system (Pi, CSB1, Mega, sensors, track, power and logic links) coloured by
   what KITT LINK sees now. Click a device for details. View only;
-- Wiring: the power and logic wiring drawings, a draft with placeholders.
+- Wiring: the power and logic wiring drawings, a draft with placeholders;
+- Schedule: every timed or automatic job and the train it drives;
+- Statistics: beers, volume, delivery distance, the leaderboards and the test laps.
 
 The plan is the layout's own SVG drawing (for example kitt/layouts/oval-4x8/track-plan.svg),
 recoloured live by services/pi_services/link_plan.py from the same tapped lines the panes show.
@@ -22,6 +24,7 @@ Keys: p pause, f filter, q quit. Needs PyGObject with GTK 3 and the GdkPixbuf SV
 
 from __future__ import annotations
 
+import datetime as dt
 import html
 import signal
 import sys
@@ -31,6 +34,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 from services.pi_services import link_decode as ld
 from services.pi_services import link_monitor as lm
 from services.pi_services import link_plan as lp
+from services.pi_services import link_schedule as lsc
+from services.pi_services import link_stats as lst
 from services.pi_services import link_sensors as lsn
 from services.pi_services import link_system as ls
 from services.pi_services import link_tap as lt
@@ -52,8 +57,12 @@ EMPTY_NOTES = {
              "reader → Mega bytes also need the Mega sketch to forward them as BYTES: lines."),
 }
 HOLDER_COLOURS = {"green": "#1A7F37", "dim": DIM, "bold yellow": "#B45309"}
-TABS = ("monitor", "sensors", "system", "wiring")
-TAB_TITLES = {"monitor": "Monitor", "sensors": "Sensors", "system": "System", "wiring": "Wiring (draft)"}
+TABS = ("monitor", "sensors", "system", "wiring", "schedule", "statistics")
+TAB_TITLES = {"monitor": "Monitor", "sensors": "Sensors", "system": "System", "wiring": "Wiring (draft)",
+              "schedule": "Schedule", "statistics": "Statistics"}
+SLOW_REFRESH_S = 5.0      # Schedule and Statistics read files and /proc: not every half second
+JOB_COLOURS = {lsc.RUNNING: "#1A7F37", lsc.STOPPED: "#B45309", lsc.ON_DEMAND: "#0B6E99", lsc.ON_CSB1: "#5F5F5F",
+               lsc.PLACEHOLDER: ls.PLACEHOLDER_GREY, lsc.PROBLEM: "#C62828"}
 DETAIL_WIDTH = 380
 HEALTH_COLOURS = {ls.OK: "#1A7F37", ls.STALE: "#B45309", ls.FAULT: "#C62828", ls.WAITING: DIM,
                   ls.UNWATCHED: "#5F5F5F", ls.PLACEHOLDER: ls.PLACEHOLDER_GREY}
@@ -181,6 +190,42 @@ def device_detail_markup(lines: List[Tuple[str, str]]) -> str:
         else:
             out.append(_esc(text))
     return "\n".join(out)
+
+
+def job_detail_markup(job: lsc.Job) -> str:
+    """The panel beside the schedule table for the selected job."""
+    colour = JOB_COLOURS[job.status]
+    lines = [_span(job.name, None, True, "large"), _span(f"{job.kind} · train {job.train}", DIM), "",
+             _span("STATUS  ", DIM) + _span(job.status, colour, True),
+             _span("WHEN  ", DIM) + _esc(job.when), _span("NEXT  ", DIM) + _esc(job.next),
+             _span("LAST  ", DIM) + _esc(job.last), ""]
+    for line in job.details:
+        lines.append(_span(line, ls.PLACEHOLDER_GREY if line.startswith("PLACEHOLDER") else
+                           "#C62828" if line.startswith("PROBLEM") else None))
+    return "\n".join(lines)
+
+
+def stats_tiles(stats: lst.Stats) -> List[Tuple[str, str, str]]:
+    """(title, big value, note) for the tiles across the top of the Statistics tab."""
+    return [
+        ("TOTAL BEERS", str(stats.beers), stats.beers_source),
+        ("TOTAL VOLUME", f"{stats.volume_l:.1f} L" if stats.volume_l is not None else "—", stats.volume_note),
+        ("DELIVERY DISTANCE", lst.fmt_distance(stats.distance_m), stats.distance_note),
+        ("DELIVERIES", str(stats.deliveries),
+         "from services/data/deliveries.jsonl" if stats.deliveries else "none yet: the delivery train is not built"),
+        ("TEST LAPS", str(stats.laps_completed),
+         f"completed (supervised); {stats.laps_stopped} cancelled or stopped"),
+    ]
+
+
+def leaderboard_rows(rows: List[Tuple[str, int]]) -> List[Tuple[str, str, str]]:
+    """(place, name, beers) rows, ties sharing a place."""
+    out, place, last = [], 0, None
+    for i, (name, count) in enumerate(rows, 1):
+        if count != last:
+            place, last = i, count
+        out.append((str(place), name, str(count)))
+    return out
 
 
 def watch_markup(state: lm.MonitorState) -> str:
@@ -467,7 +512,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         bottom.pack_start(panes[link], True, True, 0)
     halves.pack_start(bottom, True, True, 0)
 
-    ui = {"sensor": None, "device": None, "tab": TABS.index(args.tab), "wiring": "power"}
+    ui = {"sensor": None, "device": None, "job": None, "tab": TABS.index(args.tab), "wiring": "power"}
     system: Optional[ls.System] = None
     system_error = ""
     try:
@@ -580,8 +625,93 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     power_button.connect("toggled", wiring_toggled)
     logic_button.connect("toggled", wiring_toggled)
 
+    # -- Schedule tab: every timed or automatic job, and the train it drives --
+    schedule_page = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    schedule_page.set_border_width(6)
+    # key, name, kind, train, when, next, last, status, status colour
+    job_store = Gtk.ListStore(str, str, str, str, str, str, str, str, str)
+    job_table = Gtk.TreeView(model=job_store)
+    for index, heading in enumerate(("Job", "Kind", "Train", "When", "Next", "Last run", "Status"), 1):
+        renderer = Gtk.CellRendererText()
+        column = Gtk.TreeViewColumn(heading, renderer, text=index)
+        if index == 7:
+            column.add_attribute(renderer, "foreground", 8)
+            renderer.set_property("weight", Pango.Weight.BOLD)
+        if index in (4, 6):
+            renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
+            column.set_expand(True)
+        column.set_resizable(True)
+        job_table.append_column(column)
+    job_scroll = Gtk.ScrolledWindow()
+    job_scroll.add(job_table)
+    schedule_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    schedule_note = Gtk.Label(xalign=0)
+    schedule_note.set_markup(_span("Every timed or automatic job KITT has, and the train it drives. "
+                                   "Select a row for details. View only.", DIM))
+    schedule_left.pack_start(schedule_note, False, False, 0)
+    schedule_left.pack_start(job_scroll, True, True, 0)
+    schedule_page.pack_start(schedule_left, True, True, 0)
+    job_frame, job_detail = detail_panel()
+    schedule_page.pack_start(job_frame, False, False, 0)
+    notebook.append_page(schedule_page, Gtk.Label(label=TAB_TITLES["schedule"]))
+
+    def job_selected(selection) -> None:
+        model, it = selection.get_selected()
+        ui["job"] = model[it][0] if it is not None else None
+        timing["slow"] = 0.0
+        refresh(clock(), force=True)
+
+    job_table.get_selection().connect("changed", job_selected)
+
+    # -- Statistics tab: tiles, leaderboards, deliveries per train --
+    stats_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    stats_page.set_border_width(10)
+    tiles_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10, homogeneous=True)
+    tile_labels = []
+    for _ in range(5):
+        frame = Gtk.Frame()
+        label = Gtk.Label(xalign=0, yalign=0)
+        label.set_line_wrap(True)
+        label.set_margin_start(10)
+        label.set_margin_end(10)
+        label.set_margin_top(8)
+        label.set_margin_bottom(8)
+        frame.add(label)
+        tiles_box.pack_start(frame, True, True, 0)
+        tile_labels.append(label)
+    stats_page.pack_start(tiles_box, False, False, 0)
+    boards = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10, homogeneous=True)
+    board_stores = {}
+    for key, heading in (("weekly", "LEADERBOARD · THIS WEEK"), ("all_time", "LEADERBOARD · ALL TIME"),
+                         ("trains", "DELIVERIES BY TRAIN")):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        title = Gtk.Label(xalign=0)
+        title.set_markup(_span(heading, None, True))
+        box.pack_start(title, False, False, 0)
+        store = Gtk.ListStore(str, str, str)
+        table = Gtk.TreeView(model=store)
+        names = ("#", "Name", "Beers") if key != "trains" else ("Train", "Deliveries", "Distance")
+        for index, name in enumerate(names):
+            renderer = Gtk.CellRendererText()
+            column = Gtk.TreeViewColumn(name, renderer, text=index)
+            column.set_expand(index == 1)
+            table.append_column(column)
+        scroll = Gtk.ScrolledWindow()
+        scroll.add(table)
+        box.pack_start(scroll, True, True, 0)
+        empty = Gtk.Label(xalign=0)
+        box.pack_start(empty, False, False, 0)
+        boards.pack_start(box, True, True, 0)
+        board_stores[key] = (store, empty)
+    stats_page.pack_start(boards, True, True, 0)
+    stats_footer = Gtk.Label(xalign=0)
+    stats_footer.set_line_wrap(True)
+    stats_page.pack_start(stats_footer, False, False, 0)
+    notebook.append_page(stats_page, Gtk.Label(label=TAB_TITLES["statistics"]))
+
     def tab_switched(_notebook, _page, number: int) -> None:
         ui["tab"] = number
+        timing["slow"] = 0.0
         GLib.idle_add(lambda: (refresh(clock(), force=True), False)[1])
 
     notebook.connect("switch-page", tab_switched)
@@ -590,13 +720,13 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     footer.set_ellipsize(Pango.EllipsizeMode.END)
     footer.set_markup(_span(lm.DISCLAIMER, "#C62828", True) + "     "
                       + _span("p", None, True) + " pause   " + _span("f", None, True) + " filter   "
-                      + _span("q", None, True) + " quit   " + _span("1-4", None, True) + " tabs     "
+                      + _span("q", None, True) + " quit   " + _span("1-6", None, True) + " tabs     "
                       + _span("→ Pi to board  ", TEXT_COLOURS["tx"]) + _span("← board to Pi  ", TEXT_COLOURS["rx"])
                       + _span("✖ refused  ", TEXT_COLOURS["refused"]) + _span("◆◇⚠ link", TEXT_COLOURS["open"]))
     outer.pack_start(footer, False, False, 0)
 
     # -- updating --
-    timing = {"start": time.monotonic(), "next_scan": 0.0, "refreshed": -1.0, "panes_version": -1}
+    timing = {"start": time.monotonic(), "next_scan": 0.0, "refreshed": -1.0, "panes_version": -1, "slow": 0.0}
 
     def refresh(now: float, force: bool = False) -> None:
         mono = time.monotonic()
@@ -621,6 +751,11 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             refresh_sensors(now)
         elif tab == "system":
             refresh_system(now)
+        elif tab in ("schedule", "statistics"):
+            mono = time.monotonic()
+            if force or mono >= timing["slow"]:
+                timing["slow"] = mono + SLOW_REFRESH_S
+                (refresh_schedule if tab == "schedule" else refresh_stats)()
         elif tab == "wiring":
             if system is None:
                 wiring_view.set_svg("")
@@ -633,6 +768,46 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                     for number, src, dst, what, status, placeholder in rows:
                         colour = ls.PLACEHOLDER_GREY if placeholder else ls.INK
                         wire_store.append([number, src, dst, what, status, colour])
+
+    def refresh_schedule() -> None:
+        found = lsc.jobs(dt.datetime.now(), args.data_dir)
+        values = [[j.key, j.name, j.kind, j.train, j.when, j.next, j.last, j.status, JOB_COLOURS[j.status]]
+                  for j in found]
+        if [v[0] for v in values] != [r[0] for r in job_store]:
+            job_store.clear()
+            for v in values:
+                job_store.append(v)
+        else:
+            for row, v in zip(job_store, values):
+                if list(row) != v:
+                    job_store[row.iter] = v
+        chosen = next((j for j in found if j.key == ui["job"]), None)
+        job_detail.set_markup(job_detail_markup(chosen) if chosen is not None
+                              else _span("Select a job to see its details.", DIM))
+
+    def refresh_stats() -> None:
+        stats = lst.load_stats(args.data_dir, args.webapp_data)
+        for label, (title, value, note) in zip(tile_labels, stats_tiles(stats)):
+            empty = value in ("0", "—")
+            label.set_markup(_span(title, DIM, True) + "\n" + _span(value, DIM if empty else "#0B6E99", True, "xx-large")
+                             + "\n" + _span(note, DIM))
+        for key, rows, empty_text in (("weekly", leaderboard_rows(stats.weekly), "No beers recorded this week."),
+                                      ("all_time", leaderboard_rows(stats.all_time), "No beers recorded yet."),
+                                      ("trains", [(t, str(c), lst.fmt_distance(m)) for t, c, m in stats.by_train],
+                                       "No deliveries yet: the delivery train is not built.")):
+            store, empty = board_stores[key]
+            if [list(r) for r in store] != [list(r) for r in rows]:
+                store.clear()
+                for row in rows:
+                    store.append(list(row))
+            empty.set_markup("" if rows else _span(empty_text, DIM))
+        footer = [_span("Sources: ", DIM, True)
+                  + _span("web app leaderboards (webapp/backend/data), services/data/deliveries.jsonl, "
+                          "services/data/supervised_laps.log. Nothing here is estimated unless it says so.", DIM)]
+        if stats.last_lap:
+            footer.append(_span("Last supervised lap: ", DIM) + _esc(stats.last_lap))
+        footer += [_span(p, "#C62828", True) for p in stats.problems]
+        stats_footer.set_markup("\n".join(footer))
 
     def refresh_sensors(now: float) -> None:
         rows = lsn.sensor_rows(state, now, lm.fmt_age, system)
@@ -706,7 +881,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         elif name == "f":
             state.cycle_filter()
             refresh(clock(), force=True)
-        elif name in ("1", "2", "3", "4"):
+        elif name in ("1", "2", "3", "4", "5", "6"):
             notebook.set_current_page(int(name) - 1)
         return True
 
