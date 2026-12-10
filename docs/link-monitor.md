@@ -236,13 +236,17 @@ The window uses `rich`, which is installed on the Pi from Debian (`python3-rich`
 
 ## Permanent window on the Pi desktop
 
-The Pi desktop is Wayland/labwc. `deploy/link-monitor/kitt-link-monitor.desktop` starts the
-graphical window (`--gui`) through `lwrespawn`, which reopens it whenever it is closed (or `q` is
-pressed) for as long as the desktop session runs. Install it, or update it after a change, with
-one copy:
+The Pi desktop is Wayland/labwc. `deploy/link-monitor/kitt-link-monitor.desktop` opens the
+graphical window (`--gui`) once at login. **Closing it (or `q`) keeps it closed**: nothing reopens it
+on top of the window you are using (it used to be restarted by `lwrespawn`, which covered the
+DCC-EX WebThrottle). Reopen it from the menu (Accessories / Utilities: *KITT Link Monitor*), or it
+opens again at the next login. Starting it while it is already open does nothing. Install it, or
+update it after a change, with:
 
 ```bash
-mkdir -p ~/.config/autostart && cp deploy/link-monitor/kitt-link-monitor.desktop ~/.config/autostart/
+mkdir -p ~/.config/autostart ~/.local/share/applications
+cp deploy/link-monitor/kitt-link-monitor.desktop ~/.config/autostart/
+cp deploy/link-monitor/kitt-link-monitor.desktop ~/.local/share/applications/
 ```
 
 It runs `deploy/link-monitor/run-link-monitor.sh`. The `.desktop` file names the repo at
@@ -251,10 +255,10 @@ It runs `deploy/link-monitor/run-link-monitor.sh`. The `.desktop` file names the
 - The window opens at 1800 x 1000 and can be resized; the plan scales to fit the top half.
 - The `.desktop` file keeps the old terminal window as a commented-out `Exec=` line. For that one,
   `lxterminal --no-remote` is needed (without it a second `lxterminal` hands its window to the first
-  process and exits at once, and `lwrespawn` would keep opening windows), and `--geometry=132x40`
-  fits the large text drawing.
-- If the monitor exits with an error the run script waits 10 s before `lwrespawn` restarts it.
-- To stop it for good, delete `~/.config/autostart/kitt-link-monitor.desktop` and log out and in.
+  process and exits at once), and `--geometry=132x40` fits the large text drawing.
+- If the monitor exits with an error it stays closed; start it from a terminal
+  (`deploy/link-monitor/run-link-monitor.sh --gui`) to see the message.
+- To stop it opening at login, delete `~/.config/autostart/kitt-link-monitor.desktop`.
 
 Do not create `~/.config/labwc/autostart` for this; the XDG autostart entry is enough.
 
