@@ -13,6 +13,11 @@ tab, with this loco and its path ahead highlighted. The layout comes from KITT L
 
     python3 -m services.pi_services.throttle_gui --loco 6313
 
+Right of way (right_of_way.py) is planned from the same live state: when the plan says this loco
+gives way, a YIELDING banner shows and the speed control locks until the other train has passed.
+Only debug shows the "Right-of-way rules" switch. Turnout throws also need the turnout's IR foul
+sensor to confirm it clear; none is fitted yet, so every throw is refused.
+
 KITT LINK starts it when a loco is double-clicked. Modes and rules: throttle_modes.py. Password:
 throttle_auth.py (the Pi login password). Python 3.11 compatible.
 """
@@ -35,6 +40,8 @@ from services.pi_services import link_layout as lay
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
 from services.pi_services import link_plan as lp
+from services.pi_services import link_signals as sig
+from services.pi_services import right_of_way as rw
 from services.pi_services import throttle_auth as ta
 from services.pi_services import throttle_modes as tm
 
@@ -130,6 +137,10 @@ class ThrottleSession:
         self.sent: List[Tuple[float, str, str]] = []   # (ts, command, what)
         self.last_action = clock()
         self.password_ok = ta.available()
+        self.row_rules_on = True                   # right-of-way rules: only debug may switch them off
+        # Each turnout's IR foul sensor: True only when it confirms the turnout clear. None are fitted
+        # yet, so this stays empty and every throw is refused (unknown counts as fouled).
+        self.ir_clear: Dict[str, Optional[bool]] = {}
 
     # facts about a loco
     def seen(self, cab: int) -> llo.LocoSeen:
@@ -143,7 +154,59 @@ class ThrottleSession:
 
     def zone(self, cab: int) -> Optional[str]:
         auto = self.automation(cab)
-        return tm.zone_at(self.zones.get(auto.route) if auto else None, self.location(cab).block)
+        return tm.zone_at(self.zones.get(auto.route) if auto else None, self.location(cab).block,
+                          free_running=auto is None)
+
+    # right of way (planned from the live state; dry run: nothing is thrown or sent)
+    def kind(self, cab: int) -> str:
+        """The loco's train type word from the roster ("beer", "freight", "passenger"), or ""."""
+        entry = self.roster.get(cab) if self.roster else None
+        for attr in ("train_type", "kind", "type"):
+            value = getattr(entry, attr, "") if entry is not None else ""
+            if isinstance(value, str) and value:
+                return value
+        return ""
+
+    def row_plan(self) -> Optional[rw.Plan]:
+        """The right-of-way plan for every loco KITT knows of now, or None without a track description."""
+        layout = self.state.layout
+        track = layout.diagram.signals if layout is not None else None
+        if track is None:
+            return None
+        topo = rw.Topology(track)
+        now = self.clock()
+        cabs = [s.cab for s in self.state.locos.active(now)]
+        for cab in [self.cab] + self.extra:
+            if cab not in cabs:
+                cabs.append(cab)
+        trains = []
+        for cab in cabs:
+            where = self.location(cab)
+            seen = self.seen(cab)
+            driven = cab == self.cab or cab in self.extra
+            reported = seen.state is not None and seen.state.speed_step > 0
+            moving = reported or (driven and self.wanted.get(cab, (0, True))[0] > 0)
+            kind = self.kind(cab)
+            trains.append(rw.Train(cab, rw.priority_of(kind), where.block, topo.leaving_end(where.block, where.heading_from),
+                                   moving, not (driven and self.mode == tm.DEBUG and not self.row_rules_on),
+                                   driven and self.mode == tm.DEBUG, kind))
+        occupancy = {name: {lay.OCCUPIED: sig.OCCUPIED, lay.FREE: sig.CLEAR}.get(layout.block_state(name), sig.UNKNOWN)
+                     for name in layout.diagram.blocks}
+        turnouts = {name: None if seen is None else sig.DIVERGING if seen.thrown else sig.STRAIGHT
+                    for name, seen in layout.turnouts.items()}
+        return rw.plan(topo, trains, occupancy, turnouts, self.ir_clear,
+                       rules_on=not (self.mode == tm.DEBUG and not self.row_rules_on), debug=self.mode == tm.DEBUG)
+
+    def yielding(self, cab: int) -> str:
+        """The YIELDING banner when the right-of-way plan says ``cab`` gives way, else ""."""
+        if self.mode == tm.DEBUG and not self.row_rules_on:
+            return ""
+        plan = self.row_plan()
+        to = plan.yields_to(cab) if plan is not None else None
+        if to is None:
+            return ""
+        kind = self.kind(to)
+        return rw.yield_banner(f"{to} ({kind})" if kind else str(to))
 
     def driven(self, cab: int) -> tm.Driven:
         where = self.location(cab)
@@ -165,7 +228,12 @@ class ThrottleSession:
         return tm.abilities(self.mode, self.zone(self.cab))
 
     def warnings(self) -> List[str]:
-        return tm.warnings([self.driven(c) for c in [self.cab] + self.extra])
+        out = tm.warnings([self.driven(c) for c in [self.cab] + self.extra])
+        plan = self.row_plan()
+        if plan is not None:
+            mine = {str(c) for c in [self.cab] + self.extra}
+            out += [n for n in plan.notices if mine & set(n.split()[:1] + n.split()[-1:])]
+        return out
 
     # choosing a mode
     def choose(self, mode: str, password: str = "", confirm: str = "") -> Tuple[bool, str]:
@@ -183,6 +251,11 @@ class ThrottleSession:
         self.interlock_on = True
         if mode != tm.DEBUG:
             self.extra = []
+            self.row_rules_on = True
+        if mode == tm.SEMI:                       # semi-auto keeps the loco's direction
+            seen = self.seen(self.cab)
+            if seen.state is not None:
+                self.wanted[self.cab] = (self.wanted.get(self.cab, (0, True))[0], seen.state.forward)
         self.last_action = self.clock()
         self._audit("mode", mode=mode)
         return True, f"{mode} for {self.cab}."
@@ -190,7 +263,7 @@ class ThrottleSession:
     def leave(self) -> str:
         """Hand back: no mode. On an automated route the automation drives again."""
         self._audit("hand back", mode=self.mode or "")
-        self.mode, self.extra, self.interlock_on = None, [], True
+        self.mode, self.extra, self.interlock_on, self.row_rules_on = None, [], True, True
         return "Handed back." if self.automation(self.cab) else "No mode: the controls are locked."
 
     def tick(self) -> str:
@@ -203,6 +276,7 @@ class ThrottleSession:
             self.mode, self.extra, self.interlock_on = tm.FULL, [], True
         else:
             self.mode, self.extra, self.interlock_on = None, [], True
+        self.row_rules_on = True
         self._audit("timed out", mode=old or "")
         return f"{old} timed out after {limit / 60:.0f} min idle" + (f": back to {self.mode}." if self.mode else ".")
 
@@ -216,6 +290,10 @@ class ThrottleSession:
         old_speed, old_forward = self.wanted.get(cab, (0, True))
         if forward != old_forward and not able.direction:
             return False, "direction is not allowed in this mode"
+        if speed > 0:
+            banner = self.yielding(cab)
+            if banner:
+                return False, banner + "."
         self.wanted[cab] = (speed, forward)
         if able.block_protection and speed > old_speed:
             why = tm.refuse_speed(self.mode, self.driven(cab))
@@ -244,7 +322,8 @@ class ThrottleSession:
         block = next((b for b, info in layout.diagram.blocks.items() if name in getattr(info, "turnouts", ())), None)
         block = block or _turnout_block(layout, name)
         why = tm.refuse_turnout(self.mode, self.interlock_on, block,
-                                {b: layout.block_state(b) for b in layout.diagram.blocks})
+                                {b: layout.block_state(b) for b in layout.diagram.blocks},
+                                self.ir_clear.get(name), name)
         if why:
             return False, f"Refused: {why}."
         return self._send(tm.cmd_turnout(layout.diagram.turnouts[name], thrown),
@@ -273,7 +352,44 @@ class ThrottleSession:
             return False, f"Blocked even in debug: {why}."
         if tier == tm.CONFIRM and confirm.strip() != tm.CONFIRM_WORD:
             return False, f"This {why}. Type {tm.CONFIRM_WORD} to send it."
+        refused = self._raw_refusal(command)
+        if refused:
+            self._audit("raw refused", command=command.strip(), why=refused)
+            return False, f"Refused even in debug: {refused}."
         return self._send(command.strip(), f"raw ({tier}): {why}")
+
+    def _raw_refusal(self, command: str) -> str:
+        """Block protection, right of way and the IR foul check apply to raw commands too."""
+        speed = tm.raw_speed(command)
+        if speed is not None and speed[1] > 0:
+            cab, value, forward = speed
+            banner = self.yielding(cab)
+            if banner:
+                return banner
+            driven = self.driven(cab)
+            return tm.refuse_speed(self.mode, tm.Driven(cab, value, driven.block, driven.next_block, driven.next_clear))
+        thrown = tm.raw_turnout(command)
+        layout = self.state.layout
+        if thrown is not None:
+            name = next((n for n, i in (layout.diagram.turnouts.items() if layout else ()) if i == thrown[0]), None)
+            if name is None:
+                return f"turnout {thrown[0]} is not on the layout, so its IR foul sensor cannot be checked"
+            return tm.refuse_turnout(self.mode, False, None, {}, self.ir_clear.get(name), name)
+        return ""
+
+    def set_row_rules(self, on: bool) -> Tuple[bool, str]:
+        """Right-of-way rules on or off. Off only in debug; block protection stays on either way."""
+        if on:
+            self.row_rules_on = True
+            self._audit("right of way on")
+            return True, "Right-of-way rules on."
+        if not self.abilities().row_switch:
+            return False, "the right-of-way rules can be switched off only in debug"
+        self.row_rules_on = False
+        self.last_action = self.clock()
+        self._audit("right of way off")
+        return True, ("Right-of-way rules OFF for the locos driven here: they will not give way. They still "
+                      "never enter a block that is not clear, and turnouts still need their IR sensor.")
 
     def add_loco(self, cab: int) -> Tuple[bool, str]:
         if not self.abilities().several_locos:
@@ -409,6 +525,10 @@ def run(args) -> int:
                       + _span("Nothing is sent to the CSB1. What would be sent is listed at the bottom and logged. "
                               "Arming the throttle is a separate, reviewed change.", AMBER))
     left.pack_start(banner, False, False, 0)
+    yield_label = Gtk.Label(xalign=0)              # right of way: shown only while this loco gives way
+    yield_label.set_line_wrap(True)
+    yield_label.set_no_show_all(True)
+    left.pack_start(yield_label, False, False, 4)
 
     def section(text: str) -> None:
         label = Gtk.Label(xalign=0)
@@ -487,6 +607,18 @@ def run(args) -> int:
     interlock_note = Gtk.Label(xalign=0)
     interlock_row.pack_start(interlock_note, False, False, 0)
     left.pack_start(interlock_row, False, False, 0)
+    row_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)   # shown only in debug
+    row_switch = Gtk.CheckButton(label="Right-of-way rules")
+    row_switch.set_active(True)
+    row_row.pack_start(row_switch, False, False, 0)
+    row_note = Gtk.Label(xalign=0)
+    row_note.set_markup(_span("debug only. Off: the locos driven here never give way, but still never enter "
+                              "a block that is not clear", DIM))
+    row_row.pack_start(row_note, False, False, 0)
+    row_row.set_no_show_all(True)
+    row_switch.show()
+    row_note.show()
+    left.pack_start(row_row, False, False, 0)
 
     section("DEBUG")
     raw_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -601,7 +733,15 @@ def run(args) -> int:
             needs = (" · password" if option.password else " · no password") + (" + CONFIRM" if option.confirm else "")
             note.set_markup(_span(option.reason + needs, None if option.available else DIM))
         able = session.abilities()
-        speed.set_sensitive(able.speed)
+        yielding = session.yielding(args.loco)
+        if yielding:
+            yield_label.set_markup(_span(f" {yielding} ", "#FFFFFF", True, "x-large", background=RED))
+            yield_label.show()
+        else:
+            yield_label.hide()
+        row_row.set_visible(able.row_switch)
+        row_switch.set_active(session.row_rules_on)
+        speed.set_sensitive(able.speed and not yielding)
         fwd.set_sensitive(able.direction)
         rev.set_sensitive(able.direction)
         stop_button.set_sensitive(True)
@@ -709,6 +849,7 @@ def run(args) -> int:
         password.set_text("")
 
     interlock.connect("toggled", interlock_toggled)
+    row_switch.connect("toggled", lambda b: None if ui["updating"] else act(*session.set_row_rules(b.get_active())))
 
     def raw_clicked(_b) -> None:
         ok, text = session.raw(raw.get_text(), raw_confirm.get_text())

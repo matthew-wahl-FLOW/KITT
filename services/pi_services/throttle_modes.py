@@ -5,13 +5,19 @@ Pure functions and small dataclasses: no window, no device, no clock. The Thrott
 (throttle_gui.py) asks these before it does anything, and its tests check them directly.
 
 Modes:
-- SEMI ("semi-auto"): a loco on an automated route. Speed and sound only, and speed only where the
-  route's zone says it is free. No password.
+- SEMI ("semi-auto"): any loco, on an automated route or running free. Speed and sound only: no
+  direction, and KITT keeps the turnouts and every safety rule. On an automated route, speed only
+  where the route's zone says it is free. No password.
 - FULL ("full control"): a loco not on an automated route. Speed, direction, functions, turnouts.
   Turnout interlock and block protection stay on (switching the interlock off asks for the password
   again). Pi login password.
-- DEBUG: any loco, several at once. Overrides the software safeties, never the e-stop. Raw DCC-EX
-  commands in three tiers. Pi login password and a typed confirmation.
+- DEBUG: any loco, several at once. Overrides the software safeties, never the e-stop, and (owner,
+  2026-12-10) never block protection: no mode may drive a loco into a block that is not known to be
+  clear. Only debug may switch the right-of-way rules off. Raw DCC-EX commands in three tiers. Pi
+  login password and a typed confirmation.
+
+Every turnout throw, in every mode, also needs the turnout's IR foul sensor to confirm it clear.
+Those sensors are not fitted yet, so an unknown reading counts as fouled and the throw is refused.
 
 Python 3.11 compatible. Standard library only.
 """
@@ -44,21 +50,27 @@ class ModeOption:
     confirm: bool = False     # also needs CONFIRM typed
 
 
+SEMI_FREE_RUNNING = "speed and sound only (it keeps its direction); KITT keeps the turnouts and the safety rules"
+DEBUG_REASON = ("overrides the software safeties, but never the e-stop, never enters a block not known to be "
+                "clear, and turnouts still need their IR sensor.")
+
+
 def mode_options(on_automation: bool, password_works: bool = True) -> List[ModeOption]:
-    """What the mode buttons show for a loco. ``password_works``: the login check is usable."""
+    """What the mode buttons show for a loco. ``password_works``: the login check is usable.
+    Semi-auto is offered for every loco: on an automated route, or running free."""
     no_pw = "" if password_works else " The password check is not available on this Pi."
     if on_automation:
         return [
             ModeOption(SEMI, True, "speed and sound on the automated route; the route keeps the turnouts", False),
             ModeOption(FULL, False, "not while it is on an automated route: hand it back, or let the run "
                                     "end, first", True),
-            ModeOption(DEBUG, password_works, "overrides the software safeties (never the e-stop)." + no_pw,
+            ModeOption(DEBUG, password_works, DEBUG_REASON + no_pw,
                        True, True),
         ]
     return [
-        ModeOption(SEMI, False, "only for a loco on an automated route (a scheduled run)", False),
+        ModeOption(SEMI, True, SEMI_FREE_RUNNING, False),
         ModeOption(FULL, password_works, "speed, direction, sound and turnouts; interlocks on." + no_pw, True),
-        ModeOption(DEBUG, password_works, "overrides the software safeties (never the e-stop)." + no_pw, True, True),
+        ModeOption(DEBUG, password_works, DEBUG_REASON + no_pw, True, True),
     ]
 
 
@@ -71,8 +83,9 @@ class Abilities:
     interlock_switch: bool    # may switch the turnout interlock off (asks for the password again)
     raw: bool
     several_locos: bool
-    block_protection: bool    # refuse speed into a block that is not clear
+    block_protection: bool    # refuse speed into a block that is not clear: on in every mode
     speed_note: str = ""
+    row_switch: bool = False  # may switch the right-of-way rules off: debug only
 
 
 def abilities(mode: Optional[str], zone: Optional[str] = None) -> Abilities:
@@ -80,12 +93,12 @@ def abilities(mode: Optional[str], zone: Optional[str] = None) -> Abilities:
     if mode == SEMI:
         free = zone == FREE
         note = ("" if free else "speed locked here: the route sets the speed in this part"
-                if zone == LOCKED else "speed locked: where the loco is on the route is not known")
+                if zone == LOCKED else "speed locked: KITT does not know where the loco is")
         return Abilities(free, False, True, False, False, False, False, True, note)
     if mode == FULL:
         return Abilities(True, True, True, True, True, False, False, True)
     if mode == DEBUG:
-        return Abilities(True, True, True, True, False, True, True, False)
+        return Abilities(True, True, True, True, False, True, True, True, row_switch=True)
     return Abilities(False, False, False, False, False, False, False, True, "choose a mode first")
 
 
@@ -130,10 +143,14 @@ def load_zones(path: pathlib.Path) -> Tuple[Dict[int, RouteZones], str]:
     return out, ""
 
 
-def zone_at(zones: Optional[RouteZones], block: Optional[str]) -> Optional[str]:
-    """FREE or LOCKED where the loco is; None when its block is not known. Unlisted blocks are LOCKED."""
+def zone_at(zones: Optional[RouteZones], block: Optional[str], free_running: bool = False) -> Optional[str]:
+    """FREE or LOCKED where the loco is; None when its block is not known. On a route, unlisted blocks
+    are LOCKED. ``free_running``: a loco on no automated route, whose speed is free wherever it is
+    known to be (block protection and right of way still apply)."""
     if block is None:
         return None
+    if free_running:
+        return FREE
     if zones is None:
         return LOCKED
     return zones.zones.get(block, LOCKED)
@@ -184,6 +201,22 @@ _CONFIRM_WHY = (
 )
 
 
+_RAW_SPEED = re.compile(r"^<t (?:-?\d{1,5} )?(\d{1,5}) (-?\d{1,3}) ([01])>$")
+_RAW_TURNOUT = re.compile(r"^<T (\d{1,5}) ([01])>$")
+
+
+def raw_speed(command: str) -> Optional[Tuple[int, int, bool]]:
+    """(cab, speed, forward) when a raw command is a loco speed command, else None."""
+    match = _RAW_SPEED.match(command.strip())
+    return (int(match.group(1)), int(match.group(2)), match.group(3) == "1") if match else None
+
+
+def raw_turnout(command: str) -> Optional[Tuple[int, bool]]:
+    """(turnout id, thrown) when a raw command throws or closes a turnout, else None."""
+    match = _RAW_TURNOUT.match(command.strip())
+    return (int(match.group(1)), match.group(2) == "1") if match else None
+
+
 def classify_raw(command: str) -> Tuple[str, str]:
     """(ALLOWED / CONFIRM / BLOCKED, what it does). Anything not recognised needs CONFIRM."""
     command = command.strip()
@@ -232,8 +265,9 @@ def warnings(driven: Sequence[Driven]) -> List[str]:
 
 
 def refuse_speed(mode: str, d: Driven) -> str:
-    """Why a speed above 0 would be refused under block protection, or ""."""
-    if mode == DEBUG or d.speed <= 0:
+    """Why a speed above 0 would be refused under block protection, or "". Applies in every mode,
+    debug included (owner, 2026-12-10): never into a block that is not known to be clear."""
+    if d.speed <= 0:
         return ""
     if d.block is None:
         return f"{d.cab}'s location is not known, so the block ahead cannot be checked"
@@ -242,9 +276,15 @@ def refuse_speed(mode: str, d: Driven) -> str:
     return ""
 
 
-def refuse_turnout(mode: str, interlock_on: bool, turnout_block: Optional[str], block_states: Dict[str, str]) -> str:
-    """Why a turnout throw would be refused by the interlock, or "". ``block_states``: block -> link_layout
-    state word (OCCUPIED, FREE, UNKNOWN, NO_DETECTOR)."""
+def refuse_turnout(mode: str, interlock_on: bool, turnout_block: Optional[str], block_states: Dict[str, str],
+                   ir_clear: Optional[bool] = None, name: str = "the turnout") -> str:
+    """Why a turnout throw would be refused, or "". ``block_states``: block -> link_layout state word
+    (OCCUPIED, FREE, UNKNOWN, NO_DETECTOR). ``ir_clear``: the turnout's IR foul sensor; only True lets
+    it move, in every mode (None: no reading, counted as fouled). Then the interlock, which debug and
+    switching it off skip."""
+    if ir_clear is not True:
+        return (f"{name}'s IR foul sensor says it is fouled" if ir_clear is False else
+                f"{name}'s IR foul sensor does not confirm it clear (none is fitted yet; no reading counts as fouled)")
     if mode == DEBUG or not interlock_on:
         return ""
     if turnout_block is None:
