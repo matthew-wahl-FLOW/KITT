@@ -96,6 +96,19 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(lines[1][0], 10.2)
         self.assertIn("watched", cap.describe())
 
+    def test_a_message_cut_off_by_another_is_split(self) -> None:
+        """As captured from the CSB1 on 2026-12-09: a diagnostic broken off by the address-read reply."""
+        framer = um.Framer()
+        self.assertEqual(framer.feed(b"<r -1>\n<* TRACK B ALERT  1140mA *>\n<* T"), ["<r -1>", "<* TRACK B ALERT  1140mA *>"])
+        self.assertEqual(framer.feed(b"<r 6313>\nRACK B NORMAL 40mA *>\n<p1>"), ["<* T…", "<r 6313>", "<p1>"])
+        self.assertEqual(um.Framer().feed(b'<* TRACK A FAULT PIN (100msec ignore) <@ 0 0 "Retry 17 2 Sum=1">\n'),
+                         ["<* TRACK A FAULT PIN (100msec ignore)…", '<@ 0 0 "Retry 17 2 Sum=1">'])
+        from services.pi_services import link_decode as ld
+
+        meaning = ld.describe("csb1", "rx", "<* TRACK A FAULT PIN (100msec ignore)…")
+        self.assertEqual((meaning.text, meaning.noise), ("cut off by the next message: TRACK A FAULT PIN (100msec ignore)", False))
+        self.assertTrue(ld.describe("csb1", "rx", "<* T…").noise)     # too short to say anything
+
     def test_setup_problems_are_reported_not_raised(self) -> None:
         for error, words in ((FileNotFoundError, "module is not loaded"), (PermissionError, "no permission")):
             def opener(path, error=error):

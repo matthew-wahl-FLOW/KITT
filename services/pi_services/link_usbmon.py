@@ -46,9 +46,15 @@ RESCAN_S = 3.0
 
 class Framer:
     """Splits a byte stream into complete '<...>' lines, as the CSB1 transports do. Bytes before
-    '<' are dropped; a run of more than MAX_UNFRAMED bytes without '>' is dropped."""
+    '<' are dropped; a run of more than MAX_UNFRAMED bytes without '>' is dropped.
+
+    The CSB1 sometimes starts a message, breaks off, and sends another one inside it, for example
+    ``<* T<r 6313>`` or ``<* TRACK A FAULT PIN (100msec ignore) <@ 0 0 "Retry 17 2 Sum=1">``. A '<'
+    before the closing '>' therefore starts a new line: the broken-off start is kept as a line of
+    its own ending in CUT, and the inner message is read normally."""
 
     MAX_UNFRAMED = 4096
+    CUT = "…"
 
     def __init__(self) -> None:
         self._buffer = b""
@@ -67,6 +73,12 @@ class Framer:
                 if len(self._buffer) > self.MAX_UNFRAMED:
                     self._buffer = b""
                 return lines
+            inner = self._buffer.rfind(b"<", 1, end)
+            if inner > 0:
+                cut = self._buffer[:inner].decode("ascii", errors="replace").rstrip()
+                lines.append(cut + self.CUT)
+                self._buffer = self._buffer[inner:]
+                continue
             raw, self._buffer = self._buffer[:end + 1], self._buffer[end + 1:]
             lines.append(raw.decode("ascii", errors="replace"))
 
