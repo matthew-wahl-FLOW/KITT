@@ -374,6 +374,22 @@ class DecodeTableTests(unittest.TestCase):
                 self.assertEqual(meaning.kind, kind)
                 self.assertEqual(meaning.noise, noise)
 
+    def test_power_burst_reads_as_one_word(self) -> None:
+        """What the CSB1 sent when the WebThrottle switched power (captured over usbmon)."""
+        cases = (
+            (["<p1 A>", "<p1 B>", "<p1>", "<p1 MAIN>", "<p1 PROG>"], "ON"),
+            (["<p0 A>", "<p0 B>", "<p0>"], "OFF"),
+            (["<p1 MAIN>"], "ON MAIN"),
+            (["<p1>", "<p0 PROG>"], "ON, PROG OFF"),
+            (["<p1 MAIN>", "<p0 PROG>"], "MAIN ON, PROG OFF"),
+            (["<p1>", "<iDCC-EX V-5.6.6>", "<p0 A>"], "OFF A"),
+        )
+        for lines, expected in cases:
+            last = ld.LastSeen()
+            for line in lines:
+                last.update("csb1", "rx", line, 1.0)
+            self.assertEqual(last.power.value, expected, lines)
+
     def test_last_seen_uses_board_replies(self) -> None:
         last = ld.LastSeen()
         last.update("csb1", "tx", "<1 MAIN>", 1.0)          # a command is not what the board said
@@ -398,7 +414,9 @@ class DecodeTableTests(unittest.TestCase):
 
 
 VIEWER_MODULES = ("link_monitor.py", "link_decode.py", "link_tap.py", "link_layout.py", "link_plan.py",
-                  "link_monitor_gui.py", "link_signals.py")
+                  "link_monitor_gui.py", "link_signals.py", "link_usbmon.py")
+# The one device the viewer may open: a usbmon node, read-only, in this one function.
+USBMON_OPEN = ("link_usbmon.py", "_open_readonly")
 FORBIDDEN_IMPORTS = {"serial", "pty", "services.pi_services.lap_scheduler", "services.pi_services.supervised_lap",
                      "services.pi_services.dispatcher", "services.pi_services.rfid_bridge",
                      "services.pi_services.jmri_bridge", "services.pi_services.train_orchestrator", "fcntl"}
@@ -430,10 +448,16 @@ class StaticSafetyTests(unittest.TestCase):
 
     def test_no_write_path_names(self) -> None:
         for name, _, tree in self._trees():
+            allowed = set()
+            for fn in ast.walk(tree):
+                if isinstance(fn, ast.FunctionDef) and (name, fn.name) == USBMON_OPEN:
+                    allowed = {id(n) for n in ast.walk(fn)}
             for node in ast.walk(tree):
                 if isinstance(node, ast.Attribute):
                     self.assertNotIn(node.attr, FORBIDDEN_NAMES, name)
                     if isinstance(node.value, ast.Name) and node.value.id == "os":
+                        if node.attr == "open" and id(node) in allowed:
+                            continue
                         self.assertNotIn(node.attr, ("open", "write", "openpty"), f"{name} uses os.{node.attr}")
                 elif isinstance(node, ast.Name):
                     self.assertNotIn(node.id, FORBIDDEN_NAMES, name)
@@ -540,6 +564,7 @@ class ViewerTests(unittest.TestCase):
 
         def target():
             result["out"] = run_monitor(["--socket", sock_path, "--log", str(log), "--headless", "--duration", "1.5",
+                                         "--no-usbmon",
                                          "--csb1-port", "/nonexistent/kitt-csb1", "--rfid-port",
                                          "/nonexistent/kitt-rfid"], out)
 

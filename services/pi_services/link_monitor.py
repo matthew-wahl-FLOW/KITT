@@ -43,6 +43,7 @@ from typing import Callable, Deque, Dict, Iterable, List, Optional, Sequence, Tu
 from services.pi_services import link_decode as ld
 from services.pi_services import link_layout as lay
 from services.pi_services import link_tap as lt
+from services.pi_services import link_usbmon as um
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 DEFAULT_LOG = REPO / "services" / "data" / "link_monitor.jsonl"
@@ -139,6 +140,7 @@ class MonitorState:
         self.layout_error = ""
         self.untapped: Dict[str, List[str]] = {link: [] for link in lt.LINKS}   # programs we cannot see
         self.port_free: Dict[str, bool] = {link: False for link in lt.LINKS}    # last scan: nobody has it
+        self.usb: Optional[um.UsbmonCapture] = None    # passive USB capture of the CSB1 link, live mode
 
     @property
     def filter(self) -> str:
@@ -170,12 +172,19 @@ class MonitorState:
         self.filter_index = (self.filter_index + 1) % len(FILTERS)
         self.version += 1
 
+    def usb_watching(self, link: str) -> bool:
+        """True while usbmon is copying this link's USB traffic, whichever program has the port."""
+        return link == "csb1" and self.usb is not None and self.usb.healthy
+
     def blind_reason(self, link: str) -> str:
-        """Why what the board says now cannot be seen, or "" while a tapped program has its port open.
+        """Why what the board says now cannot be seen, or "" while it can: usbmon is watching the
+        CSB1's USB adapter, or a tapped program has the port open.
 
         A program that opens the port itself (a browser's Web Serial throttle, JMRI, a terminal)
-        talks to the board without passing through KITT's tap, so the header must not present the
-        last value seen as current."""
+        talks to the board without passing through KITT's tap. Without usbmon its traffic is not
+        seen, so the header must not present the last value seen as current."""
+        if self.usb_watching(link):
+            return ""
         if self.untapped[link]:
             return f"{', '.join(self.untapped[link])} has the port, not tapped"
         if self.port_free[link]:
@@ -184,6 +193,24 @@ class MonitorState:
         if seen is None or seen.value != "open":
             return "port not open in a tapped program"
         return ""
+
+    def visible_since(self, link: str) -> Optional[float]:
+        """When the current unbroken view of the link began (usbmon start, or the tapped open)."""
+        if self.usb_watching(link):
+            return self.usb.since
+        seen = self.last.links.get(link)
+        return seen.ts if seen is not None and seen.value == "open" else None
+
+    def board_view(self, link: str, fact: Optional[ld.Fact]) -> Tuple[str, str]:
+        """How to show a fact from the board: ("live", ""), ("waiting", why) or ("blind", why).
+        A value from before the current view began may be out of date, so it waits for a report."""
+        reason = self.blind_reason(link)
+        if reason:
+            return "blind", reason
+        since = self.visible_since(link)
+        if fact is None or (since is not None and fact.ts < since):
+            return "waiting", "no report since watching began"
+        return "live", ""
 
     def visible(self, link: str, limit: int) -> List[Event]:
         source: Iterable[Event] = self.frozen[link] if self.paused else self.panes[link]
@@ -713,13 +740,12 @@ class RichRenderer:
         extra.append(fmt_age(now - restart.ts) if restart else "none seen", style="yellow" if restart else "dim")
         extra.append(" / ", style="dim")
         extra.append(fmt_age(now - estop.ts) if estop else "none seen", style="yellow" if estop else "dim")
-        blind = state.blind_reason("csb1")
-
         def board_cell(label: str, fact: Optional[ld.Fact], hot) -> Text:
-            if not blind:
+            view, _ = state.board_view("csb1", fact)
+            if view == "live":
                 return cell(f"{label} (last seen)", fact, hot)
             text = Text(f"{label}\n", style="dim")
-            text.append("NOT VISIBLE", style="bold yellow")
+            text.append("NOT VISIBLE" if view == "blind" else "NOT REPORTED YET", style="bold yellow")
             if fact is not None:
                 text.append(f"  was {fact.value} {fmt_age(now - fact.ts)}", style="dim")
             return text
@@ -941,6 +967,13 @@ def scan_holders(state: MonitorState, ports: Dict[str, str], proc_root: str = "/
         state.untapped[link] = sorted({"JMRI" if is_jmri(h) else (h.comm or f"pid {h.pid}")
                                        for h in holders if h.pid not in state.tapped_pids[link]})
         state.port_free[link] = not holders
+        if link == "csb1" and state.usb is not None:
+            text, style = state.holders[link]
+            if state.usb.healthy:
+                state.holders[link] = (f"{text} · traffic seen over USB (usbmon)",
+                                       "green" if holders else style)
+            else:
+                state.holders[link] = (f"{text} · {state.usb.describe()}", style)
     state.version += 1
 
 
@@ -971,6 +1004,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--socket", default=None, help="tap socket path (default: as link_tap.default_socket_path)")
     p.add_argument("--log", type=pathlib.Path, default=DEFAULT_LOG, help="JSONL log of live events")
     p.add_argument("--no-log", action="store_true", help="do not write or reload the JSONL log")
+    p.add_argument("--no-usbmon", action="store_true",
+                   help="do not read the CSB1's USB traffic from /dev/usbmonN (live mode)")
     p.add_argument("--csb1-port", default=DEFAULT_PORTS["csb1"], help="CSB1 device name to look for in /proc")
     p.add_argument("--rfid-port", default=DEFAULT_PORTS["rfid"], help="RFID Mega device name to look for in /proc")
     p.add_argument("--layout", type=pathlib.Path, default=lay.DEFAULT_LAYOUT, metavar="DIR",
@@ -1017,6 +1052,8 @@ def prepare(args, clock: Callable[[], float] = time.time):
             state.holders[link] = ("replay: port holders not shown", "dim")
     else:
         source = SocketSource(args.socket or lt.default_socket_path())
+        if not args.no_usbmon:
+            state.usb = um.UsbmonCapture()
         if not args.no_log:
             log = JsonlLog(args.log)
             if args.log.exists():
@@ -1033,8 +1070,22 @@ def prepare(args, clock: Callable[[], float] = time.time):
 
 
 def pump(state: MonitorState, source, log: Optional[JsonlLog], now: float) -> None:
-    """Move new events from the source into the state and the log."""
-    for event in source.drain(now):
+    """Move new events from the source (and from usbmon) into the state and the log.
+
+    While usbmon is watching the CSB1 it is the one record of that link's bytes, so the tap's copies
+    of the same CSB1 lines are dropped; the tap still adds what only it knows (refusals, port
+    open/close, link down)."""
+    events = source.drain(now)
+    usb = state.usb
+    if usb is not None:
+        watching_before = usb.healthy
+        captured = usb.drain(now)
+        if watching_before or usb.healthy:
+            events = [e for e in events if not (e.link == "csb1" and e.dir in ("tx", "rx"))]
+        events += [Event(ts=ts, link="csb1", dir=direction, line=line, prog="usbmon")
+                   for ts, direction, line in captured]
+        events.sort(key=lambda e: e.ts)
+    for event in events:
         state.ingest(event)
         if log is not None:
             log.append(event)
@@ -1111,6 +1162,8 @@ def run(args, out=None, clock: Callable[[], float] = time.time) -> int:
             renderer.stop()
         finally:
             source.close()
+            if state.usb is not None:
+                state.usb.close()
             if log is not None:
                 log.close()
             for sig, handler in old_handlers.items():
