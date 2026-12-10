@@ -321,7 +321,7 @@ def describe_lap(sketch: pathlib.Path = dm.DEFAULT_SKETCH) -> str:
     lap_ms, speed = read_lap_settings(sketch)
     lap = f"{lap_ms / 1000:g} s" if lap_ms is not None else "LAP_TIME_MS"
     spd = str(speed) if speed is not None else "LAP_SPEED"
-    return (f"lights and bell on, horn x3, forward at speed {spd} for {lap}, stop, bell and lights off "
+    return (f"lights and bell on, horn x3, forward at speed {spd} for {lap}, stop, horn x3, bell and lights off "
             "(EX-RAIL SEQUENCE 201 via ROUTE 101, loco 6313)")
 
 

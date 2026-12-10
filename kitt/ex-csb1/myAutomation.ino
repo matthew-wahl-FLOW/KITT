@@ -74,6 +74,12 @@ DONE
                             // max 3276700; 30000 and up is rounded down to 100 ms steps
 #define LAP_SPEED 25        // EX-RAIL speed: 0 stop, 1 ESTOP, 2-127 = DCC steps 1-126
 
+// Horn blasts (F2). With 400 ms on and 300 ms off, 6313's Tsunami2 sounded only two of three
+// blasts (2026-12-10; the CSB1 sent all three on/off pairs), so the gap is longer than the horn's
+// release sound and each blast is long enough to start the horn sample. Plain integers only.
+#define HORN_ON_MS 500      // each blast
+#define HORN_GAP_MS 700     // silence between blasts
+
 // Momentum is applied by the command station (CommandStation-EX 5.5.1+), per loco, in ms per DCC
 // speed step, stored in 7 ms units. The decoder's own momentum stays off (6313: CV3 = 0, CV4 = 0),
 // so the command station always knows the real speed and nothing in the decoder can stretch a stop.
@@ -113,15 +119,15 @@ SEQUENCE(201)
 
   // Horn (F2): three short blasts before moving
   FON(2)
-  DELAY(400)
+  DELAY(HORN_ON_MS)
   FOFF(2)
-  DELAY(300)
+  DELAY(HORN_GAP_MS)
   FON(2)
-  DELAY(400)
+  DELAY(HORN_ON_MS)
   FOFF(2)
-  DELAY(300)
+  DELAY(HORN_GAP_MS)
   FON(2)
-  DELAY(400)
+  DELAY(HORN_ON_MS)
   FOFF(2)
   DELAY(1000)
 
@@ -132,6 +138,19 @@ SEQUENCE(201)
   STOP
   DELAY(2000)              // let the loco come to rest before the bell stops
   MOMENTUM(ACCEL_MS, 0)    // back to abrupt stops (runs only if the lap is not killed first)
+
+  // Horn (F2): three short blasts at the end of the lap, with the loco stopped
+  FON(2)
+  DELAY(HORN_ON_MS)
+  FOFF(2)
+  DELAY(HORN_GAP_MS)
+  FON(2)
+  DELAY(HORN_ON_MS)
+  FOFF(2)
+  DELAY(HORN_GAP_MS)
+  FON(2)
+  DELAY(HORN_ON_MS)
+  FOFF(2)
 
   // Leave the loco in a known state
   FOFF(1)                  // bell off

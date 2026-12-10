@@ -11,11 +11,13 @@ At 08:00, 12:00 and 17:00 (Pi local time) loco 6313 does one lap of the main loo
 1. `ROUTE(101)` takes the main-loop block with `IFRESERVE`, which never waits. If the block is
    already held, the lap is dropped and the loco is not touched.
 2. The route sets turnouts 1 and 2 for the main loop and starts `SEQUENCE(201)` driving 6313.
-3. Lights (F0) and bell (F1) on, then three short horn blasts (F2).
+3. Lights (F0) and bell (F1) on, then three short horn blasts (F2): `HORN_ON_MS` (500) each,
+   `HORN_GAP_MS` (700) apart. At 400/300 ms 6313 sounded only two of the three (2026-12-10).
 4. Forward at speed 25 for 45 seconds, the placeholder lap, with bell and lights still on. The
    command station eases the start (about 2.5-3 s to speed 25).
 5. Stop. The gentle stop takes about 1.6 s and runs inside a 2 s wait. Then set 6313 back to
-   abrupt stops, turn bell and lights off, and release the main-loop block.
+   abrupt stops, three horn blasts with the loco stopped, bell and lights off, and release the
+   main-loop block. The whole run is about 55 s from `GO`.
 
 | Part | Where |
 |---|---|
@@ -68,7 +70,7 @@ What it does, step by step:
    the lap. Before this was fixed on 2026-12-10, `<p0 B>` cancelled every lap at this step.
 6. Type `GO`: it sends `</ START 101>` and continues only if the CSB1 reports loco 6313 changing
    (the lap turns the lights on at once) and does not reply `<X>`. The lap runs: lights, bell,
-   horn x3, 45 s forward, stop.
+   horn x3, 45 s forward, stop, horn x3.
 7. It watches for the expected time plus 5 s, then runs the stop sequence.
 
 **Stopping:** press Ctrl-C at any time. Ctrl-C, closing the terminal, SIGTERM, a wrong answer, a
@@ -138,6 +140,10 @@ verified the hash of every block it wrote. After the reset the CSB1 reported the
 `<iDCC-EX V-5.6.6 / ESP32 / EXCSB1 G-master-202609231425Z>`, both outputs off (`<p0 A>`, `<p0 B>`,
 `<p0>`, `"PWR Off"`), and routes `<jA 1 2 3 101 10 20 30>`. No power or motion commands were sent.
 The 45 s lap has not been run on the track yet. The 2026-12-09 flash is recorded below.
+
+**Horn change not flashed yet:** the longer horn blasts (`HORN_ON_MS` 500, `HORN_GAP_MS` 700) and
+the three blasts after the stop are in the sketch but not on the CSB1. Until it is reflashed the lap
+sounds the old 400/300 ms blasts at the start only, and the Pi waits about 4 s longer than needed.
 
 Flashed on 2026-12-09 from `main` at 8d20286 (the command-station momentum change), on the test
 track, with no power or motion commands sent:

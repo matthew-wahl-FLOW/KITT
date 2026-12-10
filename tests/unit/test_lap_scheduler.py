@@ -247,13 +247,18 @@ class SketchTests(unittest.TestCase):
         self.assertEqual(s[:2], ["FON(0)", "FON(1)"])
         self.assertFalse([x for x in s if x.startswith(("SETLOCO", "CLOSE", "THROW"))],
                          "a bare START 201 must not select a loco or move turnouts")
-        self.assertEqual(s.count("FON(2)"), 3)
-        self.assertEqual(s.count("FOFF(2)"), 3)
+        self.assertEqual(s.count("FON(2)"), 6)
+        self.assertEqual(s.count("FOFF(2)"), 6)
         for name in ["FON(0)", "FON(1)", "FWD(LAP_SPEED)", "DELAY(LAP_TIME_MS)", "STOP", "FOFF(1)", "FOFF(0)"]:
             self.assertIn(name, s)
         self.assertLess(s.index("FON(1)"), s.index("FON(2)"))
-        last_horn = len(s) - 1 - s[::-1].index("FOFF(2)")
-        self.assertLess(last_horn, s.index("FWD(LAP_SPEED)"))
+        horn_on = [i for i, x in enumerate(s) if x == "FON(2)"]
+        horn_off = [i for i, x in enumerate(s) if x == "FOFF(2)"]
+        # Three blasts before moving, three after the stop and its settle wait, before bell and lights off.
+        self.assertTrue(all(i < s.index("FWD(LAP_SPEED)") for i in horn_on[:3] + horn_off[:3]))
+        self.assertTrue(all(s.index("STOP") + 1 < i < s.index("FOFF(1)") for i in horn_on[3:] + horn_off[3:]))
+        for on, off in zip(horn_on, horn_off):
+            self.assertEqual(s[on + 1:off + 1], ["DELAY(HORN_ON_MS)", "FOFF(2)"])
         self.assertEqual(s.index("DELAY(LAP_TIME_MS)"), s.index("FWD(LAP_SPEED)") + 1)
         self.assertEqual(s.index("STOP"), s.index("DELAY(LAP_TIME_MS)") + 1)
         self.assertLess(s.index("STOP"), s.index("FOFF(1)"))
@@ -278,6 +283,25 @@ class SketchTests(unittest.TestCase):
         self.assertLessEqual(settle_ms / 1000.0, sl.STOP_SETTLE_S)
         for name in ("ACCEL_MS", "LAP_DECEL_MS"):
             self.assertLess(val(name), 255 * 7, f"{name}: MOMENTUM ignores 1785 ms or more")
+
+    def test_supervised_timings_match_the_sketch(self) -> None:
+        code = sketch_code()
+        val = lambda name: int(re.search(r"#define %s (\d+)" % name, code).group(1))
+
+        def delay_ms(steps_):
+            total = 0
+            for x in steps_:
+                m = re.fullmatch(r"DELAY\((\w+)\)", x)
+                if m:
+                    total += int(m.group(1)) if m.group(1).isdigit() else val(m.group(1))
+            return total
+
+        s = self.s
+        self.assertEqual(delay_ms(s[:s.index("FWD(LAP_SPEED)")]), round(sl.PRELUDE_S * 1000))
+        settle = s.index("STOP") + 1
+        self.assertEqual(delay_ms(s[settle + 1:s.index("FOFF(1)")]), round(sl.END_HORN_S * 1000))
+        for name in ("HORN_ON_MS", "HORN_GAP_MS"):
+            self.assertGreaterEqual(val(name), 500, f"{name}: shorter blasts or gaps merged on 6313")
 
     def test_interlock_automations_keep_their_turnouts(self) -> None:
         expected = {10: ["CLOSE(1)", "CLOSE(2)"], 20: ["THROW(1)", "CLOSE(2)"], 30: ["THROW(1)", "THROW(2)"]}

@@ -68,8 +68,9 @@ CLEAR_SEQUENCE = (POWER_OFF, KILL_ALL, ESTOP_ALL, MOMENTUM_RESET, FREE_BLOCK)   
 STOP_SEQUENCE = (KILL_ALL, ESTOP_ALL, PAUSE, POWER_OFF, FREE_BLOCK, MOMENTUM_RESET) + FUNCTIONS_OFF
 SUPERVISED_COMMANDS = frozenset((POWER_ON, START) + CLEAR_SEQUENCE + tuple(c for c in STOP_SEQUENCE if c))
 
-PRELUDE_S = 4.3        # lights, bell and three horn blasts before the loco moves (SEQUENCE 201)
-STOP_SETTLE_S = 2.0    # SEQUENCE 201 waits this long after STOP before bell and lights off
+PRELUDE_S = 5.4        # lights, bell and three horn blasts before the loco moves (SEQUENCE 201)
+STOP_SETTLE_S = 2.0    # SEQUENCE 201 waits this long after STOP before the end horn
+END_HORN_S = 2.9       # three horn blasts after the stop, then bell and lights off
 MARGIN_S = 5.0
 SETTLE_S = 3.0         # read time after opening the port, to catch the start of a CSB1 restart
 RESTART_WAIT_S = 8.0   # after a restart marker, wait this long for the CSB1 to finish (STARTUP_DELAY 3 s)
@@ -135,7 +136,7 @@ def check_lap_target(dmap: dm.DispatchMap) -> None:
 
 
 def expected_run_s(lap_ms: int) -> float:
-    return PRELUDE_S + lap_ms / 1000.0 + STOP_SETTLE_S
+    return PRELUDE_S + lap_ms / 1000.0 + STOP_SETTLE_S + END_HORN_S
 
 
 def _name(ask: Callable[[str], str], prompt: str) -> str:
