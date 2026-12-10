@@ -97,7 +97,8 @@ def header_markup(state: lm.MonitorState, now: float) -> Tuple[str, str]:
         return text + _span(value.value, colour_of(value.value), True) + _span(f"  {lm.fmt_age(now - value.ts)}", DIM)
 
     def power_colour(v: str) -> str:
-        return "#C62828" if v.startswith("ON") else "#1A7F37" if v.startswith("OFF") else "#B45309"
+        """Track power: ON green, OFF red, anything else (unknown, mixed, restarted) yellow."""
+        return "#1A7F37" if v.startswith("ON") else "#C62828" if v.startswith("OFF") else "#B45309"
 
     def board_fact(label: str, value: Optional[ld.Fact], colour_of: Callable[[str], str], why: bool) -> str:
         """Power and loco: shown while the CSB1 link is watched (usbmon, or a tapped program with the
