@@ -166,6 +166,11 @@ def describe_csb1(direction: str, line: str) -> Meaning:
     if line == "<X>":
         return Meaning("CSB1 error: last command not understood or failed", ERROR)
 
+    if line.startswith("<") and line.endswith("…"):
+        body = line[1:-1].lstrip("*").strip()
+        return Meaning(f"cut off by the next message: {body}" if body else "cut off by the next message",
+                       DIAG, noise=not body.upper().startswith(("TRACK", "ERROR", "OVERLOAD")))
+
     if line.startswith("<*") and line.endswith(">"):
         body = line[2:-1].rstrip("*").strip()
         return Meaning(f"diagnostic: {body}", DIAG, noise=True)
