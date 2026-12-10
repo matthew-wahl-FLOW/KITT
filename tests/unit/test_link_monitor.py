@@ -354,6 +354,9 @@ class DecodeTableTests(unittest.TestCase):
         ("rfid", "rx", "ERR checksum", "failed its checksum", ld.ERROR, False),
         ("rfid", "rx", "ERR something_new", "reader error: something_new", ld.ERROR, False),
         ("rfid", "rx", "hello", "", ld.OTHER, False),
+        ("csb1", "tx", "<R>", "read the loco address on the PROG track", ld.LOCO, False),
+        ("csb1", "rx", "<r 6313>", "PROG track loco address: 6313", ld.LOCO, False),
+        ("csb1", "rx", "<r -1>", "PROG track: no loco answered", ld.LOCO, False),
         # Raw reader bytes, forwarded by a Mega sketch as BYTES: lines (rfid_raw_dump format).
         ("rfid", "rx", "BYTES: 02 30 41 31 42 32 43 33 44 34 45 34 45 03",
          "reader → Mega: tag frame 0A1B2C3D4E, checksum ok", ld.READER, False),

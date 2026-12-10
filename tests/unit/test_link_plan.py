@@ -194,6 +194,71 @@ class SignalLampTests(unittest.TestCase):
         self.assertIn("12 lamps: 12 red  (unknown block = red)", lines)
 
 
+class ProgTrackTests(unittest.TestCase):
+    """The programming track: a loco on it from an address read, or from its current at power-on."""
+
+    def setUp(self) -> None:
+        self.diagram = lay.load_layout(OVAL)
+        self.assertEqual(self.diagram.prog, lay.ProgConfig(track="B", min_ma=10))
+        self.state = lay.LayoutState(self.diagram)
+        self.plan = plan_text(self.diagram)
+
+    def feed(self, *lines, ts=1.0) -> None:
+        for line in lines:
+            self.state.update("csb1", "rx", line, ts)
+
+    def test_unknown_until_the_csb1_says(self) -> None:
+        self.assertEqual(self.state.prog_state(), lay.PROG_UNKNOWN)
+        svg = lp.styled_svg(self.plan, self.state)
+        self.assertEqual(element(svg, prog="track").get("stroke-opacity"), "0.35")
+        self.assertEqual(element(svg, prog_state="true").text, "?")
+
+    def test_address_read_names_the_loco(self) -> None:
+        self.feed("<r 6313>")
+        self.assertEqual((self.state.prog_state(), self.state.prog_text()), (lay.PROG_LOCO, "6313"))
+        svg = lp.styled_svg(self.plan, self.state)
+        self.assertEqual(element(svg, prog="track").get("stroke"), lp.OCCUPIED_RED)
+        self.assertEqual(element(svg, prog_state="true").text, "6313")
+        lines = [t for t, _, _ in lp.info_lines(self.state, 4.0, lambda s: f"{s:.0f} s ago")]
+        self.assertIn("6313 on it (address read)  3 s ago", lines)
+        self.feed("<r -1>")
+        self.assertEqual(self.state.prog_state(), lay.PROG_EMPTY)
+
+    def test_current_at_power_on_as_captured_from_the_csb1(self) -> None:
+        self.feed("<= A MAIN>", "<= B PROG>", "<p1 B>", "<* TRACK B ALERT  803mA *>",
+                  "<* TRACK B NORMAL (after 20msec/20msec) 60mA *>")
+        self.assertEqual((self.state.prog_state(), self.state.prog_text()), (lay.PROG_LOCO, "loco"))
+        self.feed("<* TRACK A NORMAL (after 20msec/20msec) 3mA *>")      # the main track: ignored
+        self.assertEqual(self.state.prog_state(), lay.PROG_LOCO)
+        self.feed("<* TRACK B NORMAL (after 20msec/20msec) 2mA *>")
+        self.assertEqual(self.state.prog_state(), lay.PROG_EMPTY)
+
+    def test_follows_the_track_manager_and_resets_on_restart(self) -> None:
+        self.feed("<= B MAIN>", "<= A PROG>", "<* TRACK A NORMAL (after 20msec/20msec) 45mA *>")
+        self.assertEqual(self.state.prog_state(), lay.PROG_LOCO)
+        self.feed("<iDCC-EX V-5.6.6 / ESP32 / EXCSB1>")
+        self.assertEqual(self.state.prog_state(), lay.PROG_UNKNOWN)
+
+    def test_config_and_plan_checks(self) -> None:
+        import tomllib
+
+        from services.pi_services import dispatch_map as dm
+
+        with open(OVAL / "diagram.toml", "rb") as f:
+            data = tomllib.load(f)
+        dmap = dm.load_map(OVAL / "map.toml")
+        for bad in ({"track": "Z"}, {"min_ma": 0}, {"min_ma": True}, {"where": "centre"}):
+            data["prog"] = bad
+            with self.assertRaises(lay.LayoutError):
+                lay.parse_diagram(data, dmap)
+        text = self.diagram.plan.read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = pathlib.Path(tmp) / "plan.svg"
+            bad.write_text(text.replace('data-prog="track"', 'data-prog="elsewhere"'))
+            with self.assertRaisesRegex(lp.PlanError, "programming track"):
+                lp.load_plan(bad, self.diagram)
+
+
 class KeyColumnTests(unittest.TestCase):
     def test_key_is_its_own_column_not_under_the_list(self) -> None:
         from services.pi_services import link_monitor as lm

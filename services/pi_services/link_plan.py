@@ -92,6 +92,8 @@ def load_plan(path: pathlib.Path, diagram: lay.Diagram) -> str:
     missing_legs = {(t, leg) for t in diagram.turnouts for leg in ("closed", "thrown")} - legs
     if missing_legs:
         raise PlanError(f"{path}: turnout legs {sorted(missing_legs)} are not drawn")
+    if diagram.prog is not None and root.find(f".//*[@data-prog='track']") is None:
+        raise PlanError(f"{path}: the programming track (data-prog=\"track\") is not drawn")
     if heads - lamps:
         raise PlanError(f"{path}: signal lamps {sorted(heads - lamps)} are not drawn")
     return text
@@ -140,6 +142,18 @@ def styled_svg(svg_text: str, state: lay.LayoutState) -> str:
                 train.set("font-weight", "bold")
                 train.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
                 train.text = f" · {trains[label]}"
+        if el.get("data-prog") == "track":
+            state_prog = state.prog_state() if state.diagram.prog else None
+            if state_prog == lay.PROG_LOCO:
+                el.set("stroke", OCCUPIED_RED)
+                el.set("stroke-width", "5")
+            elif state_prog == lay.PROG_UNKNOWN:
+                el.set("stroke-opacity", "0.35")
+        if el.get("data-prog-state") is not None and state.diagram.prog is not None:
+            prog = state.prog_state()
+            el.text = {lay.PROG_LOCO: state.prog_text(), lay.PROG_EMPTY: "empty"}.get(prog, "?")
+            el.set("fill", OCCUPIED_RED if prog == lay.PROG_LOCO else UNKNOWN_GREY)
+            el.set("font-weight", "bold" if prog == lay.PROG_LOCO else "normal")
         turnout_label = el.get("data-turnout-label")
         if turnout_label is not None and turnout_label in state.turnouts:
             seen = state.turnouts[turnout_label]
@@ -161,6 +175,17 @@ def info_lines(state: lay.LayoutState, now: float, fmt_age) -> List[Tuple[str, O
         colour = OCCUPIED_RED if block_state == lay.OCCUPIED else UNKNOWN_GREY if block_state != lay.FREE else None
         out.append((f"{title:<16} {block_state}{'  ' + train if train else ''}{age}", colour,
                     block_state == lay.OCCUPIED))
+    if state.diagram.prog is not None:
+        out.append(("", None, False))
+        out.append(("PROG TRACK", None, True))
+        prog, seen = state.prog_state(), state.prog
+        age = f"  {fmt_age(now - seen.ts)}" if seen.ts is not None else ""
+        if prog == lay.PROG_LOCO:
+            out.append((f"{state.prog_text()} on it ({seen.how}){age}", OCCUPIED_RED, True))
+        elif prog == lay.PROG_EMPTY:
+            out.append((f"empty ({seen.how}){age}", None, False))
+        else:
+            out.append(("unknown: read the address (R) or switch power on", UNKNOWN_GREY, False))
     out.append(("", None, False))
     out.append(("TURNOUTS", None, True))
     for name in state.turnouts:

@@ -50,7 +50,10 @@ _TAG_RE = re.compile(r"^TAG ([0-9A-Fa-f]{10})$")
 _CODE_KEYS = {"block", "label", "turnout", "leg", "turnout_label", "gap"}
 # A Mega block detector (firmware/arduino/bd20_occupancy) on the rfid link, for example "OCC B1 OCCUPIED".
 _OCC_RE = re.compile(r"^OCC ([A-Za-z][A-Za-z0-9_-]{0,31}) (OCCUPIED|CLEAR)$")
-_TOP_KEYS = {"schema_version", "title", "plan", "turnouts_reported", "views", "turnouts", "rfid", "codes"}
+_TOP_KEYS = {"schema_version", "title", "plan", "turnouts_reported", "views", "turnouts", "rfid", "codes", "prog"}
+_PROG_READ_RE = re.compile(r"^<r (-?\d{1,5})>$")                       # reply to <R>, read loco address
+_TRACK_MODE_RE = re.compile(r"^<= ([A-H]) ([A-Z_]+)(?: \d+)?>$")         # track manager: <= B PROG>
+_TRACK_CURRENT_RE = re.compile(r"^<\* TRACK ([A-H]) NORMAL\b.*?(\d{1,5}) ?mA \*>$")   # after a power-on alert
 
 # Occupied track is drawn with heavy lines and a block with no detector or unknown state with
 # dashed lines, so the state reads without colour too.
@@ -102,6 +105,15 @@ class View:
 
 
 @dataclass(frozen=True)
+class ProgConfig:
+    """The programming track. ``track`` is the CSB1 output it is on (the <= B PROG> track); a steady
+    current of at least ``min_ma`` there after power-on means something is sitting on it."""
+
+    track: str = "B"
+    min_ma: int = 10
+
+
+@dataclass(frozen=True)
 class Diagram:
     title: str
     views: Tuple[View, ...]                # smallest first
@@ -113,6 +125,7 @@ class Diagram:
     plan: Optional[pathlib.Path] = None    # the track-plan SVG drawn by the graphical window
     rfid_block: str = ""
     tags: Mapping[str, str] = field(default_factory=dict)   # upper-case tag -> train name
+    prog: Optional["ProgConfig"] = None     # the programming track, from [prog]
     signals: Optional[sig.Track] = None    # block-entrance lamps, from block_signals.toml
     mega_channels: Mapping[str, str] = field(default_factory=dict)   # block -> Mega channel, from block_signals.toml
 
@@ -244,7 +257,21 @@ def parse_diagram(data: dict, dmap: dm.DispatchMap, signals_table: Optional[dict
     return Diagram(title=str(title), views=tuple(views), codes=codes, blocks=blocks, turnouts=turnouts,
                    turnouts_reported=reported, plan=pathlib.Path(plan) if plan else None,
                    adjacent={k: frozenset(v) for k, v in adjacent.items()}, rfid_block=rfid_block, tags=tags,
-                   signals=signals, mega_channels=mega_channels)
+                   signals=signals, mega_channels=mega_channels, prog=_parse_prog(data.get("prog")))
+
+
+def _parse_prog(raw) -> Optional[ProgConfig]:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) - {"track", "min_ma"}:
+        raise LayoutError("[prog] takes only track and min_ma")
+    track = raw.get("track", "B")
+    min_ma = raw.get("min_ma", 10)
+    if not isinstance(track, str) or not re.fullmatch(r"[A-H]", track):
+        raise LayoutError("[prog].track must be a CSB1 track letter, A to H")
+    if isinstance(min_ma, bool) or not isinstance(min_ma, int) or not 1 <= min_ma <= 2000:
+        raise LayoutError("[prog].min_ma must be a whole number of mA, 1 to 2000")
+    return ProgConfig(track=track, min_ma=min_ma)
 
 
 def _parse_view(raw, index: int, codes: Mapping[str, Cell], blocks: Mapping[str, BlockInfo]) -> View:
@@ -368,6 +395,18 @@ class TurnoutSeen:
 
 ASSUMED_CLOSED = TurnoutSeen(thrown=False, ts=None, assumed=True)
 
+PROG_LOCO, PROG_EMPTY, PROG_UNKNOWN = "LOCO", "empty", "unknown"
+
+
+@dataclass
+class ProgSeen:
+    """What was last seen about the programming track. ``present`` is None until a report."""
+
+    present: Optional[bool] = None
+    address: Optional[int] = None     # from an address read (<R> -> <r 6313>)
+    how: str = ""                     # what said so
+    ts: Optional[float] = None
+
 
 class LayoutState:
     def __init__(self, diagram: Diagram) -> None:
@@ -379,6 +418,8 @@ class LayoutState:
         self._by_sensor = {b.sensor: name for name, b in diagram.blocks.items() if b.sensor is not None}
         self._by_channel = {channel: name for name, channel in diagram.mega_channels.items()}
         self._by_turnout_id = {ident: name for name, ident in diagram.turnouts.items()}
+        self.prog = ProgSeen()
+        self.prog_track = diagram.prog.track if diagram.prog is not None else ""
 
     def _fresh_turnouts(self) -> Dict[str, Optional[TurnoutSeen]]:
         """Unknown until reported, or assumed closed while the turnouts are not reported at all."""
@@ -413,8 +454,9 @@ class LayoutState:
                 self.restart_ts = ts
                 self.blocks = {name: BlockSeen() for name in self.diagram.blocks}
                 self.turnouts = self._fresh_turnouts()
+                self.prog = ProgSeen()
                 return True
-            return False
+            return self._update_prog(line, ts)
         if link == "rfid":
             occ = _OCC_RE.match(line)
             if occ:
@@ -437,6 +479,52 @@ class LayoutState:
             seen.train, seen.train_ts = train, ts
             return True
         return False
+
+    def _update_prog(self, line: str, ts: float) -> bool:
+        """The programming track, from what the CSB1 says on its own or to any program:
+        - <r 6313> / <r -1>: the reply to an address read (<R>): that loco is on it / nothing answered;
+        - <* TRACK B NORMAL ... 40mA *>: after power-on, the PROG track's steady current. At least
+          [prog].min_ma means something (a decoder) is sitting on it;
+        - <= B PROG>: which CSB1 track is the programming track."""
+        if self.diagram.prog is None:
+            return False
+        mode = _TRACK_MODE_RE.match(line)
+        if mode:
+            if mode.group(2) == "PROG":
+                self.prog_track = mode.group(1)
+            elif self.prog_track == mode.group(1):
+                self.prog_track = ""          # that track is not the programming track any more
+            return False
+        read = _PROG_READ_RE.match(line)
+        if read:
+            cab = int(read.group(1))
+            if cab > 0:
+                self.prog = ProgSeen(True, cab, "address read", ts)
+            else:
+                self.prog = ProgSeen(False, None, "address read: nothing answered", ts)
+            return True
+        current = _TRACK_CURRENT_RE.match(line)
+        if current and current.group(1) == self.prog_track:
+            ma = int(current.group(2))
+            if ma >= self.diagram.prog.min_ma:
+                keep = self.prog.address if self.prog.present else None
+                self.prog = ProgSeen(True, keep, f"draws {ma} mA at power-on", ts)
+            else:
+                self.prog = ProgSeen(False, None, f"draws {ma} mA at power-on", ts)
+            return True
+        return False
+
+    def prog_state(self) -> str:
+        if self.prog.present is None:
+            return PROG_UNKNOWN
+        return PROG_LOCO if self.prog.present else PROG_EMPTY
+
+    def prog_text(self) -> str:
+        """A few words for the plan: "6313", "loco", "empty" or "?"."""
+        state = self.prog_state()
+        if state == PROG_LOCO:
+            return str(self.prog.address) if self.prog.address else "loco"
+        return "empty" if state == PROG_EMPTY else "?"
 
     def _set_occupied(self, name: str, occupied: bool, ts: float) -> None:
         """A block's detector reported. Clearing it drops the train label; becoming occupied with no label

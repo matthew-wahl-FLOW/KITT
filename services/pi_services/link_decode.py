@@ -53,6 +53,7 @@ _TURNOUT_RE = re.compile(r"^<H (\d{1,5}) ([01])>$")
 _EXRAIL_RE = re.compile(r"^</ ?(START|FREE|RESERVE|KILL|PAUSE|RESUME|LATCH|UNLATCH)(?: (.*))?>$")
 _THROTTLE_RE = re.compile(r"^<t (\d{1,5}) (-?\d{1,3}) ([01])>$")
 _TAG_RE = re.compile(r"^TAG ([0-9A-Fa-f]{10})$")
+_PROG_READ_RE = re.compile(r"^<r (-?\d{1,5})>$")
 _OCC_RE = re.compile(r"^OCC ([A-Za-z][A-Za-z0-9_-]{0,31}) (OCCUPIED|CLEAR)$")
 _BYTES_RE = re.compile(r"^BYTES:((?:\s+[0-9A-Fa-f]{2})+)\s*$")
 _STX, _ETX = 0x02, 0x03
@@ -153,6 +154,14 @@ def describe_csb1(direction: str, line: str) -> Meaning:
 
     if line.startswith("<iDCC-EX"):
         return Meaning(f"CSB1 started/restarted: {line[2:-1].strip()}", RESTART)
+
+    if line == "<R>" and to_board:
+        return Meaning("read the loco address on the PROG track", LOCO)
+    match = _PROG_READ_RE.match(line)
+    if match and not to_board:
+        cab = int(match.group(1))
+        return Meaning(f"PROG track loco address: {cab}" if cab > 0
+                       else "PROG track: no loco answered the address read", LOCO)
 
     if line == "<X>":
         return Meaning("CSB1 error: last command not understood or failed", ERROR)

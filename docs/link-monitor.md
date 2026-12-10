@@ -148,6 +148,25 @@ joins a block end (`north_main.A`, named as in `map.toml`) to a turnout leg (`T1
 `T1.straight` = closed, `T1.diverging` = thrown). Each lamp is a circle with
 `data-signal="<block>.<end>"` in `track-plan.svg`; the plan is refused if a lamp is missing.
 
+### Programming track
+
+The plan draws the programming track: a 1 ft piece at the exact centre of the table, assumed to
+run parallel to the straights. Under it, and in the list under BLOCKS, the monitor shows whether a
+loco is on it, from what the CSB1 says to any program (with usbmon, whichever has the port):
+
+| Seen | Shown |
+|---|---|
+| `<r 6313>`, the reply to an address read `<R>` (for example `R` typed in the WebThrottle's Direct Command box, or a DecoderPro read) | **6313 on it** (red, thick) |
+| `<r -1>`: nothing answered the address read | empty |
+| `<* TRACK B NORMAL (after ...) 41mA *>` after power-on, at least `min_ma` (10) | **loco on it** (red; the number is kept if it was read before) |
+| the same, below `min_ma` | empty |
+| nothing yet, or a CSB1 restart | unknown (faded, `?`) |
+
+The current reading is a hint, not proof: anything that draws current on the PROG output counts,
+and the CSB1 only prints it after a power-on alert. An address read is definite. Which output is
+the programming track comes from `[prog] track` in `diagram.toml` (B) and follows the CSB1's track
+manager replies (`<= B PROG>`). The monitor never sends `<R>` itself.
+
 ### Turnouts: assumed closed until the servos are fitted
 
 `turnouts_reported = false` in `diagram.toml` (the setting now) means there are no turnout servos:
