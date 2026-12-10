@@ -1,0 +1,34 @@
+# Speed zones for automated runs on the oval, for the KITT throttle's semi-auto mode
+# (services/pi_services/throttle_modes.py, docs/throttle-design.md).
+#
+# In semi-auto a person may change the speed of a train on an automated run, but only in blocks
+# whose zone is "free". In a "locked" block the run keeps its own speed (for example approaching
+# the sidings where beer is loaded and unloaded). A block not listed is locked. Debug mode ignores
+# zones.
+#
+# route  the EX-RAIL route that starts the run (as in the flashed sketch), so the throttle knows
+#        which run a loco is on.
+
+[[routes]]
+name = "Lap test (6313)"
+route = 101
+
+[[routes.zones]]
+blocks = ["west_curve", "east_curve", "north_main", "north_bypass", "south_main", "south_bypass"]
+speed = "free"
+why = "the test lap has no loading points"
+
+# The beer delivery run is not built yet. When it is, list its blocks, for example:
+#
+# [[routes]]
+# name = "Beer delivery"
+# route = 103
+#
+# [[routes.zones]]
+# blocks = ["north_main", "east_curve"]
+# speed = "free"
+#
+# [[routes.zones]]
+# blocks = ["delivery_spur"]
+# speed = "locked"
+# why = "approaching the loading siding: the run sets the speed"
