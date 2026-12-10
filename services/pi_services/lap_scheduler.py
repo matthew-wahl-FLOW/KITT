@@ -321,7 +321,7 @@ def describe_lap(sketch: pathlib.Path = dm.DEFAULT_SKETCH) -> str:
     lap_ms, speed = read_lap_settings(sketch)
     lap = f"{lap_ms / 1000:g} s" if lap_ms is not None else "LAP_TIME_MS"
     spd = str(speed) if speed is not None else "LAP_SPEED"
-    return (f"lights and bell on, horn x3, forward at speed {spd} for {lap}, stop, bell and lights off "
+    return (f"lights and bell on, horn x3, forward at speed {spd} for {lap}, stop, horn x3, bell and lights off "
             "(EX-RAIL SEQUENCE 201 via ROUTE 101, loco 6313)")
 
 
@@ -591,6 +591,13 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def _login_name() -> Optional[str]:
+    try:
+        return getpass.getuser()
+    except Exception:
+        return None
+
+
 def cmd_supervised(args) -> int:
     """One live lap with a person at the terminal confirming each step (supervised_lap.py)."""
     if not sys.stdin.isatty():
@@ -602,12 +609,16 @@ def cmd_supervised(args) -> int:
         raise ScheduleError("LAP_TIME_MS was not found in the sketch")
     port = args.port or dmap.site.csb1_port
     baud = args.baud or dmap.site.csb1_baud
-    print("SUPERVISED LIVE LAP: this drives the real train. A person must watch the whole run.")
-    print(f"Lap: {describe_lap()}.")
-    print(f"CSB1 port: {port} at {baud} baud. Expected run: about {sl.expected_run_s(lap_ms):.0f} s.")
-    print("Press Ctrl-C at any time: track power goes off and the lap is killed.")
+    layout_note = " (use --layout full for the full-size layout)" if args.layout == "test" else ""
+    print("SUPERVISED LIVE LAP: this drives the real train.")
+    lap = describe_lap()
+    print(sl.bullets("The lap:", (f"{lap[:1].upper()}{lap[1:]}.", f"Expected run: about {sl.expected_run_s(lap_ms):.0f} s.",
+                                  f"CSB1 port: {port} at {baud} baud.", f"Layout: {args.layout}{layout_note}.")))
+    print(sl.bullets("Safety:", ("A person must watch the whole run.",
+                                 "Press Ctrl-C at any time: track power goes off and the lap is killed.")))
+    layout, names = args.layout, []
     try:
-        layout, names = sl.preflight(input, print)
+        layout, names = sl.preflight(input, print, layout=args.layout, name=args.name, checked=args.checked)
     except (sl.Aborted, KeyboardInterrupt, EOFError) as exc:
         print(f"\nCancelled before the port was opened: {exc or 'Ctrl-C'}. Nothing was sent.")
         return 1
@@ -638,7 +649,8 @@ def cmd_supervised(args) -> int:
                 print("TRACK POWER OFF WAS NOT CONFIRMED: pull track power by hand and check the train.")
         else:
             print("The port was not opened; nothing was sent.")
-        sl.append_log(args.log, layout, names, result, runner.restarted_on_open if runner.opened else None)
+        sl.append_log(args.log, layout, names, result, runner.restarted_on_open if runner.opened else None,
+                      checklist="flag" if args.checked else "typed")
     return code
 
 
@@ -682,6 +694,12 @@ def main(argv: Optional[list] = None) -> int:
                        help="dispatch map (default: DISPATCH_MAP_FILE or the example map)")
     p_sup.add_argument("--port", help="CSB1 serial port, overriding the map (for example /dev/ttyUSB0)")
     p_sup.add_argument("--baud", type=int, choices=dcc.SUPPORTED_BAUDS, help="baud rate, overriding the map")
+    p_sup.add_argument("--layout", choices=("test", "full"), default="test",
+                       help="test track (one person) or full-size layout (two people, e-stop) (default: %(default)s)")
+    p_sup.add_argument("--name", default=os.environ.get("KITT_OPERATOR") or _login_name(),
+                       help="operator name for the log (default: KITT_OPERATOR, else your login: %(default)s)")
+    p_sup.add_argument("--checked", action="store_true",
+                       help="test track only: you confirm the checklist on the command line instead of typing y")
     p_sup.add_argument("--log", type=pathlib.Path, default=sl.DEFAULT_LOG,
                        help="append a record of each run here (default: %(default)s)")
 
