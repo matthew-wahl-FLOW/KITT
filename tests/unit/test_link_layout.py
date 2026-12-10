@@ -67,10 +67,12 @@ class OvalDiagramTests(unittest.TestCase):
         sketch_ids = {v for k, v in manifest.aliases.items() if k.startswith("T_")}
         self.assertEqual(set(lay.load_layout(OVAL).turnouts.values()), sketch_ids)
 
-    def test_real_wiring_has_no_detectors_and_no_reader_yet(self) -> None:
+    def test_real_wiring_has_one_detector_and_no_reader_yet(self) -> None:
         state = lay.LayoutState(lay.load_layout(OVAL))
         feed(state, "<Q 101>", "<Q 1>", "<Q 40>")
-        self.assertTrue(all(s == lay.NO_DETECTOR for _, s, _, _ in state.block_lines()))
+        states = {title: s for title, s, _, _ in state.block_lines()}
+        self.assertEqual(states["B1 west curve"], lay.UNKNOWN)   # its detector is the Mega's B1 channel, no report yet
+        self.assertTrue(all(s == lay.NO_DETECTOR for title, s in states.items() if title != "B1 west curve"))
         self.assertFalse(state.update("rfid", "rx", "TAG 0A1B2C3D4E", 1.0))
         self.assertNotIn("━", drawn(state))
 
@@ -174,6 +176,36 @@ class TrainLabelTests(unittest.TestCase):
         state.blocks["east_curve"].train = "6313"
         feed(state, "TAG 0A1B2C3D4E", link="rfid")
         self.assertEqual(self.trains(state), {"B1": "6313"})
+
+
+class MegaChannelTests(unittest.TestCase):
+    """A block detector on an Arduino Mega reports OCC lines on the rfid link (see mega_feed.py)."""
+
+    def test_west_curve_is_the_mega_channel_b1(self) -> None:
+        self.assertEqual(lay.load_layout(OVAL).mega_channels, {"west_curve": "B1"})
+
+    def test_occ_lines_set_the_block_and_its_lamps(self) -> None:
+        state = lay.LayoutState(lay.load_layout(OVAL))
+        self.assertEqual(state.block_state("west_curve"), lay.UNKNOWN)
+        self.assertTrue(state.update("rfid", "rx", "OCC B1 OCCUPIED", 1.0))
+        self.assertEqual(state.block_state("west_curve"), lay.OCCUPIED)
+        aspects = state.signal_aspects()
+        self.assertEqual(aspects["west_curve.A"], "red")         # its own block is occupied
+        # The other blocks have no detector, so they are unknown, and unknown never shows clear: every lamp is red.
+        self.assertEqual(set(aspects.values()), {"red"})
+        self.assertTrue(state.update("rfid", "rx", "OCC B1 CLEAR", 2.0))
+        self.assertEqual(state.block_state("west_curve"), lay.FREE)
+
+    def test_other_channels_and_other_links_are_ignored(self) -> None:
+        state = lay.LayoutState(lay.load_layout(OVAL))
+        self.assertFalse(state.update("rfid", "rx", "OCC B9 OCCUPIED", 1.0))   # no such channel
+        self.assertFalse(state.update("csb1", "rx", "OCC B1 OCCUPIED", 1.0))   # not the Mega's link
+        self.assertEqual(state.block_state("west_curve"), lay.UNKNOWN)
+
+    def test_a_block_with_a_mega_channel_is_not_no_detector(self) -> None:
+        state = lay.LayoutState(lay.load_layout(OVAL))
+        self.assertNotEqual(state.block_state("west_curve"), lay.NO_DETECTOR)
+        self.assertEqual(state.block_state("east_curve"), lay.NO_DETECTOR)
 
 
 class DiagramValidationTests(unittest.TestCase):

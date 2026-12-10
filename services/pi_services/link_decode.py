@@ -53,6 +53,7 @@ _TURNOUT_RE = re.compile(r"^<H (\d{1,5}) ([01])>$")
 _EXRAIL_RE = re.compile(r"^</ ?(START|FREE|RESERVE|KILL|PAUSE|RESUME|LATCH|UNLATCH)(?: (.*))?>$")
 _THROTTLE_RE = re.compile(r"^<t (\d{1,5}) (-?\d{1,3}) ([01])>$")
 _TAG_RE = re.compile(r"^TAG ([0-9A-Fa-f]{10})$")
+_OCC_RE = re.compile(r"^OCC ([A-Za-z][A-Za-z0-9_-]{0,31}) (OCCUPIED|CLEAR)$")
 _BYTES_RE = re.compile(r"^BYTES:((?:\s+[0-9A-Fa-f]{2})+)\s*$")
 _STX, _ETX = 0x02, 0x03
 
@@ -201,6 +202,10 @@ def describe_rfid(direction: str, line: str) -> Meaning:
     raw = _BYTES_RE.match(line) if direction == "rx" else None
     if raw:
         return Meaning(describe_reader_bytes(bytes(int(h, 16) for h in raw.group(1).split())), READER)
+    occ = _OCC_RE.match(line)
+    if occ:
+        state = "occupied" if occ.group(2) == "OCCUPIED" else "clear"
+        return Meaning(f"block detector {occ.group(1)} reports {state}", SENSOR)
     match = _TAG_RE.match(line)
     if match:
         return Meaning(f"tag {match.group(1).upper()} read", TAG)

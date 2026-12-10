@@ -48,6 +48,8 @@ SCHEMA_VERSION = 1
 _TURNOUT_RE = re.compile(r"^<H (\d{1,5}) ([01])>$")
 _TAG_RE = re.compile(r"^TAG ([0-9A-Fa-f]{10})$")
 _CODE_KEYS = {"block", "label", "turnout", "leg", "turnout_label", "gap"}
+# A Mega block detector (firmware/arduino/bd20_occupancy) on the rfid link, for example "OCC B1 OCCUPIED".
+_OCC_RE = re.compile(r"^OCC ([A-Za-z][A-Za-z0-9_-]{0,31}) (OCCUPIED|CLEAR)$")
 _TOP_KEYS = {"schema_version", "title", "plan", "turnouts_reported", "views", "turnouts", "rfid", "codes"}
 
 # Occupied track is drawn with heavy lines and a block with no detector or unknown state with
@@ -112,6 +114,7 @@ class Diagram:
     rfid_block: str = ""
     tags: Mapping[str, str] = field(default_factory=dict)   # upper-case tag -> train name
     signals: Optional[sig.Track] = None    # block-entrance lamps, from block_signals.toml
+    mega_channels: Mapping[str, str] = field(default_factory=dict)   # block -> Mega channel, from block_signals.toml
 
     def view_for(self, width: int, height: int) -> View:
         """The largest view that fits, else the smallest."""
@@ -166,10 +169,12 @@ def _parse_codes(raw, blocks: Mapping[str, BlockInfo], turnouts: Mapping[str, in
     return out
 
 
-def parse_diagram(data: dict, dmap: dm.DispatchMap, signals_table: Optional[dict] = None) -> Diagram:
+def parse_diagram(data: dict, dmap: dm.DispatchMap, signals_table: Optional[dict] = None,
+                  mega_channels: Optional[Mapping[str, str]] = None) -> Diagram:
     """Validate diagram.toml data against the dispatch map. Pure function, no I/O.
 
     signals_table is the connections from the layout folder's block_signals.toml, or None for no lamps.
+    mega_channels maps each block whose detector is a Mega channel to that channel's name.
     """
     if "signals" in data:
         raise LayoutError("diagram: [signals] now lives in block_signals.toml in this folder; remove it from diagram.toml")
@@ -226,6 +231,10 @@ def parse_diagram(data: dict, dmap: dm.DispatchMap, signals_table: Optional[dict
     plan = data.get("plan")
     if plan is not None and (not isinstance(plan, str) or not plan.endswith(".svg") or "/" in plan):
         raise LayoutError("plan must be the name of an .svg file in the layout folder")
+    mega_channels = dict(mega_channels or {})
+    for block in mega_channels:
+        if block not in blocks:
+            raise LayoutError(f"block_signals.toml: block '{block}' has a Mega channel but is not in map.toml")
     signals = None
     if signals_table is not None:
         try:
@@ -235,7 +244,7 @@ def parse_diagram(data: dict, dmap: dm.DispatchMap, signals_table: Optional[dict
     return Diagram(title=str(title), views=tuple(views), codes=codes, blocks=blocks, turnouts=turnouts,
                    turnouts_reported=reported, plan=pathlib.Path(plan) if plan else None,
                    adjacent={k: frozenset(v) for k, v in adjacent.items()}, rfid_block=rfid_block, tags=tags,
-                   signals=signals)
+                   signals=signals, mega_channels=mega_channels)
 
 
 def _parse_view(raw, index: int, codes: Mapping[str, Cell], blocks: Mapping[str, BlockInfo]) -> View:
@@ -288,13 +297,14 @@ def _neighbours(view: View, codes: Mapping[str, Cell]):
                     yield a, b
 
 
-def _read_signals(path: pathlib.Path) -> Optional[dict]:
-    """The connections of the block signal controller's layout file, or None when there is no such file.
+def _read_block_signals(path: pathlib.Path) -> Tuple[Optional[dict], Dict[str, str]]:
+    """The connections and the Mega detector channels of the block signal controller's layout file.
 
-    Only `connections` is read here. The rest of that file belongs to the controller.
+    Returns (None, {}) when there is no such file. Other keys belong to the controller and are not read.
+    A block whose occupancy is kind "mega" reports through the channel named there: block -> channel.
     """
     if not path.exists():
-        return None
+        return None, {}
     try:
         with open(path, "rb") as handle:
             data = tomllib.load(handle)
@@ -302,7 +312,20 @@ def _read_signals(path: pathlib.Path) -> Optional[dict]:
         raise LayoutError(f"cannot read {path}: {exc}") from exc
     if "connections" not in data:
         raise LayoutError(f"{path}: connections is required")
-    return {"connections": data["connections"]}
+    channels: Dict[str, str] = {}
+    channel_block: Dict[str, str] = {}
+    for index, block in enumerate(data.get("blocks", []), start=1):
+        occupancy = block.get("occupancy", {}) if isinstance(block, dict) else {}
+        if not isinstance(occupancy, dict) or occupancy.get("kind") != "mega":
+            continue
+        block_id, channel = block.get("id"), occupancy.get("name")
+        if not isinstance(block_id, str) or not isinstance(channel, str):
+            raise LayoutError(f"{path}: blocks #{index} with a mega occupancy need an id and a name")
+        if channel in channel_block:
+            raise LayoutError(f"{path}: Mega channel {channel} is used by blocks {channel_block[channel]} and {block_id}")
+        channel_block[channel] = block_id
+        channels[block_id] = channel
+    return {"connections": data["connections"]}, channels
 
 
 def load_layout(folder=DEFAULT_LAYOUT) -> Diagram:
@@ -317,7 +340,8 @@ def load_layout(folder=DEFAULT_LAYOUT) -> Diagram:
             data = tomllib.load(handle)
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise LayoutError(f"cannot read {folder / 'diagram.toml'}: {exc}") from exc
-    diagram = parse_diagram(data, dmap, _read_signals(folder / "block_signals.toml"))
+    signals_table, mega_channels = _read_block_signals(folder / "block_signals.toml")
+    diagram = parse_diagram(data, dmap, signals_table, mega_channels)
     if diagram.plan is not None:
         diagram = replace(diagram, plan=folder / diagram.plan)
     return diagram
@@ -353,6 +377,7 @@ class LayoutState:
         self.csb1_link: Optional[str] = None      # "open", "closed", "LINK DOWN"
         self.restart_ts: Optional[float] = None
         self._by_sensor = {b.sensor: name for name, b in diagram.blocks.items() if b.sensor is not None}
+        self._by_channel = {channel: name for name, channel in diagram.mega_channels.items()}
         self._by_turnout_id = {ident: name for name, ident in diagram.turnouts.items()}
 
     def _fresh_turnouts(self) -> Dict[str, Optional[TurnoutSeen]]:
@@ -375,13 +400,7 @@ class LayoutState:
                 name = self._by_sensor.get(event[0])
                 if name is None:
                     return False
-                seen = self.blocks[name]
-                was = seen.occupied
-                seen.occupied, seen.ts = event[1] == "ACTIVE", ts
-                if not seen.occupied:
-                    seen.train = seen.train_ts = None
-                elif not was and seen.train is None:
-                    self._follow_into(name, ts)
+                self._set_occupied(name, event[1] == "ACTIVE", ts)
                 return True
             match = _TURNOUT_RE.match(line) if self.diagram.turnouts_reported else None
             if match:
@@ -397,6 +416,13 @@ class LayoutState:
                 return True
             return False
         if link == "rfid":
+            occ = _OCC_RE.match(line)
+            if occ:
+                name = self._by_channel.get(occ.group(1))
+                if name is None:
+                    return False
+                self._set_occupied(name, occ.group(2) == "OCCUPIED", ts)
+                return True
             match = _TAG_RE.match(line)
             if not match or not self.diagram.rfid_block:
                 return False
@@ -412,6 +438,17 @@ class LayoutState:
             return True
         return False
 
+    def _set_occupied(self, name: str, occupied: bool, ts: float) -> None:
+        """A block's detector reported. Clearing it drops the train label; becoming occupied with no label
+        picks up a train from an occupied neighbour (see _follow_into)."""
+        seen = self.blocks[name]
+        was = seen.occupied
+        seen.occupied, seen.ts = occupied, ts
+        if not seen.occupied:
+            seen.train = seen.train_ts = None
+        elif not was and seen.train is None:
+            self._follow_into(name, ts)
+
     def _follow_into(self, name: str, ts: float) -> None:
         """A block just became occupied: if exactly one train is labelled on an occupied
         neighbour, that train has moved in (it now spans both blocks)."""
@@ -422,7 +459,7 @@ class LayoutState:
             seen.train, seen.train_ts = trains.pop(), ts
 
     def block_state(self, name: str) -> str:
-        if self.diagram.blocks[name].sensor is None:
+        if self.diagram.blocks[name].sensor is None and name not in self.diagram.mega_channels:
             return NO_DETECTOR
         occupied = self.blocks[name].occupied
         return UNKNOWN if occupied is None else OCCUPIED if occupied else FREE
