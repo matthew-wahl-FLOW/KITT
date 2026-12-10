@@ -598,6 +598,28 @@ def _login_name() -> Optional[str]:
         return None
 
 
+def ask_with_default(prompt: str, default: str = "") -> str:
+    """input() with `default` already typed after the prompt, so Enter accepts it and Backspace edits it.
+    Without readline, the default is shown in brackets and an empty answer takes it."""
+    if not default:
+        return input(prompt)
+    try:
+        import readline
+    except ImportError:
+        answer = input(f"{prompt}[{default}] ")
+        return answer if answer.strip() else default
+
+    def prefill() -> None:
+        readline.insert_text(default)
+        readline.redisplay()
+
+    readline.set_pre_input_hook(prefill)
+    try:
+        return input(prompt)
+    finally:
+        readline.set_pre_input_hook(None)
+
+
 def cmd_supervised(args) -> int:
     """One live lap with a person at the terminal confirming each step (supervised_lap.py)."""
     if not sys.stdin.isatty():
@@ -616,16 +638,17 @@ def cmd_supervised(args) -> int:
                                   f"CSB1 port: {port} at {baud} baud.", f"Layout: {args.layout}{layout_note}.")))
     print(sl.bullets("Safety:", ("A person must watch the whole run.",
                                  "Press Ctrl-C at any time: track power goes off and the lap is killed.")))
-    layout, names = args.layout, []
+    layout, names, mute = args.layout, [], None
     try:
-        layout, names = sl.preflight(input, print, layout=args.layout, name=args.name, checked=args.checked)
+        layout, names, mute = sl.preflight(ask_with_default, print, layout=args.layout, name=args.name,
+                                           checked=args.checked)
     except (sl.Aborted, KeyboardInterrupt, EOFError) as exc:
         print(f"\nCancelled before the port was opened: {exc or 'Ctrl-C'}. Nothing was sent.")
         return 1
     transport = dcc.SupervisedSerialTransport(port, baud, dmap.site.command_timeout_s,
                                               allowed_commands=sl.SUPERVISED_COMMANDS, arm_live=True,
                                               tap=lt.LinkTap("csb1", program="lap_scheduler supervised"))
-    runner = sl.SupervisedLap(transport, lap_ms, ask=input, say=print)
+    runner = sl.SupervisedLap(transport, lap_ms, ask=ask_with_default, say=print, mute=mute)
     result, code = "error", 2
     try:
         result = runner.run()
@@ -650,7 +673,7 @@ def cmd_supervised(args) -> int:
         else:
             print("The port was not opened; nothing was sent.")
         sl.append_log(args.log, layout, names, result, runner.restarted_on_open if runner.opened else None,
-                      checklist="flag" if args.checked else "typed")
+                      checklist="flag" if args.checked else "typed", mute=mute)
     return code
 
 
