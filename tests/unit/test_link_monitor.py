@@ -697,6 +697,23 @@ class ViewerTests(unittest.TestCase):
         lm.scan_holders(state, {"csb1": dev, "rfid": "/nonexistent/b"}, str(proc))
         self.assertEqual(state.blind_reason("csb1"), "no program has the port open")
 
+    def test_track_power_colours(self) -> None:
+        """Track power in the GUI header: ON green, OFF red, unknown yellow."""
+        no_device_open_guard(self)
+        from services.pi_services import link_monitor_gui as gui
+
+        dev = "/nonexistent/ttyKITT9"
+        cases = (
+            ("<p1>", '<span foreground="#1A7F37" weight="bold">ON</span>'),
+            ("<p0>", '<span foreground="#C62828" weight="bold">OFF</span>'),
+            ("<iDCC-EX V-5.6.6>", '<span foreground="#B45309" weight="bold">unknown (CSB1 restarted)</span>'),
+        )
+        for line, expected in cases:
+            state = lm.MonitorState()
+            state.ingest(lm.Event(ts=1.0, link="csb1", dir="open", line=dev, pid=42, prog="lap_scheduler"))
+            state.ingest(lm.Event(ts=2.0, link="csb1", dir="rx", line=line, pid=42))
+            self.assertIn(expected, gui.header_markup(state, 3.0)[1], line)
+
     def test_real_proc_scan_opens_no_device(self) -> None:
         no_device_open_guard(self)
         state = lm.MonitorState()
@@ -729,7 +746,22 @@ class RichRenderTests(unittest.TestCase):
             if not compact:
                 self.assertIn("TRACK POWER (last seen)", text)
                 self.assertIn("NOT A SAFETY DEVICE", text)
-                self.assertIn("RFID  (Pi ↔ Mega ↔ reader)", text)
+                self.assertIn("SENSORS  ·  Arduino Mega  (lift, elevator, fridge, BD20, IR, RFID)", text)
+
+    def test_track_power_colours_in_terminal(self) -> None:
+        """Terminal header: ON green, OFF red, unknown yellow (the same rule as the GUI)."""
+        from rich.console import Console
+
+        dev = "/nonexistent/ttyKITT9"
+        # Rich adds dim/bold codes before the colour code, so match the colour code and the word.
+        cases = (("<p1>", "32mON\x1b[0m"), ("<p0>", "31mOFF\x1b[0m"), ("<iDCC-EX V-5.6.6>", "33munknown"))
+        for line, expected in cases:
+            state = lm.MonitorState()
+            state.ingest(lm.Event(ts=1.0, link="csb1", dir="open", line=dev, pid=42, prog="lap_scheduler"))
+            state.ingest(lm.Event(ts=2.0, link="csb1", dir="rx", line=line, pid=42))
+            console = Console(file=io.StringIO(), width=150, height=30, color_system="standard")
+            console.print(lm.RichRenderer(compact=False, console=console).render(state, 3.0))
+            self.assertIn(expected, console.file.getvalue(), line)
 
 
 if __name__ == "__main__":

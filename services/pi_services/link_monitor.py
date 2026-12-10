@@ -56,7 +56,8 @@ TICK_S = 0.1
 
 # Device names to look for in /proc/*/fd. These are only compared as strings; never opened.
 DEFAULT_PORTS = {"csb1": "/dev/ttyUSB0", "rfid": "/dev/ttyACM0"}
-TITLES = {"csb1": "CSB1  ·  DCC-EX command station", "rfid": "ARDUINO MEGA  ·  RFID  (Pi ↔ Mega ↔ reader)"}
+TITLES = {"csb1": "CSB1  ·  DCC-EX command station",
+          "rfid": "SENSORS  ·  Arduino Mega  (lift, elevator, fridge, BD20, IR, RFID)"}
 SHORT = {"csb1": "CSB1", "rfid": "RFID"}
 FILTERS = ("all", "no noise", "important")
 DISCLAIMER = "NOT A SAFETY DEVICE: never use this screen to decide track power is off."
@@ -739,7 +740,8 @@ class RichRenderer:
             return text
 
         def power_style(v: str) -> str:
-            return "bold red" if v.startswith("ON") else "bold green" if v.startswith("OFF") else "bold yellow"
+            """Track power: ON green, OFF red, anything else (unknown, mixed, restarted) yellow."""
+            return "bold green" if v.startswith("ON") else "bold red" if v.startswith("OFF") else "bold yellow"
 
         restart = last.csb1_restart
         estop = last.estop_sent
