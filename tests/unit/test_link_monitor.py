@@ -309,9 +309,11 @@ class LapSchedulerWiringTests(unittest.TestCase):
         # prog_reader. Any other change needs the owner's say-so as well.
         self.assertEqual([p.pattern for p in dcc.ALLOWED_PATTERNS],
                          [r"^</ START [0-9]{1,5}>$", r"^<Q>$", r"^<S>$", r"^<R>$"])
+        # <F 6313 8 1> / <F 6313 8 0> (mute / unmute 6313's sound, F8) were added to the supervised lap on
+        # 2026-12-10 at the owner's request ("ask mute Y/N" before every test lap).
         self.assertEqual(sl.SUPERVISED_COMMANDS, frozenset({
             "<1 MAIN>", "</ START 101>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>",
-            "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<m 6313 0 0>"}))
+            "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<m 6313 0 0>", "<F 6313 8 1>", "<F 6313 8 0>"}))
 
 
 # --------------------------------------------------------------------------------------------
