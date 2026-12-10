@@ -141,9 +141,10 @@ verified the hash of every block it wrote. After the reset the CSB1 reported the
 `<p0>`, `"PWR Off"`), and routes `<jA 1 2 3 101 10 20 30>`. No power or motion commands were sent.
 The 45 s lap has not been run on the track yet. The 2026-12-09 flash is recorded below.
 
-**Horn change not flashed yet:** the longer horn blasts (`HORN_ON_MS` 500, `HORN_GAP_MS` 700) and
-the three blasts after the stop are in the sketch but not on the CSB1. Until it is reflashed the lap
-sounds the old 400/300 ms blasts at the start only, and the Pi waits about 4 s longer than needed.
+**Reflashed again 2026-12-10 for the horn change:** longer blasts (`HORN_ON_MS` 500, `HORN_GAP_MS`
+700) and three blasts after the stop. 459,229 bytes, every block hash verified. After the reset the
+CSB1 reported the same firmware, both outputs off and routes `<jA 1 2 3 101 10 20 30>`. No power or
+motion commands were sent. Not yet heard on the track.
 
 Flashed on 2026-12-09 from `main` at 8d20286 (the command-station momentum change), on the test
 track, with no power or motion commands sent:
