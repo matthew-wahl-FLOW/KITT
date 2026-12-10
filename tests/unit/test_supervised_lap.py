@@ -47,7 +47,7 @@ class FakeTransport:
     to START. read_line advances the fake clock when nothing is queued."""
 
     def __init__(self, clock, *, power_reply=True, start_reply="<l 6313 0 128 1>", off_reply=True, boot=(),
-                 fail_on=(), interrupt_after=None, after_power=()):
+                 fail_on=(), interrupt_after=None, after_power=(), during_lap=()):
         self.clock = clock
         self.power_reply = power_reply
         self.start_reply = start_reply
@@ -56,6 +56,7 @@ class FakeTransport:
         self.queue = collections.deque(boot)
         self.fail_on = set(fail_on)
         self.interrupt_after = interrupt_after  # seconds after START at which read_line raises KeyboardInterrupt
+        self.during_lap = sorted(during_lap)    # (seconds after START, line) the CSB1 prints during the lap
         self.started_at = None
         self.sent = []
         self.opened = self.closed = False
@@ -84,6 +85,13 @@ class FakeTransport:
             raise KeyboardInterrupt
         if self.queue:
             return self.queue.popleft()
+        if self.started_at is not None and self.during_lap:
+            at, line = self.during_lap[0]
+            due = self.started_at + at
+            if due <= self.clock.now + timeout:
+                self.during_lap.pop(0)
+                self.clock.now = max(self.clock.now, due)
+                return line
         self.clock.now += timeout
         return None
 
@@ -359,6 +367,75 @@ class RunTests(unittest.TestCase):
         self.assertIs(signal.getsignal(signal.SIGINT), before)
 
 
+# What the CSB1 printed on 2026-12-10 when the lap shorted: a fault, retries, one NORMAL, more faults.
+SHORT_START = [
+    "<* TRACK A ALERT FAULT *>",
+    "<* TRACK A FAULT PIN (100msec ignore) *>",
+    "<* TRACK A POWER OVERLOAD 5668mA (max 4998mA) detected after  100msec. Pause   40msec *>",
+    "<* Calling EXRAIL *>",
+    "<* TRACK A POWER RESTORE (after   40msec) *>",
+]
+NORMAL = "<* TRACK A NORMAL (after 20msec/20msec) 55mA *>"
+FAULT_AGAIN = "<* TRACK A FAULT PIN detected after  100msec. Pause  160msec) *>"
+
+
+class FaultDuringLapTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.clock = FakeClock(100.0)
+
+    def lap(self, events):
+        said = []
+        t = FakeTransport(self.clock, during_lap=events)
+        return t, runner(t, self.clock, "ON", "GO", say=said.append), said
+
+    def test_short_that_does_not_clear_cuts_power_after_5_s(self) -> None:
+        events = [(10.0 + i * 0.05, line) for i, line in enumerate(SHORT_START)]
+        events += [(10.4, NORMAL), (10.6, FAULT_AGAIN)] + [(11.0 + i, FAULT_AGAIN) for i in range(10)]
+        t, r, said = self.lap(events)
+        with self.assertRaisesRegex(sl.Aborted, "did not clear within 5 s"):
+            r.run()
+        stop_at = t.sent.index(sl.KILL_ALL, len(CLEAR))
+        self.assertEqual(t.sent[stop_at:], STOP)          # full stop sequence, power off
+        self.assertTrue(r.power_off_confirmed)
+        self.assertGreaterEqual(self.clock.now - t.started_at, 15.0)
+        self.assertLess(self.clock.now - t.started_at, 17.0)   # 10 s + 5 s grace, not the whole lap
+        self.assertTrue(any("TRACK FAULT" in line for line in said))
+
+    def test_short_that_clears_lets_the_lap_finish(self) -> None:
+        events = [(10.0 + i * 0.05, line) for i, line in enumerate(SHORT_START)] + [(10.4, NORMAL)]
+        t, r, said = self.lap(events)
+        self.assertEqual(r.run(), "completed after 1 track fault(s) that cleared")
+        self.assertEqual(t.sent, CLEAR + [sl.POWER_ON, sl.START] + STOP)
+        self.assertTrue(any("fault cleared" in line for line in said))
+
+    def test_returning_short_does_not_restart_the_clock(self) -> None:
+        # Fault, NORMAL, fault, NORMAL ... every second: never 5 s of normal, so it stops 5 s after the first.
+        events = []
+        for i in range(20):
+            events += [(10.0 + i, SHORT_START[0]), (10.5 + i, NORMAL)]
+        t, r, _ = self.lap(events)
+        with self.assertRaisesRegex(sl.Aborted, "did not clear"):
+            r.run()
+        self.assertLess(self.clock.now - t.started_at, 17.0)
+
+    def test_fault_watch_rules(self) -> None:
+        w = sl.FaultWatch(5.0)
+        self.assertIsNone(w.tick(0.0))
+        self.assertEqual(w.feed("<* Calling EXRAIL *>", 0.0), None)
+        self.assertEqual(w.feed(SHORT_START[2], 1.0), "fault")
+        self.assertIsNone(w.feed(SHORT_START[1], 1.1))       # same episode
+        self.assertIsNone(w.tick(5.9))
+        self.assertEqual(w.tick(6.0), "expired")
+        w = sl.FaultWatch(5.0)
+        w.feed(SHORT_START[0], 0.0)
+        w.feed(NORMAL, 0.5)
+        self.assertIsNone(w.tick(5.4))
+        self.assertEqual(w.tick(5.5), "cleared")
+        self.assertEqual(w.episodes, 1)
+        self.assertFalse(sl.FaultWatch.is_fault(NORMAL))
+        self.assertFalse(sl.FaultWatch.is_normal("<* TRACK A POWER RESTORE (after   40msec) *>"))
+
+
 class MainPowerLostTests(unittest.TestCase):
     def test_other_output_off_is_not_a_loss(self) -> None:
         for lines in (["<p1 A>", "<p0 B>", "<p1 MAIN>"], ["<p1>"],
@@ -489,6 +566,14 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(self.transport.sent, CLEAR + [sl.POWER_ON, sl.START] + STOP)
         self.assertIn("confirmed track power is off", out)
         self.assertIn("layout=test operators=Matt checklist=typed result=completed", self.log.read_text())
+
+    def test_short_during_lap_is_logged_as_cancelled(self) -> None:
+        self.transport.during_lap = [(10.0, SHORT_START[2])] + [(10.5 + i, FAULT_AGAIN) for i in range(8)]
+        code, out, _, _ = self.run_cli(["y", "ON", "GO"])
+        self.assertEqual(code, 1)
+        self.assertIn("Lap cancelled: a short or overload on the track did not clear within 5 s", out)
+        self.assertIn("confirmed track power is off", out)
+        self.assertIn("result=cancelled: a short or overload", self.log.read_text())
 
     def test_checked_run_asks_only_on_and_go(self) -> None:
         code, out, _, _ = self.run_cli(["ON", "GO"], extra=["--checked"])

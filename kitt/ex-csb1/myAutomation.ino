@@ -74,11 +74,12 @@ DONE
                             // max 3276700; 30000 and up is rounded down to 100 ms steps
 #define LAP_SPEED 25        // EX-RAIL speed: 0 stop, 1 ESTOP, 2-127 = DCC steps 1-126
 
-// Horn blasts (F2). With 400 ms on and 300 ms off, 6313's Tsunami2 sounded only two of three
-// blasts (2026-12-10; the CSB1 sent all three on/off pairs), so the gap is longer than the horn's
-// release sound and each blast is long enough to start the horn sample. Plain integers only.
+// Horn blasts (F2). 6313's Tsunami2 sounded only two of three blasts at 400 ms on / 300 ms off
+// and again at 500 / 700 (2026-12-10), although the CSB1 sent all three on/off pairs each time:
+// a blast that starts while the previous one's release sound is still playing merges into it.
+// The gap must outlast that release. Plain integers only.
 #define HORN_ON_MS 500      // each blast
-#define HORN_GAP_MS 700     // silence between blasts
+#define HORN_GAP_MS 1500    // silence between blasts
 
 // Momentum is applied by the command station (CommandStation-EX 5.5.1+), per loco, in ms per DCC
 // speed step, stored in 7 ms units. The decoder's own momentum stays off (6313: CV3 = 0, CV4 = 0),
