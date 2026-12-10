@@ -52,6 +52,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 from services.pi_services import dccex_serial as dcc
 from services.pi_services import dispatch_map as dm
 from services.pi_services import dispatcher as dp
+from services.pi_services import kitt_mute as km
 from services.pi_services import link_tap as lt
 from services.pi_services import supervised_lap as sl
 
@@ -639,16 +640,30 @@ def cmd_supervised(args) -> int:
     print(sl.bullets("Safety:", ("A person must watch the whole run.",
                                  "Press Ctrl-C at any time: track power goes off and the lap is killed.")))
     layout, names, mute = args.layout, [], None
+    saved, problem = km.read_state(args.mute_state)
+    if problem:
+        print(f"Note: the saved MUTE setting could not be read ({problem}); the Mute answer starts at N.")
+    control = km.ControlListener()
+    try:
+        control.open()      # from now on KITT LINK's MUTE button reaches this lap
+    except (km.ControlError, OSError) as exc:
+        print(f"Note: KITT LINK's MUTE button cannot reach this lap ({exc}). The Mute answer below still works.")
+        control = None
     try:
         layout, names, mute = sl.preflight(ask_with_default, print, layout=args.layout, name=args.name,
-                                           checked=args.checked)
+                                           checked=args.checked, mute_default=saved.muted)
     except (sl.Aborted, KeyboardInterrupt, EOFError) as exc:
         print(f"\nCancelled before the port was opened: {exc or 'Ctrl-C'}. Nothing was sent.")
+        if control is not None:
+            control.close()
         return 1
+    if control is not None:
+        control.poll()      # the typed Mute answer is newer than any button press before it
+    _save_mute(mute, f"supervised lap ({names[0] if names else '?'})", args.mute_state)
     transport = dcc.SupervisedSerialTransport(port, baud, dmap.site.command_timeout_s,
                                               allowed_commands=sl.SUPERVISED_COMMANDS, arm_live=True,
                                               tap=lt.LinkTap("csb1", program="lap_scheduler supervised"))
-    runner = sl.SupervisedLap(transport, lap_ms, ask=ask_with_default, say=print, mute=mute)
+    runner = sl.SupervisedLap(transport, lap_ms, ask=ask_with_default, say=print, mute=mute, control=control)
     result, code = "error", 2
     try:
         result = runner.run()
@@ -672,9 +687,21 @@ def cmd_supervised(args) -> int:
                 print("TRACK POWER OFF WAS NOT CONFIRMED: pull track power by hand and check the train.")
         else:
             print("The port was not opened; nothing was sent.")
+        if control is not None:
+            control.close()
         sl.append_log(args.log, layout, names, result, runner.restarted_on_open if runner.opened else None,
-                      checklist="flag" if args.checked else "typed", mute=mute)
+                      checklist="flag" if args.checked else "typed", mute=runner.mute)
     return code
+
+
+def _save_mute(mute: Optional[bool], by: str, path: pathlib.Path) -> None:
+    """Remember the lap's Mute answer, so KITT LINK's MUTE button shows it. A failure only prints a note."""
+    if mute is None:
+        return
+    try:
+        km.write_state(mute, by, path)
+    except OSError as exc:
+        print(f"Note: the MUTE setting was not saved ({exc}).")
 
 
 def main(argv: Optional[list] = None) -> int:
@@ -725,6 +752,8 @@ def main(argv: Optional[list] = None) -> int:
                        help="test track only: you confirm the checklist on the command line instead of typing y")
     p_sup.add_argument("--log", type=pathlib.Path, default=sl.DEFAULT_LOG,
                        help="append a record of each run here (default: %(default)s)")
+    p_sup.add_argument("--mute-state", type=pathlib.Path, default=km.STATE_FILE,
+                       help="the remembered MUTE setting, shared with KITT LINK's MUTE button (default: %(default)s)")
 
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):

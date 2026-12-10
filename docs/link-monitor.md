@@ -12,8 +12,11 @@ the RFID side everything between the Pi, the Arduino Mega and the tag reader (ri
 
 ## Tabs (graphical window)
 
-The graphical window (`--gui`) has six tabs. Keys `1` to `6` switch between them; `--tab NAME`
-opens on one. Every tab is view only: none of them can send anything to a board.
+The graphical window (`--gui`) has seven tabs. Keys `1` to `7` switch between them; `--tab NAME`
+opens on one. No tab can send anything to a board. Two controls reach *other programs* (never the
+CSB1): the Debug tab starts the supervised lap as its own program and can send it Ctrl-C, and the
+MUTE button along the top saves the mute setting and asks a running lap to apply it. See "Debug tab"
+and "MUTE button" below.
 
 | Tab | What it shows |
 |---|---|
@@ -23,6 +26,7 @@ opens on one. Every tab is view only: none of them can send anything to a board.
 | **Wiring (draft)** | The power and logic wiring drawings, with a wire number on each line and a wire schedule underneath (pins, voltage, wire colour). |
 | **Schedule** | Every timed or automatic job and the train it drives: the timed lap test (run times, next run, last run, whether `lap_scheduler serve` is running and in which mode), the supervised lap (its log), the PROG track reader, the CSB1's own EX-RAIL routes and automations from the flashed sketch, and the beer delivery (PLACEHOLDER until it is built). Select a row for details. |
 | **Statistics** | Total beers, total volume, delivery distance and deliveries, the weekly and all-time leaderboards, deliveries per train, and the test laps run. |
+| **Debug** | Every route and automation under a descriptive name, the last route run, ★ quick-access pins; the supervised test lap in a terminal on the tab with a STOP LAP button; and a live readout of the CSB1 link, the Mega link and every sensor. |
 
 The System and Wiring tabs both draw `hardware/wiring/kitt-system.toml`. **It is a draft.** Items
 taken from KITT's firmware and BOM notes are drawn solid, but they have not been checked against
@@ -35,6 +39,73 @@ python3 -m services.pi_services.link_system --write
 
 `services/pi_services/link_sensors.py` keeps each sensor's newest and previous readings, and
 `services/pi_services/link_system.py` loads and draws the system file. Neither opens a device.
+
+### Debug tab
+
+**Routes (left).** Every `ROUTE` and `AUTOMATION` in the flashed sketch, under its descriptive name
+from `kitt/routes/routes.toml` (Pi only, see `docs/routes.md`). For each one:
+
+- what it does, read from the sketch (turnouts, blocks, sensors, the loco it sends out);
+- when the Pi last started it (`</ START n>` seen on the CSB1 link, and what the CSB1 answered),
+  and for route 101 the newest supervised lap from its log. KITT LINK reloads its own log at
+  start-up, so this survives a restart;
+- whether it can be started from here: **supervised lap** (101), **needs debug mode** (the
+  Throttle window, Pi password) or **blocked**, with the reason. Routes that set turnouts are
+  blocked until each turnout's IR foul check exists.
+
+The **LAST ROUTE RUN** line shows the newest one. **★ pins** across the top give quick access:
+click one to select that route. Select a route and press **Pin** or **Unpin** to change them. The
+pins are kept in `services/data/link_debug.json`; until someone changes them, the routes marked
+`pinned = true` in `routes.toml` are shown (101 and 1). KITT LINK only sees routes the Pi starts.
+A route started inside the CSB1 by another EX-RAIL task never crosses the serial link.
+
+**Supervised test lap (top right).** **▶ Run supervised test lap** (or **Run this route** on route
+101) starts exactly the terminal command from `docs/lap-test.md`:
+
+```bash
+python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0
+```
+
+It runs in a terminal on the tab, so the lap's own checks all stay: the test-track checklist, the
+Mute question, `ON`, `GO`, the CSB1's replies line by line, and the stop sequence with power off
+confirmed. Type into the terminal as you would in any terminal (Ctrl-C works there too). The lap
+is its own program and owns the CSB1 port; KITT LINK never writes to the CSB1.
+
+- **■ STOP LAP** sends the lap Ctrl-C (SIGINT), whether it was started here or from another
+  terminal. The lap then kills its tasks, e-stops, turns track power off and says whether the CSB1
+  confirmed it. Only processes whose command line is `lap_scheduler supervised` are signalled.
+- The start button is off while a lap is already running, while another program (the WebThrottle,
+  JMRI, a throttle) holds the CSB1 port, and in `--demo` or `--replay`.
+- Closing KITT LINK while a lap runs on the tab asks first. "Stop the lap and close" sends it
+  Ctrl-C and closes once its stop sequence has finished (at most 30 s). If KITT LINK is killed
+  instead, the terminal closes and the lap receives SIGHUP, which runs the same stop sequence.
+- The terminal widget needs `gir1.2-vte-2.91` (`sudo apt install gir1.2-vte-2.91`, once). Without
+  it, the button opens the lap in an `lxterminal` window instead, with the same behaviour. That
+  window stays open after the lap ends so its last lines can be read.
+
+**Live readout (bottom right).** The CSB1 link, the Mega link and every sensor, updating as on the
+Monitor and Sensors tabs.
+
+### MUTE button
+
+Along the top of every tab. One press mutes the sound of every loco with a checked mute function,
+and the next press brings it back. Nothing else changes: route, speed, direction, lights, turnouts
+and EX-RAIL tasks carry on.
+
+- **Which locos:** those with `mute = <function>` in `kitt/locos/roster.toml`, set only once it has
+  been read from the decoder or its JMRI roster entry (6313: F8). Every other loco, and every loco
+  the CSB1 reports that isn't in the roster, is **skipped and named** beside the button. F8 is
+  never assumed.
+- **Remembered** in `services/data/mute_state.json` across restarts of KITT LINK, the lap and the CSB1.
+- **How it reaches the train:** KITT LINK never writes to the CSB1. While a supervised lap runs,
+  the button asks that lap (a datagram to its control socket), and the lap sends `<F 6313 8 1>` or
+  `<F 6313 8 0>` through its own allowlist. With no lap running, the setting is only saved: the
+  next lap's Mute question starts with it and sends it right after power-on. The line beside the
+  button says which of these happened, and its tooltip shows the last mute command seen on the link.
+- A request reaches the lap at its next read of the CSB1, so it waits while the lap is waiting at a
+  prompt, and it's ignored once the stop sequence has started.
+- Not covered yet: when the Throttle window (or later the dispatch service) owns the port, it
+  should apply the same saved setting. That comes with those programs.
 
 ### Where the Schedule and Statistics figures come from
 
@@ -478,3 +549,16 @@ broken tap and a real tap; the decoder case table; a static check that `link_mon
 `link_decode`, `link_tap`, `link_layout`, `link_plan`, `link_signals`, `link_usbmon` and `link_monitor_gui` never open `/dev/tty*` or import a write path; and that the viewer runs
 headless in `--demo` and live from the socket. No test opens a real serial device (the transport
 tests use an `os.openpty()` pair, as `test_dispatch.py` does).
+
+`tests/unit/test_link_debug.py` covers the Debug tab and the MUTE button:
+- the route list, its names and its start rules (every route in the flashed sketch must have a name);
+- the route history and the lap log with and without `mute=`;
+- the lap launcher: the one fixed command, SIGINT only to `lap_scheduler supervised` processes, and
+  a PID re-checked before the signal;
+- pins, and the saved MUTE setting;
+- the mute request socket, which accepts only mute on or off;
+- a static check that the window starts no program but the lap and the Throttle window, and
+  signals nothing but SIGINT from `stop_laps`.
+
+`tests/unit/test_supervised_lap.py` checks that a MUTE request changes only F8: before power-on,
+during the lap, never during the stop sequence, and that a broken socket never stops a lap.

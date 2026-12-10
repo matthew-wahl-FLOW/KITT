@@ -50,6 +50,7 @@ class RosterLoco:
     picture: Optional[pathlib.Path] = None
     tag: str = ""            # RFID tag id (10 hex digits), "" if none
     colour: str = ""         # body colour of its map icon, "#RRGGBB"
+    mute: Optional[int] = None   # the function that mutes its sound, checked on the decoder; None = not checked
 
     @property
     def label(self) -> str:
@@ -104,8 +105,11 @@ def load_roster(path=ROSTER) -> Tuple[Dict[int, RosterLoco], str]:
             colour = str(raw.get("colour", ""))
             if colour and not re.fullmatch(r"#[0-9A-Fa-f]{6}", colour):
                 raise ValueError(f"colour {colour!r} is not #RRGGBB")
+            mute = raw.get("mute")
+            if mute is not None and (isinstance(mute, bool) or not isinstance(mute, int) or not 0 <= mute <= 68):
+                raise ValueError(f"mute must be a function number 0-68, not {mute!r}")
             out[ident] = RosterLoco(ident, str(raw.get("name", "")), str(raw.get("model", "")),
-                                    str(raw.get("road", "")), pic, str(raw.get("tag", "")).upper(), colour)
+                                    str(raw.get("road", "")), pic, str(raw.get("tag", "")).upper(), colour, mute)
         except (KeyError, TypeError, ValueError) as exc:
             return out, f"{path.name} locos[{i}]: {exc}"
     return out, ""

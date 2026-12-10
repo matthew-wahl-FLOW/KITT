@@ -43,6 +43,7 @@ from typing import Callable, Deque, Dict, Iterable, List, Optional, Sequence, Tu
 from services.pi_services import link_decode as ld
 from services.pi_services import link_layout as lay
 from services.pi_services import link_locos as llo
+from services.pi_services import link_routes as lro
 from services.pi_services import link_sensors as lsn
 from services.pi_services import link_tap as lt
 from services.pi_services import link_usbmon as um
@@ -146,6 +147,9 @@ class MonitorState:
         self.usb: Optional[um.UsbmonCapture] = None    # passive USB capture of the CSB1 link, live mode
         self.sensors = lsn.SensorBook()                # newest and previous reading per sensor
         self.locos = llo.LocoBook()                    # every loco the CSB1 reported or was told about
+        routes, _ = lro.load_routes()
+        self.routes = lro.RouteHistory(locos={r.id: r.loco for r in routes   # every </ START n> the Pi sent
+                                              if r.kind == "ROUTE" and r.loco is not None})
 
     @property
     def filter(self) -> str:
@@ -158,6 +162,7 @@ class MonitorState:
         self.last.update(event.link, event.dir, event.line, event.ts)
         self.sensors.update(event.link, event.dir, event.line, event.ts)
         self.locos.update(event.link, event.dir, event.line, event.ts, event.prog)
+        self.routes.update(event.link, event.dir, event.line, event.ts, event.prog)
         if self.layout is not None:
             self.layout.update(event.link, event.dir, event.line, event.ts)
         if not event.history:
@@ -1029,11 +1034,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="--gui: services/data folder read by the Schedule and Statistics tabs")
     p.add_argument("--webapp-data", type=pathlib.Path, default=lsn.lst.WEBAPP_DATA, metavar="DIR",
                    help="--gui: the web app's data folder (leaderboards) for the Statistics tab")
-    p.add_argument("--tab", choices=("monitor", "sensors", "system", "wiring", "schedule", "statistics"),
+    p.add_argument("--tab", choices=("monitor", "sensors", "system", "wiring", "schedule", "statistics", "debug"),
                    default="monitor",
                    help="--gui: the tab to open on")
     p.add_argument("--demo-speed", type=float, default=1.0, help=argparse.SUPPRESS)
     p.add_argument("--snapshot", type=pathlib.Path, help=argparse.SUPPRESS)
+    p.add_argument("--pick-route", help=argparse.SUPPRESS)                 # --snapshot: a route picked, "ROUTE:101"
     p.add_argument("--pick-loco", type=int, help=argparse.SUPPRESS)        # --snapshot: a loco picked   # --gui: save a PNG, off screen
     return p
 

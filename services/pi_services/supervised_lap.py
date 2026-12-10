@@ -30,6 +30,11 @@ Power-off is reported only when the CSB1 confirms it.
 
 Only the exact commands in SUPERVISED_COMMANDS can be sent (SupervisedSerialTransport).
 
+KITT LINK's MUTE button (kitt_mute.py): while the lap reads the CSB1, it also checks its control socket.
+A request changes only loco 6313's F8 (MUTE_ON / MUTE_OFF): before power-on it changes what is sent at
+power-on, after power-on it is sent at once. Requests wait while a prompt is waiting for an answer, and
+are ignored once the stop sequence has started.
+
 Python 3.11 compatible. Standard library only.
 """
 
@@ -243,9 +248,10 @@ def bullets(title: str, items: Sequence[str], width: Optional[int] = None) -> st
 TEST_CHECKLIST = bullets("Test track checklist:", TEST_CHECKLIST_ITEMS)
 
 
-def ask_mute(ask: Ask) -> bool:
-    """Mute 6313's sound for this lap? Default N (sound on). Anything but Y or N cancels."""
-    answer = ask(f"Mute loco {LAP_LOCO}'s sound for this lap (Y/N): ", "N").strip().lower()
+def ask_mute(ask: Ask, default: bool = False) -> bool:
+    """Mute 6313's sound for this lap? The pre-typed answer is the saved MUTE setting (`default`, from
+    KITT LINK's MUTE button or the last lap; N when nothing is saved). Anything but Y or N cancels."""
+    answer = ask(f"Mute loco {LAP_LOCO}'s sound for this lap (Y/N): ", "Y" if default else "N").strip().lower()
     if answer in ("y", "yes"):
         return True
     if answer in ("n", "no"):
@@ -254,7 +260,8 @@ def ask_mute(ask: Ask) -> bool:
 
 
 def preflight(ask: Ask, say: Callable[[str], None], *, layout: Optional[str] = None,
-              name: Optional[str] = None, checked: bool = False) -> Tuple[str, List[str], bool]:
+              name: Optional[str] = None, checked: bool = False,
+              mute_default: bool = False) -> Tuple[str, List[str], bool]:
     """Layout, names, checklist and mute. Returns (layout, names, mute). Raises Aborted. Opens nothing.
 
     layout and name are asked only when not given. On the test track (one person, CONTRIBUTING.md) the
@@ -271,7 +278,7 @@ def preflight(ask: Ask, say: Callable[[str], None], *, layout: Optional[str] = N
     else:
         names = [_name(ask, "Your name: ")]
     if layout == "test":
-        mute = ask_mute(ask)
+        mute = ask_mute(ask, mute_default)
         say(TEST_CHECKLIST)
         say("\n" + PORT_NOTE)
         if checked:
@@ -289,7 +296,7 @@ def preflight(ask: Ask, say: Callable[[str], None], *, layout: Optional[str] = N
     _yes(ask, f"Is loco {LAP_LOCO} on the main loop and stopped")
     _yes(ask, "Is the main loop clear of people, hands, tools and other trains")
     _yes(ask, "Will you watch the whole lap, ready to press Ctrl-C or pull track power")
-    mute = ask_mute(ask)
+    mute = ask_mute(ask, mute_default)
     say("\n" + PORT_NOTE)
     _yes(ask, "Open the port now")
     return layout, names, mute
@@ -331,11 +338,20 @@ class SupervisedLap:
 
     def __init__(self, transport, lap_ms: int, *, ask: Ask, say: Callable[[str], None],
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
-                 logger: Optional[logging.Logger] = None, mute: Optional[bool] = None) -> None:
+                 logger: Optional[logging.Logger] = None, mute: Optional[bool] = None,
+                 control=None) -> None:
         """mute: True sends MUTE_ON and False MUTE_OFF once track power is on, before GO; None sends neither.
-        Muting touches only F8: the lap's speed, route and other functions are unchanged."""
+        Muting touches only F8: the lap's speed, route and other functions are unchanged.
+
+        control: an object with ``poll() -> Optional[bool]`` (kitt_mute.ControlListener), polled while the lap
+        reads the CSB1. A request from KITT LINK's MUTE button changes the mute: before power-on it only
+        changes what is sent at power-on; once power is on it sends MUTE_ON or MUTE_OFF at once. It is not
+        polled while a prompt waits for an answer, nor during the stop sequence."""
         self._t = transport
         self._mute = mute
+        self._control = control
+        self._live = False          # track power on and the stop sequence not started: mute requests are sent
+        self._stopping = False
         self._lap_ms = lap_ms
         self._ask = ask
         self._say_raw = say
@@ -369,6 +385,7 @@ class SupervisedLap:
             if remaining <= 0:
                 return lines
             line = self._t.read_line(min(0.5, remaining))
+            self._poll_control()
             if line is None:
                 continue
             lines.append(line)
@@ -376,9 +393,41 @@ class SupervisedLap:
             if stop_when is not None and stop_when(line):
                 return lines
 
+    @property
+    def mute(self) -> Optional[bool]:
+        """The mute as it stands now: the answer before the lap, changed by any MUTE button request."""
+        return self._mute
+
+    def _poll_control(self) -> None:
+        """Apply a MUTE button request, if one came in. Only MUTE_ON and MUTE_OFF can be sent from here. A
+        broken control socket never stops the lap; a failed send raises like any other send (the stop
+        sequence then runs)."""
+        if self._control is None:
+            return
+        try:
+            request = self._control.poll()
+        except Exception:
+            return
+        if request is None or self._stopping:
+            return
+        if not self._live:
+            if request != self._mute:
+                self._mute = request
+                self._say(f"  KITT LINK MUTE button: loco {LAP_LOCO} sound will be "
+                          f"{'muted' if request else 'on'} when track power is on.")
+            return
+        if request == self._mute:
+            return
+        self._mute = request
+        self._send(MUTE_ON if request else MUTE_OFF)
+        self._say(f"  KITT LINK MUTE button: loco {LAP_LOCO} sound {'muted' if request else 'on'} "
+                  f"(F{MUTE_FUNCTION}). Nothing else changed.")
+
     def stop(self) -> bool:
         """Send the whole stop sequence, carrying on past failures. Signals are ignored while it runs.
         Sets stop_ok and power_off_confirmed. Never raises."""
+        self._stopping = True
+        self._live = False
         ok = True
         power_off_sent = False
         saved = {}
@@ -481,6 +530,7 @@ class SupervisedLap:
         if self._mute is not None:
             self._send(MUTE_ON if self._mute else MUTE_OFF)
             self._say(f"  Loco {LAP_LOCO} sound {'muted' if self._mute else 'on'} (F{MUTE_FUNCTION}).")
+        self._live = True     # track power is on: from here a MUTE button request is sent at once
         if self._ask("Type GO to start the lap (anything else cancels): ", "GO").strip() != "GO":
             raise Aborted("start not confirmed")
         self._send(START)
