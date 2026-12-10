@@ -38,6 +38,23 @@ physical topology.
 - Keep data wiring isolated from power runs.
 - Validate wiring before firmware changes.
 
+## Draft system drawing (with placeholders)
+
+`kitt-system.toml` lists every device and every power and logic connection KITT knows about.
+`kitt-power.svg` and `kitt-logic.svg` are wiring drawings generated from it, each with a wire
+schedule. `kitt-system.svg` is the whole system on one page. KITT LINK's System and Wiring tabs
+draw the same file.
+
+**These are drafts. Do not wire from them.** Solid items come from KITT's firmware and BOM notes
+and have not been checked against the layout. Grey dashed items marked PLACEHOLDER are not known
+yet. To fill one in, edit `kitt-system.toml` (set `status = "known"` once checked), then run:
+
+```bash
+python3 -m services.pi_services.link_system --write
+```
+
+A unit test fails if the SVGs are out of date with the TOML.
+
 ## Sections
 - Track power bus routes and feeder drops.
 - Accessory power bus for switches, signals, and lights.

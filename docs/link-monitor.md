@@ -10,6 +10,30 @@ the RFID side everything between the Pi, the Arduino Mega and the tag reader (ri
 > be stale, incomplete or missing entirely. **Never use this screen to decide that track power is
 > off** or that a train has stopped. Use the e-stop and look at the layout.
 
+## Tabs (graphical window)
+
+The graphical window (`--gui`) has four tabs. Keys `1` to `4` switch between them; `--tab NAME`
+opens on one. Every tab is view only: none of them can send anything to a board.
+
+| Tab | What it shows |
+|---|---|
+| **Monitor** | The track plan and the two link panes, as described below. |
+| **Sensors** | One row per sensor: track power, each track's current and alerts, the loco on the PROG track, each block detector, the RFID reader, the Mega link and the turnout positions. Each row shows the status, the reading now, the last report and the value before that. Select a row for its details and the raw line. Sensors that are planned but not wired (lift, elevator, fridge, IR, load cell, detectors B2-B6) are listed grey as PLACEHOLDER. |
+| **System** | A BMS-style drawing of the whole system: power supplies, e-stop, Pi, CSB1, Mega, sensors, track and outputs, with power (red) and logic (blue) links. Each device is coloured by what KITT LINK sees now: green OK, amber stale or not visible, red fault, grey no report yet. Click a device for its live facts, notes and connections. |
+| **Wiring (draft)** | The power and logic wiring drawings, with a wire number on each line and a wire schedule underneath (pins, voltage, wire colour). |
+
+The System and Wiring tabs both draw `hardware/wiring/kitt-system.toml`. **It is a draft.** Items
+taken from KITT's firmware and BOM notes are drawn solid, but they have not been checked against
+the layout. Everything not known yet is a grey dashed **PLACEHOLDER**. Do not wire from it. Fill
+in the placeholders in that file, then regenerate the drawings in `hardware/wiring/`:
+
+```bash
+python3 -m services.pi_services.link_system --write
+```
+
+`services/pi_services/link_sensors.py` keeps each sensor's newest and previous readings, and
+`services/pi_services/link_system.py` loads and draws the system file. Neither opens a device.
+
 ## How it works
 
 ```
