@@ -1,13 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 64" width="240" height="64">
-  <!-- EMD SD40-2, side view, nose (short hood) to the right. An original drawing for KITT LINK,
-       drawn to scale (about 3.26 units per foot: 68 ft 10 in over couplers) after looking at photos of
-       EMDX 6303 in EMD lease blue. It is not a copy of any photograph. Mirror it (scale -1, 1) to face
-       left. -->
+  <!-- EMD SD40-2, side view, nose (short hood) to the right: CEFX 3176 (Kokanee Express 2) in CEFX blue.
+       An original drawing for KITT LINK, drawn to scale (about 3.26 units per foot: 68 ft 10 in over
+       couplers). It is not a copy of any photograph. Mirror it (scale -1, 1) to face left. -->
   <defs>
     <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#3A7BCB"/>
-      <stop offset="1" stop-color="#2A64AE"/>
+      <stop offset="0" stop-color="#2C62C6"/>
+      <stop offset="1" stop-color="#1F4CA6"/>
     </linearGradient>
+    <clipPath id="nose">
+      <polygon points="200,21 230,21 233,24 233,41 200,41"/>
+    </clipPath>
   </defs>
   <!-- trucks (HTC, three axles each) and wheels -->
   <g fill="#262626">
@@ -30,19 +32,19 @@
   <!-- long hood (engine room), with the radiator section at the rear (left) -->
   <rect x="10" y="14" width="158" height="27" fill="url(#body)"/>
   <!-- radiator grilles, rear upper sides -->
-  <rect x="14" y="16" width="38" height="9" fill="#4A4540"/>
-  <g stroke="#38342F" stroke-width="0.6"><line x1="14" y1="19" x2="52" y2="19"/><line x1="14" y1="22" x2="52" y2="22"/></g>
+  <rect x="14" y="16" width="38" height="9" fill="#3E4652"/>
+  <g stroke="#2E343D" stroke-width="0.6"><line x1="14" y1="19" x2="52" y2="19"/><line x1="14" y1="22" x2="52" y2="22"/></g>
   <!-- radiator fans on the roof -->
   <g fill="#1F1F1F"><rect x="15" y="11.5" width="10" height="2.5" rx="1"/><rect x="28" y="11.5" width="10" height="2.5" rx="1"/>
     <rect x="41" y="11.5" width="10" height="2.5" rx="1"/></g>
   <!-- engine room doors -->
-  <g stroke="#245A9F" stroke-width="0.7">
+  <g stroke="#1A4190" stroke-width="0.7">
     <line x1="58" y1="17" x2="58" y2="40"/><line x1="70" y1="17" x2="70" y2="40"/><line x1="82" y1="17" x2="82" y2="40"/>
     <line x1="94" y1="17" x2="94" y2="40"/><line x1="106" y1="17" x2="106" y2="40"/><line x1="118" y1="17" x2="118" y2="40"/>
     <line x1="130" y1="17" x2="130" y2="40"/>
   </g>
   <!-- dynamic brake grille and fan, at the cab end of the long hood -->
-  <rect x="140" y="16" width="24" height="8" fill="#4A4540"/>
+  <rect x="140" y="16" width="24" height="8" fill="#3E4652"/>
   <rect x="146" y="11.5" width="12" height="2.5" rx="1" fill="#1F1F1F"/>
   <!-- exhaust stack -->
   <rect x="99" y="11" width="6" height="3" fill="#1F1F1F"/>
@@ -51,14 +53,19 @@
   <rect x="166.5" y="7.5" width="35" height="2.5" rx="1" fill="#9AA3AD"/>
   <rect x="172" y="13" width="9" height="8" fill="#CFE3F5" stroke="#1C1C1C" stroke-width="0.6"/>
   <rect x="185" y="13" width="9" height="8" fill="#CFE3F5" stroke="#1C1C1C" stroke-width="0.6"/>
-  <line x1="168" y1="25" x2="200" y2="25" stroke="#245A9F" stroke-width="0.6"/>
-  <!-- short hood (nose), lower than the long hood -->
+  <line x1="168" y1="25" x2="200" y2="25" stroke="#1A4190" stroke-width="0.6"/>
+  <!-- short hood (nose), lower than the long hood, with white chevron stripes -->
   <rect x="200" y="21" width="30" height="20" fill="url(#body)"/>
-  <polygon points="230,21 233,24 233,41 230,41" fill="#2A64AE"/>
-  <rect x="200" y="21" width="30" height="1.2" fill="#4D8ad6"/>
-  <!-- headlight and number board -->
+  <polygon points="230,21 233,24 233,41 230,41" fill="#1F4CA6"/>
+  <g clip-path="url(#nose)" fill="#FFFFFF">
+    <polygon points="208,41 214,41 226,21 220,21"/>
+    <polygon points="218,41 224,41 236,21 230,21"/>
+    <polygon points="198,41 204,41 216,21 210,21"/>
+  </g>
+  <rect x="200" y="21" width="30" height="1.2" fill="#4C80DC"/>
+  <!-- headlight -->
   <circle cx="232" cy="27" r="1.6" fill="#FFF3B0" stroke="#1C1C1C" stroke-width="0.5"/>
-  <!-- handrails and stanchions -->
+  <!-- white handrails and stanchions -->
   <g stroke="#F2F2F2" stroke-width="0.7">
     <line x1="9" y1="35" x2="166" y2="35"/><line x1="202" y1="35" x2="232" y2="35"/>
     <line x1="12" y1="35" x2="12" y2="41"/><line x1="40" y1="35" x2="40" y2="41"/><line x1="68" y1="35" x2="68" y2="41"/>
@@ -69,5 +76,5 @@
   <g fill="#1C1C1C"><rect x="8" y="46" width="5" height="4"/><rect x="227" y="46" width="5" height="4"/></g>
   <!-- road number on the cab side -->
   <text x="184" y="33" font-family="DejaVu Sans, sans-serif" font-size="7.5" font-weight="bold" fill="#FFFFFF"
-        text-anchor="middle">6303</text>
+        text-anchor="middle">3176</text>
 </svg>

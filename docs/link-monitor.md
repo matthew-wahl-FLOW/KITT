@@ -294,9 +294,28 @@ from the block the loco was last seen in before. Until that is known, both ways 
 under the table says the same in words. **Double-click** a loco to control it (the Throttle
 window). **Esc** clears the pick.
 
-`kitt/locos/roster.toml` names each loco and can give it a model, a road, a picture and an RFID tag.
-6303 has an original SD40-2 side-view drawing, `kitt/locos/sd40-2.svg`. Replace it with your own
-picture by changing `picture`.
+`kitt/locos/roster.toml` lists KITT's four locos. For each it can give a name, a train type, a
+model, a road, a picture, an RFID tag and the prototype's history.
+
+| Loco | Train | Model | Picture |
+|---|---|---|---|
+| 6313 | Kokanee beer train 1 | not known yet | none |
+| CEFX 3176 | Kokanee beer train 2 | EMD SD40-2 | `sd40-2-cefx-3176.svg` |
+| BC Rail 645 | freight | MLW M420W | `m420w-bcr-645.svg` |
+| BC Rail 688 | freight | MLW M420B (cabless booster) | `m420b-bcr-688.svg` |
+
+The pictures are original side-view drawings (not copies of photos), nose to the right. Replace one
+by changing `picture`.
+
+**Train types and right of way.** `type` is `beer`, `freight` or `passenger`. It sets the loco's
+priority: beer 1 (highest), freight 2, passenger 3; a loco with no type comes last (9). An admin can
+change a type in the Roster tab. The change is kept on the Pi in `services/data/roster_overrides.json`
+(not in git), wins over `roster.toml`, and is logged to `services/data/admin_audit.jsonl` with who,
+when, before and after. Setting a loco back to its `roster.toml` type removes the change.
+
+**History.** `[locos.history]` holds the owner, serial number, build date, the number it was built
+as, later numbers, notes and the source (the rrpicturearchives.net roster page for 3176, 645 and
+688). `link_locos.history_lines()` gives it as text. 6313's model and history are not known yet.
 
 ### Programming track
 
