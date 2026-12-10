@@ -1,0 +1,800 @@
+"""KITT Throttle window (GTK 3): drive one loco (several in debug), next to a live copy of the layout.
+
+DRY RUN. This version never opens a serial port and sends nothing to the CSB1: every command it
+would send is listed at the bottom of the window and written to services/data/throttle_audit.jsonl
+with "dry run". Arming it (sending for real) is a separate, reviewed change: the commands must be
+added to the transport's allowlist, and it must pass the bench test in docs/throttle-design.md.
+
+Left half: the loco, the modes (only the ones allowed for this loco are enabled; the others are
+greyed with the reason), speed, direction, sound, turnouts, debug's raw commands and extra locos,
+warnings, the e-stop, and what would be sent. Right half: the layout, as on KITT LINK's Monitor
+tab, with this loco and its path ahead highlighted. The layout comes from KITT LINK's live log
+(services/data/link_monitor.jsonl), so KITT LINK must be running.
+
+    python3 -m services.pi_services.throttle_gui --loco 6313
+
+KITT LINK starts it when a loco is double-clicked. Modes and rules: throttle_modes.py. Password:
+throttle_auth.py (the Pi login password). Python 3.11 compatible.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import html
+import json
+import os
+import pathlib
+import signal
+import sys
+import threading
+import time
+from typing import Callable, Dict, List, Optional, Tuple
+
+from services.pi_services import link_layout as lay
+from services.pi_services import link_locos as llo
+from services.pi_services import link_monitor as lm
+from services.pi_services import link_plan as lp
+from services.pi_services import throttle_auth as ta
+from services.pi_services import throttle_modes as tm
+
+DRY_RUN = True                    # this version can only show what it would send
+AUDIT = lm.REPO / "services" / "data" / "throttle_audit.jsonl"
+ZONES_FILE = "automation.toml"
+TICK_MS = 200
+FUNCTION_NAMES = {6313: {0: "Lights", 1: "Bell", 2: "Horn", 8: "Mute"}}
+DEFAULT_FUNCTIONS = (0, 1, 2, 3, 4, 5, 6, 7, 8)
+HISTORY = 400
+
+
+# -- reading KITT LINK's live log -------------------------------------------------------------
+
+class LogTail:
+    """New events appended to KITT LINK's JSONL log. Follows a rotation (the file replaced)."""
+
+    def __init__(self, path: pathlib.Path) -> None:
+        self.path = pathlib.Path(path)
+        self._f = None
+        self._ino: Optional[int] = None
+        self._partial = ""
+
+    def history(self, limit: int = HISTORY) -> List[lm.Event]:
+        try:
+            events = lm.read_jsonl(self.path, limit)
+        except OSError:
+            events = []
+        for event in events:
+            event.history = True
+        self._open(at_end=True)
+        return events
+
+    def _open(self, at_end: bool) -> None:
+        try:
+            self._f = open(self.path, "r", encoding="utf-8", errors="replace")
+            self._ino = os.fstat(self._f.fileno()).st_ino
+            if at_end:
+                self._f.seek(0, os.SEEK_END)
+        except OSError:
+            self._f, self._ino = None, None
+
+    def drain(self) -> List[lm.Event]:
+        try:
+            replaced = os.stat(self.path).st_ino != self._ino
+        except OSError:
+            return []
+        if self._f is None or replaced:
+            if self._f is not None:
+                self._f.close()
+            self._open(at_end=False)
+            self._partial = ""
+            if self._f is None:
+                return []
+        text = self._partial + self._f.read()
+        lines = text.split("\n")
+        self._partial = lines.pop()
+        out = []
+        for raw in lines:
+            try:
+                event = lm.Event.from_dict(json.loads(raw))
+            except ValueError:
+                continue
+            if event is not None:
+                out.append(event)
+        return out
+
+    def close(self) -> None:
+        if self._f is not None:
+            self._f.close()
+
+
+# -- the session: everything the window does, without the window ----------------------------
+
+class ThrottleSession:
+    """Modes, unlocks, refusals and the commands that would be sent. Testable without GTK."""
+
+    def __init__(self, cab: int, state: lm.MonitorState, roster, zones: Dict[int, tm.RouteZones],
+                 gate: ta.Gate, audit: Optional[pathlib.Path] = AUDIT,
+                 clock: Callable[[], float] = time.time) -> None:
+        self.cab = cab
+        self.state = state
+        self.roster = roster
+        self.zones = zones
+        self.gate = gate
+        self.audit = audit
+        self.clock = clock
+        self.mode: Optional[str] = None
+        self.interlock_on = True
+        self.extra: List[int] = []                 # debug: more locos driven at once
+        self.wanted: Dict[int, Tuple[int, bool]] = {cab: (0, True)}
+        self.functions: Dict[Tuple[int, int], bool] = {}
+        self.sent: List[Tuple[float, str, str]] = []   # (ts, command, what)
+        self.last_action = clock()
+        self.password_ok = ta.available()
+
+    # facts about a loco
+    def seen(self, cab: int) -> llo.LocoSeen:
+        return self.state.locos.locos.get(cab) or llo.LocoSeen(cab)
+
+    def automation(self, cab: int) -> Optional[llo.Automation]:
+        return self.state.locos.automation(self.seen(cab), self.clock())
+
+    def location(self, cab: int) -> llo.Location:
+        return llo.locate(self.seen(cab), self.roster, self.state.layout, self.state.locos.active(self.clock()))
+
+    def zone(self, cab: int) -> Optional[str]:
+        auto = self.automation(cab)
+        return tm.zone_at(self.zones.get(auto.route) if auto else None, self.location(cab).block)
+
+    def driven(self, cab: int) -> tm.Driven:
+        where = self.location(cab)
+        speed = self.wanted.get(cab, (0, True))[0]
+        found = llo.paths(self.state.layout, where) if self.state.layout is not None else {}
+        next_block, next_clear = None, None
+        if len(found) == 1:
+            path = next(iter(found.values()))
+            if path and path[0][1] != llo.END:
+                next_block, next_clear = path[0][0], path[0][1] == llo.CLEAR
+            elif path:
+                next_clear = False
+        return tm.Driven(cab, speed, where.block, next_block, next_clear)
+
+    def options(self) -> List[tm.ModeOption]:
+        return tm.mode_options(self.automation(self.cab) is not None, self.password_ok)
+
+    def abilities(self) -> tm.Abilities:
+        return tm.abilities(self.mode, self.zone(self.cab))
+
+    def warnings(self) -> List[str]:
+        return tm.warnings([self.driven(c) for c in [self.cab] + self.extra])
+
+    # choosing a mode
+    def choose(self, mode: str, password: str = "", confirm: str = "") -> Tuple[bool, str]:
+        option = next((o for o in self.options() if o.mode == mode), None)
+        if option is None or not option.available:
+            return False, f"{mode} is not available: {option.reason if option else 'unknown mode'}"
+        if option.confirm and confirm.strip() != tm.CONFIRM_WORD:
+            return False, f"Type {tm.CONFIRM_WORD} to enter {mode}."
+        if option.password:
+            ok, message = self.gate.try_password(password)
+            if not ok:
+                self._audit("unlock refused", mode=mode)
+                return False, message
+        self.mode = mode
+        self.interlock_on = True
+        if mode != tm.DEBUG:
+            self.extra = []
+        self.last_action = self.clock()
+        self._audit("mode", mode=mode)
+        return True, f"{mode} for {self.cab}."
+
+    def leave(self) -> str:
+        """Hand back: no mode. On an automated route the automation drives again."""
+        self._audit("hand back", mode=self.mode or "")
+        self.mode, self.extra, self.interlock_on = None, [], True
+        return "Handed back." if self.automation(self.cab) else "No mode: the controls are locked."
+
+    def tick(self) -> str:
+        """Idle timeouts. Returns a message when the mode changed."""
+        limit = tm.IDLE_TIMEOUT_S.get(self.mode or "")
+        if limit is None or self.clock() - self.last_action < limit:
+            return ""
+        old = self.mode
+        if old == tm.DEBUG and any(o.mode == tm.FULL and o.available for o in self.options()):
+            self.mode, self.extra, self.interlock_on = tm.FULL, [], True
+        else:
+            self.mode, self.extra, self.interlock_on = None, [], True
+        self._audit("timed out", mode=old or "")
+        return f"{old} timed out after {limit / 60:.0f} min idle" + (f": back to {self.mode}." if self.mode else ".")
+
+    # actions
+    def set_speed(self, cab: int, speed: int, forward: bool) -> Tuple[bool, str]:
+        able = self.abilities()
+        if not able.speed:
+            return False, able.speed_note or "speed is not allowed in this mode"
+        if cab != self.cab and not (able.several_locos and cab in self.extra):
+            return False, f"{cab} is not being driven here"
+        old_speed, old_forward = self.wanted.get(cab, (0, True))
+        if forward != old_forward and not able.direction:
+            return False, "direction is not allowed in this mode"
+        self.wanted[cab] = (speed, forward)
+        if able.block_protection and speed > old_speed:
+            why = tm.refuse_speed(self.mode, self.driven(cab))
+            if why:
+                self.wanted[cab] = (old_speed, old_forward)
+                return False, f"Refused: {why}."
+        return self._send(tm.cmd_speed(cab, speed, forward), f"{cab} speed {speed} {'FWD' if forward else 'REV'}")
+
+    def stop(self, cab: int) -> Tuple[bool, str]:
+        """Speed 0 is always allowed, in any mode."""
+        forward = self.wanted.get(cab, (0, True))[1]
+        self.wanted[cab] = (0, forward)
+        return self._send(tm.cmd_speed(cab, 0, forward), f"{cab} stop")
+
+    def function(self, cab: int, fn: int, on: bool) -> Tuple[bool, str]:
+        if not self.abilities().functions:
+            return False, "sound and functions are not allowed without a mode"
+        self.functions[(cab, fn)] = on
+        return self._send(tm.cmd_function(cab, fn, on), f"{cab} F{fn} {'on' if on else 'off'}")
+
+    def turnout(self, name: str, thrown: bool) -> Tuple[bool, str]:
+        able = self.abilities()
+        layout = self.state.layout
+        if not able.turnouts or layout is None:
+            return False, "turnouts are not allowed in this mode"
+        block = next((b for b, info in layout.diagram.blocks.items() if name in getattr(info, "turnouts", ())), None)
+        block = block or _turnout_block(layout, name)
+        why = tm.refuse_turnout(self.mode, self.interlock_on, block,
+                                {b: layout.block_state(b) for b in layout.diagram.blocks})
+        if why:
+            return False, f"Refused: {why}."
+        return self._send(tm.cmd_turnout(layout.diagram.turnouts[name], thrown),
+                          f"{name} {'thrown' if thrown else 'closed'}")
+
+    def set_interlock(self, on: bool, password: str = "") -> Tuple[bool, str]:
+        if on:
+            self.interlock_on = True
+            self._audit("interlock on")
+            return True, "Turnout interlock on."
+        if not self.abilities().interlock_switch:
+            return False, "the turnout interlock can be switched off only in full control"
+        ok, message = self.gate.try_password(password)
+        if not ok:
+            return False, message
+        self.interlock_on = False
+        self._audit("interlock off")
+        return True, "Turnout interlock OFF: turnouts may be thrown under a train."
+
+    def raw(self, command: str, confirm: str = "") -> Tuple[bool, str]:
+        if not self.abilities().raw:
+            return False, "raw commands only in debug"
+        tier, why = tm.classify_raw(command)
+        if tier == tm.BLOCKED:
+            self._audit("raw blocked", command=command.strip())
+            return False, f"Blocked even in debug: {why}."
+        if tier == tm.CONFIRM and confirm.strip() != tm.CONFIRM_WORD:
+            return False, f"This {why}. Type {tm.CONFIRM_WORD} to send it."
+        return self._send(command.strip(), f"raw ({tier}): {why}")
+
+    def add_loco(self, cab: int) -> Tuple[bool, str]:
+        if not self.abilities().several_locos:
+            return False, "several locos at once only in debug"
+        if cab == self.cab or cab in self.extra:
+            return False, f"{cab} is already being driven"
+        self.extra.append(cab)
+        self.wanted.setdefault(cab, (0, True))
+        self._audit("add loco", loco=cab)
+        return True, f"Also driving {cab}."
+
+    def estop(self) -> Tuple[bool, str]:
+        """Always allowed: every loco stopped, then all track power off."""
+        for cab in self.wanted:
+            self.wanted[cab] = (0, self.wanted[cab][1])
+        for command in tm.ESTOP:
+            self._send(command, "EMERGENCY STOP" if command == "<!>" else "all track power off")
+        return True, "EMERGENCY STOP: every loco stopped and track power off."
+
+    def _send(self, command: str, what: str) -> Tuple[bool, str]:
+        now = self.clock()
+        self.last_action = now
+        self.sent.append((now, command, what))
+        self._audit("would send" if DRY_RUN else "sent", command=command, what=what)
+        return True, f"{'Would send' if DRY_RUN else 'Sent'} {command}  ({what})"
+
+    def _audit(self, action: str, **extra) -> None:
+        if self.audit is None:
+            return
+        record = {"ts": dt.datetime.fromtimestamp(self.clock()).isoformat(timespec="seconds"), "user": self.gate.user,
+                  "loco": self.cab, "mode": self.mode or "", "action": action, "dry_run": DRY_RUN, **extra}
+        try:
+            self.audit.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.audit, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record) + "\n")
+        except OSError:
+            pass
+
+
+def _turnout_block(layout: lay.LayoutState, name: str) -> Optional[str]:
+    """The block a turnout belongs to, from the track connections (its trunk faces its curve)."""
+    track = layout.diagram.signals
+    if track is None:
+        return None
+    from services.pi_services import link_signals as sig
+
+    peer = track.peers.get(sig.Port(name, "trunk"))
+    return peer.owner if peer is not None and peer.owner in layout.diagram.blocks else None
+
+
+# -- the window -----------------------------------------------------------------------------
+
+def _span(text: str, colour: Optional[str] = None, bold: bool = False, size: Optional[str] = None,
+          background: Optional[str] = None) -> str:
+    attrs = []
+    if colour:
+        attrs.append(f'foreground="{colour}"')
+    if background:
+        attrs.append(f'background="{background}"')
+    if bold:
+        attrs.append('weight="bold"')
+    if size:
+        attrs.append(f'size="{size}"')
+    body = html.escape(text, quote=False)
+    return f"<span {' '.join(attrs)}>{body}</span>" if attrs else body
+
+
+DIM, RED, AMBER, GREEN = "#8A8A8A", "#C62828", "#B45309", "#1A7F37"
+
+
+def run(args) -> int:
+    try:
+        import gi
+
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf, GLib, Gtk, Pango
+    except (ImportError, ValueError) as exc:
+        print(f"KITT Throttle needs GTK 3 (python3-gi): {exc}", file=sys.stderr)
+        return 1
+    if args.snapshot is None and not Gtk.init_check(sys.argv)[0]:
+        print("KITT Throttle: no display", file=sys.stderr)
+        return 1
+
+    state = lm.MonitorState()
+    try:
+        diagram = lay.load_layout(args.layout)
+        state.layout = lay.LayoutState(diagram)
+        plan_text = lp.load_plan(diagram.plan, diagram) if diagram.plan else ""
+    except (lay.LayoutError, lp.PlanError) as exc:
+        state.layout_error, plan_text = str(exc), ""
+    tail = LogTail(args.log)
+    for event in tail.history():
+        state.ingest(event)
+    roster, _ = llo.load_roster()
+    zones, zones_problem = tm.load_zones(pathlib.Path(args.layout) / ZONES_FILE)
+    session = ThrottleSession(args.loco, state, roster, zones, ta.Gate())
+    entry = roster.get(args.loco)
+
+    window = Gtk.OffscreenWindow() if args.snapshot is not None else Gtk.Window(title=f"KITT THROTTLE · {args.loco}")
+    size = (1700, 1000)
+    window.set_size_request(*size) if args.snapshot is not None else window.set_default_size(*size)
+    paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+    window.add(paned)
+
+    # ---- left: the controls ----
+    left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    left.set_border_width(10)
+    left_scroll = Gtk.ScrolledWindow()
+    left_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    left_scroll.add(left)
+    paned.pack1(left_scroll, True, False)
+
+    head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    if entry is not None and entry.picture is not None:
+        try:
+            head.pack_start(Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(str(entry.picture), 240, 64)),
+                            False, False, 0)
+        except GLib.Error:
+            pass
+    title = Gtk.Label(xalign=0)
+    title.set_markup(_span(f"{args.loco}", None, True, "xx-large")
+                     + (_span(f"  {entry.model}", DIM, False, "large") if entry and entry.model else ""))
+    head.pack_start(title, False, False, 0)
+    left.pack_start(head, False, False, 0)
+    status = Gtk.Label(xalign=0)
+    status.set_line_wrap(True)
+    left.pack_start(status, False, False, 0)
+
+    banner = Gtk.Label(xalign=0)
+    banner.set_line_wrap(True)
+    banner.set_markup(_span(" DRY RUN ", "#000000", True, background="#FFD54F") + "  "
+                      + _span("Nothing is sent to the CSB1. What would be sent is listed at the bottom and logged. "
+                              "Arming the throttle is a separate, reviewed change.", AMBER))
+    left.pack_start(banner, False, False, 0)
+
+    def section(text: str) -> None:
+        label = Gtk.Label(xalign=0)
+        label.set_markup(_span(text, None, True))
+        left.pack_start(label, False, False, 4)
+
+    section("MODE")
+    mode_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, homogeneous=True)
+    mode_buttons: Dict[str, Gtk.ToggleButton] = {}
+    mode_notes: Dict[str, Gtk.Label] = {}
+    for mode in tm.MODES:
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        button = Gtk.ToggleButton(label=mode.upper())
+        column.pack_start(button, False, False, 0)
+        note = Gtk.Label(xalign=0, yalign=0)
+        note.set_line_wrap(True)
+        note.set_max_width_chars(28)
+        column.pack_start(note, False, False, 0)
+        mode_row.pack_start(column, True, True, 0)
+        mode_buttons[mode], mode_notes[mode] = button, note
+    left.pack_start(mode_row, False, False, 0)
+    unlock_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    password = Gtk.Entry(visibility=False, placeholder_text="Pi login password")
+    confirm = Gtk.Entry(placeholder_text=f"type {tm.CONFIRM_WORD}")
+    unlock = Gtk.Button(label="Unlock")
+    for widget in (password, confirm, unlock):
+        unlock_row.pack_start(widget, False, False, 0)
+    hand_back = Gtk.Button(label="Hand back / leave mode")
+    unlock_row.pack_end(hand_back, False, False, 0)
+    left.pack_start(unlock_row, False, False, 0)
+    message = Gtk.Label(xalign=0)
+    message.set_line_wrap(True)
+    left.pack_start(message, False, False, 0)
+
+    section("SPEED")
+    speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, tm.MAX_SPEED, 1)
+    speed.set_value(0)
+    speed.set_digits(0)
+    left.pack_start(speed, False, False, 0)
+    drive_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    fwd = Gtk.RadioButton.new_with_label(None, "Forward")
+    rev = Gtk.RadioButton.new_with_label_from_widget(fwd, "Reverse")
+    stop_button = Gtk.Button(label="STOP")
+    for widget in (fwd, rev, stop_button):
+        drive_row.pack_start(widget, False, False, 0)
+    left.pack_start(drive_row, False, False, 0)
+    speed_note = Gtk.Label(xalign=0)
+    speed_note.set_line_wrap(True)
+    left.pack_start(speed_note, False, False, 0)
+
+    section("SOUND AND FUNCTIONS")
+    fn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    names = FUNCTION_NAMES.get(args.loco, {})
+    fn_buttons: Dict[int, Gtk.ToggleButton] = {}
+    for fn in DEFAULT_FUNCTIONS:
+        button = Gtk.ToggleButton(label=f"F{fn} {names[fn]}" if fn in names else f"F{fn}")
+        fn_row.pack_start(button, False, False, 0)
+        fn_buttons[fn] = button
+    left.pack_start(fn_row, False, False, 0)
+
+    section("TURNOUTS")
+    turnout_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    turnout_buttons: List[Gtk.Button] = []
+    turnout_names = list(state.layout.diagram.turnouts) if state.layout is not None else []
+    for name in turnout_names:
+        for thrown in (False, True):
+            button = Gtk.Button(label=f"{name} {'throw' if thrown else 'close'}")
+            button.connect("clicked", lambda _b, n=name, t=thrown: act(*session.turnout(n, t)))
+            turnout_row.pack_start(button, False, False, 0)
+            turnout_buttons.append(button)
+    left.pack_start(turnout_row, False, False, 0)
+    interlock_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    interlock = Gtk.CheckButton(label="Turnout interlock on")
+    interlock.set_active(True)
+    interlock_row.pack_start(interlock, False, False, 0)
+    interlock_note = Gtk.Label(xalign=0)
+    interlock_row.pack_start(interlock_note, False, False, 0)
+    left.pack_start(interlock_row, False, False, 0)
+
+    section("DEBUG")
+    raw_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    raw = Gtk.Entry(placeholder_text="raw DCC-EX command, e.g. <s>")
+    raw.set_width_chars(28)
+    raw_confirm = Gtk.Entry(placeholder_text=f"{tm.CONFIRM_WORD} if asked")
+    raw_send = Gtk.Button(label="Send")
+    for widget in (raw, raw_confirm, raw_send):
+        raw_row.pack_start(widget, False, False, 0)
+    left.pack_start(raw_row, False, False, 0)
+    raw_verdict = Gtk.Label(xalign=0)
+    raw_verdict.set_line_wrap(True)
+    left.pack_start(raw_verdict, False, False, 0)
+    add_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    add_combo = Gtk.ComboBoxText()
+    add_button = Gtk.Button(label="Also drive this loco")
+    add_row.pack_start(add_combo, False, False, 0)
+    add_row.pack_start(add_button, False, False, 0)
+    left.pack_start(add_row, False, False, 0)
+    extra_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    left.pack_start(extra_box, False, False, 0)
+    extra_scales: Dict[int, Gtk.Scale] = {}
+
+    warning_label = Gtk.Label(xalign=0)
+    warning_label.set_line_wrap(True)
+    left.pack_start(warning_label, False, False, 6)
+
+    estop = Gtk.Button()
+    estop_label = Gtk.Label()
+    estop_label.set_markup(_span("EMERGENCY STOP", "#FFFFFF", True, "x-large"))
+    estop.add(estop_label)
+    estop_css = Gtk.CssProvider()
+    estop_css.load_from_data(b"button { background: #C62828; background-image: none; padding: 12px; }")
+    estop.get_style_context().add_provider(estop_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    left.pack_start(estop, False, False, 4)
+
+    section("WOULD SEND (dry run)")
+    sent_view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
+    sent_scroll = Gtk.ScrolledWindow()
+    sent_scroll.set_size_request(-1, 140)
+    sent_scroll.add(sent_view)
+    left.pack_start(sent_scroll, True, True, 0)
+
+    # ---- right: the layout ----
+    right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    right.set_border_width(8)
+    plan_title = Gtk.Label(xalign=0)
+    plan_title.set_markup(_span("LAYOUT", None, True) + "  " + _span("live from KITT LINK's log", DIM))
+    right.pack_start(plan_title, False, False, 0)
+    plan_image = Gtk.Image()
+    plan_box = Gtk.ScrolledWindow()
+    plan_box.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.EXTERNAL)
+    plan_box.add(plan_image)
+    right.pack_start(plan_box, True, True, 0)
+    plan_note = Gtk.Label(xalign=0)
+    plan_note.set_line_wrap(True)
+    right.pack_start(plan_note, False, False, 0)
+    paned.pack2(right, True, False)
+    paned.set_position(size[0] // 2)
+
+    ui = {"busy": False, "updating": False, "plan": ("", (0, 0))}
+
+    def act(ok: bool, text: str) -> None:
+        message.set_markup(_span(text, GREEN if ok else RED, not ok))
+        refresh()
+
+    def render_plan() -> None:
+        if state.layout is None or not plan_text:
+            plan_note.set_markup(_span(state.layout_error or "no plan", AMBER))
+            return
+        from services.pi_services import link_monitor_gui as gui
+
+        focus, note = gui.loco_focus(state, roster, args.loco, time.time())
+        svg = lp.styled_svg(plan_text, state.layout, focus)
+        alloc = plan_box.get_allocation()
+        key = (svg, (alloc.width, alloc.height))
+        if key != ui["plan"] and alloc.width > 10 and alloc.height > 10:
+            ui["plan"] = key
+            loader = GdkPixbuf.PixbufLoader.new_with_type("svg")
+
+            def prepared(_loader, w, h):
+                scale = min((alloc.width - 2) / max(w, 1), (alloc.height - 2) / max(h, 1))
+                _loader.set_size(max(1, int(w * scale)), max(1, int(h * scale)))
+
+            loader.connect("size-prepared", prepared)
+            try:
+                loader.write(svg.encode("utf-8"))
+                loader.close()
+                plan_image.set_from_pixbuf(loader.get_pixbuf())
+            except GLib.Error:
+                pass
+        plan_note.set_markup(_span(note, "#8E24AA") if note else "")
+
+    def refresh() -> None:
+        ui["updating"] = True
+        now = time.time()
+        seen = session.seen(args.loco)
+        speed_text, direction = llo.speed_text(seen)
+        auto = session.automation(args.loco)
+        where = session.location(args.loco)
+        place = state.layout.diagram.blocks[where.block].title if where.block and state.layout else "location unknown"
+        status.set_markup(_span(f"CSB1 says: {direction} {speed_text}", None, True) + "   "
+                          + _span(place, "#8E24AA") + "   "
+                          + (_span(f"on {auto.name} (automation)", "#0B6E99", True) if auto else _span("no automation", DIM))
+                          + ("   " + _span(f"mode: {session.mode}", GREEN, True) if session.mode
+                             else "   " + _span("no mode chosen: controls locked", AMBER)))
+        for option in session.options():
+            button, note = mode_buttons[option.mode], mode_notes[option.mode]
+            button.set_sensitive(option.available and not ui["busy"])
+            button.set_active(session.mode == option.mode)
+            needs = (" · password" if option.password else " · no password") + (" + CONFIRM" if option.confirm else "")
+            note.set_markup(_span(option.reason + needs, None if option.available else DIM))
+        able = session.abilities()
+        speed.set_sensitive(able.speed)
+        fwd.set_sensitive(able.direction)
+        rev.set_sensitive(able.direction)
+        stop_button.set_sensitive(True)
+        for button in fn_buttons.values():
+            button.set_sensitive(able.functions)
+        for button in turnout_buttons:
+            button.set_sensitive(able.turnouts)
+        interlock.set_sensitive(able.interlock_switch or (able.turnouts and not session.interlock_on))
+        interlock.set_active(session.interlock_on)
+        interlock_note.set_markup(_span("password again to switch off" if able.interlock_switch else
+                                        "off in debug" if session.mode == tm.DEBUG else "", DIM))
+        for widget in (raw, raw_confirm, raw_send):
+            widget.set_sensitive(able.raw)
+        add_combo.set_sensitive(able.several_locos)
+        add_button.set_sensitive(able.several_locos)
+        speed_note.set_markup(_span(able.speed_note, AMBER) if able.speed_note else "")
+        active = [s.cab for s in state.locos.active(now) if s.cab != args.loco and s.cab not in session.extra]
+        if [r[0] for r in add_combo.get_model()] != [str(c) for c in active]:
+            add_combo.remove_all()
+            for cab in active:
+                add_combo.append_text(str(cab))
+        for cab in session.extra:
+            if cab not in extra_scales:
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                label = Gtk.Label(label=f"{cab}")
+                scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, tm.MAX_SPEED, 1)
+                scale.connect("value-changed", lambda s, c=cab: None if ui["updating"]
+                              else act(*session.set_speed(c, int(s.get_value()), True)))
+                row.pack_start(label, False, False, 0)
+                row.pack_start(scale, True, True, 0)
+                extra_box.pack_start(row, False, False, 0)
+                row.show_all()
+                extra_scales[cab] = scale
+        for cab in list(extra_scales):
+            if cab not in session.extra:
+                extra_scales.pop(cab).get_parent().destroy()
+        warns = session.warnings()
+        warning_label.set_markup("\n".join(_span("⚠ " + w, RED, True) for w in warns))
+        buf = sent_view.get_buffer()
+        buf.set_text("\n".join(f"{time.strftime('%H:%M:%S', time.localtime(ts))}  {cmd:<22} {what}"
+                               for ts, cmd, what in session.sent[-200:]))
+        render_plan()
+        ui["updating"] = False
+
+    def unlock_clicked(_b) -> None:
+        wanted = next((m for m, b in mode_buttons.items() if b.get_active() and m != session.mode), None)
+        if wanted is None:
+            act(False, "Pick a mode first.")
+            return
+        secret, word = password.get_text(), confirm.get_text()
+        password.set_text("")
+        ui["busy"] = True
+        message.set_markup(_span("Checking…", DIM))
+
+        def work():                               # PAM pauses about 3 s after a wrong password
+            ok, text = session.choose(wanted, secret, word)
+            GLib.idle_add(lambda: (ui.update(busy=False), act(ok, text), False)[2])
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def mode_toggled(button, mode: str) -> None:
+        if ui["updating"] or not button.get_active():
+            return
+        option = next(o for o in session.options() if o.mode == mode)
+        if not option.password:
+            act(*session.choose(mode))
+        else:
+            for other, b in mode_buttons.items():
+                if other != mode:
+                    ui["updating"] = True
+                    b.set_active(False)
+                    ui["updating"] = False
+            message.set_markup(_span(f"{mode}: enter the Pi login password"
+                                     + (f" and type {tm.CONFIRM_WORD}" if option.confirm else "")
+                                     + ", then Unlock.", AMBER))
+            password.grab_focus()
+
+    for mode, button in mode_buttons.items():
+        button.connect("toggled", mode_toggled, mode)
+    unlock.connect("clicked", unlock_clicked)
+    password.connect("activate", unlock_clicked)
+    hand_back.connect("clicked", lambda _b: act(True, session.leave()))
+    speed.connect("value-changed", lambda s: None if ui["updating"]
+                  else act(*session.set_speed(args.loco, int(s.get_value()), fwd.get_active())))
+    fwd.connect("toggled", lambda b: None if ui["updating"] or not b.get_active()
+                else act(*session.set_speed(args.loco, int(speed.get_value()), True)))
+    rev.connect("toggled", lambda b: None if ui["updating"] or not b.get_active()
+                else act(*session.set_speed(args.loco, int(speed.get_value()), False)))
+
+    def stop_clicked(_b) -> None:
+        ui["updating"] = True
+        speed.set_value(0)
+        ui["updating"] = False
+        act(*session.stop(args.loco))
+
+    stop_button.connect("clicked", stop_clicked)
+    for fn, button in fn_buttons.items():
+        button.connect("toggled", lambda b, f=fn: None if ui["updating"]
+                       else act(*session.function(args.loco, f, b.get_active())))
+
+    def interlock_toggled(button) -> None:
+        if ui["updating"]:
+            return
+        act(*session.set_interlock(button.get_active(), password.get_text()))
+        password.set_text("")
+
+    interlock.connect("toggled", interlock_toggled)
+
+    def raw_clicked(_b) -> None:
+        ok, text = session.raw(raw.get_text(), raw_confirm.get_text())
+        raw_confirm.set_text("")
+        tier, why = tm.classify_raw(raw.get_text())
+        raw_verdict.set_markup(_span(f"{tier}: {why}", {tm.ALLOWED: GREEN, tm.CONFIRM: AMBER, tm.BLOCKED: RED}[tier]))
+        act(ok, text)
+
+    raw_send.connect("clicked", raw_clicked)
+    raw.connect("changed", lambda e: raw_verdict.set_markup(
+        _span("{}: {}".format(*tm.classify_raw(e.get_text())), DIM) if e.get_text().strip() else ""))
+    add_button.connect("clicked", lambda _b: act(*session.add_loco(int(add_combo.get_active_text())))
+                       if add_combo.get_active_text() else act(False, "Pick a loco to add."))
+
+    def estop_clicked(_b) -> None:
+        ui["updating"] = True
+        speed.set_value(0)
+        for scale in extra_scales.values():
+            scale.set_value(0)
+        ui["updating"] = False
+        act(*session.estop())
+
+    estop.connect("clicked", estop_clicked)
+    if zones_problem:
+        message.set_markup(_span(zones_problem, AMBER))
+
+    timing = {"start": time.monotonic()}
+    result = {"code": 0, "done": False}
+
+    def finish() -> None:
+        if result["done"]:
+            return
+        result["done"] = True
+        refresh()
+        if args.snapshot is not None:
+            while Gtk.events_pending():
+                Gtk.main_iteration_do(False)
+            render_plan()
+            while Gtk.events_pending():
+                Gtk.main_iteration_do(False)
+            pixbuf = window.get_pixbuf()
+            if pixbuf is None:
+                result["code"] = 1
+            else:
+                pixbuf.savev(str(args.snapshot), "png", [], [])
+        Gtk.main_quit()
+
+    def tick() -> bool:
+        events = tail.drain()
+        for event in events:
+            state.ingest(event)
+        note = session.tick()
+        if note:
+            act(False, note)
+        else:
+            refresh()
+        if args.duration is not None and time.monotonic() - timing["start"] >= args.duration:
+            finish()
+            return False
+        return True
+
+    window.connect("destroy", lambda *_: finish())
+    for sig_number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig_number, lambda *_: (finish(), False)[1])
+    GLib.timeout_add(TICK_MS, tick)
+    window.show_all()
+    refresh()
+    try:
+        Gtk.main()
+    finally:
+        tail.close()
+    return result["code"]
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="KITT Throttle window (DRY RUN: sends nothing).")
+    p.add_argument("--loco", type=int, required=True, help="DCC address of the loco to drive")
+    p.add_argument("--log", type=pathlib.Path, default=lm.DEFAULT_LOG, help="KITT LINK's live JSONL log")
+    p.add_argument("--layout", type=pathlib.Path, default=lay.DEFAULT_LAYOUT, help="layout folder")
+    p.add_argument("--duration", type=float, help=argparse.SUPPRESS)
+    p.add_argument("--snapshot", type=pathlib.Path, help=argparse.SUPPRESS)
+    return p
+
+
+def main(argv=None) -> int:
+    return run(build_parser().parse_args(argv))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

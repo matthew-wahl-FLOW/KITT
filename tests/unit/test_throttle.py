@@ -1,0 +1,252 @@
+"""Tests for the KITT throttle (dry run): its rules (throttle_modes.py), the password gate
+(throttle_auth.py, with a fake check: no real password is ever used here) and the session behind
+the window (throttle_gui.ThrottleSession). No window, no device."""
+
+import ast
+import json
+import pathlib
+import tempfile
+import unittest
+
+from services.pi_services import link_layout as lay
+from services.pi_services import link_monitor as lm
+from services.pi_services import throttle_auth as ta
+from services.pi_services import throttle_gui as tg
+from services.pi_services import throttle_modes as tm
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+PI = REPO / "services" / "pi_services"
+OVAL = REPO / "kitt" / "layouts" / "oval-4x8"
+GOOD = "right-password"
+
+
+class Clock:
+    def __init__(self, t: float = 1000.0) -> None:
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def gate(clock=None) -> ta.Gate:
+    return ta.Gate(check=lambda user, pw: pw == GOOD, clock=clock or Clock(), user="tester")
+
+
+class ModeTests(unittest.TestCase):
+    def test_a_loco_on_an_automated_route_gets_semi_auto_and_debug(self) -> None:
+        options = {o.mode: o for o in tm.mode_options(on_automation=True)}
+        self.assertTrue(options[tm.SEMI].available)
+        self.assertFalse(options[tm.SEMI].password)
+        self.assertFalse(options[tm.FULL].available)
+        self.assertTrue(options[tm.DEBUG].available and options[tm.DEBUG].password and options[tm.DEBUG].confirm)
+
+    def test_a_free_loco_gets_full_control_and_debug(self) -> None:
+        options = {o.mode: o for o in tm.mode_options(on_automation=False)}
+        self.assertFalse(options[tm.SEMI].available)
+        self.assertTrue(options[tm.FULL].available and options[tm.FULL].password)
+
+    def test_no_password_check_means_no_password_modes(self) -> None:
+        options = {o.mode: o for o in tm.mode_options(on_automation=False, password_works=False)}
+        self.assertFalse(options[tm.FULL].available or options[tm.DEBUG].available)
+
+    def test_semi_auto_speed_only_in_a_free_zone(self) -> None:
+        self.assertTrue(tm.abilities(tm.SEMI, tm.FREE).speed)
+        locked = tm.abilities(tm.SEMI, tm.LOCKED)
+        self.assertFalse(locked.speed)
+        self.assertIn("route sets the speed", locked.speed_note)
+        self.assertFalse(tm.abilities(tm.SEMI, None).speed)          # location unknown: locked
+        self.assertFalse(tm.abilities(tm.SEMI, tm.FREE).direction)
+        self.assertTrue(tm.abilities(tm.SEMI, tm.FREE).functions)     # sound
+        self.assertFalse(tm.abilities(None).functions)
+
+    def test_only_debug_drives_several_and_sends_raw(self) -> None:
+        for mode in (tm.SEMI, tm.FULL):
+            self.assertFalse(tm.abilities(mode, tm.FREE).several_locos or tm.abilities(mode, tm.FREE).raw)
+        self.assertTrue(tm.abilities(tm.DEBUG).several_locos and tm.abilities(tm.DEBUG).raw)
+        self.assertFalse(tm.abilities(tm.DEBUG).block_protection)
+
+    def test_zones_file(self) -> None:
+        zones, problem = tm.load_zones(OVAL / "automation.toml")
+        self.assertEqual(problem, "")
+        self.assertEqual(tm.zone_at(zones[101], "north_main"), tm.FREE)
+        self.assertEqual(tm.zone_at(zones[101], "delivery_spur"), tm.LOCKED)   # not listed: locked
+        self.assertIsNone(tm.zone_at(zones[101], None))
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = pathlib.Path(tmp) / "automation.toml"
+            bad.write_text('[[routes]]\nname = "x"\nroute = 1\n[[routes.zones]]\nblocks = ["a"]\nspeed = "fast"\n')
+            self.assertIn("speed must be", tm.load_zones(bad)[1])
+
+
+class RawTierTests(unittest.TestCase):
+    def test_the_agreed_tiers(self) -> None:
+        cases = {
+            "<t 6313 20 1>": tm.ALLOWED, "<F 6313 2 1>": tm.ALLOWED, "<!>": tm.ALLOWED, "<T 1 1>": tm.ALLOWED,
+            "</ START 101>": tm.ALLOWED, "<1 MAIN>": tm.ALLOWED, "<0>": tm.ALLOWED, "<s>": tm.ALLOWED, "<R>": tm.ALLOWED,
+            "<w 6313 3 20>": tm.CONFIRM, "<W 3 20>": tm.CONFIRM, "<D RESET>": tm.CONFIRM, "<= B MAIN>": tm.CONFIRM,
+            "<1 JOIN>": tm.CONFIRM, "<Z 5 1>": tm.CONFIRM, "<T 5 DCC 100 0>": tm.CONFIRM, "<X something>": tm.CONFIRM,
+            "<e>": tm.BLOCKED, "<E>": tm.BLOCKED, "<= A DC 1234>": tm.BLOCKED, "<= B DCX 5>": tm.BLOCKED,
+            "<+AT>": tm.BLOCKED, "hello": tm.BLOCKED, "<s>\n<e>": tm.BLOCKED,
+        }
+        for command, tier in cases.items():
+            self.assertEqual(tm.classify_raw(command)[0], tier, command)
+
+
+class GateTests(unittest.TestCase):
+    def test_locks_after_three_wrong_then_unlocks_later(self) -> None:
+        clock = Clock()
+        g = gate(clock)
+        for _ in range(ta.MAX_FAILURES):
+            self.assertFalse(g.try_password("wrong")[0])
+        ok, text = g.try_password(GOOD)
+        self.assertFalse(ok)
+        self.assertIn("Locked", text)
+        clock.t += ta.LOCKOUT_S + 1
+        self.assertTrue(g.try_password(GOOD)[0])
+
+    def test_pam_service_is_the_login_one(self) -> None:
+        self.assertEqual(ta.SERVICE, "login")
+
+
+class SessionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.audit = pathlib.Path(self.tmp.name) / "audit.jsonl"
+        self.clock = Clock()
+        self.state = lm.MonitorState()
+        self.state.layout = lay.LayoutState(lay.load_layout(OVAL).with_demo_wiring())
+        for line in ["<H 1 0>", "<H 2 0>", "<H 3 0>", "<H 4 0>"] + [f"<q {100 + n}>" for n in range(1, 7)]:
+            self.state.layout.update("csb1", "rx", line, 1.0)
+        zones, _ = tm.load_zones(OVAL / "automation.toml")
+        self.session = tg.ThrottleSession(6313, self.state, {}, zones, gate(self.clock), self.audit, self.clock)
+        self.session.password_ok = True
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def feed(self, line, direction="rx", prog=""):
+        self.state.ingest(lm.Event(ts=self.clock.t, link="csb1", dir=direction, line=line, prog=prog))
+
+    def test_controls_are_locked_until_a_mode(self) -> None:
+        self.assertFalse(self.session.set_speed(6313, 10, True)[0])
+        self.assertFalse(self.session.function(6313, 2, True)[0])
+        self.assertTrue(self.session.stop(6313)[0])            # stopping is always allowed
+        self.assertTrue(self.session.estop()[0])               # and the e-stop
+        self.assertEqual([c for _, c, _ in self.session.sent][-2:], ["<!>", "<0>"])
+
+    def test_full_control_needs_the_password_and_keeps_block_protection(self) -> None:
+        self.assertFalse(self.session.choose(tm.FULL, "wrong")[0])
+        self.assertTrue(self.session.choose(tm.FULL, GOOD)[0])
+        ok, text = self.session.set_speed(6313, 20, True)       # location unknown: refused
+        self.assertFalse(ok)
+        self.assertIn("location is not known", text)
+        self.feed("<l 6313 0 128 0>")
+        self.state.layout.update("csb1", "rx", "<Q 101>", self.clock.t)     # west curve: 6313 there (assumed)
+        seen = self.session.state.locos.locos[6313]
+        seen.block, seen.previous_block = "west_curve", "south_main"     # came round from the south
+        self.assertTrue(self.session.set_speed(6313, 20, True)[0])
+        self.assertEqual(self.session.sent[-1][1], "<t 6313 20 1>")
+
+    def test_semi_auto_on_the_lap_without_password_speed_only_where_free(self) -> None:
+        self.feed("</ START 101>", "tx", "lap_scheduler")
+        self.assertFalse(self.session.choose(tm.FULL, GOOD)[0])          # on an automated route
+        self.assertTrue(self.session.choose(tm.SEMI)[0])
+        self.assertFalse(self.session.set_speed(6313, 20, True)[0])      # location unknown: locked
+        self.feed("<l 6313 0 151 0>")
+        self.state.layout.update("csb1", "rx", "<Q 103>", self.clock.t)  # north main occupied
+        seen = self.session.state.locos.locos[6313]
+        seen.block, seen.previous_block = "north_main", "west_curve"
+        self.assertEqual(self.session.zone(6313), tm.FREE)
+        self.assertTrue(self.session.set_speed(6313, 20, True)[0])
+        self.assertFalse(self.session.set_speed(6313, 20, False)[0])     # no direction in semi-auto
+        self.assertTrue(self.session.function(6313, 8, True)[0])         # sound
+        self.assertFalse(self.session.turnout("T1", True)[0])
+
+    def test_debug_needs_confirm_drives_several_and_warns(self) -> None:
+        self.assertFalse(self.session.choose(tm.DEBUG, GOOD)[0])         # no CONFIRM
+        self.assertTrue(self.session.choose(tm.DEBUG, GOOD, "CONFIRM")[0])
+        self.assertTrue(self.session.add_loco(6303)[0])
+        self.assertTrue(self.session.set_speed(6303, 30, True)[0])       # no block protection in debug
+        self.assertTrue(any("6303 is moving" in w for w in self.session.warnings()))
+        self.assertFalse(self.session.raw("<e>")[0])
+        self.assertFalse(self.session.raw("<D RESET>")[0])
+        self.assertTrue(self.session.raw("<D RESET>", "CONFIRM")[0])
+        self.assertTrue(self.session.raw("<s>")[0])
+
+    def test_interlock_off_asks_for_the_password_again(self) -> None:
+        self.session.choose(tm.FULL, GOOD)
+        self.assertFalse(self.session.set_interlock(False, "")[0])
+        self.assertTrue(self.session.interlock_on)
+        self.assertTrue(self.session.set_interlock(False, GOOD)[0])
+        self.assertFalse(self.session.interlock_on)
+
+    def test_turnout_interlock_refuses_under_an_occupied_block(self) -> None:
+        self.session.choose(tm.FULL, GOOD)
+        self.state.layout.update("csb1", "rx", "<Q 101>", self.clock.t)  # west curve (T1, T4) occupied
+        ok, text = self.session.turnout("T1", True)
+        self.assertFalse(ok)
+        self.assertIn("interlock", text)
+        self.assertTrue(self.session.turnout("T2", True)[0])             # east curve is free
+
+    def test_idle_timeouts(self) -> None:
+        self.session.choose(tm.DEBUG, GOOD, "CONFIRM")
+        self.clock.t += tm.IDLE_TIMEOUT_S[tm.DEBUG] + 1
+        self.assertIn("timed out", self.session.tick())
+        self.assertEqual(self.session.mode, tm.FULL)
+        self.clock.t += tm.IDLE_TIMEOUT_S[tm.FULL] + 1
+        self.session.tick()
+        self.assertIsNone(self.session.mode)
+
+    def test_audit_never_holds_the_password(self) -> None:
+        self.session.choose(tm.FULL, "wrong")
+        self.session.choose(tm.FULL, GOOD)
+        self.session.stop(6313)
+        text = self.audit.read_text()
+        self.assertNotIn(GOOD, text)
+        self.assertNotIn("wrong", text)
+        records = [json.loads(l) for l in text.splitlines()]
+        self.assertTrue(all(r["dry_run"] for r in records))
+        self.assertIn("would send", [r["action"] for r in records])
+
+
+class LogTailTests(unittest.TestCase):
+    def test_follows_new_lines_and_a_rotation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "link_monitor.jsonl"
+            line = lambda text: json.dumps({"ts": 1.0, "link": "csb1", "dir": "rx", "line": text}) + "\n"
+            path.write_text(line("<p0>"))
+            tail = tg.LogTail(path)
+            self.assertEqual([e.line for e in tail.history()], ["<p0>"])
+            with open(path, "a") as f:
+                f.write(line("<p1>") + '{"ts": 2, "link": "csb1", "dir": "rx", "li')
+            self.assertEqual([e.line for e in tail.drain()], ["<p1>"])
+            with open(path, "a") as f:
+                f.write('ne": "<p0 MAIN>"}\n')
+            self.assertEqual([e.line for e in tail.drain()], ["<p0 MAIN>"])
+            path.rename(path.with_name("old"))
+            path.write_text(line("<iDCC-EX V-5.6.6>"))
+            self.assertEqual([e.line for e in tail.drain()], ["<iDCC-EX V-5.6.6>"])
+            tail.close()
+
+
+class DryRunSafetyTests(unittest.TestCase):
+    """This version must not be able to send: no serial imports, no transport, no device opened."""
+
+    def test_throttle_code_has_no_way_to_send(self) -> None:
+        self.assertTrue(tg.DRY_RUN)
+        for name in ("throttle_gui.py", "throttle_modes.py", "throttle_auth.py"):
+            tree = ast.parse((PI / name).read_text())
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    modules = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+                    for module in modules:
+                        self.assertNotIn("serial", module, name)
+                        self.assertNotIn("dispatcher", module, name)
+                if isinstance(node, (ast.Name, ast.Attribute)):
+                    ident = node.id if isinstance(node, ast.Name) else node.attr
+                    self.assertNotIn(ident, ("SerialTransport", "send_command", "_write_all"), name)
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    self.assertFalse(node.value.startswith("/dev/tty"), name)
+
+
+if __name__ == "__main__":
+    unittest.main()
