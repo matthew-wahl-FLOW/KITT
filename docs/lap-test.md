@@ -55,10 +55,18 @@ What it does, step by step:
 
 1. Layout: the test track unless `--layout full`. Test track: one name (`--name`, `KITT_OPERATOR` or
    the login). Full-size layout: a second, different name and an emergency stop within reach.
-2. Checklist: 6313 on the main loop and stopped, the loop clear, and you watching the whole lap. On
-   the test track it is printed as one statement, answered by one `y` (which also opens the port) or
-   by `--checked`. On the full-size layout each item is asked separately. Any answer other than `y`
+2. Mute: `Mute loco 6313's sound for this lap (Y/N)`, default `N`. `Y` sends `<F 6313 8 1>` (F8,
+   the Tsunami2's mute) once track power is on and before `GO`; `N` sends `<F 6313 8 0>`. Only F8
+   changes: speed, route, lights, bell and horn commands run as usual, just silent. The stop
+   sequence leaves the mute as chosen, and the next lap sets it again. The log records `mute=Y` or
+   `mute=N`. Asked on every lap, with `--checked` too.
+   Checklist: 6313 on the main loop and stopped, the loop clear, and you watching the whole lap. On
+   the test track it is printed as one statement, answered by one `Y` (which also opens the port) or
+   by `--checked`. On the full-size layout each item is asked separately. Any answer other than `Y`
    cancels before the port is opened. The log records `checklist=typed` or `checklist=flag`.
+
+   **Every prompt has its usual answer already typed** (`Y`, `N` for mute, `ON`, `GO`), so Enter
+   accepts it. Backspace changes it.
 3. Opens the CSB1 port and shows what the CSB1 prints. If the CSB1 restarted, it says so and waits
    for it to finish (see "Serial port and track power" below).
 4. With track power off, clears leftover state: `<0>` (all power off), `</ KILL ALL>` (any old lap

@@ -67,10 +67,14 @@ FREE_BLOCK = f"</ FREE {LAP_BLOCK_ID}>"
 # for the lap and resets it only if it runs to the end, so an aborted lap would leave it behind.
 MOMENTUM_RESET = f"<m {LAP_LOCO} 0 0>"
 FUNCTIONS_OFF = (f"<F {LAP_LOCO} 1 0>", f"<F {LAP_LOCO} 0 0>", f"<F {LAP_LOCO} 2 0>")  # bell, lights, horn
+MUTE_FUNCTION = 8     # 6313's Tsunami2: F8 mutes all sound (docs/lap-test.md, "Loco 6313 decoder")
+MUTE_ON = f"<F {LAP_LOCO} {MUTE_FUNCTION} 1>"
+MUTE_OFF = f"<F {LAP_LOCO} {MUTE_FUNCTION} 0>"
 PAUSE = None  # marker in STOP_SEQUENCE: wait ESTOP_PAUSE_S so e-stop packets reach the rails before power-off
 CLEAR_SEQUENCE = (POWER_OFF, KILL_ALL, ESTOP_ALL, MOMENTUM_RESET, FREE_BLOCK)   # before power-on, with power off
 STOP_SEQUENCE = (KILL_ALL, ESTOP_ALL, PAUSE, POWER_OFF, FREE_BLOCK, MOMENTUM_RESET) + FUNCTIONS_OFF
-SUPERVISED_COMMANDS = frozenset((POWER_ON, START) + CLEAR_SEQUENCE + tuple(c for c in STOP_SEQUENCE if c))
+SUPERVISED_COMMANDS = frozenset((POWER_ON, START, MUTE_ON, MUTE_OFF) + CLEAR_SEQUENCE
+                                + tuple(c for c in STOP_SEQUENCE if c))
 
 PRELUDE_S = 7.0        # lights, bell and three horn blasts before the loco moves (SEQUENCE 201)
 STOP_SETTLE_S = 2.0    # SEQUENCE 201 waits this long after STOP before the end horn
@@ -197,15 +201,19 @@ def expected_run_s(lap_ms: int) -> float:
     return PRELUDE_S + lap_ms / 1000.0 + STOP_SETTLE_S + END_HORN_S
 
 
-def _name(ask: Callable[[str], str], prompt: str) -> str:
-    name = ask(prompt).strip()
+# ask(prompt, default) shows the prompt with `default` already typed in, so Enter accepts it.
+Ask = Callable[[str, str], str]
+
+
+def _name(ask: Ask, prompt: str) -> str:
+    name = ask(prompt, "").strip()
     if not name or name.lower() == "unknown":
         raise Aborted("a name is required")
     return name
 
 
-def _yes(ask: Callable[[str], str], prompt: str) -> None:
-    if ask(prompt + " (y/n): ").strip().lower() not in ("y", "yes"):
+def _yes(ask: Ask, prompt: str) -> None:
+    if ask(prompt + " (Y/N): ", "Y").strip().lower() not in ("y", "yes"):
         raise Aborted("checklist item not confirmed")
 
 
@@ -235,15 +243,25 @@ def bullets(title: str, items: Sequence[str], width: Optional[int] = None) -> st
 TEST_CHECKLIST = bullets("Test track checklist:", TEST_CHECKLIST_ITEMS)
 
 
-def preflight(ask: Callable[[str], str], say: Callable[[str], None], *, layout: Optional[str] = None,
-              name: Optional[str] = None, checked: bool = False) -> Tuple[str, List[str]]:
-    """Layout, names and checklist. Returns (layout, names). Raises Aborted. Opens nothing.
+def ask_mute(ask: Ask) -> bool:
+    """Mute 6313's sound for this lap? Default N (sound on). Anything but Y or N cancels."""
+    answer = ask(f"Mute loco {LAP_LOCO}'s sound for this lap (Y/N): ", "N").strip().lower()
+    if answer in ("y", "yes"):
+        return True
+    if answer in ("n", "no"):
+        return False
+    raise Aborted("answer Y or N to mute")
+
+
+def preflight(ask: Ask, say: Callable[[str], None], *, layout: Optional[str] = None,
+              name: Optional[str] = None, checked: bool = False) -> Tuple[str, List[str], bool]:
+    """Layout, names, checklist and mute. Returns (layout, names, mute). Raises Aborted. Opens nothing.
 
     layout and name are asked only when not given. On the test track (one person, CONTRIBUTING.md) the
     checklist is one statement answered once, and `checked` (the command line's --checked) answers it.
     The full-size layout always asks every item, one at a time, and refuses `checked`."""
     if layout is None:
-        layout = ask("Which layout is this, test or full? ").strip().lower()
+        layout = ask("Which layout is this, test or full? ", "test").strip().lower()
     if layout not in ("test", "full"):
         raise Aborted("answer test or full")
     if layout == "full" and checked:
@@ -253,13 +271,14 @@ def preflight(ask: Callable[[str], str], say: Callable[[str], None], *, layout: 
     else:
         names = [_name(ask, "Your name: ")]
     if layout == "test":
+        mute = ask_mute(ask)
         say(TEST_CHECKLIST)
         say("\n" + PORT_NOTE)
         if checked:
             say(f"Confirmed on the command line (--checked) by {names[0]}.\n")
         else:
             _yes(ask, "All true? Open the port now")
-        return layout, names
+        return layout, names, mute
     if layout == "full":
         say(bullets("Full-size layout:", ("Two different people.", "An emergency stop within reach.")))
         second = _name(ask, "Second person's name: ")
@@ -270,9 +289,10 @@ def preflight(ask: Callable[[str], str], say: Callable[[str], None], *, layout: 
     _yes(ask, f"Is loco {LAP_LOCO} on the main loop and stopped")
     _yes(ask, "Is the main loop clear of people, hands, tools and other trains")
     _yes(ask, "Will you watch the whole lap, ready to press Ctrl-C or pull track power")
+    mute = ask_mute(ask)
     say("\n" + PORT_NOTE)
     _yes(ask, "Open the port now")
-    return layout, names
+    return layout, names, mute
 
 
 class _RunSignals:
@@ -309,10 +329,13 @@ class _RunSignals:
 class SupervisedLap:
     """Runs the hardware part of one supervised lap on a transport that can be opened."""
 
-    def __init__(self, transport, lap_ms: int, *, ask: Callable[[str], str], say: Callable[[str], None],
+    def __init__(self, transport, lap_ms: int, *, ask: Ask, say: Callable[[str], None],
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
-                 logger: Optional[logging.Logger] = None) -> None:
+                 logger: Optional[logging.Logger] = None, mute: Optional[bool] = None) -> None:
+        """mute: True sends MUTE_ON and False MUTE_OFF once track power is on, before GO; None sends neither.
+        Muting touches only F8: the lap's speed, route and other functions are unchanged."""
         self._t = transport
+        self._mute = mute
         self._lap_ms = lap_ms
         self._ask = ask
         self._say_raw = say
@@ -444,7 +467,7 @@ class SupervisedLap:
                     raise Aborted("the CSB1 restarted but did not report ready (<p0>)")
         self._say("Clearing leftover tasks and speeds with track power off.")
         self._clear_state()
-        if self._ask("Type ON to turn main-track power on (anything else cancels): ").strip() != "ON":
+        if self._ask("Type ON to turn main-track power on (anything else cancels): ", "ON").strip() != "ON":
             raise Aborted("power-on not confirmed")
         self._send(POWER_ON)
         replies = self._read_for(POWER_REPLY_S, stop_when=lambda line: line.startswith("<p1"))
@@ -455,7 +478,10 @@ class SupervisedLap:
             raise Aborted("the CSB1 reported an overload or fault after power-on")
         if main_power_lost(replies + after):
             raise Aborted("the CSB1 reported main-track power off after power-on")
-        if self._ask("Type GO to start the lap (anything else cancels): ").strip() != "GO":
+        if self._mute is not None:
+            self._send(MUTE_ON if self._mute else MUTE_OFF)
+            self._say(f"  Loco {LAP_LOCO} sound {'muted' if self._mute else 'on'} (F{MUTE_FUNCTION}).")
+        if self._ask("Type GO to start the lap (anything else cancels): ", "GO").strip() != "GO":
             raise Aborted("start not confirmed")
         self._send(START)
         started = self._read_for(START_REPLY_S, stop_when=lambda line: line.startswith(f"<l {LAP_LOCO} ")
@@ -498,10 +524,12 @@ class SupervisedLap:
 
 
 def append_log(path: pathlib.Path, layout: str, names: Sequence[str], result: str, restarted: Optional[bool],
-               wall: Callable[[], dt.datetime] = dt.datetime.now, checklist: str = "typed") -> None:
+               wall: Callable[[], dt.datetime] = dt.datetime.now, checklist: str = "typed",
+               mute: Optional[bool] = None) -> None:
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     restart = "unknown" if restarted is None else ("yes" if restarted else "no")
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(f"{wall().isoformat(timespec='seconds')} layout={layout} operators={'+'.join(names)} "
-                 f"checklist={checklist} result={result} csb1_restart_on_open={restart}\n")
+                 f"checklist={checklist} mute={'unknown' if mute is None else ('Y' if mute else 'N')} "
+                 f"result={result} csb1_restart_on_open={restart}\n")
