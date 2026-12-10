@@ -12,6 +12,8 @@ three modes. This page says how, and what stays protected in every mode.
   fault. Every debug action is logged.
 - **Password = the Pi's own login password** (the one the terminal and `sudo` ask for). KITT keeps
   no password of its own.
+- **Semi-auto needs no password.** It changes only the speed of a train on a set route, with every
+  interlock on.
 
 ## Shape
 
@@ -38,7 +40,7 @@ KITT LINK (view only)  --click a loco-->  starts the Throttle window (its own pr
 
 | | Semi-auto | Full control | Debug |
 |---|---|---|---|
-| Password | see question 1 | Pi login password | Pi login password and a typed confirmation |
+| Password | none | Pi login password | Pi login password and a typed confirmation |
 | Speed, direction | yes | yes | yes |
 | Functions (lights, bell, horn) | yes | yes | yes |
 | Route / turnouts | fixed by the schedule | throw by hand | throw by hand |
@@ -76,8 +78,6 @@ on who drives the route:
 
 ## Questions for you
 
-1. Should semi-auto also ask for the password? Your note asked for one only in full control.
-   I'd ask for it in every mode that moves a train.
-2. In full control, should switching the turnout interlock off need the password again?
-3. Debug's raw-command box: any DCC-EX command, or everything except reflashing and EEPROM writes?
-4. Live tests of each mode: on the test track with one person first, as for the laps?
+1. In full control, should switching the turnout interlock off need the password again?
+2. Debug's raw-command box: any DCC-EX command, or everything except reflashing and EEPROM writes?
+3. Live tests of each mode: on the test track with one person first, as for the laps?
