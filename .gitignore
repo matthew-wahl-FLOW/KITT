@@ -58,6 +58,7 @@ services/data/lap_scheduler_state.json*
 services/data/supervised_laps.log
 services/data/mute_state.json
 services/data/link_debug.json
+services/data/admin_audit.jsonl*
 
 instance/
 .webassets-cache
