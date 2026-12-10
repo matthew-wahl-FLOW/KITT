@@ -12,12 +12,14 @@ At 08:00, 12:00 and 17:00 (Pi local time) loco 6313 does one lap of the main loo
    already held, the lap is dropped and the loco is not touched.
 2. The route sets turnouts 1 and 2 for the main loop and starts `SEQUENCE(201)` driving 6313.
 3. Lights (F0) and bell (F1) on, then three short horn blasts (F2): `HORN_ON_MS` (500) each,
-   `HORN_GAP_MS` (700) apart. At 400/300 ms 6313 sounded only two of the three (2026-12-10).
+   `HORN_GAP_MS` (1500) apart. At 400/300 ms and again at 500/700 ms 6313 sounded only two of the
+   three (2026-12-10), although the CSB1 sent all three: a blast that starts during the previous
+   one's release sound merges into it.
 4. Forward at speed 25 for 45 seconds, the placeholder lap, with bell and lights still on. The
    command station eases the start (about 2.5-3 s to speed 25).
 5. Stop. The gentle stop takes about 1.6 s and runs inside a 2 s wait. Then set 6313 back to
    abrupt stops, three horn blasts with the loco stopped, bell and lights off, and release the
-   main-loop block. The whole run is about 55 s from `GO`.
+   main-loop block. The whole run is about 58 s from `GO`.
 
 | Part | Where |
 |---|---|
@@ -152,9 +154,10 @@ verified the hash of every block it wrote. After the reset the CSB1 reported the
 The 45 s lap has not been run on the track yet. The 2026-12-09 flash is recorded below.
 
 **Reflashed again 2026-12-10 for the horn change:** longer blasts (`HORN_ON_MS` 500, `HORN_GAP_MS`
-700) and three blasts after the stop. 459,229 bytes, every block hash verified. After the reset the
-CSB1 reported the same firmware, both outputs off and routes `<jA 1 2 3 101 10 20 30>`. No power or
-motion commands were sent. Not yet heard on the track.
+700) and three blasts after the stop. 6313 still sounded only two, so it was reflashed a third time
+the same morning with `HORN_GAP_MS` 1500. 459,229 bytes, every block hash verified. After the reset
+the CSB1 reported the same firmware, both outputs off and routes `<jA 1 2 3 101 10 20 30>`. No power
+or motion commands were sent. The 1500 ms gap has not been heard on the track yet.
 
 Flashed on 2026-12-09 from `main` at 8d20286 (the command-station momentum change), on the test
 track, with no power or motion commands sent:

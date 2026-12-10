@@ -39,7 +39,9 @@ import datetime as dt
 import logging
 import pathlib
 import re
+import shutil
 import signal
+import textwrap
 import threading
 import time
 from typing import Callable, List, Optional, Sequence, Tuple
@@ -70,9 +72,9 @@ CLEAR_SEQUENCE = (POWER_OFF, KILL_ALL, ESTOP_ALL, MOMENTUM_RESET, FREE_BLOCK)   
 STOP_SEQUENCE = (KILL_ALL, ESTOP_ALL, PAUSE, POWER_OFF, FREE_BLOCK, MOMENTUM_RESET) + FUNCTIONS_OFF
 SUPERVISED_COMMANDS = frozenset((POWER_ON, START) + CLEAR_SEQUENCE + tuple(c for c in STOP_SEQUENCE if c))
 
-PRELUDE_S = 5.4        # lights, bell and three horn blasts before the loco moves (SEQUENCE 201)
+PRELUDE_S = 7.0        # lights, bell and three horn blasts before the loco moves (SEQUENCE 201)
 STOP_SETTLE_S = 2.0    # SEQUENCE 201 waits this long after STOP before the end horn
-END_HORN_S = 2.9       # three horn blasts after the stop, then bell and lights off
+END_HORN_S = 4.5       # three horn blasts after the stop, then bell and lights off
 MARGIN_S = 5.0
 SETTLE_S = 3.0         # read time after opening the port, to catch the start of a CSB1 restart
 RESTART_WAIT_S = 8.0   # after a restart marker, wait this long for the CSB1 to finish (STARTUP_DELAY 3 s)
@@ -215,9 +217,19 @@ TEST_CHECKLIST_ITEMS = (
 PORT_NOTE = "Opening the CSB1 port may restart it. A restart leaves track power off."
 
 
-def bullets(title: str, items: Sequence[str]) -> str:
-    """A titled block of bullet lines with a blank line before it, for the terminal."""
-    return "\n" + title + "\n" + "\n".join(f"  \u2022 {item}" for item in items)
+BULLET = "  \u2022 "
+BULLET_INDENT = " " * len(BULLET)   # wrapped lines start under the bullet's text, never further left
+
+
+def bullets(title: str, items: Sequence[str], width: Optional[int] = None) -> str:
+    """A titled block of bullet lines with a blank line before it, for the terminal. A long item is
+    wrapped to the terminal width with its later lines indented to line up with its text."""
+    if width is None:
+        width = shutil.get_terminal_size((100, 24)).columns
+    width = max(40, min(width, 120))
+    lines = [textwrap.fill(item, width=width, initial_indent=BULLET, subsequent_indent=BULLET_INDENT,
+                           break_on_hyphens=False) for item in items]
+    return "\n" + title + "\n" + "\n".join(lines)
 
 
 TEST_CHECKLIST = bullets("Test track checklist:", TEST_CHECKLIST_ITEMS)
