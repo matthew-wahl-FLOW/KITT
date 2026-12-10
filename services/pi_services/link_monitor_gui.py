@@ -117,20 +117,24 @@ def header_markup(state: lm.MonitorState, now: float) -> Tuple[str, str]:
 
 
 def side_markup(state: lm.MonitorState, now: float) -> str:
-    """The text beside the plan: block states, turnouts, reader, colour key."""
+    """The list beside the plan: block states, turnouts, signals, reader."""
     layout = state.layout
     if layout is None:
         return _span(f"layout not shown: {state.layout_error}", "#B45309")
-    lines = []
-    for text, colour, bold in lp.info_lines(layout, now, lm.fmt_age):
-        lines.append(_span(text, colour, bold))
-    lines.append("")
-    lines.append(_span("KEY", None, True))
+    return "\n".join(_span(text, colour, bold) for text, colour, bold in lp.info_lines(layout, now, lm.fmt_age))
+
+
+def key_markup(state: lm.MonitorState) -> str:
+    """The colour key, in its own column beside the list. It never scrolls, so it is always in view."""
+    layout = state.layout
+    if layout is None:
+        return ""
+    lines = [_span("KEY", None, True)]
     for colour, meaning in lp.KEY:
         lines.append(_span("━━ ", colour, True) + _span(meaning, DIM))
     if layout.diagram.signals is not None:
         for colour, meaning in lp.SIGNAL_KEY:
-            lines.append(_span(" ●  ", colour, True) + _span(meaning, DIM))
+            lines.append((_span(" ●  ", colour, True) if colour else "    ") + _span(meaning, DIM))
     return "\n".join(lines)
 
 
@@ -382,6 +386,12 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     watch_label.set_line_wrap(True)
     side.pack_end(watch_label, False, False, 0)
     top_box.pack_start(side, False, False, 0)
+    # The key: a column of its own beside the list, outside any scrolled window, so the window
+    # cannot hide it at any size (it is part of the window's minimum size).
+    key_label = Gtk.Label(xalign=0, yalign=0)
+    key_label.set_markup(key_markup(state))
+    top_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
+    top_box.pack_start(key_label, False, False, 0)
     top.add(top_box)
     halves.pack_start(top, True, True, 0)
 
