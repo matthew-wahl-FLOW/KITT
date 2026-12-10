@@ -7,6 +7,7 @@
 # picture  an image next to this file (SVG or PNG), shown in the loco table (optional)
 # tag      the RFID tag id on this loco, 10 hex digits (optional). KITT LINK uses it to put the
 #          loco on the block where the reader saw it.
+# colour   body colour for its icon on the layout map, "#RRGGBB" (optional; grey when not given)
 
 [[locos]]
 id = 6313
@@ -21,3 +22,4 @@ name = ""
 model = "EMD SD40-2"
 road = "EMDX"
 picture = "sd40-2.svg"   # an original side-view drawing (not a photo); replace with your own picture
+colour = "#2F6EBF"       # EMD lease blue

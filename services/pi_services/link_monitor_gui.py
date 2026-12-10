@@ -272,6 +272,20 @@ def loco_rows(state: lm.MonitorState, roster, now: float) -> List[LocoRow]:
     return rows
 
 
+def loco_marks(state: lm.MonitorState, roster, now: float, picked: Optional[int] = None) -> Tuple[lp.LocoMark, ...]:
+    """Every active loco with a known block, for its icon on the plan."""
+    active = state.locos.active(now)
+    marks = []
+    for seen in active:
+        where = llo.locate(seen, roster, state.layout, active)
+        if where.block is None:
+            continue
+        entry = roster.get(seen.cab)
+        marks.append(lp.LocoMark(str(seen.cab), where.block, llo.facing(seen, where),
+                                 entry.colour if entry else "", seen.cab == picked))
+    return tuple(marks)
+
+
 def loco_focus(state: lm.MonitorState, roster, cab: int, now: float) -> Tuple[Optional[lp.Focus], str]:
     """The plan highlight for a picked loco, and a line saying what it shows."""
     seen = state.locos.locos.get(cab)
@@ -885,7 +899,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             focus, note = (None, "")
             if ui["loco"] is not None:
                 focus, note = loco_focus(state, roster, ui["loco"], now)
-            plan_view.set_svg(lp.styled_svg(plan_text, state.layout, focus))
+            plan_view.set_svg(lp.styled_svg(plan_text, state.layout, focus,
+                                            loco_marks(state, roster, now, ui["loco"])))
             loco_info.set_markup(_span(ui["note"] or note, "#8E24AA" if note and not ui["note"] else DIM)
                                  if (ui["note"] or note) else
                                  _span(roster_problem, "#B45309") if roster_problem else "")

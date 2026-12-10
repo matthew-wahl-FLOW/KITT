@@ -49,6 +49,56 @@ FOCUS_KEY: Tuple[Tuple[str, str], ...] = (
 )
 
 
+@dataclass(frozen=True)
+class LocoMark:
+    """An active loco drawn on its block: a small side view, nose ``facing`` "right" or "left"."""
+
+    label: str
+    block: str
+    facing: str = "right"
+    colour: str = ""
+    picked: bool = False
+
+
+LOCO_GREY = "#5F6B78"
+ICON_SCALE = 1.3
+
+
+def _loco_icon(parent: ET.Element, x: float, y: float, mark: LocoMark, side: str) -> None:
+    """A 30 x 10 side view centred on (x, y), nose to the right unless facing left, number beside it."""
+    group = ET.SubElement(parent, _tag("g"))
+    group.set("data-loco", mark.label)
+    flip = -1 if mark.facing == "left" else 1
+    group.set("transform", f"translate({x:g},{y:g}) scale({flip * ICON_SCALE:g},{ICON_SCALE:g})")
+    body = mark.colour or LOCO_GREY
+    edge = FOCUS_MAGENTA if mark.picked else "#1C1C1C"
+    width = "1.4" if mark.picked else "0.5"
+    parts = (
+        ("rect", {"x": "-15", "y": "1.6", "width": "30", "height": "1.8", "fill": "#1C1C1C"}),     # frame
+        ("rect", {"x": "-14", "y": "-3.4", "width": "19", "height": "5", "fill": body}),          # long hood
+        ("rect", {"x": "5", "y": "-5", "width": "5", "height": "6.6", "fill": body}),             # cab
+        ("rect", {"x": "10", "y": "-1.4", "width": "4.2", "height": "3", "fill": body}),          # nose
+        ("rect", {"x": "6", "y": "-4", "width": "3", "height": "1.6", "fill": "#CFE3F5"}),        # window
+        ("rect", {"x": "-12", "y": "3.4", "width": "8", "height": "1.8", "fill": "#262626"}),     # trucks
+        ("rect", {"x": "4", "y": "3.4", "width": "8", "height": "1.8", "fill": "#262626"}),
+    )
+    for name, attrs in parts:
+        el = ET.SubElement(group, _tag(name))
+        for key, value in attrs.items():
+            el.set(key, value)
+        if name == "rect" and attrs.get("fill") == body:
+            el.set("stroke", edge)
+            el.set("stroke-width", width)
+    text = ET.SubElement(parent, _tag("text"))
+    text.set("x", f"{x + (22 if side == 'right' else -22):g}")
+    text.set("y", f"{y + 3.5:g}")
+    text.set("font-size", "9")
+    text.set("font-weight", "bold")
+    text.set("fill", FOCUS_MAGENTA if mark.picked else "#202020")
+    text.set("text-anchor", "start" if side == "right" else "end")
+    text.text = mark.label
+
+
 @dataclass
 class Focus:
     """A loco picked in the table: where it is and its path ahead (see link_locos.paths)."""
@@ -166,10 +216,26 @@ def _style_focus(el: ET.Element, state: lay.LayoutState, focus: Focus) -> None:
         el.set("stroke-opacity", "1")
 
 
-def styled_svg(svg_text: str, state: lay.LayoutState, focus: Optional[Focus] = None) -> str:
-    """A copy of the plan coloured for ``state``, with ``focus`` (a picked loco) on top."""
+def styled_svg(svg_text: str, state: lay.LayoutState, focus: Optional[Focus] = None,
+               locos: Tuple[LocoMark, ...] = ()) -> str:
+    """A copy of the plan coloured for ``state``, with ``focus`` (a picked loco) and every active
+    loco with a known block (``locos``) on top."""
     root = ET.fromstring(svg_text)
     _strip_signals(root)
+    anchors = {el.get("data-loco-anchor"): el for el in root.iter() if el.get("data-loco-anchor")}
+    if locos:
+        layer = ET.SubElement(root, _tag("g"))
+        layer.set("data-locos", "true")
+        placed: Dict[str, int] = {}
+        for mark in locos:
+            anchor = anchors.get(mark.block)
+            if anchor is None:
+                continue
+            n = placed.get(mark.block, 0)          # a second loco in the same block sits beside the first
+            placed[mark.block] = n + 1
+            side = anchor.get("data-text-side", "right")
+            x = float(anchor.get("cx")) + (44 * n if side == "left" else -44 * n)
+            _loco_icon(layer, x, float(anchor.get("cy")), mark, side)
     trains: Dict[str, str] = {name: seen.train for name, seen in state.blocks.items() if seen.train}
     for el in root.iter():
         if el.get("data-block") is not None:

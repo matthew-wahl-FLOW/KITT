@@ -143,6 +143,29 @@ class LocateAndFocusTests(unittest.TestCase):
         self.assertEqual((rows[0].cab, rows[0].speed, rows[0].direction), (6313, "22/126", "FWD"))
         self.assertEqual(rows[0].where, "B1 west curve (assumed)")
 
+    def test_active_locos_are_drawn_on_their_block_nose_right(self) -> None:
+        from services.pi_services import link_monitor_gui as gui
+        import xml.etree.ElementTree as ET
+
+        state = demo_state()
+        feed(state, 1.0, "<l 6303 0 151 0>")
+        state.layout.update("csb1", "rx", "<Q 101>", 1.5)     # west curve occupied
+        roster, _ = llo.load_roster()
+        marks = gui.loco_marks(state, roster, 2.0, picked=6303)
+        self.assertEqual(marks, (lp.LocoMark("6303", "west_curve", "right", "#2F6EBF", True),))
+        svg = lp.styled_svg(lp.load_plan(state.layout.diagram.plan, state.layout.diagram), state.layout, None, marks)
+        icon = next(el for el in ET.fromstring(svg).iter() if el.get("data-loco") == "6303")
+        self.assertEqual(icon.get("transform"), "translate(116,252) scale(1.3,1.3)")   # nose right
+        left = lp.styled_svg(lp.load_plan(state.layout.diagram.plan, state.layout.diagram), state.layout, None,
+                             (lp.LocoMark("6303", "west_curve", "left"),))
+        self.assertIn("scale(-1.3,1.3)", left)
+
+    def test_roster_colour_must_be_hex(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "roster.toml"
+            path.write_text('[[locos]]\nid = 5\ncolour = "blue"\n')
+            self.assertIn("#RRGGBB", llo.load_roster(path)[1])
+
     def test_unknown_location_says_how_to_fix_it(self) -> None:
         from services.pi_services import link_monitor_gui as gui
 

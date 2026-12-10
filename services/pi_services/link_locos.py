@@ -49,6 +49,7 @@ class RosterLoco:
     road: str = ""
     picture: Optional[pathlib.Path] = None
     tag: str = ""            # RFID tag id (10 hex digits), "" if none
+    colour: str = ""         # body colour of its map icon, "#RRGGBB"
 
     @property
     def label(self) -> str:
@@ -100,8 +101,11 @@ def load_roster(path=ROSTER) -> Tuple[Dict[int, RosterLoco], str]:
                 raise ValueError("DCC address out of range")
             picture = raw.get("picture")
             pic = (path.parent / picture) if picture else None
+            colour = str(raw.get("colour", ""))
+            if colour and not re.fullmatch(r"#[0-9A-Fa-f]{6}", colour):
+                raise ValueError(f"colour {colour!r} is not #RRGGBB")
             out[ident] = RosterLoco(ident, str(raw.get("name", "")), str(raw.get("model", "")),
-                                    str(raw.get("road", "")), pic, str(raw.get("tag", "")).upper())
+                                    str(raw.get("road", "")), pic, str(raw.get("tag", "")).upper(), colour)
         except (KeyError, TypeError, ValueError) as exc:
             return out, f"{path.name} locos[{i}]: {exc}"
     return out, ""
@@ -272,6 +276,17 @@ def paths(layout: lay.LayoutState, location: Location) -> Dict[str, List[Tuple[s
                 return {leaving: path_ahead(layout, location.block, leaving)}
     return {end: path_ahead(layout, location.block, end) for end in sig.BLOCK_ENDS
             if sig.Port(location.block, end) in track.peers}
+
+
+RIGHT, LEFT = "right", "left"
+
+
+def facing(seen: LocoSeen, location: Location) -> str:
+    """Which way the loco's nose points on the map. The rule (owner, 2026-12-10): forward and
+    counter-clockwise round the oval faces left, reverse counter-clockwise faces right, and the
+    mirror for clockwise. That needs the way the loco travels round the oval and which end of it
+    leads, and neither can be checked on the test track yet, so every loco faces right for now."""
+    return RIGHT
 
 
 def speed_text(seen: LocoSeen) -> Tuple[str, str]:
