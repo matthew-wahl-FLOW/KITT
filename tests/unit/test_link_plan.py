@@ -164,34 +164,31 @@ class OccupancyColourTests(unittest.TestCase):
         diagram = lay.load_layout(OVAL)
         text = plan_text(diagram)
         svg = lp.styled_svg(text, lay.LayoutState(diagram))
-        before = [el.tag for el in ET.fromstring(text).iter()]
+        signal_parts = sum(1 for g in ET.fromstring(text).iter()
+                           if g.get("data-signals") is not None or g.get("data-legend") == "signal"
+                           for _ in g.iter())
         after = [el.tag for el in ET.fromstring(svg).iter()]
-        self.assertEqual(before, after)
+        # the same drawing, less the signal lamps and their legend entry
+        self.assertEqual(len(after), len(list(ET.fromstring(text).iter())) - signal_parts)
         self.assertTrue(svg.startswith("<svg"))
 
 
 class SignalLampTests(unittest.TestCase):
-    def test_lamps_are_lit_as_the_real_lamps_would_be(self) -> None:
-        demo = lay.LayoutState(lay.load_layout(OVAL).with_demo_wiring())
-        for line in ["<H 1 0>", "<H 2 0>", "<H 3 0>", "<H 4 0>"] + [f"<q {100 + n}>" for n in range(1, 7)]:
-            demo.update("csb1", "rx", line, 1.0)
-        demo.update("csb1", "rx", "<Q 102>", 2.0)            # east curve occupied
-        svg = lp.styled_svg(plan_text(demo.diagram), demo)
-        colours = {name: element(svg, signal=name).get("fill") for name in demo.signal_aspects()}
-        self.assertEqual(colours["east_curve.A"], lp.SIGNAL_COLOURS["red"])
-        self.assertEqual(colours["north_main.A"], lp.SIGNAL_COLOURS["yellow"])
-        self.assertEqual(colours["north_main.B"], lp.SIGNAL_COLOURS["green"])
-        self.assertEqual(colours["north_bypass.A"], lp.SIGNAL_COLOURS["red"])   # T1/T2 closed: set against
-        lines = [text for text, _, _ in lp.info_lines(demo, 3.0, lambda s: f"{s:.0f} s ago")]
-        self.assertIn("12 lamps: 4 green, 2 yellow, 6 red", lines)
+    """Trains run both ways, so the owner asked for no signal lamps on KITT LINK's map (2026-12-10).
+    The plan file still marks where the real lamps will stand."""
 
-    def test_no_detectors_yet_every_lamp_red_and_said_why(self) -> None:
-        state = lay.LayoutState(lay.load_layout(OVAL))
-        svg = lp.styled_svg(plan_text(state.diagram), state)
-        for head in state.diagram.signals.heads:
-            self.assertEqual(element(svg, signal=head.name).get("fill"), lp.SIGNAL_COLOURS["red"])
-        lines = [text for text, _, _ in lp.info_lines(state, 3.0, lambda s: f"{s:.0f} s ago")]
-        self.assertIn("12 lamps: 12 red  (unknown block = red)", lines)
+    def test_no_lamps_or_lamp_key_on_the_map(self) -> None:
+        demo = lay.LayoutState(lay.load_layout(OVAL).with_demo_wiring())
+        demo.update("csb1", "rx", "<Q 102>", 2.0)
+        text = plan_text(demo.diagram)
+        self.assertIn("data-signal=", text)
+        svg = lp.styled_svg(text, demo)
+        self.assertNotIn("data-signal", svg)
+        self.assertNotIn(">Signal<", svg)
+        lines = [text for text, _, _ in lp.info_lines(demo, 3.0, lambda s: f"{s:.0f} s ago")]
+        self.assertNotIn("SIGNALS", lines)
+        self.assertFalse(any("lamps:" in line for line in lines))
+        self.assertEqual(element(svg, block="east_curve").get("stroke-width"), "5")   # occupied: bold
 
 
 class ProgTrackTests(unittest.TestCase):
@@ -270,7 +267,8 @@ class KeyColumnTests(unittest.TestCase):
         self.assertIn("BLOCKS", side)
         self.assertNotIn("KEY", side)
         self.assertTrue(key.startswith("<span weight=\"bold\">KEY"))
-        for _, meaning in lp.KEY + lp.SIGNAL_KEY:
+        self.assertNotIn("signal", key)
+        for _, meaning in lp.KEY + lp.FOCUS_KEY:
             self.assertIn(meaning, key)
         state.layout = None
         self.assertEqual(gui.key_markup(state), "")

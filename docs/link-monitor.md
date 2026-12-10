@@ -175,29 +175,45 @@ What it shows, from what the boards said (never from what the Pi sent):
 Beside the plan the window lists every block's state and age, every turnout's state, the signal
 count by colour, where the reader is, and a colour key.
 
-### Signals at block entrances
+### Locomotives, and the path ahead
 
-A lamp stands at each end of every block (12 on the oval), for trains about to enter the block at
-that end. It is lit as the real lamps will be: the rules are the block signal controller's
-(`block_signals/logic.py`), reimplemented in `services/pi_services/link_signals.py` and checked
-identical on every combination of occupancy and turnout positions for the oval.
+Trains run both ways round the oval, so KITT LINK draws **no signal lamps** on its map (removed
+2026-12-10 at the owner's request). An occupied block is drawn red and thick. The plan file
+still marks where the real block-entrance lamps will stand (`data-signal`), for the README and the
+block signal controller.
 
-| Lamp | When |
-|---|---|
-| **red** | the block is occupied or unknown, or the route out of its far end enters a turnout by a branch that is set the other way (or unknown) |
-| **yellow** | otherwise, a block a train could reach next is occupied or unknown |
-| **green** | otherwise: the block and the next one are clear (a dead end ahead counts as clear) |
+Under the plan, **LOCOMOTIVES** lists every loco the CSB1 has reported or been told about in the
+last 30 minutes, with:
+- its picture, from `kitt/locos/roster.toml`;
+- speed and direction, from the CSB1's `<l …>` reports;
+- the automated route driving it: a `</ START n>` of a route that sends that loco out, in the flashed
+  sketch. It ends at `</ KILL ALL>`, an e-stop, power off, a CSB1 restart or the lap's length plus 20 s;
+- who controls it: automation, manual with the program that last sent it `<t …>` (WebThrottle when
+  a browser has the port), or unknown;
+- where it is.
 
-Unknown is never shown as clear, so **while the blocks have no detectors every lamp is red**, as
-the real lamps would be. Turnouts are taken as shown on the plan (closed while *assumed*). With
-all turnouts closed the four bypass lamps are red, because their routes enter a turnout by the
-thrown branch.
+**Where a loco is.** The block an RFID tag last labelled with it, using `tag` in the roster or
+`[rfid.tags]` in `diagram.toml`. If it is the only active loco and exactly one block is occupied,
+that block, marked *assumed*. Otherwise it is unknown.
 
-How the track joins up is `connections` in `block_signals.toml` in the layout folder: the layout file
-the block signal controller reads, so the screen and the real lamps use one description. Each pair
-joins a block end (`north_main.A`, named as in `map.toml`) to a turnout leg (`T1.trunk`,
-`T1.straight` = closed, `T1.diverging` = thrown). Each lamp is a circle with
-`data-signal="<block>.<end>"` in `track-plan.svg`; the plan is refused if a lamp is missing.
+**On the plan**, every active loco with a known block shows its **ID** on that block, in its
+roster `colour` (magenta when picked). The picture is only in the table. Where the ID sits on each
+block is `data-loco-anchor` in `track-plan.svg`.
+
+**Click a loco** to see it on the plan:
+- its block is outlined in magenta and its ID turns magenta;
+- the clear blocks on its path ahead are green;
+- the first block ahead that is not clear (occupied, or no detector) is dashed amber.
+
+The path follows `connections` in `block_signals.toml` through the turnouts as they are set. It
+stops at a turnout set against the train or in an unknown position. The direction of travel comes
+from the block the loco was last seen in before. Until that is known, both ways are shown. The line
+under the table says the same in words. **Double-click** a loco to control it (the Throttle
+window). **Esc** clears the pick.
+
+`kitt/locos/roster.toml` names each loco and can give it a model, a road, a picture and an RFID tag.
+6303 has an original SD40-2 side-view drawing, `kitt/locos/sd40-2.svg`. Replace it with your own
+picture by changing `picture`.
 
 ### Programming track
 

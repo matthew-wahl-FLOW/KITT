@@ -48,6 +48,15 @@
   <g fill="#2C2C2A" text-anchor="middle">
     <text data-turnout-label="T1" x="214" y="50">T1</text><text data-turnout-label="T2" x="466" y="50">T2</text>
     <text data-turnout-label="T3" x="466" y="366">T3</text><text data-turnout-label="T4" x="214" y="366">T4</text>
+    <!-- where KITT LINK puts a loco on each block (data-loco-anchor), and which side its number goes -->
+    <g data-loco-anchors="true" fill="none">
+      <circle data-loco-anchor="north_main" data-text-side="right" cx="340" cy="54" r="0"/>
+      <circle data-loco-anchor="north_bypass" data-text-side="right" cx="340" cy="83" r="0"/>
+      <circle data-loco-anchor="south_bypass" data-text-side="right" cx="340" cy="305" r="0"/>
+      <circle data-loco-anchor="south_main" data-text-side="right" cx="340" cy="335" r="0"/>
+      <circle data-loco-anchor="west_curve" data-text-side="right" cx="116" cy="252" r="0"/>
+      <circle data-loco-anchor="east_curve" data-text-side="left" cx="564" cy="252" r="0"/>
+    </g>
     <text data-label="north_main" x="340" y="38">B3 north main</text><text data-label="north_bypass" x="340" y="106">B4 north bypass</text>
     <text data-label="south_bypass" x="340" y="286">B6 south bypass</text><text data-label="south_main" x="340" y="366">B5 south main</text>
     <text data-label="west_curve" x="150" y="198" font-size="14" font-weight="bold">B1</text><text x="150" y="216">West curve</text>
@@ -58,6 +67,6 @@
     <line x1="60" y1="396" x2="84" y2="396" stroke="#534AB7" stroke-width="3"/><text x="92" y="400">Curve block, with turnouts</text>
     <line x1="290" y1="396" x2="314" y2="396" stroke="#0F6E56" stroke-width="3"/><text x="322" y="400">Isolated block</text>
     <line x1="470" y1="390" x2="470" y2="402" stroke="#D85A30" stroke-width="2"/><text x="480" y="400">Gap, both rails</text>
-    <circle cx="590" cy="396" r="5" fill="#5F5E5A" stroke="#2C2C2A" stroke-width="1.5"/><text x="600" y="400">Signal</text>
+    <g data-legend="signal"><circle cx="590" cy="396" r="5" fill="#5F5E5A" stroke="#2C2C2A" stroke-width="1.5"/><text x="600" y="400">Signal</text></g>
   </g>
 </svg>

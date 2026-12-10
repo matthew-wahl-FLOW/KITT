@@ -422,7 +422,7 @@ class DecodeTableTests(unittest.TestCase):
 
 VIEWER_MODULES = ("link_monitor.py", "link_decode.py", "link_tap.py", "link_layout.py", "link_plan.py",
                   "link_monitor_gui.py", "link_signals.py", "link_usbmon.py", "link_sensors.py", "link_system.py",
-                  "link_schedule.py", "link_stats.py")
+                  "link_schedule.py", "link_stats.py", "link_locos.py")
 # The one device the viewer may open: a usbmon node, read-only, in this one function.
 USBMON_OPEN = ("link_usbmon.py", "_open_readonly")
 FORBIDDEN_IMPORTS = {"serial", "pty", "services.pi_services.lap_scheduler", "services.pi_services.supervised_lap",

@@ -1,0 +1,25 @@
+# KITT's locomotives: what KITT LINK shows for each DCC address.
+#
+# id       DCC address (what the CSB1 reports in <l ...>)
+# name     short name for the table (optional; the address is shown when empty)
+# model    the prototype (optional)
+# road     road name / reporting marks (optional)
+# picture  an image next to this file (SVG or PNG), shown in the loco table (optional)
+# tag      the RFID tag id on this loco, 10 hex digits (optional). KITT LINK uses it to put the
+#          loco on the block where the reader saw it.
+# colour   body colour for its icon on the layout map, "#RRGGBB" (optional; grey when not given)
+
+[[locos]]
+id = 6313
+name = ""
+model = ""
+road = ""
+# Tsunami2 decoder: F0 lights, F1 bell, F2 horn, F8 mute (docs/lap-test.md, "Loco 6313 decoder").
+
+[[locos]]
+id = 6303
+name = ""
+model = "EMD SD40-2"
+road = "EMDX"
+picture = "sd40-2.svg"   # an original side-view drawing (not a photo); replace with your own picture
+colour = "#2F6EBF"       # EMD lease blue

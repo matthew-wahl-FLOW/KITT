@@ -16,8 +16,8 @@ sketch on the CSB1 and is unchanged.
 | `track-plan.svg` | To-scale plan (6 px = 1 inch) with blocks, turnouts, gaps and a signal lamp at each block entrance |
 | `myAutomation.ino` | Candidate EX-RAIL definitions: 6 blocks, 4 turnouts, 4 alignment routes |
 | `map.toml` | Dispatch map for those blocks, cross-checked against the candidate sketch |
-| `diagram.toml` | Text drawing for the KITT Link Monitor's track diagram ([docs](../../../docs/link-monitor.md#signals-at-block-entrances)) |
-| `block_signals.toml` | Draft layout for the block signal controller: how blocks and turnouts join, the signal heads and the drivers. The Link Monitor draws its signal lamps from the connections in this file |
+| `diagram.toml` | Text drawing for the KITT Link Monitor's track diagram ([docs](../../../docs/link-monitor.md#locomotives-and-the-path-ahead)) |
+| `block_signals.toml` | Draft layout for the block signal controller: how blocks and turnouts join, the signal heads and the drivers. The Link Monitor follows the connections in this file to show a loco's path ahead |
 
 Check the map against the sketch (no hardware):
 

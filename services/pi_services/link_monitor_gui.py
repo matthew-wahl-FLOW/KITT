@@ -26,12 +26,14 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+from dataclasses import dataclass
 import signal
 import sys
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
 from services.pi_services import link_decode as ld
+from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
 from services.pi_services import link_plan as lp
 from services.pi_services import link_schedule as lsc
@@ -154,9 +156,8 @@ def key_markup(state: lm.MonitorState) -> str:
     lines = [_span("KEY", None, True)]
     for colour, meaning in lp.KEY:
         lines.append(_span("━━ ", colour, True) + _span(meaning, DIM))
-    if layout.diagram.signals is not None:
-        for colour, meaning in lp.SIGNAL_KEY:
-            lines.append((_span(" ●  ", colour, True) if colour else "    ") + _span(meaning, DIM))
+    for colour, meaning in lp.FOCUS_KEY:
+        lines.append(_span("━━ ", colour, True) + _span(meaning, DIM))
     return "\n".join(lines)
 
 
@@ -227,6 +228,87 @@ def leaderboard_rows(rows: List[Tuple[str, int]]) -> List[Tuple[str, str, str]]:
             place, last = i, count
         out.append((str(place), name, str(count)))
     return out
+
+
+CONTROL_COLOURS = {llo.AUTOMATION: "#0B6E99", llo.MANUAL: "#1A7F37", llo.UNKNOWN_CONTROL: DIM}
+LOCO_STRIP_HEIGHT = 86
+
+
+@dataclass
+class LocoRow:
+    cab: int
+    label: str
+    picture: Optional[str]
+    speed: str
+    direction: str
+    route: str
+    control: str
+    control_level: str
+    where: str
+    age: str
+
+
+def loco_rows(state: lm.MonitorState, roster, now: float) -> List[LocoRow]:
+    """One row per active loco for the table on the Monitor tab."""
+    book = state.locos
+    active = book.active(now)
+    holders = state.untapped.get("csb1", [])
+    rows = []
+    for seen in active:
+        entry = roster.get(seen.cab)
+        speed, direction = llo.speed_text(seen)
+        auto = book.automation(seen, now)
+        level, control = llo.control(seen, now, holders)
+        where = llo.locate(seen, roster, state.layout, active)
+        if where.block is not None and state.layout is not None:
+            place = state.layout.diagram.blocks[where.block].title + ("" if where.how == "RFID tag" else " (assumed)")
+        else:
+            place = "unknown"
+        last = max(t for t in (seen.ts, seen.commanded_ts, -1.0) if t is not None)
+        label = f"{seen.cab}" + (f" · {entry.model}" if entry and entry.model else "")
+        rows.append(LocoRow(seen.cab, label, str(entry.picture) if entry and entry.picture else None, speed, direction,
+                            auto.name if auto else "—", control, level, place,
+                            lm.fmt_age(now - last) if last >= 0 else ""))
+    return rows
+
+
+def loco_marks(state: lm.MonitorState, roster, now: float, picked: Optional[int] = None) -> Tuple[lp.LocoMark, ...]:
+    """Every active loco with a known block, for its icon on the plan."""
+    active = state.locos.active(now)
+    marks = []
+    for seen in active:
+        where = llo.locate(seen, roster, state.layout, active)
+        if where.block is None:
+            continue
+        entry = roster.get(seen.cab)
+        marks.append(lp.LocoMark(str(seen.cab), where.block, llo.facing(seen, where),
+                                 entry.colour if entry else "", seen.cab == picked))
+    return tuple(marks)
+
+
+def loco_focus(state: lm.MonitorState, roster, cab: int, now: float) -> Tuple[Optional[lp.Focus], str]:
+    """The plan highlight for a picked loco, and a line saying what it shows."""
+    seen = state.locos.locos.get(cab)
+    if seen is None or state.layout is None:
+        return None, ""
+    where = llo.locate(seen, roster, state.layout, state.locos.active(now))
+    if where.block is None:
+        return lp.Focus(str(cab), None), f"{cab}: location {where.how}. Map an RFID tag to it in kitt/locos/roster.toml."
+    found = llo.paths(state.layout, where)
+    clear = [b for path in found.values() for b, kind in path if kind == llo.CLEAR]
+    stop = [b for path in found.values() for b, kind in path if kind == llo.NOT_CLEAR]
+    title = state.layout.diagram.blocks
+    parts = []
+    for end, path in found.items():
+        ahead = [title[b].title for b, kind in path if kind == llo.CLEAR]
+        tail = path[-1] if path else None
+        stopper = (f"then {title[tail[0]].title} not clear" if tail and tail[1] == llo.NOT_CLEAR
+                   else f"then {tail[0]}" if tail and tail[1] == llo.END else "")
+        parts.append(("clear: " + ", ".join(ahead) if ahead else "no clear block") + (f"; {stopper}" if stopper else ""))
+    way = "heading on from " + title[where.heading_from].title if len(found) == 1 and where.heading_from else \
+        "direction of travel unknown, both ways shown"
+    return (lp.Focus(str(cab), where.block, clear, stop),
+            f"{cab} in {title[where.block].title} ({where.how}); {way}. " + " | ".join(parts))
 
 
 def watch_markup(state: lm.MonitorState) -> str:
@@ -504,7 +586,64 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     key_label.set_markup(key_markup(state))
     top_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
     top_box.pack_start(key_label, False, False, 0)
-    top.add(top_box)
+    # -- the locomotives under the plan: single click highlights, double click controls --
+    roster, roster_problem = llo.load_roster()
+    top_v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    top_v.pack_start(top_box, True, True, 0)
+    loco_head = Gtk.Label(xalign=0)
+    loco_head.set_markup(_span("LOCOMOTIVES", None, True) + "   "
+                         + _span("click: show it and its clear path ahead · double-click: control it · Esc: clear",
+                                 DIM))
+    top_v.pack_start(loco_head, False, False, 0)
+    # picture, cab, loco, speed, direction, route, control, control colour, where, last report
+    loco_store = Gtk.ListStore(GdkPixbuf.Pixbuf, int, str, str, str, str, str, str, str, str)
+    loco_table = Gtk.TreeView(model=loco_store)
+    loco_table.set_tooltip_text("Click to show this loco and its clear path ahead on the plan.\n"
+                                "Double-click to control it.")
+    picture_column = Gtk.TreeViewColumn("", Gtk.CellRendererPixbuf(), pixbuf=0)
+    loco_table.append_column(picture_column)
+    for index, heading in ((2, "Loco"), (3, "Speed"), (4, "Dir"), (5, "Automated route"), (6, "Control"),
+                           (8, "Where"), (9, "Last report")):
+        renderer = Gtk.CellRendererText()
+        column = Gtk.TreeViewColumn(heading, renderer, text=index)
+        if index == 6:
+            column.add_attribute(renderer, "foreground", 7)
+            renderer.set_property("weight", Pango.Weight.BOLD)
+        column.set_resizable(True)
+        column.set_expand(index in (5, 6))
+        loco_table.append_column(column)
+    loco_scroll = Gtk.ScrolledWindow()
+    loco_scroll.set_size_request(-1, LOCO_STRIP_HEIGHT)
+    loco_scroll.add(loco_table)
+    top_v.pack_start(loco_scroll, False, False, 0)
+    loco_info = Gtk.Label(xalign=0)
+    loco_info.set_line_wrap(True)
+    loco_info.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    top_v.pack_start(loco_info, False, False, 0)
+    top.add(top_v)
+    pictures: Dict[str, Optional[object]] = {}
+
+    def picture(path: Optional[str]):
+        if path is None:
+            return None
+        if path not in pictures:
+            try:
+                pictures[path] = GdkPixbuf.Pixbuf.new_from_file_at_size(path, 84, 24)
+            except GLib.Error:
+                pictures[path] = None
+        return pictures[path]
+
+    def loco_selected(selection) -> None:
+        model, it = selection.get_selected()
+        ui["loco"] = model[it][1] if it is not None else None
+        ui["note"] = ""
+        refresh(clock(), force=True)
+
+    def loco_activated(_view, path, _column) -> None:
+        open_throttle(loco_store[path][1])
+
+    loco_table.get_selection().connect("changed", loco_selected)
+    loco_table.connect("row-activated", loco_activated)
     halves.pack_start(top, True, True, 0)
 
     bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, homogeneous=True)
@@ -513,7 +652,22 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         bottom.pack_start(panes[link], True, True, 0)
     halves.pack_start(bottom, True, True, 0)
 
-    ui = {"sensor": None, "device": None, "job": None, "tab": TABS.index(args.tab), "wiring": "power"}
+    ui = {"sensor": None, "device": None, "job": None, "loco": None, "tab": TABS.index(args.tab),
+          "wiring": "power", "note": ""}
+
+    def open_throttle(cab: int) -> None:
+        """The Throttle window is its own program: KITT LINK only starts it and never sends anything."""
+        import importlib.util
+        import subprocess
+
+        if importlib.util.find_spec("services.pi_services.throttle_gui") is None:
+            ui["note"] = (f"Control {cab}: the Throttle window is not built yet (next update; it starts in dry "
+                          "run, sending nothing until it is armed).")
+        else:
+            subprocess.Popen([sys.executable, "-m", "services.pi_services.throttle_gui", "--loco", str(cab)],
+                             cwd=str(lm.REPO), start_new_session=True)
+            ui["note"] = f"Opening the Throttle window for {cab}."
+        refresh(clock(), force=True)
     system: Optional[ls.System] = None
     system_error = ""
     try:
@@ -742,7 +896,15 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         side_label.set_markup(side_markup(state, now))
         watch_label.set_markup(watch_markup(state))
         if state.layout is not None and plan_text:
-            plan_view.set_svg(lp.styled_svg(plan_text, state.layout))
+            focus, note = (None, "")
+            if ui["loco"] is not None:
+                focus, note = loco_focus(state, roster, ui["loco"], now)
+            plan_view.set_svg(lp.styled_svg(plan_text, state.layout, focus,
+                                            loco_marks(state, roster, now, ui["loco"])))
+            loco_info.set_markup(_span(ui["note"] or note, "#8E24AA" if note and not ui["note"] else DIM)
+                                 if (ui["note"] or note) else
+                                 _span(roster_problem, "#B45309") if roster_problem else "")
+        refresh_locos(now)
         if state.version != timing["panes_version"]:
             timing["panes_version"] = state.version
             for pane in panes.values():
@@ -809,6 +971,26 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             footer.append(_span("Last supervised lap: ", DIM) + _esc(stats.last_lap))
         footer += [_span(p, "#C62828", True) for p in stats.problems]
         stats_footer.set_markup("\n".join(footer))
+
+    def refresh_locos(now: float) -> None:
+        rows = loco_rows(state, roster, now)
+        values = [[picture(r.picture), r.cab, r.label, r.speed, r.direction, r.route, r.control,
+                   CONTROL_COLOURS[r.control_level], r.where, r.age] for r in rows]
+        if [v[1] for v in values] != [row[1] for row in loco_store]:
+            selected = ui["loco"]
+            loco_store.clear()
+            for v in values:
+                loco_store.append(v)
+            for row in loco_store:              # keep the picked loco picked
+                if row[1] == selected:
+                    loco_table.get_selection().select_iter(row.iter)
+        else:
+            for row, v in zip(loco_store, values):
+                if list(row)[1:] != v[1:]:
+                    loco_store[row.iter] = v
+        if not rows:
+            loco_info.set_markup(_span("No locomotive reported yet. The CSB1 reports a loco when a throttle or "
+                                       "an automation drives it.", DIM))
 
     def refresh_sensors(now: float) -> None:
         rows = lsn.sensor_rows(state, now, lm.fmt_age, system)
@@ -882,6 +1064,10 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         elif name == "f":
             state.cycle_filter()
             refresh(clock(), force=True)
+        elif name == "escape":
+            loco_table.get_selection().unselect_all()
+            ui["loco"], ui["note"] = None, ""
+            refresh(clock(), force=True)
         elif name in ("1", "2", "3", "4", "5", "6"):
             notebook.set_current_page(int(name) - 1)
         return True
@@ -894,6 +1080,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
 
     window.show_all()
     notebook.set_current_page(TABS.index(args.tab))     # showing the notebook selects page 0 first
+    if getattr(args, "pick_loco", None) is not None:     # snapshots: start with a loco picked
+        ui["loco"] = args.pick_loco
     refresh(clock(), force=True)
     try:
         Gtk.main()

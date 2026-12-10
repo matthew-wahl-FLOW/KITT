@@ -10,8 +10,11 @@ README. Its track pieces carry ``data-block``; turnout legs also carry ``data-tu
 - for each turnout, the leg it is set to in the turnout's colour (blue closed, amber thrown) and
   the other leg pale grey, with the turnout's name in the same colour. A turnout that is reported
   but not yet seen keeps the drawing's colours and a grey name;
-- each block-entrance signal lamp (``data-signal="block.A"``) lit red, yellow or green, as the real
-  lamp would be (rules in link_signals.py).
+- no signal lamps: the plan file marks where the real block-entrance lamps will stand
+  (``data-signal``), but trains run both ways, so KITT LINK leaves them off its map;
+- each active loco's ID on its block (``LocoMark``);
+- with a ``Focus`` (a loco picked in the loco table): its block outlined in magenta, the clear blocks on its path ahead in green, and the first block that is not clear in
+  amber.
 
 Text only: no GUI toolkit, no device. Python 3.11 compatible. Standard library only.
 """
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import pathlib
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from services.pi_services import link_layout as lay
@@ -34,13 +38,56 @@ THROWN_AMBER = "#E69500"
 UNSET_GREY = "#C9C7BF"
 UNKNOWN_GREY = "#9A9890"
 TRAIN_MAGENTA = "#8E24AA"
-SIGNAL_COLOURS = {sig.RED: "#E53935", sig.YELLOW: "#FBC02D", sig.GREEN: "#2E9E44"}
-SIGNAL_KEY: Tuple[Tuple[Optional[str], str], ...] = (
-    (SIGNAL_COLOURS[sig.GREEN], "signal: this and next block clear"),
-    (SIGNAL_COLOURS[sig.YELLOW], "signal: next block occupied/unknown"),
-    (SIGNAL_COLOURS[sig.RED], "signal: block occupied/unknown,"),
-    (None, "    or a turnout set against it"),
+PATH_GREEN = "#2E9E44"
+STOP_AMBER = "#E69500"
+FOCUS_MAGENTA = TRAIN_MAGENTA
+# For the key beside the plan when a loco is picked.
+FOCUS_KEY: Tuple[Tuple[str, str], ...] = (
+    (FOCUS_MAGENTA, "picked loco's block"),
+    (PATH_GREEN, "clear block on its path ahead"),
+    (STOP_AMBER, "first block ahead not clear"),
 )
+
+
+@dataclass(frozen=True)
+class LocoMark:
+    """An active loco shown on its block by its ID. ``facing`` is kept for when the map shows which
+    way a loco points; the map does not use it now."""
+
+    label: str
+    block: str
+    facing: str = "right"
+    colour: str = ""
+    picked: bool = False
+
+
+LOCO_GREY = "#3D4752"
+
+
+def _loco_icon(parent: ET.Element, x: float, y: float, mark: LocoMark, side: str) -> None:
+    """The loco's ID on its block, centred on the anchor (no picture: that is in the loco table)."""
+    text = ET.SubElement(parent, _tag("text"))
+    text.set("data-loco", mark.label)
+    text.set("x", f"{x:g}")
+    text.set("y", f"{y + 4:g}")
+    text.set("font-size", "12")
+    text.set("font-weight", "bold")
+    text.set("text-anchor", "middle")
+    text.set("fill", FOCUS_MAGENTA if mark.picked else (mark.colour or LOCO_GREY))
+    text.set("stroke", "#FFFFFF")
+    text.set("stroke-width", "3")
+    text.set("paint-order", "stroke")
+    text.text = mark.label
+
+
+@dataclass
+class Focus:
+    """A loco picked in the table: where it is and its path ahead (see link_locos.paths)."""
+
+    loco: str
+    block: Optional[str]
+    clear: List[str] = field(default_factory=list)
+    stop: List[str] = field(default_factory=list)
 
 # For the key beside the plan: (colour, meaning).
 KEY: Tuple[Tuple[str, str], ...] = (
@@ -120,23 +167,71 @@ def _style_track(el: ET.Element, state: lay.LayoutState) -> None:
         el.set("stroke-opacity", "0.35")
 
 
-def styled_svg(svg_text: str, state: lay.LayoutState) -> str:
-    """A copy of the plan coloured for ``state``."""
+def _strip_signals(root: ET.Element) -> None:
+    for parent in list(root.iter()):
+        for child in list(parent):
+            if child.get("data-signal") is not None or child.get("data-signals") is not None \
+                    or child.get("data-legend") == "signal":
+                parent.remove(child)
+
+
+def _style_focus(el: ET.Element, state: lay.LayoutState, focus: Focus) -> None:
+    block = el.get("data-block")
+    turnout = el.get("data-turnout")
+    if turnout is not None:
+        seen = state.turnouts.get(turnout)
+        if seen is not None and (el.get("data-leg") == "thrown") != seen.thrown:
+            return                              # the leg the points are not set for
+    if block == focus.block:
+        el.set("stroke", FOCUS_MAGENTA)
+        el.set("stroke-width", "7")
+        el.set("stroke-opacity", "1")
+    elif block in focus.clear:
+        el.set("stroke", PATH_GREEN)
+        el.set("stroke-width", "6")
+        el.set("stroke-opacity", "1")
+    elif block in focus.stop:
+        el.set("stroke", STOP_AMBER)
+        el.set("stroke-width", "6")
+        el.set("stroke-dasharray", "6 4")
+        el.set("stroke-opacity", "1")
+
+
+def styled_svg(svg_text: str, state: lay.LayoutState, focus: Optional[Focus] = None,
+               locos: Tuple[LocoMark, ...] = ()) -> str:
+    """A copy of the plan coloured for ``state``, with ``focus`` (a picked loco) and every active
+    loco with a known block (``locos``) on top."""
     root = ET.fromstring(svg_text)
+    _strip_signals(root)
+    anchors = {el.get("data-loco-anchor"): el for el in root.iter() if el.get("data-loco-anchor")}
+    if locos:
+        layer = ET.SubElement(root, _tag("g"))
+        layer.set("data-locos", "true")
+        placed: Dict[str, int] = {}
+        for mark in locos:
+            anchor = anchors.get(mark.block)
+            if anchor is None:
+                continue
+            n = placed.get(mark.block, 0)          # a second loco in the same block sits beside the first
+            placed[mark.block] = n + 1
+            side = anchor.get("data-text-side", "right")
+            x = float(anchor.get("cx")) + (40 * n if side == "left" else -40 * n)
+            _loco_icon(layer, x, float(anchor.get("cy")), mark, side)
     trains: Dict[str, str] = {name: seen.train for name, seen in state.blocks.items() if seen.train}
-    aspects = state.signal_aspects()
     for el in root.iter():
-        lamp = el.get("data-signal")
-        if lamp in aspects:
-            el.set("fill", SIGNAL_COLOURS[aspects[lamp]])
         if el.get("data-block") is not None:
             _style_track(el, state)
+            if focus is not None:
+                _style_focus(el, state, focus)
         label = el.get("data-label")
         if label is not None and label in state.diagram.blocks:
             if state.block_state(label) == lay.OCCUPIED:
                 el.set("fill", OCCUPIED_RED)
                 el.set("font-weight", "bold")
-            if label in trains:
+            if focus is not None and label == focus.block:
+                el.set("fill", FOCUS_MAGENTA)          # the picked loco's ID is drawn on the block itself
+                el.set("font-weight", "bold")
+            elif label in trains:
                 train = ET.SubElement(el, _tag("tspan"))
                 train.set("fill", TRAIN_MAGENTA)
                 train.set("font-weight", "bold")
@@ -194,14 +289,6 @@ def info_lines(state: lay.LayoutState, now: float, fmt_age) -> List[Tuple[str, O
         out.append((state.turnout_word(name), colour, True))
     if not state.diagram.turnouts_reported:
         out.append(("* assumed: no turnout servos yet", UNKNOWN_GREY, False))
-    aspects = state.signal_aspects()
-    if aspects:
-        out.append(("", None, False))
-        counts = {a: sum(1 for v in aspects.values() if v == a) for a in (sig.GREEN, sig.YELLOW, sig.RED)}
-        out.append(("SIGNALS", None, True))
-        dark = any(state.block_state(n) in (lay.NO_DETECTOR, lay.UNKNOWN) for n in state.diagram.blocks)
-        out.append((f"{len(aspects)} lamps: " + ", ".join(f"{n} {a}" for a, n in counts.items() if n)
-                    + ("  (unknown block = red)" if dark else ""), None, False))
     out.append(("", None, False))
     reader = state.diagram.rfid_block
     out.append((f"RFID reader in {state.diagram.blocks[reader].title}" if reader
