@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from services.pi_services import link_decode as ld
+from services.pi_services import link_schedule as lsc   # noqa: F401  (re-exported for link_monitor's options)
+from services.pi_services import link_stats as lst      # noqa: F401
 from services.pi_services import link_system as ls
 
 STALE_S = 5.0          # the Mega repeats each detector once a second

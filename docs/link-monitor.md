@@ -12,7 +12,7 @@ the RFID side everything between the Pi, the Arduino Mega and the tag reader (ri
 
 ## Tabs (graphical window)
 
-The graphical window (`--gui`) has four tabs. Keys `1` to `4` switch between them; `--tab NAME`
+The graphical window (`--gui`) has six tabs. Keys `1` to `6` switch between them; `--tab NAME`
 opens on one. Every tab is view only: none of them can send anything to a board.
 
 | Tab | What it shows |
@@ -21,6 +21,8 @@ opens on one. Every tab is view only: none of them can send anything to a board.
 | **Sensors** | One row per sensor: track power, each track's current and alerts, the loco on the PROG track, each block detector, the RFID reader, the Mega link and the turnout positions. Each row shows the status, the reading now, the last report and the value before that. Select a row for its details and the raw line. Sensors that are planned but not wired (lift, elevator, fridge, IR, load cell, detectors B2-B6) are listed grey as PLACEHOLDER. |
 | **System** | A BMS-style drawing of the whole system: power supplies, e-stop, Pi, CSB1, Mega, sensors, track and outputs, with power (red) and logic (blue) links. Each device is coloured by what KITT LINK sees now: green OK, amber stale or not visible, red fault, grey no report yet. Click a device for its live facts, notes and connections. |
 | **Wiring (draft)** | The power and logic wiring drawings, with a wire number on each line and a wire schedule underneath (pins, voltage, wire colour). |
+| **Schedule** | Every timed or automatic job and the train it drives: the timed lap test (run times, next run, last run, whether `lap_scheduler serve` is running and in which mode), the supervised lap (its log), the PROG track reader, the CSB1's own EX-RAIL routes and automations from the flashed sketch, and the beer delivery (PLACEHOLDER until it is built). Select a row for details. |
+| **Statistics** | Total beers, total volume, delivery distance and deliveries, the weekly and all-time leaderboards, deliveries per train, and the test laps run. |
 
 The System and Wiring tabs both draw `hardware/wiring/kitt-system.toml`. **It is a draft.** Items
 taken from KITT's firmware and BOM notes are drawn solid, but they have not been checked against
@@ -33,6 +35,31 @@ python3 -m services.pi_services.link_system --write
 
 `services/pi_services/link_sensors.py` keeps each sensor's newest and previous readings, and
 `services/pi_services/link_system.py` loads and draws the system file. Neither opens a device.
+
+### Where the Schedule and Statistics figures come from
+
+`link_schedule.py` and `link_stats.py` only read files and `/proc`; they never import the lap
+scheduler or the dispatcher. Every figure says where it came from, and nothing is estimated unless
+it says so.
+
+- **Timed lap:** the running `lap_scheduler serve` command line (`--times`, `--live`,
+  `--state-file`), else the default times; the last run from `services/data/lap_scheduler_state.json`.
+- **Supervised laps:** `services/data/supervised_laps.log`.
+- **Beers and leaderboards:** the web app's `webapp/backend/data/leaderboard_weekly.json` and
+  `leaderboard_all_time.json`, written when an order is recorded.
+- **Deliveries, volume and distance:** `services/data/deliveries.jsonl`, one JSON object per
+  completed delivery. Nothing writes it yet; the delivery service will. Format:
+
+  ```json
+  {"ts": "2026-12-10T17:05:00", "train": "6313", "beers": 2, "volume_ml": 710, "distance_m": 11.6, "for": "Alex"}
+  ```
+
+  `volume_ml` and `distance_m` are optional. A beer without a volume counts as 355 mL (a standard
+  can), and the tile says so. Until the file exists, the volume is estimated from the leaderboard
+  the same way, and the distance shows "not recorded yet".
+
+`--data-dir` and `--webapp-data` point the two tabs at other folders (for example to try them with
+sample files).
 
 ## How it works
 
