@@ -1,5 +1,10 @@
-"""KITT Link Monitor, graphical window (GTK 3): the layout's track plan on the top half, the CSB1
-and RFID link panes side by side on the bottom half.
+"""KITT Link Monitor, graphical window (GTK 3), in tabs:
+
+- Monitor: the layout's track plan on the top half, the CSB1 and RFID link panes below;
+- Sensors: every sensor, what it says now, its last report and the value before;
+- System: the whole system (Pi, CSB1, Mega, sensors, track, power and logic links) coloured by
+  what KITT LINK sees now. Click a device for details. View only;
+- Wiring: the power and logic wiring drawings, a draft with placeholders.
 
 The plan is the layout's own SVG drawing (for example kitt/layouts/oval-4x8/track-plan.svg),
 recoloured live by services/pi_services/link_plan.py from the same tapped lines the panes show.
@@ -26,6 +31,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 from services.pi_services import link_decode as ld
 from services.pi_services import link_monitor as lm
 from services.pi_services import link_plan as lp
+from services.pi_services import link_sensors as lsn
+from services.pi_services import link_system as ls
 from services.pi_services import link_tap as lt
 
 TICK_MS = 100
@@ -45,6 +52,11 @@ EMPTY_NOTES = {
              "reader → Mega bytes also need the Mega sketch to forward them as BYTES: lines."),
 }
 HOLDER_COLOURS = {"green": "#1A7F37", "dim": DIM, "bold yellow": "#B45309"}
+TABS = ("monitor", "sensors", "system", "wiring")
+TAB_TITLES = {"monitor": "Monitor", "sensors": "Sensors", "system": "System", "wiring": "Wiring (draft)"}
+DETAIL_WIDTH = 380
+HEALTH_COLOURS = {ls.OK: "#1A7F37", ls.STALE: "#B45309", ls.FAULT: "#C62828", ls.WAITING: DIM,
+                  ls.UNWATCHED: "#5F5F5F", ls.PLACEHOLDER: ls.PLACEHOLDER_GREY}
 
 
 def _esc(text: str) -> str:
@@ -138,6 +150,39 @@ def key_markup(state: lm.MonitorState) -> str:
     return "\n".join(lines)
 
 
+def sensor_detail_markup(row: lsn.SensorRow, now: float) -> str:
+    """The panel beside the sensor table for the selected sensor."""
+    colour = HEALTH_COLOURS[row.health]
+    lines = [_span(row.name, None, True, "large"), _span(row.where, DIM), "",
+             _span("NOW  ", DIM) + _span(ls.HEALTH_WORDS[row.health], colour, True),
+             _span(row.now, colour, row.health != ls.PLACEHOLDER)]
+    if row.last is not None:
+        lines.append(_span("LAST REPORT  ", DIM) + _esc(f"{row.last.value}, {lm.fmt_age(now - row.last.ts)}"
+                                                        f" (this value since {lm.fmt_age(now - row.last.since)})"))
+    if row.previous is not None:
+        lines.append(_span("BEFORE THAT  ", DIM) + _esc(f"{row.previous.value}, until {lm.fmt_age(now - row.previous.ts)}"))
+    if row.last is not None and row.last.raw:
+        lines.append(_span("RAW  ", DIM) + _span(row.last.raw, TEXT_COLOURS["rx"]))
+    if row.details:
+        lines += [""] + [_span(d, DIM) for d in row.details]
+    return "\n".join(lines)
+
+
+def device_detail_markup(lines: List[Tuple[str, str]]) -> str:
+    """link_system.details() lines as markup."""
+    out = []
+    for style, text in lines:
+        if style == "title":
+            out.append(_span(text, None, True, "large"))
+        elif style == "label":
+            out.append("\n" + _span(text, DIM, True))
+        elif style == "placeholder":
+            out.append(_span(text, ls.PLACEHOLDER_GREY, True))
+        else:
+            out.append(_esc(text))
+    return "\n".join(out)
+
+
 def watch_markup(state: lm.MonitorState) -> str:
     layout = state.layout
     if layout is None:
@@ -217,16 +262,32 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         window with external scrolling lets the space shrink as well as grow (the picture never
         asks for more room than it has)."""
 
-        def __init__(self) -> None:
+        def __init__(self, on_click: Optional[Callable[[float, float], None]] = None) -> None:
             super().__init__()
             self.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.EXTERNAL)
             self.set_shadow_type(Gtk.ShadowType.NONE)
             self.image = Gtk.Image()
-            self.add(self.image)
+            box = Gtk.EventBox()
+            box.add(self.image)
+            self.add(box)
             self.svg = ""
             self._size = (0, 0)
             self._shown: Tuple[str, Tuple[int, int]] = ("", (0, 0))
+            self._scale = 1.0
+            self._drawn = (0, 0)       # pixel size of the picture as drawn
+            self._on_click = on_click
+            if on_click is not None:
+                box.connect("button-press-event", self._clicked)
             self.connect("size-allocate", self._on_size)
+
+        def _clicked(self, widget, event) -> bool:
+            """Turn a click into drawing units (the picture is centred in the box)."""
+            alloc = widget.get_allocation()
+            left = (alloc.width - self._drawn[0]) / 2
+            top = (alloc.height - self._drawn[1]) / 2
+            if self._scale > 0:
+                self._on_click((event.x - left) / self._scale, (event.y - top) / self._scale)
+            return True
 
         def set_svg(self, svg: str) -> None:
             self.svg = svg
@@ -247,7 +308,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
 
             def size_prepared(_loader, w, h):
                 scale = min((width - 2) / max(w, 1), (height - 2) / max(h, 1))
-                _loader.set_size(max(1, int(w * scale)), max(1, int(h * scale)))
+                self._scale = scale
+                self._drawn = (max(1, int(w * scale)), max(1, int(h * scale)))
+                _loader.set_size(*self._drawn)
 
             loader.connect("size-prepared", size_prepared)
             try:
@@ -362,8 +425,11 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     outer.pack_start(status_label, False, False, 0)
     outer.pack_start(facts_label, False, False, 0)
 
+    notebook = Gtk.Notebook()
+    outer.pack_start(notebook, True, True, 0)
     halves = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, homogeneous=True)
-    outer.pack_start(halves, True, True, 0)
+    halves.set_border_width(4)
+    notebook.append_page(halves, Gtk.Label(label=TAB_TITLES["monitor"]))
 
     top = Gtk.Frame()
     top_title = Gtk.Label(xalign=0)
@@ -401,11 +467,130 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         bottom.pack_start(panes[link], True, True, 0)
     halves.pack_start(bottom, True, True, 0)
 
+    ui = {"sensor": None, "device": None, "tab": TABS.index(args.tab), "wiring": "power"}
+    system: Optional[ls.System] = None
+    system_error = ""
+    try:
+        system = ls.load_system(args.system)
+    except ls.SystemError_ as exc:
+        system_error = f"system drawing not shown: {exc}"
+
+    def detail_panel() -> Tuple[Gtk.Widget, Gtk.Label]:
+        label = Gtk.Label(xalign=0, yalign=0)
+        label.set_line_wrap(True)
+        label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        label.set_selectable(True)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_size_request(DETAIL_WIDTH, -1)
+        scroll.add(label)
+        frame = Gtk.Frame()
+        frame.add(scroll)
+        label.set_margin_start(8)
+        label.set_margin_end(8)
+        label.set_margin_top(6)
+        return frame, label
+
+    # -- Sensors tab: a table, and the selected sensor's details beside it --
+    sensors_page = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    sensors_page.set_border_width(6)
+    # key, name, where, status, now, last report, before that, status colour
+    sensor_store = Gtk.ListStore(str, str, str, str, str, str, str, str)
+    sensor_table = Gtk.TreeView(model=sensor_store)
+    for index, heading in enumerate(("Sensor", "Where", "Status", "Now", "Last report", "Before that"), 1):
+        renderer = Gtk.CellRendererText()
+        column = Gtk.TreeViewColumn(heading, renderer, text=index)
+        if index in (3, 4):
+            column.add_attribute(renderer, "foreground", 7)
+            renderer.set_property("weight", Pango.Weight.BOLD)
+        if index == 4:
+            renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
+            column.set_expand(True)
+        column.set_resizable(True)
+        sensor_table.append_column(column)
+    table_scroll = Gtk.ScrolledWindow()
+    table_scroll.add(sensor_table)
+    sensors_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    sensors_note = Gtk.Label(xalign=0)
+    sensors_note.set_markup(_span("Every sensor KITT knows about. Grey = PLACEHOLDER (not wired yet). "
+                                  "Select a row for details. View only.", DIM))
+    sensors_left.pack_start(sensors_note, False, False, 0)
+    sensors_left.pack_start(table_scroll, True, True, 0)
+    sensors_page.pack_start(sensors_left, True, True, 0)
+    sensor_frame, sensor_detail = detail_panel()
+    sensors_page.pack_start(sensor_frame, False, False, 0)
+    notebook.append_page(sensors_page, Gtk.Label(label=TAB_TITLES["sensors"]))
+
+    def sensor_selected(selection) -> None:
+        model, it = selection.get_selected()
+        ui["sensor"] = model[it][0] if it is not None else None
+        refresh(clock(), force=True)
+
+    sensor_table.get_selection().connect("changed", sensor_selected)
+
+    # -- System tab: the drawing, and the clicked device's details beside it --
+    def system_clicked(x: float, y: float) -> None:
+        if system is not None:
+            ui["device"] = ls.device_at(system, x, y)
+            refresh(clock(), force=True)
+
+    system_page = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    system_page.set_border_width(6)
+    system_view = PlanView(on_click=system_clicked)
+    system_page.pack_start(system_view, True, True, 0)
+    system_frame, system_detail = detail_panel()
+    system_page.pack_start(system_frame, False, False, 0)
+    notebook.append_page(system_page, Gtk.Label(label=TAB_TITLES["system"]))
+
+    # -- Wiring tab: power or logic, static drawings from the system description --
+    wiring_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    wiring_page.set_border_width(6)
+    wiring_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    power_button = Gtk.RadioButton.new_with_label(None, "Power wiring")
+    logic_button = Gtk.RadioButton.new_with_label_from_widget(power_button, "Logic wiring")
+    wiring_bar.pack_start(power_button, False, False, 0)
+    wiring_bar.pack_start(logic_button, False, False, 0)
+    wiring_note = Gtk.Label(xalign=0)
+    wiring_note.set_markup(_span("DRAFT WITH PLACEHOLDERS: do not wire from this. ", "#B45309", True)
+                           + _span(f"Fill it in: {ls.DEFAULT_SYSTEM.relative_to(ls.REPO)}", DIM))
+    wiring_bar.pack_start(wiring_note, False, False, 12)
+    wiring_page.pack_start(wiring_bar, False, False, 0)
+    wiring_view = PlanView()
+    wiring_page.pack_start(wiring_view, True, True, 0)
+    # number, from, to, what, status, colour
+    wire_store = Gtk.ListStore(str, str, str, str, str, str)
+    wire_table = Gtk.TreeView(model=wire_store)
+    for index, heading in enumerate(("No.", "From", "To", "What (pins, voltage, wire)", "Status")):
+        renderer = Gtk.CellRendererText()
+        column = Gtk.TreeViewColumn(heading, renderer, text=index, foreground=5)
+        column.set_resizable(True)
+        column.set_expand(index == 3)
+        wire_table.append_column(column)
+    wire_scroll = Gtk.ScrolledWindow()
+    wire_scroll.set_size_request(-1, 230)
+    wire_scroll.add(wire_table)
+    wiring_page.pack_start(wire_scroll, False, False, 0)
+    notebook.append_page(wiring_page, Gtk.Label(label=TAB_TITLES["wiring"]))
+
+    def wiring_toggled(button) -> None:
+        if button.get_active():
+            ui["wiring"] = "power" if button is power_button else "logic"
+            refresh(clock(), force=True)
+
+    power_button.connect("toggled", wiring_toggled)
+    logic_button.connect("toggled", wiring_toggled)
+
+    def tab_switched(_notebook, _page, number: int) -> None:
+        ui["tab"] = number
+        GLib.idle_add(lambda: (refresh(clock(), force=True), False)[1])
+
+    notebook.connect("switch-page", tab_switched)
+
     footer = Gtk.Label(xalign=0)
     footer.set_ellipsize(Pango.EllipsizeMode.END)
     footer.set_markup(_span(lm.DISCLAIMER, "#C62828", True) + "     "
                       + _span("p", None, True) + " pause   " + _span("f", None, True) + " filter   "
-                      + _span("q", None, True) + " quit     "
+                      + _span("q", None, True) + " quit   " + _span("1-4", None, True) + " tabs     "
                       + _span("→ Pi to board  ", TEXT_COLOURS["tx"]) + _span("← board to Pi  ", TEXT_COLOURS["rx"])
                       + _span("✖ refused  ", TEXT_COLOURS["refused"]) + _span("◆◇⚠ link", TEXT_COLOURS["open"]))
     outer.pack_start(footer, False, False, 0)
@@ -431,6 +616,55 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             timing["panes_version"] = state.version
             for pane in panes.values():
                 pane.refresh(state)
+        tab = TABS[ui["tab"]]
+        if tab == "sensors":
+            refresh_sensors(now)
+        elif tab == "system":
+            refresh_system(now)
+        elif tab == "wiring":
+            if system is None:
+                wiring_view.set_svg("")
+                wiring_note.set_markup(_span(system_error, "#B45309", True))
+            else:
+                wiring_view.set_svg(ls.render_svg(system, ui["wiring"], schedule=False))
+                rows = ls.schedule_rows(system, ui["wiring"])
+                if [r[0] for r in wire_store] != [r[0] for r in rows]:
+                    wire_store.clear()
+                    for number, src, dst, what, status, placeholder in rows:
+                        colour = ls.PLACEHOLDER_GREY if placeholder else ls.INK
+                        wire_store.append([number, src, dst, what, status, colour])
+
+    def refresh_sensors(now: float) -> None:
+        rows = lsn.sensor_rows(state, now, lm.fmt_age, system)
+        values = []
+        for row in rows:
+            cells = lsn.row_cells(row, now, lm.fmt_age)
+            values.append([row.key, *cells, HEALTH_COLOURS[row.health]])
+        keys = [v[0] for v in values]
+        if keys != [r[0] for r in sensor_store]:
+            sensor_store.clear()
+            for v in values:
+                sensor_store.append(v)
+        else:
+            for it_row, v in zip(sensor_store, values):
+                if list(it_row) != v:
+                    sensor_store[it_row.iter] = v
+        chosen = next((r for r in rows if r.key == ui["sensor"]), None)
+        sensor_detail.set_markup(sensor_detail_markup(chosen, now) if chosen is not None
+                                 else _span("Select a sensor to see its details.", DIM))
+
+    def refresh_system(now: float) -> None:
+        if system is None:
+            system_detail.set_markup(_span(system_error, "#B45309", True))
+            return
+        live = ls.live_health(state, now, lm.fmt_age)
+        health = ls.device_health(system, live)
+        system_view.set_svg(ls.render_svg(system, "system", health, live, ui["device"]))
+        if ui["device"] is None:
+            system_detail.set_markup(_span("Click a device for details.", DIM) + "\n\n"
+                                     + _span("Grey dashed boxes are PLACEHOLDERS: not known yet.", ls.PLACEHOLDER_GREY))
+        else:
+            system_detail.set_markup(device_detail_markup(ls.details(system, ui["device"], health[ui["device"]])))
 
     def tick() -> bool:
         now = clock()
@@ -472,6 +706,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         elif name == "f":
             state.cycle_filter()
             refresh(clock(), force=True)
+        elif name in ("1", "2", "3", "4"):
+            notebook.set_current_page(int(name) - 1)
         return True
 
     window.connect("key-press-event", on_key)
@@ -480,8 +716,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, lambda *_: (finish(), False)[1])
     GLib.timeout_add(TICK_MS, tick)
 
-    refresh(clock(), force=True)
     window.show_all()
+    notebook.set_current_page(TABS.index(args.tab))     # showing the notebook selects page 0 first
+    refresh(clock(), force=True)
     try:
         Gtk.main()
     finally:

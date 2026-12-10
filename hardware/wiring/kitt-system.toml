@@ -1,0 +1,544 @@
+# KITT system: every device and every power and logic connection, for the KITT LINK System page
+# and the wiring drawings (services/pi_services/link_system.py).
+#
+# DRAFT. status = "known" means the item comes from KITT's own firmware or BOM notes; it has NOT
+# been checked against the real layout. status = "placeholder" means it is not known yet: it is
+# drawn grey and dashed and marked PLACEHOLDER. Do not wire anything from this file.
+#
+# After editing, regenerate the drawings in this folder:
+#   python3 -m services.pi_services.link_system --write
+#
+# Positions are SVG units (x, y = top-left corner). w and h default to 190 x 60.
+# A link's `via` points route it; without them it runs from side to side with one bend.
+# `live` names what KITT LINK can watch for that item (see link_system.py LIVE_KEYS).
+
+schema_version = 1
+title = "KITT system (draft)"
+width = 1360
+height = 790
+
+# ---- power sources -------------------------------------------------------------------------
+
+[[devices]]
+id = "mains"
+title = "Mains outlet"
+spec = "where everything plugs in"
+kind = "power"
+status = "placeholder"
+x = 20
+y = 390
+notes = ["Not recorded yet: which outlet or power strip feeds the layout."]
+
+[[devices]]
+id = "psu_pi"
+title = "Pi power supply"
+spec = "5 V USB-C, rating ?"
+kind = "power"
+status = "placeholder"
+x = 240
+y = 90
+notes = ["Not recorded yet: model and rating (the Pi 5 wants 5.1 V 5 A for full USB power)."]
+
+[[devices]]
+id = "psu_csb1"
+title = "CSB1 power supply"
+spec = "12 V DC (BOM), amps ?"
+kind = "power"
+status = "placeholder"
+x = 240
+y = 390
+notes = ["The BOM says the EX-CSB1 takes 12 V. The supply's model and current rating are not recorded."]
+
+[[devices]]
+id = "psu_acc"
+title = "Accessory supply"
+spec = "signals, turnouts: ?"
+kind = "power"
+status = "placeholder"
+x = 240
+y = 700
+notes = ["Not recorded yet: what powers the signal LEDs and the turnout motors, and at what voltage."]
+
+[[devices]]
+id = "estop"
+title = "Emergency stop"
+spec = "what it cuts: ?"
+kind = "power"
+status = "placeholder"
+x = 460
+y = 390
+w = 170
+notes = [
+    "Not recorded yet: whether one is fitted, where it is, and what it cuts.",
+    "docs/SAFETY.md requires a tested e-stop before live runs on the full-size layout.",
+]
+
+# ---- controllers ---------------------------------------------------------------------------
+
+[[devices]]
+id = "pi"
+title = "Raspberry Pi 5"
+spec = "KITT services, KITT LINK"
+kind = "controller"
+status = "known"
+live = "pi"
+x = 680
+y = 90
+notes = ["Runs KITT's Python services and this window. Talks to the CSB1 and the Mega over USB."]
+
+[[devices]]
+id = "csb1"
+title = "EX-CSB1"
+spec = "DCC-EX command station"
+kind = "controller"
+status = "known"
+live = "csb1"
+x = 680
+y = 390
+notes = [
+    "CommandStation-EX. Track A is the main, track B the programming track.",
+    "USB serial through a CH340 adapter, /dev/ttyUSB0, 115200 baud.",
+]
+
+[[devices]]
+id = "shield"
+title = "EX-MotorShield8874"
+spec = "in the BOM, use ?"
+kind = "controller"
+status = "placeholder"
+x = 460
+y = 560
+w = 170
+notes = ["Listed in the BOM \"for locomotives\". Whether and how it is connected is not recorded."]
+
+[[devices]]
+id = "mega"
+title = "Arduino Mega 2560"
+spec = "sensor shield, mega_io"
+kind = "controller"
+status = "known"
+live = "mega"
+x = 920
+y = 90
+notes = [
+    "Sketch firmware/arduino/mega_io. USB serial /dev/ttyACM0, 115200 baud.",
+    "Powered from the Pi's USB port. Nothing on it connects to a rail or the CSB1.",
+]
+
+[[devices]]
+id = "pca"
+title = "Signal drivers"
+spec = "2 x PCA9685 (led1, led2)"
+kind = "controller"
+status = "placeholder"
+x = 680
+y = 660
+notes = [
+    "Drafted in block_signals.toml: two PCA9685 boards on I2C bus 1.",
+    "Addresses, wiring and whether they exist yet are placeholders.",
+]
+
+# ---- track ---------------------------------------------------------------------------------
+
+[[devices]]
+id = "track_prog"
+title = "Programming track"
+spec = "track B, 1 ft, layout centre"
+kind = "track"
+status = "known"
+live = "track:prog"
+x = 920
+y = 300
+notes = ["Fed from CSB1 track B. Feeder wiring is not recorded."]
+
+[[devices]]
+id = "track_main"
+title = "Main track (oval)"
+spec = "track A, blocks B1-B6"
+kind = "track"
+status = "known"
+live = "track:main"
+x = 920
+y = 420
+notes = [
+    "Fed from CSB1 track A. Six blocks, sixteen insulated gaps (kitt/layouts/oval-4x8).",
+    "Feeder drops and which rail is gapped for detection are not recorded.",
+]
+
+[[devices]]
+id = "turnouts"
+title = "Turnout motors T1-T4"
+spec = "type not chosen"
+kind = "output"
+status = "placeholder"
+x = 920
+y = 560
+notes = ["VIRTUAL_TURNOUT placeholders in the sketch. DCC accessory, servo or pin: not chosen yet."]
+
+[[devices]]
+id = "signals"
+title = "Block signal lamps"
+spec = "12 heads, red/green"
+kind = "output"
+status = "placeholder"
+live = "signals"
+x = 920
+y = 660
+notes = ["Drafted in block_signals.toml. The lamps on KITT LINK's plan are computed, not read back."]
+
+# ---- on the Mega ---------------------------------------------------------------------------
+
+[[devices]]
+id = "rfid"
+title = "RFID reader"
+spec = "Grove 125 kHz"
+kind = "sensor"
+status = "known"
+live = "rfid"
+sensor = true
+x = 1140
+y = 60
+w = 200
+h = 44
+notes = ["Reads the tag on a passing train. Placed in the block named by diagram.toml [rfid]."]
+
+[[devices]]
+id = "power_leds"
+title = "Track-power lights"
+spec = "green 22, red 23"
+kind = "output"
+status = "known"
+x = 1140
+y = 112
+w = 200
+h = 44
+notes = ["Driven by mega_io: G green steady, R red steady, F red flashing, O dark."]
+
+[[devices]]
+id = "ir"
+title = "IR sensors"
+spec = "?"
+kind = "sensor"
+status = "placeholder"
+sensor = true
+x = 1140
+y = 164
+w = 200
+h = 44
+notes = ["Planned on the Mega. Type, count, pins and purpose are not recorded."]
+
+[[devices]]
+id = "lift"
+title = "Lift"
+spec = "motor, limits ?"
+kind = "sensor"
+status = "placeholder"
+sensor = true
+x = 1140
+y = 216
+w = 200
+h = 44
+notes = ["Planned on the Mega. Motor, limit switches, pins and supply are not recorded."]
+
+[[devices]]
+id = "elevator"
+title = "Elevator"
+spec = "?"
+kind = "sensor"
+status = "placeholder"
+sensor = true
+x = 1140
+y = 268
+w = 200
+h = 44
+notes = ["Planned on the Mega. Hardware, pins and supply are not recorded."]
+
+[[devices]]
+id = "fridge"
+title = "Fridge"
+spec = "door, temperature ?"
+kind = "sensor"
+status = "placeholder"
+sensor = true
+x = 1140
+y = 320
+w = 200
+h = 44
+notes = ["Planned on the Mega. Sensors, actuators, pins and supply are not recorded."]
+
+[[devices]]
+id = "loadcell"
+title = "Load cell"
+spec = "beer on the car ?"
+kind = "sensor"
+status = "placeholder"
+sensor = true
+x = 1140
+y = 372
+w = 200
+h = 44
+notes = ["Planned: checks a beer is loaded. Amplifier (e.g. HX711), pins and board are not recorded."]
+
+[[devices]]
+id = "bd20"
+title = "BD20 block detector"
+spec = "block B1, west curve"
+kind = "sensor"
+status = "known"
+live = "occ:B1"
+sensor = true
+x = 1140
+y = 440
+w = 200
+h = 44
+notes = [
+    "NCE BD20: one rail of B1's feeder passes through its sense loop.",
+    "Which rail, and whether it needs its own supply, is not recorded.",
+]
+
+[[devices]]
+id = "detectors"
+title = "Detectors B2-B6"
+spec = "none fitted yet"
+kind = "sensor"
+status = "placeholder"
+sensor = true
+x = 1140
+y = 560
+w = 200
+h = 44
+notes = ["Blocks B2-B6 have no detector yet, so their signals show red (unknown)."]
+
+# ---- power links ---------------------------------------------------------------------------
+
+[[links]]
+from = "mains"
+to = "psu_pi"
+kind = "power"
+name = "mains"
+label = "mains: ?"
+status = "placeholder"
+
+[[links]]
+from = "mains"
+to = "psu_csb1"
+kind = "power"
+name = "mains"
+label = "mains: ?"
+status = "placeholder"
+
+[[links]]
+from = "mains"
+to = "psu_acc"
+kind = "power"
+name = "mains"
+label = "mains: ?"
+status = "placeholder"
+
+[[links]]
+from = "psu_pi"
+to = "pi"
+kind = "power"
+name = "5 V"
+label = "5 V USB-C: ?"
+status = "placeholder"
+
+[[links]]
+from = "psu_csb1"
+to = "estop"
+kind = "power"
+name = "12 V"
+label = "12 V DC: route ?"
+status = "placeholder"
+
+[[links]]
+from = "estop"
+to = "csb1"
+kind = "power"
+name = "12 V"
+label = "12 V DC in: ?"
+status = "placeholder"
+
+[[links]]
+from = "pi"
+to = "mega"
+kind = "power"
+name = "5 V USB"
+label = "5 V over the USB cable"
+status = "known"
+via = [[895, 135]]
+
+[[links]]
+from = "csb1"
+to = "track_prog"
+kind = "power"
+name = "track B"
+label = "track B (PROG) -> feeders ?"
+status = "known"
+live = "track:prog"
+
+[[links]]
+from = "csb1"
+to = "track_main"
+kind = "power"
+name = "track A"
+label = "track A (MAIN) -> feeders ?"
+status = "known"
+live = "track:main"
+
+[[links]]
+from = "track_main"
+to = "bd20"
+kind = "power"
+name = "B1 feed"
+label = "B1 feeder through sense loop: rail ?"
+status = "known"
+via = [[1015, 510], [1240, 510]]
+
+[[links]]
+from = "track_main"
+to = "detectors"
+kind = "power"
+name = "B2-B6 feeds"
+label = "B2-B6 feeders: ?"
+status = "placeholder"
+via = [[1118, 472], [1118, 582]]
+
+[[links]]
+from = "mega"
+to = "rfid"
+kind = "power"
+name = "5 V"
+label = "V (5 V) red, G black"
+status = "known"
+via = [[1100, 70]]
+
+[[links]]
+from = "psu_acc"
+to = "pca"
+kind = "power"
+name = "LED V+"
+label = "LED supply: ?"
+status = "placeholder"
+via = [[775, 730]]
+
+[[links]]
+from = "csb1"
+to = "shield"
+kind = "power"
+name = "?"
+label = "connection: ?"
+status = "placeholder"
+via = [[720, 520], [545, 520]]
+
+# ---- logic links ---------------------------------------------------------------------------
+
+[[links]]
+from = "pi"
+to = "csb1"
+kind = "logic"
+name = "USB"
+label = "USB, CH340, /dev/ttyUSB0, 115200"
+status = "known"
+live = "csb1"
+
+[[links]]
+from = "pi"
+to = "mega"
+kind = "logic"
+name = "USB"
+label = "USB, /dev/ttyACM0, 115200"
+status = "known"
+live = "mega"
+
+[[links]]
+from = "pi"
+to = "pca"
+kind = "logic"
+name = "I2C"
+label = "I2C bus 1, SDA/SCL, address ?"
+status = "placeholder"
+via = [[650, 140], [650, 675]]
+
+[[links]]
+from = "pca"
+to = "signals"
+kind = "logic"
+name = "PWM"
+label = "channels 0-23 (red/green pairs) ?"
+status = "placeholder"
+
+[[links]]
+from = "csb1"
+to = "turnouts"
+kind = "logic"
+name = "?"
+label = "DCC accessory / servo / pin: ?"
+status = "placeholder"
+via = [[850, 590]]
+
+[[links]]
+from = "mega"
+to = "rfid"
+kind = "logic"
+name = "Serial2"
+label = "pin 17 (RX2) <- reader TX (yellow), 9600"
+status = "known"
+live = "rfid"
+
+[[links]]
+from = "mega"
+to = "power_leds"
+kind = "logic"
+name = "22, 23"
+label = "pins 22 / 23 -> 220 ohm -> LED"
+status = "known"
+
+[[links]]
+from = "mega"
+to = "ir"
+kind = "logic"
+name = "?"
+label = "pins: ?"
+status = "placeholder"
+
+[[links]]
+from = "mega"
+to = "lift"
+kind = "logic"
+name = "?"
+label = "pins: ?"
+status = "placeholder"
+
+[[links]]
+from = "mega"
+to = "elevator"
+kind = "logic"
+name = "?"
+label = "pins: ?"
+status = "placeholder"
+
+[[links]]
+from = "mega"
+to = "fridge"
+kind = "logic"
+name = "?"
+label = "pins: ?"
+status = "placeholder"
+
+[[links]]
+from = "mega"
+to = "loadcell"
+kind = "logic"
+name = "?"
+label = "pins: ?"
+status = "placeholder"
+
+[[links]]
+from = "mega"
+to = "bd20"
+kind = "logic"
+name = "pin 24"
+label = "pin 24 <- BD20 OUT (open collector), GND -> G"
+status = "known"
+live = "occ:B1"
