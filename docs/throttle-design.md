@@ -1,6 +1,36 @@
 # KITT throttle: design for review
 
-Status: **design agreed 2026-12-10, nothing built yet.** KITT LINK itself stays view only.
+Status: **design agreed 2026-12-10. The Throttle window is built in DRY RUN: it sends nothing.**
+KITT LINK itself stays view only.
+
+## The Throttle window (dry run)
+
+Double-click a loco in KITT LINK's loco table, or run:
+
+```bash
+python3 -m services.pi_services.throttle_gui --loco 6313
+```
+
+- **Left half:** the loco (picture, what the CSB1 last said, where it is, any automation), the three
+  modes, speed and direction, sound and functions, turnouts and the interlock, debug's raw commands
+  and extra locos, warnings, the EMERGENCY STOP, and a list of what would be sent.
+- **Right half:** the layout, as on KITT LINK's Monitor tab, with this loco and its path ahead. It is
+  read from KITT LINK's live log, so KITT LINK must be running.
+- **Modes the loco can't use are greyed, with the reason.** On an automated route that's full
+  control; off one it's semi-auto. The password modes are also greyed if the password check isn't
+  available. Every control stays locked until a mode is chosen; STOP and EMERGENCY STOP always work.
+- **Semi-auto speed zones:** `automation.toml` in the layout folder lists, for each automated run, the
+  blocks where speed is free. Every other block is locked, for example approaching the beer sidings.
+  Where the loco is isn't known yet (no RFID tags mapped), so its speed stays locked: the safe side.
+- **Debug:** extra locos can be added, and a warning appears when any moving loco heads into a block
+  that is occupied, not known to be clear, or holds another driven loco.
+- **Password:** the Pi login password, checked by PAM (`throttle_auth.py`, service `login`). After 3
+  wrong tries the check locks for 60 s. The password is never logged.
+- **Dry run:** `throttle_gui.DRY_RUN` is True. A test checks the throttle code imports no serial
+  code and names no transport. Every would-be command goes to `services/data/throttle_audit.jsonl`
+  marked `dry_run`. Arming is a separate change: the throttle's commands added to the allowlist,
+  then the bench test below.
+
 
 The goal: click a loco on KITT LINK's track plan, take control of it and drive it, in one of
 three modes. This page says how, and what stays protected in every mode.
