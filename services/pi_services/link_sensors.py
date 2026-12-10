@@ -25,6 +25,7 @@ _TRACK_ALERT_RE = re.compile(r"^<\* TRACK ([A-H]) ALERT ([A-Z_ ]+?) ?\*>$")
 _OCC_RE = re.compile(r"^OCC ([A-Za-z][A-Za-z0-9_-]{0,31}) (OCCUPIED|CLEAR)$")
 _TAG_RE = re.compile(r"^TAG ([0-9A-Fa-f]{10})$")
 _BYTES_RE = re.compile(r"^BYTES:((?:\s+[0-9A-Fa-f]{2})+)\s*$")
+_POWER_RE = re.compile(r"^<p[012](?: [A-Z]+)?>$")
 
 # Health words shared with link_system.
 OK, STALE, FAULT, WAITING, UNWATCHED, PLACEHOLDER = ls.OK, ls.STALE, ls.FAULT, ls.WAITING, ls.UNWATCHED, ls.PLACEHOLDER
@@ -97,6 +98,12 @@ class SensorBook:
             alert = _TRACK_ALERT_RE.match(line)
             if alert:
                 self.record(f"alert:{alert.group(1)}", alert.group(2).strip(), ts, line)
+                return
+            # A restart, or any power change after the alert, ends it: the CSB1 sends no NORMAL line
+            # when a faulted track is simply switched off or the board restarts.
+            if line.startswith("<iDCC-EX") or ld.parse_power(line) or _POWER_RE.match(line):
+                for key in [k for k, r in self.readings.items() if k.startswith("alert:") and r.value != "NORMAL"]:
+                    self.record(key, "NORMAL", ts, line)
             return
         if link == "rfid":
             occ = _OCC_RE.match(line)

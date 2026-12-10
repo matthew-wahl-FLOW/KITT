@@ -167,6 +167,14 @@ class SensorBookTests(unittest.TestCase):
         self.assertEqual(book.faults("csb1"), [])
         self.assertEqual(book.reading("current:A").value, "41 mA")
 
+    def test_track_alert_ends_on_restart_or_power_change(self) -> None:
+        for line in ("<iDCC-EX V-5.6.6 / MEGA / STANDARD_MOTOR_SHIELD G-devel>", "<p0>", "<p1 MAIN>"):
+            book = lsn.SensorBook()
+            book.update("csb1", "rx", "<* TRACK A ALERT FAULT *>", 1.0)
+            book.update("csb1", "rx", line, 2.0)
+            self.assertEqual(book.faults("csb1"), [], line)
+            self.assertEqual(book.previous["alert:A"].value, "FAULT", line)
+
     def test_commands_sent_are_not_readings(self) -> None:
         book = lsn.SensorBook()
         book.update("rfid", "tx", "OCC B1 OCCUPIED", 1.0)
