@@ -396,7 +396,7 @@ def route_rows(routes: List[lro.Route], history: lro.RouteHistory, lap_runs: Lis
     rows = []
     lap = latest_lap(lap_runs)
     for route in routes:
-        run = history.last(route.id) if route.kind == "ROUTE" else None
+        run = history.last(route.id)        # routes and automations share one </ START n> numbering
         found = lro.last_run(run, now, lap if route.kind == "ROUTE" and route.id == lro.LAP_ROUTE else None)
         last = found[1] if found is not None else "never seen"
         can, _ = lro.run_rule(route)
@@ -447,15 +447,21 @@ def mute_markup(muted: bool, reach: ldb.MuteReach, laps: List[int], sent: Option
     else:
         where = "saved; the next supervised lap applies it after power-on"
     line = head + _span(f" · {who} · {where}", DIM)
+    if reach.not_reached:
+        line += _span(" · not reached yet: " + ", ".join(map(str, reach.not_reached)), "#B45309")
     if reach.skipped:
         line += _span(" · skipped: " + ", ".join(map(str, reach.skipped)), "#B45309")
-    if problem:
-        line += _span(f" · {problem}", "#C62828", True)
+    for text in reach.problems + ([problem] if problem else []):
+        line += _span(f" · {text}", "#C62828", True)
     tip = [("All sound muted" if muted else "Sound on") + f" for {who}. Nothing else changes: route, speed, "
            "direction, lights and turnouts carry on.",
            "Remembered (services/data/mute_state.json) until pressed again.",
            "KITT LINK never writes to the CSB1: a running supervised lap sends the command; with no lap running "
            "it is applied by the next one, right after track power goes on."]
+    if reach.not_reached:
+        tip.append("Not reached yet: " + ", ".join(map(str, reach.not_reached)) + ". Their mute function is "
+                   "checked, but only the supervised lap sends a mute today, and only to loco 6313. The Throttle "
+                   "window and the dispatch service will apply the same setting when they own the port.")
     if reach.skipped:
         tip.append("Skipped, no checked mute function: " + ", ".join(map(str, reach.skipped))
                    + ". Add 'mute = <function>' to kitt/locos/roster.toml once it has been read from the decoder.")
@@ -718,6 +724,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     top_box.pack_start(key_label, False, False, 0)
     # -- the locomotives under the plan: single click highlights, double click controls --
     roster, roster_problem = llo.load_roster()
+    route_names: Dict[int, str] = {}      # route id -> descriptive name (filled with the Debug tab's routes)
     top_v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     top_v.pack_start(top_box, True, True, 0)
     loco_head = Gtk.Label(xalign=0)
@@ -997,6 +1004,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     # -- Debug tab: routes on the left; the supervised lap's terminal and a live readout on the right --
     routes, route_problems = lro.load_routes()
     route_by_key = {r.key: r for r in routes}
+    route_names.update({r.id: r.name for r in routes if r.kind == "ROUTE" and r.in_sketch})
     default_pins = [r.key for r in routes if r.pinned]
     prefs, prefs_problem = ldb.load_prefs(pathlib.Path(args.data_dir) / ldb.PREFS.name)
     debug_page = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
@@ -1146,7 +1154,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     notebook.append_page(debug_page, Gtk.Label(label=TAB_TITLES["debug"]))
     debug = {"laps": [], "lap_scan": 0.0, "lap_pid": None, "lap_note": "", "closing": None, "lap_runs": [],
              "runs_read": 0.0, "pins": None, "mute_sent": None, "mute_problem": "", "mute_read": 0.0,
-             "muted": False}
+             "muted": False, "close_auto": False, "starting": 0.0}
+    STARTING_S = 5.0        # after a start, the button stays off this long while the lap appears in /proc
 
     def rebuild_pins() -> None:
         keys = [k for k in ldb.pinned_keys(prefs, default_pins) if k in route_by_key]
@@ -1210,6 +1219,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         return debug["laps"]
 
     def start_lap(_button) -> None:
+        if time.monotonic() < debug["starting"]:
+            return                          # a second click while the first lap is still starting
         laps = scan_laps(force=True)
         if not demo_or_replay():
             lm.scan_holders(state, ports)
@@ -1220,7 +1231,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             refresh(clock(), force=True)
             return
         try:
-            argv = ldb.lap_argv(ports["csb1"])
+            argv = ldb.lap_argv(ports["csb1"], pathlib.Path(args.data_dir))
         except ValueError as exc:
             debug["lap_note"] = f"Not started: {exc}."
             refresh(clock(), force=True)
@@ -1239,6 +1250,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                 debug["lap_note"] = "Started the lap in its own terminal window: answer its questions there."
             except OSError as exc:
                 debug["lap_note"] = f"Could not open a terminal for the lap: {exc}."
+        debug["starting"] = time.monotonic() + STARTING_S
         debug["lap_scan"] = 0.0
         refresh(clock(), force=True)
 
@@ -1247,25 +1259,35 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             debug["lap_note"] = f"The lap did not start: {error.message if error is not None else 'unknown error'}."
         else:
             debug["lap_pid"] = pid
+        debug["starting"] = 0.0
         debug["lap_scan"] = 0.0
         refresh(clock(), force=True)
 
     def lap_exited(_terminal, status) -> None:
         debug["lap_pid"] = None
         debug["lap_scan"] = 0.0
+        debug["starting"] = 0.0
         debug["lap_note"] = "The lap has ended: read its last lines in the terminal (power off confirmed or not)."
         if debug["closing"] is not None:
-            finish()
-            return
+            if debug["close_auto"]:          # KITT LINK was told to quit (SIGTERM, logout): nobody is reading
+                finish()
+                return
+            # Closed by a person: keep the window open on the lap's last lines (power off confirmed or not).
+            debug["closing"] = None
+            debug["lap_note"] = ("The lap has stopped. Read its last lines below (power off confirmed or not), "
+                                 "then close KITT LINK again.")
+            notebook.set_current_page(TABS.index("debug"))
         refresh(clock(), force=True)
 
     def stop_lap(_button) -> None:
-        sent = ldb.stop_laps()
+        sent, failed = ldb.stop_laps()
+        notes = []
         if sent:
-            debug["lap_note"] = (f"Ctrl-C sent to the lap (pid {', '.join(map(str, sent))}). It runs the stop "
-                                 "sequence now: check that it reports track power off.")
-        else:
-            debug["lap_note"] = "No supervised lap is running."
+            notes.append(f"Ctrl-C sent to the lap (pid {', '.join(map(str, sent))}). It runs the stop sequence "
+                         "now: check that it reports track power off.")
+        for pid, why in failed:
+            notes.append(f"COULD NOT STOP pid {pid}: {why}. Press Ctrl-C in its own terminal, or pull track power.")
+        debug["lap_note"] = " ".join(notes) or "No supervised lap is running."
         debug["lap_scan"] = 0.0
         refresh(clock(), force=True)
 
@@ -1435,8 +1457,14 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         here = debug["lap_pid"] is not None
         holder, _ = state.holders["csb1"]
         ok, why = ldb.start_check(laps, state.port_free["csb1"], demo_or_replay(), holder)
+        try:
+            tip = "Starts: " + " ".join(ldb.lap_argv(ports["csb1"], pathlib.Path(args.data_dir))[1:])
+        except ValueError as exc:
+            ok, why = False, str(exc)
+        if ok and time.monotonic() < debug["starting"]:
+            ok, why = False, "the lap is starting"
         start_lap_button.set_sensitive(ok and debug["closing"] is None)
-        start_lap_button.set_tooltip_text("Starts: " + " ".join(ldb.lap_argv(ports["csb1"])[1:]) if ok else why)
+        start_lap_button.set_tooltip_text(tip if ok else why)
         stop_lap_button.set_sensitive(bool(laps))
         if laps:
             running = (f"LAP RUNNING (pid {', '.join(map(str, laps))})" + (" in the terminal below" if here
@@ -1490,7 +1518,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         stats_footer.set_markup("\n".join(footer))
 
     def refresh_locos(now: float) -> None:
-        rows = loco_rows(state, roster, now)
+        rows = loco_rows(state, roster, now, route_names)
         values = [[picture(r.picture), r.cab, r.label, r.speed, r.direction, r.route, r.control,
                    CONTROL_COLOURS[r.control_level], r.where, r.age] for r in rows]
         if [v[1] for v in values] != [row[1] for row in loco_store]:
@@ -1563,16 +1591,18 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         if result["done"]:
             return
         result["done"] = True
-        refresh(clock(), force=True)
-        if args.snapshot is not None:
-            while Gtk.events_pending():
-                Gtk.main_iteration_do(False)
-            pixbuf = window.get_pixbuf()
-            if pixbuf is None:
-                result["code"] = 1
-            else:
-                pixbuf.savev(str(args.snapshot), "png", [], [])
-        Gtk.main_quit()
+        try:
+            refresh(clock(), force=True)
+            if args.snapshot is not None:
+                while Gtk.events_pending():
+                    Gtk.main_iteration_do(False)
+                pixbuf = window.get_pixbuf()
+                if pixbuf is None:
+                    result["code"] = 1
+                else:
+                    pixbuf.savev(str(args.snapshot), "png", [], [])
+        finally:
+            Gtk.main_quit()             # quits even if the last refresh fails
 
     def lap_here() -> bool:
         return debug["lap_pid"] is not None
@@ -1593,7 +1623,11 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         dialog.destroy()
         if response != Gtk.ResponseType.OK:
             return False
+        if not lap_here():                  # it ended while the question was open
+            finish()
+            return True
         debug["closing"] = time.monotonic()
+        debug["close_auto"] = False
         stop_lap(None)
         notebook.set_current_page(TABS.index("debug"))
         return False
@@ -1624,8 +1658,19 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     window.connect("key-press-event", on_key)
     window.connect("delete-event", on_delete)
     window.connect("destroy", lambda *_: finish())
+    def on_signal(*_args) -> bool:
+        """SIGTERM, SIGHUP or SIGINT to KITT LINK. With a lap in its terminal: stop the lap first and quit when
+        its stop sequence has run (or after CLOSE_WAIT_S). A second signal quits at once."""
+        if lap_here() and debug["closing"] is None:
+            debug["closing"] = time.monotonic()
+            debug["close_auto"] = True
+            stop_lap(None)
+            return True
+        finish()
+        return False
+
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, lambda *_: (finish(), False)[1])
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, on_signal)
     GLib.timeout_add(TICK_MS, tick)
 
     window.show_all()

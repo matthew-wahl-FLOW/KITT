@@ -37,13 +37,24 @@ LAP_MODULE = "services.pi_services.lap_scheduler"
 LAP_COMMAND = "supervised"
 TERMINAL = "lxterminal"
 TERMINAL_TITLE = "KITT supervised lap"
+MUTE_STATE_NAME = "mute_state.json"          # kitt_mute.STATE_FILE's name
+LAP_LOG_NAME = "supervised_laps.log"         # supervised_lap.DEFAULT_LOG's name
+# What the supervised lap can mute: loco 6313, F8 (supervised_lap.LAP_LOCO, MUTE_FUNCTION and its allowlist).
+# The viewer never imports the lap, so this is repeated here; a test keeps the two equal.
+LAP_MUTE = {6313: 8}
 
 
-def lap_argv(port: str, python: str = sys.executable) -> List[str]:
-    """The supervised lap command, as typed in a terminal today. KITT LINK starts nothing else."""
+def lap_argv(port: str, data_dir: Optional[pathlib.Path] = None, python: str = sys.executable) -> List[str]:
+    """The supervised lap command, as typed in a terminal today. KITT LINK starts nothing else. With
+    ``data_dir`` (KITT LINK's --data-dir), the lap keeps its log and the MUTE setting there too, so the
+    Debug tab and the MUTE button read the same files the lap writes."""
     if not port.startswith("/dev/") or any(c.isspace() for c in port):
         raise ValueError(f"not a serial device path: {port!r}")
-    return [python, "-m", LAP_MODULE, LAP_COMMAND, "--port", port]
+    argv = [python, "-m", LAP_MODULE, LAP_COMMAND, "--port", port]
+    if data_dir is not None:
+        data_dir = pathlib.Path(data_dir)
+        argv += ["--mute-state", str(data_dir / MUTE_STATE_NAME), "--log", str(data_dir / LAP_LOG_NAME)]
+    return argv
 
 
 def terminal_argv(argv: Sequence[str], cwd: pathlib.Path = REPO) -> List[str]:
@@ -80,10 +91,12 @@ def running_laps(proc_root: str = "/proc") -> List[int]:
     return [pid for pid in pids if is_lap(_read_argv(pid, proc_root))]
 
 
-def stop_laps(proc_root: str = "/proc", kill: Callable[[int, int], None] = os.kill) -> List[int]:
-    """Ctrl-C (SIGINT) to every running supervised lap. Returns the PIDs signalled. Each process's
-    command line is read again just before the signal, so a recycled PID is never signalled."""
-    sent = []
+def stop_laps(proc_root: str = "/proc",
+              kill: Callable[[int, int], None] = os.kill) -> Tuple[List[int], List[Tuple[int, str]]]:
+    """Ctrl-C (SIGINT) to every running supervised lap. Returns (PIDs signalled, [(PID, why not)]). Each
+    process's command line is read again just before the signal, so a recycled PID is never signalled."""
+    sent: List[int] = []
+    failed: List[Tuple[int, str]] = []
     for pid in running_laps(proc_root):
         if not is_lap(_read_argv(pid, proc_root)):
             continue
@@ -91,10 +104,12 @@ def stop_laps(proc_root: str = "/proc", kill: Callable[[int, int], None] = os.ki
             kill(pid, signal.SIGINT)
             sent.append(pid)
         except ProcessLookupError:
-            pass
+            pass                                  # it ended by itself
         except PermissionError:
-            pass
-    return sent
+            failed.append((pid, "permission denied (another user's lap)"))
+        except OSError as exc:
+            failed.append((pid, str(exc)))
+    return sent, failed
 
 
 def start_check(laps: Sequence[int], port_free: bool, demo_or_replay: bool, holder: str) -> Tuple[bool, str]:
@@ -163,20 +178,28 @@ def toggle_pin(prefs: Prefs, key: str, default_pinned: Iterable[str]) -> Prefs:
 
 @dataclass
 class MuteReach:
-    muted_by: Dict[int, int] = field(default_factory=dict)   # loco -> its checked mute function
-    skipped: List[int] = field(default_factory=list)         # locos with no checked mute function
+    muted_by: Dict[int, int] = field(default_factory=dict)   # loco -> mute function that a program sends today
+    not_reached: List[int] = field(default_factory=list)     # checked mute function, but no program sends it yet
+    skipped: List[int] = field(default_factory=list)         # no checked mute function
+    problems: List[str] = field(default_factory=list)
 
 
-def mute_reach(roster: Dict[int, object], seen: Iterable[int] = ()) -> MuteReach:
-    """Locos in the roster with a checked mute function are muted; every other roster loco, and every
-    loco the CSB1 reported that is not in the roster, is skipped and named."""
+def mute_reach(roster: Dict[int, object], seen: Iterable[int] = (),
+               sendable: Dict[int, int] = LAP_MUTE) -> MuteReach:
+    """What the MUTE button reaches. Only the supervised lap sends a mute today (``sendable``), and only
+    where the roster's checked function is the one it sends. Every other loco is named: not reached
+    (checked, but nothing sends it yet) or skipped (no checked mute function, never assumed)."""
     reach = MuteReach()
     for cab in sorted(set(roster) | set(seen)):
         fn = getattr(roster.get(cab), "mute", None)
         if fn is None:
             reach.skipped.append(cab)
-        else:
+        elif sendable.get(cab) == fn:
             reach.muted_by[cab] = fn
+        else:
+            reach.not_reached.append(cab)
+            if cab in sendable:
+                reach.problems.append(f"roster says {cab} mutes on F{fn}, the lap sends F{sendable[cab]}")
     return reach
 
 

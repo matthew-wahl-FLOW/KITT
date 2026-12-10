@@ -44,6 +44,8 @@ _WAIT_RE = re.compile(r"\b(AFTER|AT|ATTIMEOUT|IF)\((\w+)")
 _SENDLOCO_RE = re.compile(r"\bSENDLOCO\((\d+)\s*,\s*(\d+)\)")
 _START_RE = re.compile(r"^</ ?START (\d{1,5})>$")
 _LOCO_RE = re.compile(r"^<l (\d{1,5}) ")
+# A function or throttle command to a loco: <F cab fn state>, <t cab speed dir> or <t reg cab speed dir>.
+_LOCO_CMD_RE = re.compile(r"^<(?:F (\d{1,5}) \d{1,2} [01]|t (?:-?\d{1,5} )?(\d{1,5}) -?\d{1,3} [01])>$")
 
 
 @dataclass(frozen=True)
@@ -212,6 +214,7 @@ class RouteRun:
     by: str                         # the program that sent it ("lap_scheduler supervised", ...)
     result: str = "sent"            # "sent", "started", "rejected (<X>)", "refused by KITT", or the lap's result
     loco: Optional[int] = None
+    muddied: bool = False           # its loco was also commanded before an answer: an <l> line proves nothing
 
 
 @dataclass
@@ -231,16 +234,25 @@ class RouteHistory:
                                       self.locos.get(ident)))
             del self.runs[:-HISTORY_KEEP]
             return
-        if direction != "rx" or not self.runs:
+        if not self.runs:
             return
         last = self.runs[-1]
         if last.result != "sent" or ts - last.ts > REPLY_WINDOW_S:
+            return
+        if direction == "tx":
+            # Another command to the same loco (a mute, a throttle) also makes the CSB1 report the loco, so a
+            # later <l> line no longer shows that the route started.
+            cmd = _LOCO_CMD_RE.match(line)
+            if cmd and last.loco is not None and int(cmd.group(1) or cmd.group(2)) == last.loco:
+                last.muddied = True
+            return
+        if direction != "rx":
             return
         if line.startswith("<X"):
             last.result = "rejected by the CSB1 (<X>)"
         else:
             loco = _LOCO_RE.match(line)
-            if loco and last.loco is not None and int(loco.group(1)) == last.loco:
+            if loco and last.loco is not None and int(loco.group(1)) == last.loco and not last.muddied:
                 last.result = "started"
 
     def last(self, ident: Optional[int] = None) -> Optional[RouteRun]:
@@ -250,15 +262,24 @@ class RouteHistory:
         return None
 
 
+LAP_PAIR_S = 15 * 60       # a lap log line (written when the lap ends) belongs to a START this much earlier
+
+
 def last_run(run: Optional[RouteRun], now: dt.datetime,
              lap: Optional[Tuple[dt.datetime, str]] = None) -> Optional[Tuple[int, str]]:
     """(route id, 'today 14:05, completed (supervised lap)') for the newest run, or None.
-    ``lap`` is the newest supervised lap from its log (when, result): it is fuller than a tapped
-    START of route 101, so it is used when it is the later of the two (a minute's slack, as the log line
-    is written when the lap ends)."""
+
+    ``lap`` is the newest supervised lap from its log (when it ended, result). It is a route-101 run when it
+    closes the newest START seen (route 101, sent no more than LAP_PAIR_S before the lap ended): then the
+    START's time is shown with the lap's result. A completed lap with no START seen (KITT LINK was not
+    running) counts on its own, at the time it ended, if it is newer than ``run``. Any other lap line (a
+    lap cancelled before GO, say) is not a route run and is ignored here."""
     when = None if run is None else dt.datetime.fromtimestamp(run.ts)
-    if lap is not None and (when is None or lap[0] >= when - dt.timedelta(seconds=60)):
-        return LAP_ROUTE, f"{_when(lap[0], now)}, {lap[1]} (supervised lap)"
+    if lap is not None:
+        if run is not None and run.id == LAP_ROUTE and dt.timedelta(0) <= lap[0] - when <= dt.timedelta(seconds=LAP_PAIR_S):
+            return LAP_ROUTE, f"{_when(when, now)}, {lap[1]} (supervised lap)"
+        if lap[1].startswith("completed") and (when is None or lap[0] > when):
+            return LAP_ROUTE, f"{_when(lap[0], now)}, {lap[1]} (supervised lap)"
     if run is None:
         return None
     return run.id, f"{_when(when, now)}, {run.result} ({run.by})"

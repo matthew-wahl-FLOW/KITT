@@ -649,50 +649,57 @@ def cmd_supervised(args) -> int:
     except (km.ControlError, OSError) as exc:
         print(f"Note: KITT LINK's MUTE button cannot reach this lap ({exc}). The Mute answer below still works.")
         control = None
-    try:
-        layout, names, mute = sl.preflight(ask_with_default, print, layout=args.layout, name=args.name,
-                                           checked=args.checked, mute_default=saved.muted)
-    except (sl.Aborted, KeyboardInterrupt, EOFError) as exc:
-        print(f"\nCancelled before the port was opened: {exc or 'Ctrl-C'}. Nothing was sent.")
-        if control is not None:
-            control.close()
-        return 1
-    if control is not None:
-        control.poll()      # the typed Mute answer is newer than any button press before it
-    _save_mute(mute, f"supervised lap ({names[0] if names else '?'})", args.mute_state)
-    transport = dcc.SupervisedSerialTransport(port, baud, dmap.site.command_timeout_s,
-                                              allowed_commands=sl.SUPERVISED_COMMANDS, arm_live=True,
-                                              tap=lt.LinkTap("csb1", program="lap_scheduler supervised"))
-    runner = sl.SupervisedLap(transport, lap_ms, ask=ask_with_default, say=print, mute=mute, control=control)
-    result, code = "error", 2
-    try:
-        result = runner.run()
-        code = 0 if result.startswith("completed") else 2
-    except sl.Aborted as exc:
-        result, code = f"cancelled: {exc}", 1
-        print(f"Lap cancelled: {exc}.")
-    except (KeyboardInterrupt, EOFError, sl.Hangup) as exc:
-        result, code = f"stopped by operator ({type(exc).__name__})", 1
-        print("\nStopped by the operator.")
-    except (dcc.TransportError, OSError) as exc:
-        result, code = f"error: {exc}", 2
-        print(f"Serial error: {exc}.")
-    finally:
-        if runner.opened:
-            if runner.stop_ok and runner.power_off_confirmed:
-                print("The CSB1 confirmed track power is off.")
-            else:
-                result += "; stop not confirmed"
-                code = max(code, 2)
-                print("TRACK POWER OFF WAS NOT CONFIRMED: pull track power by hand and check the train.")
-        else:
-            print("The port was not opened; nothing was sent.")
-        if control is not None:
-            control.close()
-        sl.append_log(args.log, layout, names, result, runner.restarted_on_open if runner.opened else None,
-                      checklist="flag" if args.checked else "typed", mute=runner.mute)
-    return code
 
+    def answered(answer: bool) -> None:
+        """The typed Mute answer replaces any MUTE button press made before it, and is saved for the button.
+        A lap that could not take the control socket (another lap has it) saves nothing: that lap's setting
+        stands. Presses after the answer reach this lap (it applies them at power-on)."""
+        if control is None:
+            return
+        control.poll()
+        _save_mute(answer, f"supervised lap ({args.name or '?'})", args.mute_state)
+
+    try:
+        try:
+            layout, names, mute = sl.preflight(ask_with_default, print, layout=args.layout, name=args.name,
+                                               checked=args.checked, mute_default=saved.muted, on_mute=answered)
+        except (sl.Aborted, KeyboardInterrupt, EOFError) as exc:
+            print(f"\nCancelled before the port was opened: {exc or 'Ctrl-C'}. Nothing was sent.")
+            return 1
+        transport = dcc.SupervisedSerialTransport(port, baud, dmap.site.command_timeout_s,
+                                                  allowed_commands=sl.SUPERVISED_COMMANDS, arm_live=True,
+                                                  tap=lt.LinkTap("csb1", program="lap_scheduler supervised"))
+        runner = sl.SupervisedLap(transport, lap_ms, ask=ask_with_default, say=print, mute=mute, control=control)
+        result, code = "error", 2
+        try:
+            result = runner.run()
+            code = 0 if result.startswith("completed") else 2
+        except sl.Aborted as exc:
+            result, code = f"cancelled: {exc}", 1
+            print(f"Lap cancelled: {exc}.")
+        except (KeyboardInterrupt, EOFError, sl.Hangup) as exc:
+            result, code = f"stopped by operator ({type(exc).__name__})", 1
+            print("\nStopped by the operator.")
+        except (dcc.TransportError, OSError) as exc:
+            result, code = f"error: {exc}", 2
+            print(f"Serial error: {exc}.")
+        finally:
+            if runner.opened:
+                if runner.stop_ok and runner.power_off_confirmed:
+                    print("The CSB1 confirmed track power is off.")
+                else:
+                    result += "; stop not confirmed"
+                    code = max(code, 2)
+                    print("TRACK POWER OFF WAS NOT CONFIRMED: pull track power by hand and check the train.")
+            else:
+                print("The port was not opened; nothing was sent.")
+            sl.append_log(args.log, layout, names, result, runner.restarted_on_open if runner.opened else None,
+                          checklist="flag" if args.checked else "typed", mute=runner.mute)
+        return code
+
+    finally:
+        if control is not None:
+            control.close()
 
 def _save_mute(mute: Optional[bool], by: str, path: pathlib.Path) -> None:
     """Remember the lap's Mute answer, so KITT LINK's MUTE button shows it. A failure only prints a note."""

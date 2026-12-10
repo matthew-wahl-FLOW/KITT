@@ -73,12 +73,18 @@ is its own program and owns the CSB1 port; KITT LINK never writes to the CSB1.
 
 - **■ STOP LAP** sends the lap Ctrl-C (SIGINT), whether it was started here or from another
   terminal. The lap then kills its tasks, e-stops, turns track power off and says whether the CSB1
-  confirmed it. Only processes whose command line is `lap_scheduler supervised` are signalled.
+  confirmed it. Only processes whose command line is `lap_scheduler supervised` are signalled. If
+  one can't be signalled (another user's lap), the tab says **COULD NOT STOP** and which process.
 - The start button is off while a lap is already running, while another program (the WebThrottle,
   JMRI, a throttle) holds the CSB1 port, and in `--demo` or `--replay`.
 - Closing KITT LINK while a lap runs on the tab asks first. "Stop the lap and close" sends it
-  Ctrl-C and closes once its stop sequence has finished (at most 30 s). If KITT LINK is killed
-  instead, the terminal closes and the lap receives SIGHUP, which runs the same stop sequence.
+  Ctrl-C, then keeps the window open on the lap's last lines (power off confirmed or not). Close it
+  again once you've read them. If the lap hasn't ended after 30 s, KITT LINK closes anyway, and the
+  lap receives SIGHUP when its terminal goes, which runs the same stop sequence.
+- If KITT LINK is told to quit (SIGTERM, SIGHUP, Ctrl-C in the terminal it was started from), it
+  stops the lap first and quits when the lap has ended (at most 30 s). A second signal quits at once.
+- The lap keeps its log and the MUTE setting in KITT LINK's `--data-dir` (by default
+  `services/data`, the same files as from a terminal).
 - The terminal widget needs `gir1.2-vte-2.91` (`sudo apt install gir1.2-vte-2.91`, once). Without
   it, the button opens the lap in an `lxterminal` window instead, with the same behaviour. That
   window stays open after the lap ends so its last lines can be read.
@@ -93,17 +99,23 @@ and the next press brings it back. Nothing else changes: route, speed, direction
 and EX-RAIL tasks carry on.
 
 - **Which locos:** those with `mute = <function>` in `kitt/locos/roster.toml`, set only once it has
-  been read from the decoder or its JMRI roster entry (6313: F8). Every other loco, and every loco
-  the CSB1 reports that isn't in the roster, is **skipped and named** beside the button. F8 is
-  never assumed.
+  been read from the decoder or its JMRI roster entry (6313: F8), and only where a program sends it.
+  Today that's the supervised lap, for 6313 only. Beside the button KITT LINK names every other
+  loco: **not reached yet** (its mute function is checked, but nothing sends it yet) or
+  **skipped** (no checked mute function, including any loco the CSB1 reports that isn't in the
+  roster). F8 is never assumed. If the roster's function for 6313 differs from the F8 the lap
+  sends, that's shown as a problem.
 - **Remembered** in `services/data/mute_state.json` across restarts of KITT LINK, the lap and the CSB1.
 - **How it reaches the train:** KITT LINK never writes to the CSB1. While a supervised lap runs,
   the button asks that lap (a datagram to its control socket), and the lap sends `<F 6313 8 1>` or
   `<F 6313 8 0>` through its own allowlist. With no lap running, the setting is only saved: the
   next lap's Mute question starts with it and sends it right after power-on. The line beside the
   button says which of these happened, and its tooltip shows the last mute command seen on the link.
-- A request reaches the lap at its next read of the CSB1, so it waits while the lap is waiting at a
-  prompt, and it's ignored once the stop sequence has started.
+- When the lap applies a press: before power-on, it replaces the Mute answer sent at power-on. After
+  that, it's sent once the lap has visibly started, never between `GO` and the start evidence,
+  because the CSB1 answers an F8 change with the same kind of line (`<l 6313 …>`) that shows the lap
+  started. A press made before the lap's Mute question is answered is replaced by the typed answer.
+  Presses are ignored once the stop sequence has begun.
 - Not covered yet: when the Throttle window (or later the dispatch service) owns the port, it
   should apply the same saved setting. That comes with those programs.
 

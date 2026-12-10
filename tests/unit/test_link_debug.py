@@ -129,6 +129,15 @@ class RouteHistoryTests(unittest.TestCase):
         self.assertEqual(h.last(1).by, "a program")
         self.assertEqual(h.last().id, 2)
 
+    def test_another_command_to_the_loco_spoils_the_start_evidence(self) -> None:
+        h = lro.RouteHistory(locos={101: 6313})
+        h.update("csb1", "tx", "</ START 101>", 10.0, "lap")
+        h.update("csb1", "tx", "<F 6313 8 1>", 10.1, "lap")
+        h.update("csb1", "rx", "<l 6313 3 128 256>", 10.2)          # the answer to the mute, not to the START
+        self.assertEqual(h.last().result, "sent")
+        h.update("csb1", "rx", "<X>", 10.3)
+        self.assertEqual(h.last().result, "rejected by the CSB1 (<X>)")
+
     def test_late_reply_is_not_the_answer(self) -> None:
         h = lro.RouteHistory(locos={101: 6313})
         h.update("csb1", "tx", "</ START 101>", 10.0)
@@ -147,6 +156,13 @@ class RouteHistoryTests(unittest.TestCase):
         lap = (dt.datetime(2026, 12, 10, 14, 30), "completed")
         self.assertEqual(lro.last_run(run, now, lap), (101, "today 14:30, completed (supervised lap)"))
         self.assertEqual(lro.last_run(run, now), (1, "today 14:00, sent (throttle)"))
+        cancelled = (dt.datetime(2026, 12, 10, 14, 30), "cancelled: start not confirmed")
+        self.assertEqual(lro.last_run(run, now, cancelled), (1, "today 14:00, sent (throttle)"))   # not a run
+        start = lro.RouteRun(101, dt.datetime(2026, 12, 10, 14, 20).timestamp(), "lap_scheduler supervised")
+        self.assertEqual(lro.last_run(start, now, cancelled),
+                         (101, "today 14:20, cancelled: start not confirmed (supervised lap)"))    # pairs with START
+        old_lap = (dt.datetime(2026, 12, 10, 13, 0), "completed")
+        self.assertEqual(lro.last_run(run, now, old_lap)[0], 1)                                     # no slack
         text = lro.last_run_text(run, routes, now)
         self.assertTrue(text.startswith("1 · Line up the main loop — today 14:00"), text)
         self.assertEqual(lro.last_run_text(None, routes, now), "none seen")
@@ -160,6 +176,9 @@ class RouteHistoryTests(unittest.TestCase):
         self.assertEqual(rows["ROUTE:101"].last, "today 14:05, sent (lap)")   # the name's colon does not cut it
         self.assertEqual(rows["ROUTE:101"].can, lro.LAP)
         self.assertEqual(rows["ROUTE:2"].last, "never seen")
+        h.update("csb1", "tx", "</ START 10>", when.timestamp() + 60, "throttle")
+        rows = {r.key: r for r in gui.route_rows(routes, h, [], dt.datetime(2026, 12, 10, 15, 0))}
+        self.assertEqual(rows["AUTOMATION:10"].last, "today 14:06, sent (throttle)")   # automations too
         markup = gui.route_detail_markup(next(r for r in routes if r.key == "AUTOMATION:10"), "never seen")
         self.assertIn("BLOCKED", markup)
         self.assertIn("Interlock: main loop", markup)
@@ -195,6 +214,9 @@ class LapLauncherTests(Tmp):
             with self.assertRaises(ValueError):
                 ldb.lap_argv(bad)
         self.assertNotIn("--checked", ldb.lap_argv("/dev/ttyUSB0"))   # the person confirms the checklist
+        argv = ldb.lap_argv("/dev/ttyUSB0", pathlib.Path("/data"), python="python3")
+        self.assertEqual(argv[6:], ["--mute-state", "/data/mute_state.json", "--log", "/data/supervised_laps.log"])
+        self.assertTrue(ldb.is_lap(argv))
 
     def test_terminal_fallback_quotes_and_keeps_the_window(self) -> None:
         argv = ldb.terminal_argv(["python3", "-m", "x", "--port", "/dev/ttyUSB0"], pathlib.Path("/home/a b/KITT"))
@@ -217,8 +239,18 @@ class LapLauncherTests(Tmp):
             11: ["python3", "-m", "services.pi_services.lap_scheduler", "serve"],
         })
         sent = []
-        self.assertEqual(ldb.stop_laps(root, kill=lambda pid, sig: sent.append((pid, sig))), [10])
+        self.assertEqual(ldb.stop_laps(root, kill=lambda pid, sig: sent.append((pid, sig))), ([10], []))
         self.assertEqual(sent, [(10, signal.SIGINT)])
+
+    def test_stop_reports_a_lap_it_may_not_signal(self) -> None:
+        root = self.fake_proc({10: ["python3", "-m", "services.pi_services.lap_scheduler", "supervised"]})
+
+        def denied(pid, sig):
+            raise PermissionError
+        sent, failed = ldb.stop_laps(root, kill=denied)
+        self.assertEqual(sent, [])
+        self.assertEqual(failed[0][0], 10)
+        self.assertIn("permission", failed[0][1])
 
     def test_stop_rechecks_before_signalling(self) -> None:
         root = self.fake_proc({10: ["python3", "-m", "services.pi_services.lap_scheduler", "supervised"]})
@@ -231,7 +263,7 @@ class LapLauncherTests(Tmp):
         sent = []
         try:
             ldb._read_argv = reread
-            self.assertEqual(ldb.stop_laps(root, kill=lambda pid, sig: sent.append(pid)), [])
+            self.assertEqual(ldb.stop_laps(root, kill=lambda pid, sig: sent.append(pid)), ([], []))
         finally:
             ldb._read_argv = original
         self.assertEqual(sent, [])
@@ -241,7 +273,7 @@ class LapLauncherTests(Tmp):
 
         def gone(pid, sig):
             raise ProcessLookupError
-        self.assertEqual(ldb.stop_laps(root, kill=gone), [])
+        self.assertEqual(ldb.stop_laps(root, kill=gone), ([], []))
 
     def test_start_check(self) -> None:
         self.assertEqual(ldb.start_check([], True, False, "free"), (True, ""))
@@ -295,6 +327,19 @@ class MuteStateTests(Tmp):
         reach = ldb.mute_reach(roster, seen=[688])
         self.assertEqual(reach.muted_by, {6313: 8})
         self.assertEqual(reach.skipped, [688, 6303])
+        self.assertEqual((reach.not_reached, reach.problems), ([], []))
+
+    def test_reach_names_only_what_the_lap_sends(self) -> None:
+        from services.pi_services import supervised_lap as sl
+        self.assertEqual(ldb.LAP_MUTE, {sl.LAP_LOCO: sl.MUTE_FUNCTION})
+        self.assertIn(ldb.mute_command(sl.LAP_LOCO, sl.MUTE_FUNCTION, True), sl.SUPERVISED_COMMANDS)
+        self.assertIn(ldb.mute_command(sl.LAP_LOCO, sl.MUTE_FUNCTION, False), sl.SUPERVISED_COMMANDS)
+        roster = {6313: llo.RosterLoco(6313, mute=8), 645: llo.RosterLoco(645, mute=8)}
+        reach = ldb.mute_reach(roster)
+        self.assertEqual((reach.muted_by, reach.not_reached), ({6313: 8}, [645]))   # nothing sends to 645 yet
+        reach = ldb.mute_reach({6313: llo.RosterLoco(6313, mute=7)})
+        self.assertEqual(reach.muted_by, {})
+        self.assertIn("F7", reach.problems[0])
         self.assertEqual(ldb.mute_command(6313, 8, True), "<F 6313 8 1>")
 
     def test_roster_mute_must_be_a_function_number(self) -> None:
@@ -304,8 +349,9 @@ class MuteStateTests(Tmp):
             self.assertIn("mute", problem)
 
     def test_mute_line_says_where_it_went(self) -> None:
-        reach = ldb.MuteReach({6313: 8}, [6303])
+        reach = ldb.MuteReach({6313: 8}, not_reached=[645], skipped=[6303])
         line, tip = gui.mute_markup(True, reach, [42], (True, True), None)
+        self.assertIn("not reached yet: 645", line)
         self.assertIn("sent to the running lap", line)
         self.assertIn("6303", line)
         self.assertIn("Skipped", tip)
@@ -313,12 +359,12 @@ class MuteStateTests(Tmp):
         self.assertIn("next supervised lap applies it", line)
         line, _ = gui.mute_markup(False, reach, [42], (True, False), None)
         self.assertIn("not listening", line)
-        line, _ = gui.mute_markup(True, ldb.MuteReach({}, [6303]), [], None, None)
+        line, _ = gui.mute_markup(True, ldb.MuteReach({}, skipped=[6303]), [], None, None)
         self.assertIn("no loco", line)
 
     def test_last_mute_command_seen(self) -> None:
         state = lm.MonitorState()
-        reach = ldb.MuteReach({6313: 8}, [])
+        reach = ldb.MuteReach({6313: 8})
         state.ingest(lm.Event(ts=1.0, link="csb1", dir="tx", line="<F 6313 2 1>", prog="lap"))
         self.assertIsNone(gui.last_mute_command(state, reach))
         state.ingest(lm.Event(ts=2.0, link="csb1", dir="tx", line="<F 6313 8 1>", prog="lap"))
@@ -393,11 +439,26 @@ class MuteRequestTests(Tmp):
 # -- what KITT LINK may start or signal -----------------------------------------------------------
 
 class LaunchSafetyTests(unittest.TestCase):
-    """KITT LINK reaches other programs in exactly these places; anything new here needs the owner's say-so."""
+    """KITT LINK reaches other programs in exactly these places; anything new here needs the owner's say-so.
+    Every module the viewer is built from is checked (test_link_monitor.VIEWER_MODULES)."""
 
-    STARTERS = {"subprocess.Popen", "subprocess.run", "subprocess.call", "subprocess.check_call",
-                "subprocess.check_output", "os.system", "os.popen", "os.execv", "os.execvp", "os.execvpe",
-                "os.spawnv", "os.spawnvp", "os.posix_spawn", "os.posix_spawnp", "os.fork"}
+    # Names that start a program wherever they come from; plus subprocess's generic ones, matched qualified.
+    QUALIFIED = {"subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output",
+                 "subprocess.getoutput", "subprocess.getstatusoutput"}
+    STARTERS = {"Popen", "system", "popen", "execv", "execve", "execvp", "execvpe", "execl", "execlp", "spawnv", "spawnvp", "spawnl",
+                "posix_spawn", "posix_spawnp", "fork", "forkpty", "spawn_async", "spawn_sync",
+                "spawn_command_line_async", "spawn_command_line_sync", "spawn_with_pipes"}
+    SIGNALLERS = {"kill", "killpg", "pthread_kill", "pidfd_send_signal", "send_signal", "terminate"}
+    ALLOWED_STARTS = {("link_monitor_gui.py", "open_throttle", "subprocess.Popen"),
+                      ("link_monitor_gui.py", "start_lap", "subprocess.Popen"),
+                      ("link_monitor_gui.py", "start_lap", "terminal.spawn_async")}
+    ALLOWED_SIGNALS = {("link_debug.py", "stop_laps", "kill")}
+    PROCESS_MODULES = {"subprocess", "multiprocessing", "pty", "asyncio.subprocess"}
+
+    @staticmethod
+    def modules():
+        from tests.unit.test_link_monitor import VIEWER_MODULES
+        return VIEWER_MODULES
 
     def calls(self, name: str):
         """(innermost enclosing function, called name, call node) for every call in the module."""
@@ -412,24 +473,103 @@ class LaunchSafetyTests(unittest.TestCase):
         visit(ast.parse((PI / name).read_text()), "<module>")
         return found
 
-    def test_process_starts_are_the_lap_and_the_throttle_only(self) -> None:
-        starts = sorted((fn, func) for fn, func, _ in self.calls("link_monitor_gui.py")
-                        if func in self.STARTERS or func.endswith(".spawn_async") or func.endswith("spawn_sync"))
-        self.assertEqual(starts, [("open_throttle", "subprocess.Popen"), ("start_lap", "subprocess.Popen"),
-                                  ("start_lap", "terminal.spawn_async")])
-        for fn, func, node in self.calls("link_monitor_gui.py"):
-            if fn == "start_lap" and func in ("subprocess.Popen", "terminal.spawn_async"):
-                text = ast.unparse(node)
-                self.assertIn("argv", text)     # argv comes from ldb.lap_argv, the one fixed command
+    @staticmethod
+    def last_name(func: str) -> str:
+        return func.rsplit(".", 1)[-1]
 
-    def test_only_sigint_and_only_in_stop_laps(self) -> None:
-        for name in ("link_monitor_gui.py", "link_debug.py", "kitt_mute.py", "link_routes.py"):
-            for fn, func, node in self.calls(name):
-                self.assertNotIn(func, self.STARTERS - {"subprocess.Popen"}, f"{name}:{fn}")
-                if func in ("os.kill", "os.killpg", "kill", "signal.pthread_kill"):
-                    self.assertEqual((name, fn), ("link_debug.py", "stop_laps"))
-                    self.assertIn("SIGINT", ast.unparse(node))
-        self.assertIn("os.kill", (PI / "link_debug.py").read_text())
+    def test_new_modules_are_in_the_viewer_checks(self) -> None:
+        for name in ("link_routes.py", "link_debug.py", "kitt_mute.py", "link_monitor_gui.py", "link_monitor.py"):
+            self.assertIn(name, self.modules())
+
+    def test_process_starts_are_the_lap_and_the_throttle_only(self) -> None:
+        starts = {(name, fn, func) for name in self.modules() for fn, func, _ in self.calls(name)
+                  if self.last_name(func) in self.STARTERS or func in self.QUALIFIED}
+        self.assertEqual(starts, self.ALLOWED_STARTS)
+
+    def test_signals_are_sigint_from_stop_laps_only(self) -> None:
+        signals = {(name, fn, func) for name in self.modules() for fn, func, _ in self.calls(name)
+                   if self.last_name(func) in self.SIGNALLERS}
+        self.assertEqual(signals, self.ALLOWED_SIGNALS)
+        for fn, func, node in self.calls("link_debug.py"):
+            if fn == "stop_laps" and func == "kill":
+                self.assertEqual(ast.unparse(node.args[1]), "signal.SIGINT")
+
+    def test_no_aliased_process_or_signal_imports(self) -> None:
+        for name in self.modules():
+            for node in ast.walk(ast.parse((PI / name).read_text())):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name in self.PROCESS_MODULES:
+                            self.assertIsNone(alias.asname, f"{name}: import {alias.name} as {alias.asname}")
+                elif isinstance(node, ast.ImportFrom):
+                    for alias in node.names:
+                        if node.module in self.PROCESS_MODULES or node.module in ("os", "signal"):
+                            self.assertNotIn(alias.name, self.STARTERS | self.SIGNALLERS
+                                             | {q.rsplit(".", 1)[1] for q in self.QUALIFIED},
+                                             f"{name}: from {node.module} import {alias.name}")
+                if isinstance(node, ast.Call) and ast.unparse(node.func) in ("__import__", "importlib.import_module"):
+                    self.assertNotIn("subprocess", ast.unparse(node), name)
+
+    def start_lap(self) -> ast.FunctionDef:
+        tree = ast.parse((PI / "link_monitor_gui.py").read_text())
+        return next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "start_lap")
+
+    def test_the_lap_is_started_with_the_one_fixed_command(self) -> None:
+        fn = self.start_lap()
+        assigns = [n for n in ast.walk(fn) if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign))
+                   and "argv" in ast.unparse(n.targets[0] if isinstance(n, ast.Assign) else n.target)]
+        self.assertEqual([ast.unparse(a) for a in assigns],
+                         ["argv = ldb.lap_argv(ports['csb1'], pathlib.Path(args.data_dir))"])
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Call):
+                func = ast.unparse(node.func)
+                if func == "terminal.spawn_async":
+                    self.assertEqual(ast.unparse(node.args[2]), "argv")
+                elif func == "subprocess.Popen":
+                    self.assertEqual(ast.unparse(node.args[0]), "ldb.terminal_argv(argv)")
+
+    def test_lap_argv_is_fixed(self) -> None:
+        argv = ldb.lap_argv("/dev/ttyUSB0", pathlib.Path("/d"), python="python3")
+        self.assertEqual(argv, ["python3", "-m", "services.pi_services.lap_scheduler", "supervised",
+                                "--port", "/dev/ttyUSB0", "--mute-state", "/d/mute_state.json",
+                                "--log", "/d/supervised_laps.log"])
+
+
+class NoDeviceAtRuntimeTests(Tmp):
+    """The new viewer code paths, run with every way of opening a file watched: none touches /dev."""
+
+    def test_new_viewer_code_opens_no_device(self) -> None:
+        import builtins
+        import io
+        from unittest import mock
+        opened = []
+        real_open, real_os_open = builtins.open, os.open
+
+        def watch(path, *a, **k):
+            opened.append(str(path))
+            self.assertFalse(str(path).startswith("/dev"), path)
+            return real_open(path, *a, **k)
+
+        def watch_os(path, *a, **k):
+            opened.append(str(path))
+            self.assertFalse(str(path).startswith("/dev"), path)
+            return real_os_open(path, *a, **k)
+
+        with mock.patch.object(builtins, "open", watch), mock.patch.object(io, "open", watch), \
+                mock.patch.object(os, "open", watch_os):
+            lro.load_routes()
+            km.write_state(True, "test", self.dir / "m.json")
+            km.read_state(self.dir / "m.json")
+            ldb.save_prefs(ldb.Prefs(["ROUTE:1"]), self.dir / "p.json")
+            ldb.load_prefs(self.dir / "p.json")
+            ldb.running_laps()
+            ldb.mute_reach(llo.load_roster()[0])
+            listener = km.ControlListener(str(self.dir / "c.sock"))
+            listener.open()
+            km.send_request(True, path=str(self.dir / "c.sock"))
+            listener.poll()
+            listener.close()
+        self.assertTrue(opened)
 
 
 if __name__ == "__main__":
