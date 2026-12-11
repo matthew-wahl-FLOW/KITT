@@ -316,9 +316,9 @@ class ConsoleTests(AdminBase):
         self.assertEqual(len(self.orders), 1)
         self.c.feed("help")                       # anything else drops the pending add
         self.assertEqual(self.c.feed("yes").lines, ["Nothing to confirm."])
-        self.c.feed("order 3 Riley Park")
+        self.c.feed("order 3 Pat Example")
         self.c.feed("yes")
-        self.assertEqual(self.orders[-1], (3, "Riley Park", True))
+        self.assertEqual(self.orders[-1], (3, "Pat Example", True))
         self.assertIn("Usage", self.text(self.c.feed("order 2")))
         self.assertIn("not a number", self.text(self.c.feed("order two Sam Lee")))
         self.assertIn("1 to", self.text(self.c.feed("order 0 Sam Lee")))
