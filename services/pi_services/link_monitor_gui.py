@@ -2306,8 +2306,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                     store.append(list(row))
             empty.set_markup("" if rows else _span(empty_text, DIM))
         footer = [_span("Sources: ", DIM, True)
-                  + _span("the orders database services/data/orders.db (orders from here, the Console and the web "
-                          "app) and admin corrections; the web app leaderboards only while there are no orders; "
+                  + _span("beers ordered here or in the Console (services/data/orders.db), plus the web app's "
+                          "leaderboards, plus admin corrections, added up per person; "
                           "services/data/deliveries.jsonl; services/data/supervised_laps.log. Nothing here is "
                           "estimated unless it says so.", DIM)]
         if stats.last_lap:
