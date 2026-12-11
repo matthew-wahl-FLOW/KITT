@@ -21,11 +21,13 @@ name still count for the same person. A deleted user is hidden from the name box
 their orders stay in the database and still count in the grand totals.
 
 Totals: beers on KITT LINK orders, plus the web app's beers, plus corrections. An order counts its
-``metadata["beers"]``; cancelled orders do not count. The web app's /order does not store how many
-beers were ordered, so an order without ``metadata["beers"]`` adds no beers: the web app's beers are
-taken from its leaderboards instead (this week's from leaderboard_weekly.json, as the web app keeps
-it). Such orders are counted as web app orders. This week starts on Monday at 00:00 local time. A
-correction counts in the week it was made, and a week total never shows below 0.
+``metadata["beers"]``; a cancelled order counts only the beers it delivered before it was cancelled
+(``metadata["delivered_beers"]``, written by the beer queue in beer_orders.py), usually none. The web
+app's /order does not store how many beers were ordered, so an order without ``metadata["beers"]``
+adds no beers: the web app's beers are taken from its leaderboards instead (this week's from
+leaderboard_weekly.json, as the web app keeps it). Such orders are counted as web app orders. This
+week starts on Monday at 00:00 local time. A correction counts in the week it was made, and a week
+total never shows below 0. The leaderboards list every saved user, those with 0 beers too.
 
 Nothing here opens a serial port or talks to a board. Python 3.11 compatible. Standard library only.
 
@@ -247,8 +249,9 @@ class OrderLine:
 
 
 def read_orders(db_path: pathlib.Path) -> Tuple[List[OrderLine], str]:
-    """Orders that count (not cancelled), and a problem ("" if none). Opens the database read-only,
-    so reading never creates it. A missing database has no orders."""
+    """Orders that count, and a problem ("" if none). A cancelled order counts only the beers it
+    delivered before it was cancelled (``metadata["delivered_beers"]``); with none it is left out.
+    Opens the database read-only, so reading never creates it. A missing database has no orders."""
     db_path = pathlib.Path(db_path)
     if not db_path.exists():
         return [], ""
@@ -262,15 +265,20 @@ def read_orders(db_path: pathlib.Path) -> Tuple[List[OrderLine], str]:
         return [], f"{db_path.name}: {exc}"
     out, bad = [], 0
     for ts_raw, user_id, status, metadata_raw in rows:
-        if status == "cancelled":
-            continue
         try:
             when = parse_time(ts_raw)
             metadata = json.loads(metadata_raw) if metadata_raw else {}
         except (TypeError, ValueError):
             bad += 1
             continue
-        beers = metadata.get("beers") if isinstance(metadata, dict) else None
+        if not isinstance(metadata, dict):
+            metadata = {}
+        if status == "cancelled":
+            delivered = metadata.get("delivered_beers")
+            if not isinstance(delivered, bool) and isinstance(delivered, int) and delivered >= 1:
+                out.append(OrderLine(_tidy(user_id), when, delivered))
+            continue
+        beers = metadata.get("beers")
         if isinstance(beers, bool) or not isinstance(beers, int) or beers < 1:
             beers = None
         out.append(OrderLine(_tidy(user_id), when, beers))
@@ -315,8 +323,9 @@ class Totals:
         return bool(self.orders or self.adjustments or self.web_orders or self.web_all_time or self.web_week)
 
     def leaderboard(self, which: str = "all_time") -> List[Tuple[str, int]]:
-        """(name, beers) highest first, for "all_time" or "week"; zero rows left out."""
-        rows = [(r.name, getattr(r, which)) for r in self.rows if getattr(r, which) > 0]
+        """(name, beers) highest first, for "all_time" or "week". Every saved user is listed, 0 too (the
+        owner's live record); a name that is not saved (a web app order) only with beers."""
+        rows = [(r.name, getattr(r, which)) for r in self.rows if r.registered or getattr(r, which) > 0]
         return sorted(rows, key=lambda r: (-r[1], r[0].casefold()))
 
     def row(self, name: str) -> Optional[UserTotal]:
@@ -452,7 +461,8 @@ class Users:
         return sorted((u["name"] for u in self._active(self.load())), key=str.casefold)
 
     def find(self, name: str) -> Optional[str]:
-        """The saved spelling of ``name`` (capitals and extra spaces ignored), or None."""
+        """The saved spelling of ``name`` (capitals and extra spaces ignored), or None. This is the exact
+        match checked before a name is added: "pat EXAMPLE" finds "Pat Example"."""
         wanted = key(name)
         if not wanted:
             return None
@@ -484,9 +494,11 @@ class Users:
 
     # -- changes
 
-    def add(self, name: str, by: str = SOURCE) -> str:
-        """Save a new name and return it. A name that was deleted comes back (with its orders); that is
-        written to the audit log."""
+    def add(self, name: str, by: str = SOURCE, audited: bool = False) -> str:
+        """Save a new name, with the capitals as typed (spaces trimmed and collapsed), and return it. A name
+        already saved in any capitals is refused, giving its saved spelling. A name that was deleted comes
+        back (with its orders); that is written to the audit log. ``audited``: log a new name too (an admin
+        adding it on the Users & totals tab)."""
         name = normalize_name(name)
         by = self._need_by(by)
         data = self.load()
@@ -502,7 +514,10 @@ class Users:
         data["users"].append({"id": f"u{data['next_id']}", "name": name, "added": iso(self._clock()),
                               "added_by": by, "former_names": [], "deleted": None})
         data["next_id"] += 1
-        self._save(data)
+        if audited:
+            self._save_audited(data, "add_user", by, None, {"name": name})
+        else:
+            self._save(data)
         return name
 
     def rename(self, old: str, new: str, by: str) -> str:

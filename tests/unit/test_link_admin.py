@@ -20,7 +20,9 @@ NOW = dt.datetime(2026, 12, 10, 15, 0).astimezone()
 class TabTests(unittest.TestCase):
     def test_admin_tabs_only_in_admin_mode(self) -> None:
         normal = lad.visible_tabs(False)
-        self.assertEqual(normal, ("monitor", "sensors", "system", "wiring", "schedule", "statistics", "console"))
+        self.assertEqual(normal, ("monitor", "sensors", "system", "wiring", "schedule", "statistics", "orders",
+                                  "console"))
+        self.assertEqual(lad.TAB_TITLES["orders"], "Orders")
         self.assertEqual(lad.visible_tabs(True), lad.TABS)
         for tab in lad.ADMIN_TABS:
             self.assertNotIn(tab, normal)
@@ -62,15 +64,20 @@ class TabTests(unittest.TestCase):
     def test_number_keys_only_reach_shown_tabs(self) -> None:
         normal = lad.visible_tabs(False)
         self.assertEqual(lad.tab_for_key("1", normal), "monitor")
-        self.assertEqual(lad.tab_for_key("7", normal), "console")
-        self.assertIsNone(lad.tab_for_key("8", normal))
+        self.assertEqual(lad.tab_for_key("7", normal), "orders")
+        self.assertEqual(lad.tab_for_key("8", normal), "console")
+        self.assertIsNone(lad.tab_for_key("9", normal))
         self.assertIsNone(lad.tab_for_key("0", normal))
+        self.assertIsNone(lad.tab_for_key("minus", normal))
         admin = lad.visible_tabs(True)
-        self.assertEqual(lad.tab_for_key("8", admin), "test")
-        self.assertEqual(lad.tab_for_key("0", admin), "roster")
+        self.assertEqual(lad.tab_for_key("9", admin), "test")
+        self.assertEqual(lad.tab_for_key("0", admin), "users")
+        self.assertEqual(lad.tab_for_key("minus", admin), "roster")      # the eleventh tab
         self.assertIsNone(lad.tab_for_key("x", admin))
-        self.assertEqual(lad.keys_text(normal), "1-7")
-        self.assertEqual(lad.keys_text(admin), "1-9, 0")
+        self.assertEqual(lad.keys_text(normal), "1-8")
+        self.assertEqual(lad.keys_text(admin), "1-9, 0, -")
+        self.assertEqual(lad.keys_text(lad.visible_tabs(False, lap_running=True)), "1-9")
+        self.assertEqual(lad.check_tab_arg("orders", False, False), "")      # the Orders tab is for everyone
 
     def test_tab_argument(self) -> None:
         self.assertEqual(lad.check_tab_arg("statistics", False, False), "")

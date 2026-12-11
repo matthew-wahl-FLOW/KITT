@@ -7,8 +7,11 @@
   what KITT LINK sees now. Click a device for details. View only;
 - Wiring: the power and logic wiring drawings, a draft with placeholders;
 - Schedule: every timed or automatic job and the train it drives;
-- Statistics: beers, volume, delivery distance, the leaderboards and the test laps, and an Order beer
-  box (a saved name or a new one, 1 to 24 beers, recorded through the order service);
+- Statistics: beers, volume, delivery distance, the leaderboards (every saved user, 0 too) and the test
+  laps, and a button that opens the Orders tab;
+- Orders: the Order beer box (a saved name or a new one, 1 to 24 beers, recorded through the order
+  service), the fridge line, the big-order question and the live beer queue with Cancel (OrdersTab,
+  beer_orders.py). Delivery is not built yet, so orders wait in the queue;
 - Console: a few KITT commands (kitt_admin.Console). It is not a shell. Typing ``sudo`` there (and
   nowhere else) asks for the Pi password: admin mode turns on only if the Pi accepts it (PAM service
   "sudo") and the user is in the Pi's "sudo" group.
@@ -19,8 +22,9 @@ after 15 min idle):
 - Test & routes: every route under a descriptive name, the last one run and quick-access pins; the
   supervised lap in a terminal on the tab, with a Stop button; a live readout of both links and every
   sensor. While a lap runs, this tab stays shown even outside admin mode, so STOP LAP stays in view;
-- Users & totals: rename or delete users, correct totals (recorded as corrections, with a reason),
-  backups (Backup now, Restore) and the newest admin changes. Every change goes to the audit log;
+- Users & totals: Add user at the top; select a user, then "Edit <name>" to rename or delete them or
+  correct a total (recorded as a correction, with a reason); backups (Backup now, Restore) and the
+  newest admin changes. Every change goes to the audit log;
 - Roster: the four locos with model, train type (changeable), priority and history.
 
 "debug" means only the Throttle window's debug mode; there is no Debug tab.
@@ -62,6 +66,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
+from services.pi_services import beer_orders as bo
 from services.pi_services import kitt_admin as ka
 from services.pi_services import kitt_backup as kb
 from services.pi_services import kitt_mute as km
@@ -498,6 +503,488 @@ def mute_markup(muted: bool, reach: ldb.MuteReach, laps: List[int], sent: Option
     return line, "\n".join(tip)
 
 
+# -- Orders tab (beer_orders.py): its own class, so it stays apart from the rest of the window ------------
+
+OK_GREEN, BAD_RED, WARN_AMBER = "#1A7F37", "#C62828", "#B45309"
+
+
+class OrdersTab:
+    """The Orders tab, for everyone: the Order beer box, the fridge line, the big-order question and the
+    live beer queue with a Cancel button per open order. ``Gtk`` and ``Pango`` are passed in because
+    GTK is imported only when the window opens. ``changed`` is called after anything was ordered or
+    cancelled (the Statistics tab and the Console's name list then update). ``admin`` says whether admin
+    mode is on (only then can a released order be put back in the queue)."""
+
+    COLUMNS = ("#", "Name", "Ordered", "Delivered", "Outstanding", "State", "Train", "Note", "")
+
+    def __init__(self, Gtk, Pango, window, users: ku.Users, queue: bo.BeerQueue, pi_user: str, snapshot: bool,
+                 changed: Callable[[], None], admin: Callable[[], bool]) -> None:
+        self.Gtk, self.Pango, self.window = Gtk, Pango, window
+        self.users, self.queue, self.pi_user = users, queue, pi_user
+        self.snapshot, self.changed, self.admin = snapshot, changed, admin
+        self.by = lad.order_by(pi_user, "Orders tab")
+        self.shown_rows: Optional[list] = None
+        self.pending: Dict[str, object] = {}       # the Add step: {"qty": n, "typed": text, "saved": name}
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        page.set_border_width(10)
+        self.page = page
+        head = Gtk.Label(xalign=0)
+        head.set_markup(_span("ORDERS", None, True) + "   "
+                        + _span("beer orders and the live queue, for everyone. Cancelling asks first.", DIM))
+        page.pack_start(head, False, False, 0)
+        page.pack_start(self._order_box(), False, False, 0)
+        self.fridge_label = Gtk.Label(xalign=0)
+        self.fridge_label.set_line_wrap(True)
+        page.pack_start(self.fridge_label, False, False, 0)
+        page.pack_start(self._prompt_box(), False, False, 0)
+        queue_title = Gtk.Label(xalign=0)
+        queue_title.set_markup(_span("LIVE QUEUE", None, True))
+        page.pack_start(queue_title, False, False, 0)
+        self.queue_note = Gtk.Label(xalign=0)
+        self.queue_note.set_line_wrap(True)
+        page.pack_start(self.queue_note, False, False, 0)
+        self.grid = Gtk.Grid(column_spacing=14, row_spacing=4)
+        self.grid.set_border_width(4)
+        grid_scroll = Gtk.ScrolledWindow()
+        grid_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        grid_scroll.add(self.grid)
+        page.pack_start(grid_scroll, True, True, 0)
+        self.result = Gtk.Label(xalign=0)
+        self.result.set_line_wrap(True)
+        page.pack_start(self.result, False, False, 0)
+        self.finished = Gtk.Label(xalign=0, yalign=0)
+        self.finished.set_line_wrap(True)
+        page.pack_start(self.finished, False, False, 0)
+        foot = Gtk.Label(xalign=0)
+        foot.set_line_wrap(True)
+        foot.set_markup(_span("The queue is kept in services/data/beer_queue.json and every change is logged to "
+                              "services/data/beer_queue_log.jsonl; each order is also recorded in "
+                              "services/data/orders.db. Orders placed before the queue existed, and web app "
+                              "orders, are not in this queue (they still count on the Statistics tab).", DIM))
+        page.pack_start(foot, False, False, 0)
+
+    # -- building ------------------------------------------------------------------------------
+
+    def _order_box(self):
+        Gtk = self.Gtk
+        frame = Gtk.Frame()
+        title = Gtk.Label(xalign=0)
+        title.set_markup(_span("ORDER BEER", None, True) + "  "
+                         + _span(f"a saved name (or add a new one), 1 to {bo.MAX_ORDER_QTY} beers per order", DIM))
+        frame.set_label_widget(title)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_border_width(8)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        row.pack_start(Gtk.Label(label="Name"), False, False, 0)
+        self.name_entry = Gtk.Entry()
+        self.name_entry.set_width_chars(28)
+        self.name_entry.set_placeholder_text("type a name")
+        self.name_store = Gtk.ListStore(str)
+        completion = Gtk.EntryCompletion()
+        completion.set_model(self.name_store)
+        completion.set_text_column(0)
+        completion.set_minimum_key_length(1)
+        completion.set_match_func(self._name_matches, None)
+        if not self.snapshot:           # an off-screen window has no screen for the completion's popup
+            self.name_entry.set_completion(completion)
+        row.pack_start(self.name_entry, False, False, 0)
+        row.pack_start(Gtk.Label(label="Beers"), False, False, 6)
+        self.qty_spin = Gtk.SpinButton.new_with_range(1, bo.MAX_ORDER_QTY, 1)
+        self.qty_spin.set_value(1)
+        row.pack_start(self.qty_spin, False, False, 0)
+        order_button = Gtk.Button(label="Order")
+        row.pack_start(order_button, False, False, 0)
+        self.note = Gtk.Label(xalign=0)
+        self.note.set_line_wrap(True)
+        row.pack_start(self.note, True, True, 8)
+        box.pack_start(row, False, False, 0)
+        # "No saved name ...": Did you mean buttons, and Add
+        self.suggest_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        box.pack_start(self.suggest_row, False, False, 0)
+        # the Add step: an editable box with what was typed, and Save
+        self.add_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.add_row.pack_start(Gtk.Label(label="New name"), False, False, 0)
+        self.add_entry = Gtk.Entry()
+        self.add_entry.set_width_chars(28)
+        self.add_row.pack_start(self.add_entry, False, False, 0)
+        self.add_save = Gtk.Button(label="Save and order")
+        self.add_row.pack_start(self.add_save, False, False, 0)
+        add_cancel = Gtk.Button(label="Cancel")
+        self.add_row.pack_start(add_cancel, False, False, 0)
+        add_hint = Gtk.Label(xalign=0)
+        add_hint.set_markup(_span("Fix the spelling or add a last name. Capitals are kept as typed.", DIM))
+        self.add_row.pack_start(add_hint, False, False, 8)
+        self.add_row.set_no_show_all(True)
+        for child in self.add_row.get_children():
+            child.show()
+        box.pack_start(self.add_row, False, False, 0)
+        # the name is already saved (capitals ignored): assign the order to the saved name?
+        self.dup_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.dup_label = Gtk.Label(xalign=0)
+        self.dup_row.pack_start(self.dup_label, False, False, 0)
+        dup_yes = Gtk.Button(label="Yes")
+        dup_no = Gtk.Button(label="No")
+        self.dup_row.pack_start(dup_yes, False, False, 0)
+        self.dup_row.pack_start(dup_no, False, False, 0)
+        self.dup_row.set_no_show_all(True)
+        for child in self.dup_row.get_children():
+            child.show()
+        box.pack_start(self.dup_row, False, False, 0)
+        frame.add(box)
+        order_button.connect("clicked", self.order_clicked)
+        self.name_entry.connect("activate", self.order_clicked)
+        self.name_entry.connect("changed", lambda _e: self._reset_steps())
+        self.add_save.connect("clicked", self.add_saved)
+        self.add_entry.connect("activate", self.add_saved)
+        add_cancel.connect("clicked", lambda _b: self._reset_steps())
+        dup_yes.connect("clicked", self.dup_yes)
+        dup_no.connect("clicked", self.dup_no)
+        return frame
+
+    def _prompt_box(self):
+        Gtk = self.Gtk
+        self.prompt_frame = Gtk.Frame()
+        title = Gtk.Label(xalign=0)
+        title.set_markup(_span("BIG ORDER: SERVE THE ORDERS BEHIND IT FIRST?", WARN_AMBER, True))
+        self.prompt_frame.set_label_widget(title)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_border_width(8)
+        self.prompt_label = Gtk.Label(xalign=0)
+        self.prompt_label.set_line_wrap(True)
+        box.pack_start(self.prompt_label, False, False, 0)
+        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        accept = Gtk.Button(label="Serve the orders behind it first")
+        decline = Gtk.Button(label="Keep first come, first served")
+        buttons.pack_start(accept, False, False, 0)
+        buttons.pack_start(decline, False, False, 0)
+        box.pack_start(buttons, False, False, 0)
+        hint = Gtk.Label(xalign=0)
+        hint.set_line_wrap(True)
+        hint.set_markup(_span("Delivery does not wait for an answer: until someone answers, orders are served first "
+                              "come, first served. This goes away once it no longer applies.", DIM))
+        box.pack_start(hint, False, False, 0)
+        self.prompt_frame.add(box)
+        self.prompt_frame.set_no_show_all(True)
+        box.show_all()
+        title.show()
+        accept.connect("clicked", lambda _b: self.answer(True))
+        decline.connect("clicked", lambda _b: self.answer(False))
+        self.prompt_order: Optional[int] = None
+        return self.prompt_frame
+
+    # -- small helpers -----------------------------------------------------------------------------
+
+    def _name_matches(self, _completion, key: str, it, _data=None) -> bool:
+        """A saved name matches when it, or one of its words, starts with what was typed (any capitals)."""
+        name = (self.name_store[it][0] or "").casefold()
+        key = key.casefold().strip()
+        return bool(key) and (name.startswith(key) or any(w.startswith(key) for w in name.split()))
+
+    def say(self, text: str, colour: Optional[str] = None, bold: bool = False) -> None:
+        self.note.set_markup(_span(text, colour, bold) if text else "")
+
+    def tell(self, ok: bool, text: str) -> None:
+        """The line under the queue: the result of a cancel or an answer."""
+        self.result.set_markup(_span(text, OK_GREEN if ok else BAD_RED, True))
+
+    def _clear_suggestions(self) -> None:
+        for child in self.suggest_row.get_children():
+            self.suggest_row.remove(child)
+
+    def _reset_steps(self) -> None:
+        self._clear_suggestions()
+        self.add_row.hide()
+        self.dup_row.hide()
+        self.pending = {}
+
+    def ask(self, title: str, detail: str, buttons) -> int:
+        """A question in a dialog; ``buttons`` is a list of (label, response id). Returns the response id."""
+        Gtk = self.Gtk
+        dialog = Gtk.MessageDialog(transient_for=self.window, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                   buttons=Gtk.ButtonsType.NONE, text=title)
+        dialog.format_secondary_text(detail)
+        for label, response in buttons:
+            dialog.add_button(label, response)
+        dialog.set_default_response(buttons[0][1])
+        response = dialog.run()
+        dialog.destroy()
+        return response
+
+    def refresh_names(self) -> List[str]:
+        try:
+            names = self.users.names()
+        except ku.UserError as exc:
+            names = []
+            self.say(str(exc), BAD_RED, True)
+        if [r[0] for r in self.name_store] != names:
+            self.name_store.clear()
+            for name in names:
+                self.name_store.append([name])
+        return names
+
+    # -- ordering -----------------------------------------------------------------------------------
+
+    def order_clicked(self, _widget=None) -> None:
+        typed = " ".join(self.name_entry.get_text().split())
+        qty = self.qty_spin.get_value_as_int()
+        self._reset_steps()
+        if not typed:
+            self.say("Type a name first.", WARN_AMBER, True)
+            return
+        found, similar = lad.lookup(self.users, typed)
+        if found is not None:
+            self.place(found, qty, False)
+            return
+        Gtk = self.Gtk
+        head = Gtk.Label(xalign=0)
+        head.set_markup(_span(f"No saved name “{typed}”.", WARN_AMBER, True)
+                        + (_span("  Did you mean:", DIM) if similar else ""))
+        self.suggest_row.pack_start(head, False, False, 0)
+        for name in similar:
+            button = Gtk.Button(label=f"{name}?")
+            button.set_tooltip_text(f"Put {name} in the name box; then press Order.")
+            button.connect("clicked", lambda _b, n=name: self.pick(n))
+            self.suggest_row.pack_start(button, False, False, 0)
+        add_button = Gtk.Button(label=f"Add {typed}…")
+        add_button.set_tooltip_text("Opens a box with the name as typed, to check it before it is saved.")
+        add_button.connect("clicked", lambda _b, t=typed, q=qty: self.start_add(t, q))
+        self.suggest_row.pack_start(add_button, False, False, 12)
+        self.suggest_row.show_all()
+        self.say("")
+
+    def pick(self, name: str) -> None:
+        self.name_entry.set_text(name)
+        self._reset_steps()
+        self.say(f"Press Order to order for {name}.", DIM)
+
+    def start_add(self, typed: str, qty: int) -> None:
+        """The Add step: an editable box prefilled with what was typed."""
+        self._clear_suggestions()
+        self.pending = {"qty": qty, "typed": typed}
+        self.add_entry.set_text(typed)
+        self.add_save.set_label(f"Save and order {qty}")
+        self.dup_row.hide()
+        self.add_row.show()
+        self.add_entry.grab_focus()
+        self.add_entry.set_position(-1)
+        self.say("")
+
+    def add_saved(self, _widget=None) -> None:
+        if not self.pending:
+            return
+        name, saved, problem = lad.name_check(self.users, self.add_entry.get_text())
+        if problem:
+            self.say(problem, BAD_RED, True)
+            return
+        if saved is not None:       # already saved in other capitals: ask before using it
+            self.pending["saved"] = saved
+            self.dup_label.set_markup(_span(lad.duplicate_question(name, saved), WARN_AMBER, True))
+            self.add_row.hide()
+            self.dup_row.show()
+            return
+        qty = int(self.pending["qty"])
+        self.place(name, qty, True)
+
+    def dup_yes(self, _button=None) -> None:
+        saved, qty = self.pending.get("saved"), self.pending.get("qty")
+        if saved is None or qty is None:
+            return
+        self.place(str(saved), int(qty), False)
+
+    def dup_no(self, _button=None) -> None:
+        """No: back to the text box to change the name."""
+        self.pending.pop("saved", None)
+        self.dup_row.hide()
+        self.add_row.show()
+        self.add_entry.grab_focus()
+
+    def place(self, name: str, qty: int, new: bool, choice: str = "") -> None:
+        result = self.queue.place(self.users, name, qty, self.by, new=new, choice=choice)
+        if result.needs == bo.CHECK_PARTIAL and result.check is not None:
+            free = result.check.free
+            response = self.ask(f"Only {free} of {qty} beers are free in the fridge now",
+                                f"Order all {qty}: {free} now and the other {qty - free} when the fridge is "
+                                f"restocked. Or order only {free}.",
+                                [("Cancel", self.Gtk.ResponseType.CANCEL), (f"Order only {free}", 2),
+                                 (f"Order {free} now, the rest later", 1)])
+            if response == 1:
+                result = self.queue.place(self.users, name, qty, self.by, new=new, choice=bo.CHOICE_PARTIAL)
+            elif response == 2:
+                result = self.queue.place(self.users, name, free, self.by, new=new)
+            else:
+                self.say("Not ordered.", DIM)
+                return
+        if result.needs == bo.CHECK_LIMITED:
+            response = self.ask("No beer in the fridge is free for new orders", result.message,
+                                [("Cancel", self.Gtk.ResponseType.CANCEL), ("Order 1 beer", 1)])
+            if response != 1:
+                self.say("Not ordered.", DIM)
+                return
+            result = self.queue.place(self.users, name, 1, self.by, new=new)
+        if result.needs:            # the fridge changed while the question was open
+            self.say(result.message + " Press Order again.", WARN_AMBER, True)
+            return
+        self.say(result.message, OK_GREEN if result.ok else BAD_RED, True)
+        if result.ok:
+            self.name_entry.set_text("")
+            self.qty_spin.set_value(1)
+            self._reset_steps()
+            self.changed()
+        self.refresh(force=True)
+
+    # -- the queue ----------------------------------------------------------------------------------
+
+    def cancel(self, row: bo.Row) -> None:
+        detail = (f"{row.delivered} of {row.ordered} delivered. If a beer is being dispensed it finishes first; "
+                  "then the order is cancelled and the beer train released.")
+        if self.ask(f"Cancel order {row.id} for {row.name}?", detail,
+                    [("Keep the order", self.Gtk.ResponseType.CANCEL), ("Cancel the order", 1)]) != 1:
+            return
+        try:
+            self.tell(True, self.queue.cancel(row.id, self.by))
+        except (ku.UserError, OSError) as exc:
+            self.tell(False, f"Not cancelled: {exc}")
+        self.changed()
+        self.refresh(force=True)
+
+    def requeue(self, row: bo.Row) -> None:
+        if not self.admin():
+            self.tell(False, "Admin mode is off: nothing was changed.")
+            return
+        if self.ask(f"Put order {row.id} back in the queue?",
+                    "Only after the beer train and the elevator were checked for beer.",
+                    [("Not yet", self.Gtk.ResponseType.CANCEL), ("Put it back", 1)]) != 1:
+            return
+        if not self.admin():       # the question may have been open past the idle re-lock
+            self.tell(False, "Admin mode is off: nothing was changed.")
+            return
+        try:
+            self.tell(True, self.queue.requeue(row.id, lad.order_by(self.pi_user, "Orders tab, admin mode")))
+        except (ku.UserError, OSError) as exc:
+            self.tell(False, f"Not changed: {exc}")
+        self.refresh(force=True)
+
+    def answer(self, accept: bool) -> None:
+        if self.prompt_order is None:
+            return
+        try:
+            self.tell(True, self.queue.answer_big_order(self.prompt_order, accept, self.by))
+        except (ku.UserError, OSError) as exc:
+            self.tell(False, str(exc))
+        self.refresh(force=True)
+
+    def _cell(self, text: str, column: int, row: int, colour: Optional[str] = None, bold: bool = False,
+              xalign: float = 0.0) -> None:
+        label = self.Gtk.Label(xalign=xalign)
+        label.set_markup(_span(text, colour, bold))
+        if column == 7:
+            label.set_line_wrap(True)
+            label.set_max_width_chars(60)
+        self.grid.attach(label, column, row, 1, 1)
+
+    def refresh(self, force: bool = False) -> None:
+        try:
+            state = self.queue.load()
+        except ku.UserError as exc:
+            self.fridge_label.set_markup(_span(str(exc), BAD_RED, True))
+            return
+        fridge = self.queue.fridge_line()
+        colour = DIM if not state.fridge.known else (BAD_RED if (state.available() or 0) <= 0 else None)
+        self.fridge_label.set_markup(_span("FRIDGE: ", None, True) + _span(fridge, colour, not state.fridge.known))
+        self.queue_note.set_markup(_span(lad.queue_heading(self.queue), DIM))
+        prompt = bo.big_order_prompt(state)
+        self.prompt_order = prompt.order if prompt is not None else None
+        if prompt is not None:
+            self.prompt_label.set_markup(_esc(prompt.text()))
+        self.prompt_frame.set_visible(prompt is not None)
+        rows = bo.rows(state, self.queue.delivery_built)
+        admin = self.admin()
+        key = [r for r in rows] + [admin]
+        if force or key != self.shown_rows:
+            self.shown_rows = key
+            self._draw(rows, admin)
+        done = bo.finished_rows(state)
+        if done:
+            lines = [f"{o.id} {o.name}: {o.state}, {o.delivered} of {o.ordered}" for o in done]
+            self.finished.set_markup(_span("RECENTLY FINISHED: ", DIM, True) + _span(" · ".join(lines), DIM))
+        else:
+            self.finished.set_markup("")
+        if self.queue.problems:
+            self.tell(False, "; ".join(self.queue.problems))
+            self.queue.problems.clear()
+
+    def _draw(self, rows: List[bo.Row], admin: bool) -> None:
+        Gtk = self.Gtk
+        for child in self.grid.get_children():
+            self.grid.remove(child)
+        for column, heading in enumerate(self.COLUMNS):
+            self._cell(heading, column, 0, DIM, True, 1.0 if column in (2, 3, 4) else 0.0)
+        if not rows:
+            self._cell("No open orders.", 1, 1, DIM)
+        for index, row in enumerate(rows, 1):
+            colour = BAD_RED if row.attention else (OK_GREEN if row.state in (bo.IN_PROGRESS,) or
+                                                   row.state.startswith("dispensing") else None)
+            self._cell(row.position, 0, index, None, True)
+            self._cell(row.name, 1, index, None, True)
+            self._cell(str(row.ordered), 2, index, xalign=1.0)
+            self._cell(str(row.delivered), 3, index, xalign=1.0)
+            self._cell(str(row.outstanding), 4, index, None, True, 1.0)
+            self._cell(row.state, 5, index, colour, row.attention)
+            self._cell(row.train, 6, index)
+            self._cell(row.note, 7, index, BAD_RED if row.attention else DIM)
+            buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            if row.can_cancel:
+                cancel = Gtk.Button(label="Cancel…")
+                cancel.set_tooltip_text("Asks first. A beer being dispensed finishes before the cancel takes effect.")
+                cancel.connect("clicked", lambda _b, r=row: self.cancel(r))
+                buttons.pack_start(cancel, False, False, 0)
+            if row.can_requeue and admin:
+                back = Gtk.Button(label="Put back in queue…")
+                back.connect("clicked", lambda _b, r=row: self.requeue(r))
+                buttons.pack_start(back, False, False, 0)
+            self.grid.attach(buttons, 8, index, 1, 1)
+        self.grid.show_all()
+
+
+def add_user_dialog(Gtk, window, users: ku.Users, by: str, allowed: Callable[[], bool]) -> Tuple[bool, str]:
+    """Users & totals tab, admin mode: ask for a new name and save it (audited). The same check as ordering:
+    a name already saved in other capitals is refused with its saved spelling. (ok, message)."""
+    dialog = Gtk.Dialog(title="Add user", transient_for=window, modal=True)
+    dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Save", Gtk.ResponseType.OK)
+    dialog.set_default_response(Gtk.ResponseType.OK)
+    box = dialog.get_content_area()
+    box.set_spacing(6)
+    box.set_border_width(10)
+    box.pack_start(Gtk.Label(label="Name (capitals are kept as typed):", xalign=0), False, False, 0)
+    entry = Gtk.Entry()
+    entry.set_width_chars(36)
+    entry.set_activates_default(True)
+    box.pack_start(entry, False, False, 0)
+    note = Gtk.Label(xalign=0)
+    note.set_line_wrap(True)
+    box.pack_start(note, False, False, 0)
+    dialog.show_all()
+    try:
+        while True:
+            if dialog.run() != Gtk.ResponseType.OK:
+                return False, ""
+            name, saved, problem = lad.name_check(users, entry.get_text())
+            if problem:
+                note.set_markup(_span(problem, BAD_RED, True))
+                continue
+            if saved is not None:
+                note.set_markup(_span(f"{name} is already saved as {saved}. Type a different name.", BAD_RED, True))
+                continue
+            if not allowed():          # admin mode may have re-locked while the dialog was open
+                return False, "Admin mode is off: nothing was changed. Type sudo on the Console tab."
+            try:
+                return True, f"Added {users.add(name, by=by, audited=True)}."
+            except (ku.UserError, OSError) as exc:
+                note.set_markup(_span(str(exc), BAD_RED, True))
+    finally:
+        dialog.destroy()
+
+
 def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     snapshot_admin = bool(getattr(args, "snapshot_admin", False))
     refused = lad.check_tab_arg(args.tab, args.snapshot is not None, snapshot_admin)
@@ -842,7 +1329,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     halves.pack_start(bottom, True, True, 0)
 
     ui = {"sensor": None, "device": None, "job": None, "loco": None, "tab": TABS.index(args.tab),
-          "wiring": "power", "note": "", "route": None}
+          "wiring": "power", "note": "", "route": None, "user": None, "editing": None}
 
     def open_throttle(cab: int) -> None:
         """The Throttle window is its own program: KITT LINK only starts it and never sends anything."""
@@ -1036,50 +1523,17 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         tiles_box.pack_start(frame, True, True, 0)
         tile_labels.append(label)
     stats_page.pack_start(tiles_box, False, False, 0)
-    order_frame = Gtk.Frame()
-    order_title = Gtk.Label(xalign=0)
-    order_title.set_markup(_span("ORDER BEER", None, True) + "  "
-                           + _span(f"a saved name (or add a new one), 1 to {lad.MAX_ORDER_QTY} beers; recorded in "
-                                   "services/data/orders.db and counted below", DIM))
-    order_frame.set_label_widget(order_title)
-    order_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-    order_box.set_border_width(8)
-    order_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    order_row.pack_start(Gtk.Label(label="Name"), False, False, 0)
-    name_entry = Gtk.Entry()
-    name_entry.set_width_chars(28)
-    name_entry.set_placeholder_text("type a name")
-    name_store = Gtk.ListStore(str)
-    completion = Gtk.EntryCompletion()
-    completion.set_model(name_store)
-    completion.set_text_column(0)
-    completion.set_minimum_key_length(1)
-
-    def name_matches(_completion, key: str, it, _data=None) -> bool:
-        """A saved name matches when it, or one of its words, starts with what was typed (any capitals)."""
-        name = (name_store[it][0] or "").casefold()
-        key = key.casefold().strip()
-        return bool(key) and (name.startswith(key) or any(w.startswith(key) for w in name.split()))
-
-    completion.set_match_func(name_matches, None)
-    if args.snapshot is None:           # an off-screen window has no screen for the completion's popup
-        name_entry.set_completion(completion)
-    order_row.pack_start(name_entry, False, False, 0)
-    order_row.pack_start(Gtk.Label(label="Beers"), False, False, 6)
-    qty_spin = Gtk.SpinButton.new_with_range(1, lad.MAX_ORDER_QTY, 1)
-    qty_spin.set_value(1)
-    order_row.pack_start(qty_spin, False, False, 0)
-    order_button = Gtk.Button(label="Order")
-    order_row.pack_start(order_button, False, False, 0)
-    order_result = Gtk.Label(xalign=0)
-    order_result.set_line_wrap(True)
-    order_row.pack_start(order_result, True, True, 8)
-    order_box.pack_start(order_row, False, False, 0)
-    suggest_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-    order_box.pack_start(suggest_row, False, False, 0)
-    order_frame.add(order_box)
-    stats_page.pack_start(order_frame, False, False, 0)
-    boards = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10, homogeneous=True)
+    # Ordering moved to the Orders tab; this button takes you there.
+    to_orders_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    to_orders_button = Gtk.Button(label="Order beer… (Orders tab)")
+    to_orders_button.set_tooltip_text("Opens the Orders tab: the Order beer box and the live queue.")
+    to_orders_button.connect("clicked", lambda _b: notebook.set_current_page(TABS.index("orders")))
+    to_orders_row.pack_start(to_orders_button, False, False, 0)
+    to_orders_note = Gtk.Label(xalign=0)
+    to_orders_note.set_markup(_span("Orders are placed and followed on the Orders tab; they are counted here.", DIM))
+    to_orders_row.pack_start(to_orders_note, False, False, 0)
+    stats_page.pack_start(to_orders_row, False, False, 0)
+    boards =Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10, homogeneous=True)
     board_stores = {}
     for key, heading in (("weekly", "LEADERBOARD · THIS WEEK"), ("all_time", "LEADERBOARD · ALL TIME"),
                          ("trains", "DELIVERIES BY TRAIN")):
@@ -1108,71 +1562,19 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     stats_page.pack_start(stats_footer, False, False, 0)
     notebook.append_page(stats_page, Gtk.Label(label=TAB_TITLES["statistics"]))
 
-    def order_note(text: str, colour: Optional[str] = None, bold: bool = False) -> None:
-        order_result.set_markup(_span(text, colour, bold) if text else "")
+    # -- Orders tab (everyone): the Order beer box and the live beer queue (OrdersTab, beer_orders.py) --
+    queue = bo.BeerQueue(data_dir, beer_trains=lad.beer_trains(roster))
 
-    def clear_suggestions() -> None:
-        for child in suggest_row.get_children():
-            suggest_row.remove(child)
+    def orders_changed() -> None:
+        timing["slow"] = 0.0          # the Statistics tab counts the new order at its next refresh
+        refresh_names()
 
-    def order_done(ok: bool, message: str) -> None:
-        order_note(message, "#1A7F37" if ok else "#C62828", True)
-        if ok:
-            name_entry.set_text("")
-            qty_spin.set_value(1)
-            clear_suggestions()
-            timing["slow"] = 0.0
-            refresh_names()
-            refresh(clock(), force=True)
-
-    def order_clicked(_widget=None) -> None:
-        typed = " ".join(name_entry.get_text().split())
-        qty = qty_spin.get_value_as_int()
-        clear_suggestions()
-        if not typed:
-            order_note("Type a name first.", "#B45309", True)
-            return
-        found, similar = lad.lookup(users, typed)
-        if found is not None:
-            order_done(*lad.place_order(users, qty, found, False, lad.order_by(pi_user, "Statistics tab")))
-            return
-        # Not saved: offer close names, and adding this one.
-        head = Gtk.Label(xalign=0)
-        head.set_markup(_span(f"No saved name “{typed}”.", "#B45309", True)
-                        + (_span("  Did you mean:", DIM) if similar else ""))
-        suggest_row.pack_start(head, False, False, 0)
-        for name in similar:
-            button = Gtk.Button(label=f"{name}?")
-            button.set_tooltip_text(f"Put {name} in the name box; then press Order.")
-            button.connect("clicked", lambda _b, n=name: pick_suggestion(n))
-            suggest_row.pack_start(button, False, False, 0)
-        add_button = Gtk.Button(label=f"Add {typed}")
-        add_button.set_tooltip_text(f"Save “{typed}” as a new name, then order {qty} beer(s) for it.")
-        add_button.connect("clicked", lambda _b, n=typed, q=qty: order_done(
-            *lad.place_order(users, q, n, True, lad.order_by(pi_user, "Statistics tab"))))
-        suggest_row.pack_start(add_button, False, False, 12)
-        suggest_row.show_all()
-        order_note("")
-
-    def pick_suggestion(name: str) -> None:
-        name_entry.set_text(name)
-        clear_suggestions()
-        order_note(f"Press Order to order for {name}.", DIM)
+    orders_tab = OrdersTab(Gtk, Pango, window, users, queue, pi_user, args.snapshot is not None,
+                           orders_changed, lambda: session.is_admin())
+    notebook.append_page(orders_tab.page, Gtk.Label(label=TAB_TITLES["orders"]))
 
     def refresh_names() -> None:
-        try:
-            names = users.names()
-        except ku.UserError as exc:
-            names = []
-            order_note(str(exc), "#C62828", True)
-        if [r[0] for r in name_store] != names:
-            name_store.clear()
-            for name in names:
-                name_store.append([name])
-
-    order_button.connect("clicked", order_clicked)
-    name_entry.connect("activate", order_clicked)
-    name_entry.connect("changed", lambda _e: clear_suggestions() if suggest_row.get_children() else None)
+        orders_tab.refresh_names()
 
     # -- Console tab: kitt_admin's few commands; sudo here (and only here) turns admin mode on --
     console_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -1245,11 +1647,12 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                 "KITT LINK is not a safety device: look at the layout."]
 
     def console_order(qty: int, name: str, new: bool) -> str:
-        ok, message = lad.place_order(users, qty, name, new, lad.order_by(pi_user, "Console"))
-        if ok:
-            timing["slow"] = 0.0
-            refresh_names()
-        return message
+        """The Console calls this only once the fridge rules allow the order or the person typed yes to a
+        partial order (kitt_admin.Console), so a partial order is accepted here."""
+        result = queue.place(users, name, qty, lad.order_by(pi_user, "Console"), new=new, choice=bo.CHOICE_PARTIAL)
+        if result.ok:
+            orders_changed()
+        return result.message
 
     def console_stats() -> List[str]:
         stats = lst.load_stats(args.data_dir, args.webapp_data)
@@ -1261,7 +1664,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         return lines + stats.problems
 
     console = ka.Console(session, ka.ConsoleData(status=console_status, locos=lambda: lad.loco_lines(roster),
-                                                 users=users.names, order=console_order, stats=console_stats))
+                                                 users=users.names, order=console_order, stats=console_stats,
+                                                 order_check=lambda qty: lad.console_order_check(queue, qty)))
 
     def password_checked(result: ka.ConsoleResult) -> bool:
         admin_ui["checking"] = False
@@ -1487,7 +1891,14 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     users_head.set_markup(_span("USERS & TOTALS", None, True) + "   "
                           + _span("every change is logged to services/data/admin_audit.jsonl (who, when, before, "
                                   "after); orders are never rewritten", DIM))
-    users_left.pack_start(users_head, False, False, 0)
+    users_head.set_line_wrap(True)
+    users_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    add_user_button = Gtk.Button(label="Add user…")
+    add_user_button.set_tooltip_text("Save a new name (capitals kept as typed). A name already saved in other "
+                                     "capitals is refused. Logged.")
+    users_top.pack_start(add_user_button, False, False, 0)
+    users_top.pack_start(users_head, True, True, 0)
+    users_left.pack_start(users_top, False, False, 0)
     # name, this week, all time, on orders, corrections, note, registered
     user_store = Gtk.ListStore(str, str, str, str, str, str, bool)
     user_table = Gtk.TreeView(model=user_store)
@@ -1504,9 +1915,18 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     users_left.pack_start(user_scroll, True, True, 0)
     users_total = Gtk.Label(xalign=0)
     users_left.pack_start(users_total, False, False, 0)
-    edit_frame = Gtk.Frame()
+    # Selecting a name shows only "Edit <name>"; rename, correction and delete appear after it is clicked.
+    selected_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     edit_title = Gtk.Label(xalign=0)
-    edit_frame.set_label_widget(edit_title)
+    selected_bar.pack_start(edit_title, False, False, 0)
+    edit_user_button = Gtk.Button(label="Edit")
+    edit_user_button.set_tooltip_text("Shows rename, record a correction and delete for this user.")
+    edit_user_button.set_no_show_all(True)
+    selected_bar.pack_start(edit_user_button, False, False, 0)
+    users_left.pack_start(selected_bar, False, False, 0)
+    edit_frame = Gtk.Frame()
+    edit_frame_title = Gtk.Label(xalign=0)
+    edit_frame.set_label_widget(edit_frame_title)
     edit_grid = Gtk.Grid(column_spacing=8, row_spacing=6)
     edit_grid.set_border_width(8)
     rename_entry = Gtk.Entry()
@@ -1528,7 +1948,13 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     edit_grid.attach(adjust_spin, 1, 1, 1, 1)
     edit_grid.attach(reason_entry, 2, 1, 1, 1)
     edit_grid.attach(adjust_button, 3, 1, 2, 1)
+    edit_done_button = Gtk.Button(label="Done")
+    edit_done_button.set_tooltip_text("Hides these controls again.")
+    edit_grid.attach(edit_done_button, 4, 2, 1, 1)
     edit_frame.add(edit_grid)
+    edit_frame.set_no_show_all(True)        # shown only after "Edit <name>" is clicked
+    edit_grid.show_all()
+    edit_frame_title.show()
     users_left.pack_start(edit_frame, False, False, 0)
     users_result = Gtk.Label(xalign=0)
     users_result.set_line_wrap(True)
@@ -1625,7 +2051,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         except (ku.UserError, OSError) as exc:
             users_done(False, f"Not renamed: {exc}")
             return
-        ui["user"] = new
+        ui["user"] = ui["editing"] = new
         rename_entry.set_text("")
         users_done(True, f"Renamed {old} to {new}. Orders under the old name still count for {new}.")
 
@@ -1644,7 +2070,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         except (ku.UserError, OSError) as exc:
             users_done(False, f"Not deleted: {exc}")
             return
-        ui["user"] = None
+        ui["user"] = ui["editing"] = None
         users_done(True, f"Deleted {name} (orders kept).")
 
     def adjust_clicked(_button) -> None:
@@ -1699,15 +2125,51 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     def user_selected(selection) -> None:
         model, it = selection.get_selected()
         ui["user"] = model[it][0] if it is not None else None
+        if ui.get("editing") != ui["user"]:
+            ui["editing"] = None            # another name: the edit controls hide again
         if session.is_admin():
             session.touch()
         refresh_users_edit()
 
+    def edit_user_clicked(_button) -> None:
+        name = chosen_user()
+        if name is None or not admin_allowed(users_result):
+            return
+        ui["editing"] = name
+        rename_entry.set_text(name)
+        refresh_users_edit()
+
+    def edit_done_clicked(_button) -> None:
+        ui["editing"] = None
+        refresh_users_edit()
+
+    def add_user_clicked(_button) -> None:
+        if not admin_allowed(users_result):
+            return
+        ok, message = add_user_dialog(Gtk, window, users, session.user, admin_allowed_quiet)
+        if message:
+            users_done(ok, message)
+
+    def admin_allowed_quiet() -> bool:
+        return admin_allowed(users_result)
+
     def refresh_users_edit() -> None:
         name = chosen_user()
-        can = name is not None and session.is_admin()
-        for widget in (rename_entry, rename_button, delete_button, adjust_spin, reason_entry, adjust_button):
+        admin_on = session.is_admin()
+        can = name is not None and admin_on
+        for widget in (rename_entry, rename_button, delete_button, adjust_spin, reason_entry, adjust_button,
+                       edit_user_button):
             widget.set_sensitive(can)
+        add_user_button.set_sensitive(admin_on)
+        # shown in admin mode (a --snapshot-admin picture draws them too, never usable); usable only in admin mode
+        show = name is not None and admin_view()
+        editing = show and ui.get("editing") == name
+        edit_frame.set_visible(editing)
+        edit_user_button.set_visible(show and not editing)
+        if show:
+            edit_user_button.set_label(f"Edit {name}")
+            edit_frame_title.set_markup(_span("EDIT ", None, True) + _span(name, ADMIN_PURPLE, True)
+                                        + _span("   every change is logged; Done hides these again", DIM))
         selected = ui.get("user")
         if selected is None:
             edit_title.set_markup(_span("SELECTED USER: ", None, True) + _span("none: select a row", DIM))
@@ -1751,6 +2213,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         refresh_users_edit()
 
     user_handler = user_table.get_selection().connect("changed", user_selected)
+    edit_user_button.connect("clicked", edit_user_clicked)
+    edit_done_button.connect("clicked", edit_done_clicked)
+    add_user_button.connect("clicked", add_user_clicked)
     rename_button.connect("clicked", rename_clicked)
     delete_button.connect("clicked", delete_clicked)
     adjust_button.connect("clicked", adjust_clicked)
@@ -1809,6 +2274,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     def reload_roster() -> None:
         nonlocal roster, roster_problem
         roster, roster_problem = llo.load_roster(overrides=overrides_path)
+        queue.beer_trains = lad.beer_trains(roster)      # a type change can add or remove a beer train
 
     def roster_selected(selection) -> None:
         model, it = selection.get_selected()
@@ -2190,6 +2656,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             refresh_debug(now)
         elif tab == "sensors":
             refresh_sensors(now)
+        elif tab == "orders":
+            orders_tab.refresh()           # the live queue: redrawn only when it changes
         elif tab == "system":
             refresh_system(now)
         elif tab in ("schedule", "statistics", "users", "roster"):
@@ -2306,8 +2774,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                     store.append(list(row))
             empty.set_markup("" if rows else _span(empty_text, DIM))
         footer = [_span("Sources: ", DIM, True)
-                  + _span("beers ordered here or in the Console (services/data/orders.db), plus the web app's "
-                          "leaderboards, plus admin corrections, added up per person; "
+                  + _span("beers ordered on the Orders tab or in the Console (services/data/orders.db), plus the "
+                          "web app's leaderboards, plus admin corrections, added up per person; the leaderboards "
+                          "list every saved user, 0 too; "
                           "services/data/deliveries.jsonl; services/data/supervised_laps.log. Nothing here is "
                           "estimated unless it says so.", DIM)]
         if stats.last_lap:
@@ -2533,6 +3002,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     if getattr(args, "pick_route", None) is not None:    # snapshots: start with a route picked on the Test & routes tab
         refresh(clock(), force=True)
         select_route(args.pick_route)
+    if args.snapshot is not None and getattr(args, "pick_user", None):   # snapshots: a user picked on Users & totals
+        ui["user"] = args.pick_user
+        ui["editing"] = args.pick_user if getattr(args, "edit_user", False) else None
     refresh(clock(), force=True)
     try:
         Gtk.main()
