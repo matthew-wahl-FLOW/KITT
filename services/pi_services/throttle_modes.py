@@ -11,10 +11,11 @@ Modes:
 - FULL ("full control"): a loco not on an automated route. Speed, direction, functions, turnouts.
   Turnout interlock and block protection stay on (switching the interlock off asks for the password
   again). Pi login password.
-- DEBUG: any loco, several at once. Overrides the software safeties, never the e-stop, and (owner,
-  2026-12-10) never block protection: no mode may drive a loco into a block known to be occupied.
-  Only debug may switch the right-of-way rules off. Raw DCC-EX commands in three tiers. Pi login
-  password and a typed confirmation.
+- DEBUG ("throttle debug"): any loco, several at once. Overrides the software safeties, never the
+  e-stop, and (owner, 2026-12-10) never block protection: no mode may drive a loco into a block known
+  to be occupied. Only debug may switch the right-of-way rules off. Raw DCC-EX commands in three
+  tiers. Opens only from KITT LINK in admin mode (owner, 2026-12-11): the one sudo in KITT LINK's
+  Console covers it, so it asks no password, only a typed CONFIRM (admin_token.py carries the proof).
 
 Unknown occupancy (owner, 2026-12-11): every throttle mode is driving by hand, so a loco may go into a
 block whose occupancy is UNKNOWN (no detector, or no reading yet), with a clear warning. Anything
@@ -58,24 +59,35 @@ class ModeOption:
 SEMI_FREE_RUNNING = "speed and sound only (it keeps its direction); KITT keeps the turnouts and the safety rules"
 DEBUG_REASON = ("overrides the software safeties, but never the e-stop, never enters a block known to be "
                 "occupied, and turnouts still need their IR sensor.")
+NOT_FROM_ADMIN = "Throttle debug opens only from KITT LINK in admin mode"
 
 
-def mode_options(on_automation: bool, password_works: bool = True) -> List[ModeOption]:
-    """What the mode buttons show for a loco. ``password_works``: the login check is usable.
-    Semi-auto is offered for every loco: on an automated route, or running free."""
+def debug_option(admin: bool, admin_reason: str = "") -> ModeOption:
+    """Throttle debug: only with proof that KITT LINK is in admin mode (``admin``). No password (the sudo in
+    KITT LINK's Console covers it), only CONFIRM. ``admin_reason``: why there is no proof, for the greyed
+    note."""
+    if admin:
+        return ModeOption(DEBUG, True, DEBUG_REASON, False, True)
+    return ModeOption(DEBUG, False, NOT_FROM_ADMIN + (f" ({admin_reason})." if admin_reason else "."), False, True)
+
+
+def mode_options(on_automation: bool, password_works: bool = True, admin: bool = False,
+                 admin_reason: str = "") -> List[ModeOption]:
+    """What the mode buttons show for a loco. ``password_works``: the login check is usable (full control).
+    ``admin``: the Throttle window was opened from KITT LINK in admin mode and that is still so (throttle
+    debug). Semi-auto is offered for every loco: on an automated route, or running free."""
     no_pw = "" if password_works else " The password check is not available on this Pi."
     if on_automation:
         return [
             ModeOption(SEMI, True, "speed and sound on the automated route; the route keeps the turnouts", False),
             ModeOption(FULL, False, "not while it is on an automated route: hand it back, or let the run "
                                     "end, first", True),
-            ModeOption(DEBUG, password_works, DEBUG_REASON + no_pw,
-                       True, True),
+            debug_option(admin, admin_reason),
         ]
     return [
         ModeOption(SEMI, True, SEMI_FREE_RUNNING, False),
         ModeOption(FULL, password_works, "speed, direction, sound and turnouts; interlocks on." + no_pw, True),
-        ModeOption(DEBUG, password_works, DEBUG_REASON + no_pw, True, True),
+        debug_option(admin, admin_reason),
     ]
 
 

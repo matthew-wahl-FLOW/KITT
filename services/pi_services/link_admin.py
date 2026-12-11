@@ -18,6 +18,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import pathlib
+import re
 from collections import deque
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -95,6 +96,132 @@ def banner_text(user: str, remaining_s: float, snapshot: bool = False) -> str:
         return f"ADMIN MODE · {user} · test snapshot only: nothing here can be changed"
     minutes = max(0, int(remaining_s + 59) // 60)
     return f"ADMIN MODE · {user} · re-locks after {ka.IDLE_S // 60} min idle ({minutes} min left)"
+
+
+# -- the Console's look: PyCharm's Darcula colours, its font, Markdown-style output ------------------
+
+# PyCharm's Darcula editor colours (the owner's choice, 2026-12-11).
+DARCULA = {"bg": "#2B2B2B", "fg": "#A9B7C6", "keyword": "#CC7832", "string": "#6A8759", "number": "#6897BB",
+           "comment": "#808080", "error": "#FF6B68", "panel": "#3C3F41", "code_bg": "#353739",
+           "admin": "#9876AA", "selection": "#214283"}
+CONSOLE_FONTS = ("JetBrains Mono", "DejaVu Sans Mono")   # PyCharm's default font, then the Pi's own monospace
+CONSOLE_FONT_FALLBACK = "Monospace"
+CONSOLE_FONT_SIZE = 11
+
+# Span tags console_spans returns; the GUI makes one GtkTextTag for each.
+H1, H2, H3, BOLD, CODE, BULLET, QUOTE, NUMBER, STRING = ("h1", "h2", "h3", "bold", "code", "bullet", "quote",
+                                                         "number", "string")
+_HEADING = re.compile(r"^(#{1,3}) +(.*)$")
+_BULLET = re.compile(r"^( *)[-*] +(.*)$")
+_TINT = re.compile(r'"[^"\n]*"|\b\d+(?:\.\d+)?\b')
+
+Span = Tuple[str, Tuple[str, ...]]
+
+
+def console_font(families: Iterable[str]) -> str:
+    """The Console's font family: JetBrains Mono when fontconfig has it (fc-list lists it), else DejaVu Sans
+    Mono, else the desktop's monospace font. ``families``: the installed font family names."""
+    have = {str(f).strip().lower() for f in families}
+    return next((f for f in CONSOLE_FONTS if f.lower() in have), CONSOLE_FONT_FALLBACK)
+
+
+def _merge(spans: List[Span]) -> List[Span]:
+    out: List[Span] = []
+    for text, tags in spans:
+        if not text:
+            continue
+        if out and out[-1][1] == tags:
+            out[-1] = (out[-1][0] + text, tags)
+        else:
+            out.append((text, tags))
+    return out
+
+
+def _tinted(text: str, tags: Tuple[str, ...], tint: bool) -> List[Span]:
+    """Plain text, with numbers and "quoted strings" tinted as PyCharm does (only where ``tint``)."""
+    if not tint:
+        return [(text, tags)]
+    out: List[Span] = []
+    at = 0
+    for match in _TINT.finditer(text):
+        out.append((text[at:match.start()], tags))
+        out.append((match.group(0), tags + ((STRING,) if match.group(0).startswith('"') else (NUMBER,))))
+        at = match.end()
+    out.append((text[at:], tags))
+    return out
+
+
+def _closing(text: str, marker: str, start: int) -> int:
+    """Where the unescaped ``marker`` closing a span that opens before ``start`` is, or -1."""
+    i = start
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+            continue
+        if text.startswith(marker, i):
+            return i
+        i += 1
+    return -1
+
+
+def _inline(text: str, tags: Tuple[str, ...], tint: bool) -> List[Span]:
+    """**bold** and `code` spans; a backslash makes the next character plain. A marker that is not closed
+    is shown as typed."""
+    out: List[Span] = []
+    plain = ""
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if char == "\\" and i + 1 < len(text):
+            plain += text[i + 1]
+            i += 2
+            continue
+        if char == "`":
+            end = text.find("`", i + 1)
+            if end > i + 1:
+                out += _tinted(plain, tags, tint)
+                plain = ""
+                out.append((text[i + 1:end], tags + (CODE,)))
+                i = end + 1
+                continue
+        if text.startswith("**", i):
+            end = _closing(text, "**", i + 2)
+            inner = text[i + 2:end] if end > i + 2 else ""
+            if inner and not inner[0].isspace() and not inner[-1].isspace():
+                out += _tinted(plain, tags, tint)
+                plain = ""
+                out += _inline(inner, tags + (BOLD,), tint)
+                i = end + 2
+                continue
+        plain += char
+        i += 1
+    out += _tinted(plain, tags, tint)
+    return out
+
+
+def console_spans(line: str) -> List[Span]:
+    """One line of Console output as (text, tags) spans, with the Markdown-style markers taken out:
+    "# heading" (also ## and ###), "**bold**", "`code`", "- " or "* " bullets (shown as •) and "> " notes
+    (dimmed). Numbers and "quoted strings" in plain text are tinted. A backslash shows the next character
+    as typed. Pure: the GUI turns the tags into GtkTextTags."""
+    line = str(line)
+    if line.startswith("\\") and line[1:2] in ("#", "-", "*", ">"):
+        return _merge(_inline(line, (), True))
+    heading = _HEADING.match(line)
+    if heading:
+        level = (H1, H2, H3)[len(heading.group(1)) - 1]
+        return _merge(_inline(heading.group(2), (level,), False))
+    bullet = _BULLET.match(line)
+    if bullet:
+        return _merge([(bullet.group(1) + "• ", (BULLET,))] + _inline(bullet.group(2), (), True))
+    if line.startswith("> "):
+        return _merge(_inline(line[2:], (QUOTE,), False))
+    return _merge(_inline(line, (), True))
+
+
+def console_plain(line: str) -> str:
+    """The text a Console line shows, without its markers (what console_spans renders)."""
+    return "".join(text for text, _ in console_spans(line))
 
 
 # -- ordering beer -----------------------------------------------------------------------------------
@@ -271,7 +398,7 @@ def loco_lines(roster: Dict[int, llo.RosterLoco]) -> List[str]:
     """The Console's locos command."""
     if not roster:
         return ["No locos in kitt/locos/roster.toml."]
-    lines = [f"{len(roster)} locos (kitt/locos/roster.toml):"]
+    lines = [f"# {len(roster)} locos", "From `kitt/locos/roster.toml`:"]
     for ident, name, model, kind, rank, _summary in roster_rows(roster):
-        lines.append(f"  {ident:>5}  {name:<18} {model:<14} {kind}, priority {rank}")
+        lines.append(ka.md_escape(f"  {ident:>5}  {name:<18} {model:<14} {kind}, priority {rank}"))
     return lines

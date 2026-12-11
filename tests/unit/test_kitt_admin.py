@@ -209,7 +209,31 @@ class ConsoleTests(AdminBase):
         self.c = ka.Console(self.s, data)
 
     def text(self, result: ka.ConsoleResult) -> str:
-        return "\n".join(result.lines)
+        """The lines as the Console shows them (Markdown-style markers rendered, not shown)."""
+        from services.pi_services import link_admin as lad
+
+        return "\n".join(lad.console_plain(line) for line in result.lines)
+
+    def test_output_uses_markdown_markers_and_kinds(self) -> None:
+        help_lines = self.c.feed("help").lines
+        self.assertEqual(help_lines[0], "# Commands")
+        self.assertTrue(any(line.startswith("- `status`") for line in help_lines))
+        self.assertIn("**not a shell**", help_lines[-1])
+        self.assertEqual(self.c.feed("help").kind, "")
+        self.assertEqual(self.c.feed("nonsense").kind, ka.KIND_ERROR)
+        self.assertEqual(self.c.feed("order 0 Sam Lee").kind, ka.KIND_ERROR)
+        self.c.feed("sudo")
+        self.assertEqual(self.c.feed("fake-wrong").kind, ka.KIND_ERROR)
+        self.assertEqual(self.c.feed(GOOD).kind, ka.KIND_OK)
+        self.assertEqual(self.c.feed("exit").kind, ka.KIND_OK)
+
+    def test_names_are_escaped_so_they_show_as_typed(self) -> None:
+        from services.pi_services import link_admin as lad
+
+        for name in ("**Sam**", "`Pat`", "# Example", "- Sam", "back\\slash", "> quote", "a*b*c"):
+            self.assertEqual(lad.console_plain(ka.md_escape(name)), name)
+        self.names.append("**Sam Sample**")
+        self.assertIn("**Sam Sample**", self.text(self.c.feed("users")))
 
     def test_help_does_not_list_sudo(self) -> None:
         for line in self.c.feed("help").lines:

@@ -75,6 +75,15 @@ The Console tab runs a few KITT commands. Type `help` for the list:
 **It is not a shell.** Nothing typed there is passed to the Pi's shell or to any program. The
 Up and Down keys bring back earlier commands (never a password).
 
+**Look (2026-12-11).** A dark terminal in PyCharm's Darcula colours: background `#2B2B2B`, text
+`#A9B7C6`, prompt and keywords `#CC7832`, strings and "ok" `#6A8759`, numbers `#6897BB`, notes
+`#808080`, errors `#FF6B68`. The font is JetBrains Mono (PyCharm's default) when fontconfig has it
+(`fc-list | grep -i jetbrains`; package `fonts-jetbrains-mono`), otherwise DejaVu Sans Mono. The
+output is formatted like PyCharm's Markdown view: `# heading` is bold and coloured, `**bold**`,
+`` `code` `` spans are tinted, `- ` lines are bullets and `> ` lines are dimmed notes; the markers
+themselves are not shown. What you type is shown exactly as typed. The formatting is worked out in
+`link_admin.console_spans` (no GTK; tested) and drawn with text tags.
+
 ### Admin mode
 
 Admin mode is the one privileged state in KITT LINK. It shows the three admin tabs (Test & routes,
@@ -110,8 +119,13 @@ Users & totals, Roster).
   lap's terminal takes no typing, and Ctrl-C in it does what STOP LAP does.
 - A user who is not in the `sudo` group is told so; no password is asked.
 
-The Throttle window is a separate program with its own password for debug mode; admin mode does not
-change that.
+**Throttle debug opens only from admin mode (2026-12-11).** Double-clicking a loco while admin mode
+is on opens the Throttle window with proof of admin mode (a random token in its environment, checked
+against a 0600 file in `$XDG_RUNTIME_DIR`; no password is passed). Its DEBUG mode then needs only
+typed CONFIRM. Leaving admin mode, or the idle re-lock, ends throttle debug within 2 s: the locos
+driven there are stopped and the window drops to full control. Opened outside admin mode, DEBUG is
+greyed. Full control still asks for the Pi login password. Details: `docs/throttle-design.md`,
+"Throttle debug and admin mode".
 
 ### Test & routes tab
 
@@ -162,9 +176,13 @@ is its own program and owns the CSB1 port; KITT LINK never writes to the CSB1.
   stops the lap first and quits when the lap has ended (at most 30 s). A second signal quits at once.
 - The lap keeps its log and the MUTE setting in KITT LINK's `--data-dir` (by default
   `services/data`, the same files as from a terminal).
-- The terminal widget needs `gir1.2-vte-2.91` (`sudo apt install gir1.2-vte-2.91`, once). Without
-  it, the button opens the lap in an `lxterminal` window instead, with the same behaviour. That
-  window stays open after the lap ends so its last lines can be read.
+- The lap runs in a terminal on the tab (the Vte widget, `gir1.2-vte-2.91`, installed on the Pi
+  2026-12-11), in the Console's Darcula colours and font. Before a lap starts it says where the lap
+  will appear; nothing runs in it until you press the button. If the widget is ever missing, the
+  button opens the lap in an `lxterminal` window instead, with the same behaviour, and that window
+  stays open after the lap ends so its last lines can be read. To check which one KITT LINK will
+  use: `python3 -c "import gi; gi.require_version('Vte','2.91'); from gi.repository import Vte"`
+  (no error: the terminal on the tab).
 
 **Live readout (bottom right).** The CSB1 link, the Mega link and every sensor, updating as on the
 Monitor and Sensors tabs.
@@ -755,7 +773,11 @@ tests use an `os.openpty()` pair, as `test_dispatch.py` does).
 routes also while a lap runs), the number keys, the `--tab` rule, ordering beer (saved, similar and
 new names, quantity limits), the Users & totals and Roster text, and that the daily backup never
 raises. `tests/unit/test_kitt_admin.py` covers admin mode and the Console with fake password checks
-only.
+only. `test_link_admin.py` also covers the Console's Markdown-style formatting and font choice.
+`tests/unit/test_admin_token.py` covers the proof of admin mode for the Throttle window: made on
+entry with mode 0600 and no token in it, refreshed on activity, refused when expired, tampered,
+missing, readable by others or written by a KITT LINK that has gone, deleted on leaving and on the
+idle re-lock, and throttle debug ending when it goes (always in a temporary folder).
 
 `tests/unit/test_link_debug.py` covers the Test & routes tab and the MUTE button:
 - the route list, its names and its start rules (every route in the flashed sketch must have a name);
