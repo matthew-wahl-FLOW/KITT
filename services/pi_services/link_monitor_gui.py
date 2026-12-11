@@ -16,7 +16,11 @@
   box (a saved name or a new one, 1 to 24 beers, recorded through the order service);
 - Console: a few KITT commands (kitt_admin.Console). It is not a shell. Typing ``sudo`` there (and
   nowhere else) asks for the Pi password: admin mode turns on only if the Pi accepts it (PAM service
-  "sudo") and the user is in the Pi's "sudo" group.
+  "sudo") and the user is in the Pi's "sudo" group. A dark terminal in PyCharm's Darcula colours and
+  font, with Markdown-style output (link_admin.console_spans).
+
+A Throttle window opened (loco double-click) while admin mode is on gets proof of it in its
+environment (admin_token.py: a token, never a password), so its throttle debug needs only CONFIRM.
 
 Admin tabs, shown only in admin mode (a banner along the top says so, with a Leave button; it re-locks
 after 15 min idle):
@@ -67,6 +71,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
+from services.pi_services import admin_token as at
 from services.pi_services import kitt_admin as ka
 from services.pi_services import kitt_backup as kb
 from services.pi_services import kitt_mute as km
@@ -1046,9 +1051,18 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             ui["note"] = (f"Control {cab}: the Throttle window is not built yet (next update; it starts in dry "
                           "run, sending nothing until it is armed).")
         else:
+            # In admin mode the window gets the proof of it (a token, in its environment and never on the
+            # command line), so throttle debug can open with CONFIRM alone. Otherwise debug stays greyed.
+            token = session.token()
             subprocess.Popen([sys.executable, "-m", "services.pi_services.throttle_gui", "--loco", str(cab)],
-                             cwd=str(lm.REPO), start_new_session=True)
-            ui["note"] = f"Opening the Throttle window for {cab}."
+                             cwd=str(lm.REPO), start_new_session=True, env=at.child_environment(token))
+            if token:
+                ui["note"] = f"Opening the Throttle window for {cab}: throttle debug available (admin mode)."
+            elif session.is_admin():
+                ui["note"] = (f"Opening the Throttle window for {cab}; throttle debug is not available: "
+                              f"{session.token_problem or 'no private runtime folder for the admin proof'}.")
+            else:
+                ui["note"] = f"Opening the Throttle window for {cab}."
         refresh(clock(), force=True)
     system: Optional[ls.System] = None
     system_error = ""
@@ -1669,7 +1683,10 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     # -- users, orders and admin mode (kitt_users, kitt_admin): shared by Statistics, Console and the admin tabs --
     pi_user = getpass.getuser()
     users = ku.Users(data_dir, webapp_data=pathlib.Path(args.webapp_data))
-    session = ka.AdminSession(user=pi_user, audit=data_dir / ku.AUDIT_FILE)
+    # The proof of admin mode for the Throttle window (admin_token.py) lives in $XDG_RUNTIME_DIR; a test
+    # snapshot keeps none.
+    session = ka.AdminSession(user=pi_user, audit=data_dir / ku.AUDIT_FILE,
+                              token_path=at.default_path() if args.snapshot is None else None)
     snapshot_admin = snapshot_admin and args.snapshot is not None     # test snapshots only: never admin mode
     admin_ui = {"shown": None, "checking": False, "history": [], "back": 0, "banner": "", "was_on": False,
                 "off_said": False}
@@ -1841,51 +1858,116 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                             + _span("a few KITT commands: type help. It is not a shell: nothing typed here runs "
                                     "on the Pi.", DIM))
     console_page.pack_start(console_head, False, False, 0)
+    # A traditional dark terminal in PyCharm's Darcula colours and font (JetBrains Mono, else DejaVu Sans
+    # Mono: fontconfig's list, as fc-list shows it). Output may carry Markdown-style markers, rendered with
+    # text tags (link_admin.console_spans); what a person types is never read as markers.
+    dark = lad.DARCULA
+    console_font = lad.console_font(f.get_name() for f in window.get_pango_context().list_families())
+    console_term = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    console_term.get_style_context().add_class("kitt-console")
+    console_term.set_border_width(6)
     console_view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
     console_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-    console_view.set_left_margin(6)
+    console_view.set_left_margin(8)
+    console_view.set_top_margin(6)
+    console_view.set_pixels_below_lines(2)
     console_buf = console_view.get_buffer()
-    console_buf.create_tag("cmd", weight=Pango.Weight.BOLD)
-    console_buf.create_tag("dim", foreground=DIM)
-    console_buf.create_tag("admin", foreground=ADMIN_PURPLE, weight=Pango.Weight.BOLD)
+    for name, props in (
+            ("prompt", {"foreground": dark["keyword"], "weight": Pango.Weight.BOLD}),
+            ("typed", {"foreground": dark["fg"]}),
+            ("dim", {"foreground": dark["comment"]}),
+            ("admin", {"foreground": dark["admin"], "weight": Pango.Weight.BOLD}),
+            (lad.H1, {"foreground": dark["keyword"], "weight": Pango.Weight.BOLD, "scale": 1.3,
+                      "pixels_above_lines": 6}),
+            (lad.H2, {"foreground": dark["keyword"], "weight": Pango.Weight.BOLD, "scale": 1.15,
+                      "pixels_above_lines": 4}),
+            (lad.H3, {"foreground": dark["keyword"], "weight": Pango.Weight.BOLD}),
+            (lad.BOLD, {"weight": Pango.Weight.BOLD}),
+            (lad.CODE, {"foreground": dark["keyword"], "background": dark["panel"]}),
+            (lad.BULLET, {"foreground": dark["comment"]}),
+            (lad.QUOTE, {"foreground": dark["comment"], "style": Pango.Style.ITALIC}),
+            (lad.NUMBER, {"foreground": dark["number"]}),
+            (lad.STRING, {"foreground": dark["string"]}),
+            (ka.KIND_OK, {"foreground": dark["string"]}),        # made last: these colour the whole line
+            (ka.KIND_ERROR, {"foreground": dark["error"]})):
+        console_buf.create_tag(name, **props)
     console_end = console_buf.create_mark("end", console_buf.get_end_iter(), False)
     console_scroll = Gtk.ScrolledWindow()
     console_scroll.add(console_view)
-    console_page.pack_start(console_scroll, True, True, 0)
-    console_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    console_term.pack_start(console_scroll, True, True, 0)
+    console_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+    console_row.set_margin_start(8)
     console_prompt = Gtk.Label(xalign=0)
     console_entry = Gtk.Entry()
-    console_entry.set_has_frame(True)
+    console_entry.set_has_frame(False)
     console_row.pack_start(console_prompt, False, False, 0)
     console_row.pack_start(console_entry, True, True, 0)
-    console_page.pack_start(console_row, False, False, 0)
+    console_term.pack_start(console_row, False, False, 0)
     console_note = Gtk.Label(xalign=0)
-    console_page.pack_start(console_note, False, False, 0)
+    console_note.set_margin_start(8)
+    console_term.pack_start(console_note, False, False, 0)
+    console_page.pack_start(console_term, True, True, 0)
     notebook.append_page(console_page, Gtk.Label(label=TAB_TITLES["console"]))
+    console_css = Gtk.CssProvider()
+    console_css.load_from_data((
+        f'.kitt-console {{ background-color: {dark["bg"]}; border: 1px solid {dark["panel"]}; }}'
+        f' .kitt-console textview, .kitt-console textview text, .kitt-console entry'
+        f' {{ background-color: {dark["bg"]}; background-image: none; color: {dark["fg"]};'
+        f' font-family: "{console_font}", monospace; font-size: {lad.CONSOLE_FONT_SIZE}pt; }}'
+        f' .kitt-console entry {{ border: none; box-shadow: none; caret-color: {dark["fg"]}; padding-left: 0; }}'
+        f' .kitt-console textview text selection, .kitt-console entry selection'
+        f' {{ background-color: {dark["selection"]}; color: {dark["fg"]}; }}'
+        f' .kitt-console label {{ color: {dark["comment"]}; }}').encode("utf-8"))
+    console_term.get_style_context().add_provider(console_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    for widget in (console_view, console_entry, console_note, console_prompt):
+        widget.get_style_context().add_provider(console_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-    def console_write(lines, tag: Optional[str] = None) -> None:
-        for line in lines:
-            if console_buf.get_char_count():
-                console_buf.insert(console_buf.get_end_iter(), "\n")
-            if tag:
-                console_buf.insert_with_tags_by_name(console_buf.get_end_iter(), line, tag)
+    def console_insert(spans) -> None:
+        for text, tags in spans:
+            if tags:
+                console_buf.insert_with_tags_by_name(console_buf.get_end_iter(), text, *tags)
             else:
-                console_buf.insert(console_buf.get_end_iter(), line)
+                console_buf.insert(console_buf.get_end_iter(), text)
+
+    def console_scroll_end() -> None:
         console_buf.move_mark(console_end, console_buf.get_end_iter())
         GLib.idle_add(lambda: (console_view.scroll_to_mark(console_end, 0.0, True, 0.0, 1.0), False)[1])
 
+    def console_newline() -> None:
+        if console_buf.get_char_count():
+            console_buf.insert(console_buf.get_end_iter(), "\n")
+
+    def console_write(lines, tag: Optional[str] = None, kind: str = "") -> None:
+        """Output lines. With ``tag`` the line is shown as it is in that style; without, its Markdown-style
+        markers are rendered, and ``kind`` (error or ok) colours the whole line."""
+        extra = (kind,) if kind in (ka.KIND_ERROR, ka.KIND_OK) else ()
+        for line in lines:
+            console_newline()
+            if tag:
+                console_insert([(line, (tag,))])
+            else:
+                console_insert([(text, tags + extra) for text, tags in lad.console_spans(line)])
+        console_scroll_end()
+
+    def console_echo(prompt: str, typed: str) -> None:
+        """A line as typed after its prompt: shown exactly as typed (never read as markers)."""
+        console_newline()
+        console_insert([(prompt, ("prompt",)), (typed, ("typed",))])
+        console_scroll_end()
+
     def console_prompt_set(prompt: str, hidden: bool) -> None:
-        colour = ADMIN_PURPLE if prompt.startswith(ka.Console.ADMIN_PROMPT) else "#202020"
-        console_prompt.set_markup(f'<span font_family="monospace" weight="bold" foreground="{colour}">'
-                                  f"{_esc(prompt)}</span>")
+        console_prompt.set_markup(f'<span font_family="{_esc(console_font)}" weight="bold" '
+                                  f'foreground="{dark["keyword"]}">{_esc(prompt)}</span>')
         console_entry.set_visibility(not hidden)          # the password is never shown
         console_entry.set_input_purpose(Gtk.InputPurpose.PASSWORD if hidden else Gtk.InputPurpose.FREE_FORM)
 
     def console_show(result: ka.ConsoleResult) -> None:
         if result.action == ka.ACTION_CLEAR:
             console_buf.set_text("")
-        tag = "admin" if result.action in (ka.ACTION_ADMIN_ON, ka.ACTION_ADMIN_OFF) else None
-        console_write(result.lines, tag)
+        if result.action in (ka.ACTION_ADMIN_ON, ka.ACTION_ADMIN_OFF):
+            console_write(result.lines, "admin")
+        else:
+            console_write(result.lines, None, result.kind)
         console_prompt_set(result.prompt, result.hidden)
         if result.action in (ka.ACTION_ADMIN_ON, ka.ACTION_ADMIN_OFF):
             admin_ui["off_said"] = result.action == ka.ACTION_ADMIN_OFF
@@ -1897,27 +1979,29 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         power = state.last.power
         active = state.locos.active(now)
         laps = scan_laps()
-        return [f"KITT LINK: {state.status}",
-                "Track power, last seen: " + (f"{power.value}, {lm.fmt_age(now - power.ts)}" if power else "not seen"),
-                "Locos reported in the last 30 min: " + (", ".join(str(s.cab) for s in active) or "none"),
-                "Supervised lap: " + (f"running (pid {', '.join(map(str, laps))})" if laps else "not running"),
-                "KITT LINK is not a safety device: look at the layout."]
+        return ["# Status",
+                f"- KITT LINK: {ka.md_escape(state.status)}",
+                "- Track power, last seen: "
+                + (f"**{power.value}**, {lm.fmt_age(now - power.ts)}" if power else "not seen"),
+                "- Locos reported in the last 30 min: " + (", ".join(str(s.cab) for s in active) or "none"),
+                "- Supervised lap: " + (f"**running** (pid {', '.join(map(str, laps))})" if laps else "not running"),
+                "> KITT LINK is not a safety device: look at the layout."]
 
     def console_order(qty: int, name: str, new: bool) -> str:
         ok, message = lad.place_order(users, qty, name, new, lad.order_by(pi_user, "Console"))
         if ok:
             timing["slow"] = 0.0
             refresh_names()
-        return message
+        return ka.md_escape(message)
 
     def console_stats() -> List[str]:
         stats = lst.load_stats(args.data_dir, args.webapp_data)
-        lines = [f"Beers: {stats.beers} ({stats.beers_source})"]
+        lines = ["# Statistics", f"- Beers: **{stats.beers}** ({ka.md_escape(stats.beers_source)})"]
         for title, board in (("This week", stats.weekly), ("All time", stats.all_time)):
-            top = ", ".join(f"{name} {count}" for name, count in board[:5])
-            lines.append(f"{title}: {top or 'none yet'}")
-        lines.append(f"Test laps: {stats.laps_completed} completed, {stats.laps_stopped} cancelled or stopped")
-        return lines + stats.problems
+            top = ", ".join(f"{ka.md_escape(name)} {count}" for name, count in board[:5])
+            lines.append(f"- {title}: {top or 'none yet'}")
+        lines.append(f"- Test laps: {stats.laps_completed} completed, {stats.laps_stopped} cancelled or stopped")
+        return lines + [ka.md_escape(p) for p in stats.problems]
 
     console = ka.Console(session, ka.ConsoleData(status=console_status, locos=lambda: lad.loco_lines(roster),
                                                  users=users.names, order=console_order, stats=console_stats))
@@ -1955,7 +2039,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             console_write([console.password_prompt()], "dim")       # the prompt only, never what was typed
             check_password(text)
             return
-        console_write([console.prompt() + text], "cmd")
+        console_echo(console.prompt(), text)
         if text.strip():
             admin_ui["history"] = (admin_ui["history"] + [text])[-50:]
         admin_ui["back"] = 0
@@ -1982,8 +2066,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
 
     console_entry.connect("activate", console_activate)
     console_entry.connect("key-press-event", console_key)
-    console_write(["KITT LINK console. Type help for the commands.",
-                   "It is not a shell: it runs only its own commands, and nothing on the Pi."], "dim")
+    console_write(["# KITT LINK console", "Type `help` for the commands.",
+                   "> It is not a shell: it runs only its own commands, and nothing on the Pi."])
     console_prompt_set(console.prompt(), False)
 
     # -- Test & routes tab (admin): routes on the left; the supervised lap's terminal and a live readout on the right --
@@ -2078,10 +2162,17 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                                DIM))
     lap_box.pack_start(lap_about, False, False, 0)
     terminal = None
-    if Vte is not None and args.snapshot is None:
+    if Vte is not None:     # built in test snapshots too, so the embedded terminal can be checked in a picture
         terminal = Vte.Terminal()
         terminal.set_scrollback_lines(5000)
-        terminal.set_font(Pango.FontDescription("Monospace 11"))
+        terminal.set_font(Pango.FontDescription(f"{console_font} {lad.CONSOLE_FONT_SIZE}"))
+        colour = Gdk.RGBA()
+        background = Gdk.RGBA()
+        if colour.parse(dark["fg"]) and background.parse(dark["bg"]):
+            terminal.set_colors(colour, background, None)       # Darcula, like the Console; default palette
+        # Shown on the screen only (nothing runs): where the lap will appear. Start lap clears it.
+        terminal.feed(b"\x1b[38;2;128;128;128mThe supervised lap runs here. Press \"Run supervised test lap\" above (admin "
+                      b"mode), then answer its questions in this terminal.\r\nNothing is running now.\x1b[0m\r\n")
         term_scroll = Gtk.ScrolledWindow()
         term_scroll.add(terminal)
         lap_box.pack_start(term_scroll, True, True, 0)
@@ -3302,7 +3393,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             if (line.split() or [""])[0].lower() == "sudo":
                 console_write(["(sudo is not run in a test snapshot)"], "dim")
                 continue
-            console_write([console.prompt() + line], "cmd")
+            console_echo(console.prompt(), line)
             console_show(console.feed(line))
             if console.awaiting_password:
                 console_show(console.cancel_password())
@@ -3317,6 +3408,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     try:
         Gtk.main()
     finally:
+        session.leave(reason="KITT LINK closed")       # deletes the Throttle window's proof of admin mode
         source.close()
         if state.usb is not None:
             state.usb.close()

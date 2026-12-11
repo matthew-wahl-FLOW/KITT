@@ -28,14 +28,23 @@ banner, and every speed-up is refused in every mode, debug with the rules off in
 acknowledgement in KITT LINK's admin mode clears it; throttle debug may override it for the locos
 driven here by typing CONFIRM, and the override ends when debug ends.
 
-KITT LINK starts it when a loco is double-clicked. Modes and rules: throttle_modes.py. Password:
-throttle_auth.py (the Pi login password). Python 3.11 compatible.
+Throttle debug opens only from KITT LINK in admin mode (owner, 2026-12-11). KITT LINK hands the window a
+token in its environment (admin_token.py, never on the command line); debug is offered only while the
+token matches KITT LINK's proof file, and then asks only for typed CONFIRM (no password). The window
+checks again when debug is chosen, before each debug-only action and every few seconds: when admin mode
+has ended, it stops every loco driven here (speed 0, a would-be command in dry run) and drops to full
+control (no mode if the loco is on an automated route), with a message. Opened without a valid token
+(from a terminal, or from KITT LINK outside admin mode), the debug button is greyed.
+
+KITT LINK starts it when a loco is double-clicked. Modes and rules: throttle_modes.py. Password for full
+control: throttle_auth.py (the Pi login password). Python 3.11 compatible.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
+import getpass
 import html
 import json
 import os
@@ -46,6 +55,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
+from services.pi_services import admin_token as at
 from services.pi_services import link_layout as lay
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
@@ -143,7 +153,8 @@ class ThrottleSession:
 
     def __init__(self, cab: int, state: lm.MonitorState, roster, zones: Dict[int, tm.RouteZones],
                  gate: ta.Gate, audit: Optional[pathlib.Path] = AUDIT,
-                 clock: Callable[[], float] = time.time) -> None:
+                 clock: Callable[[], float] = time.time,
+                 admin_check: Optional[Callable[[], Tuple[bool, str]]] = None) -> None:
         self.cab = cab
         self.state = state
         self.roster = roster
@@ -167,6 +178,47 @@ class ThrottleSession:
         self.meets: Tuple[rw.Meet, ...] = ()       # meets in progress: their decisions hold until both are clear
         self.acknowledged: Tuple[str, ...] = ()     # detections an admin acknowledged (none wired in yet)
         self.halt_override: Tuple[str, ...] = ()    # throttle debug: halted blocks overridden with CONFIRM
+        # Proof that KITT LINK is in admin mode (admin_token.check with the token handed over), or None when
+        # the window was not opened from KITT LINK in admin mode: then throttle debug stays greyed.
+        self.admin_check = admin_check
+        self._admin: Tuple[bool, str] = (False, "")
+        self._admin_at: Optional[float] = None     # clock() of the last check
+
+    # admin mode (throttle debug opens only from KITT LINK in admin mode)
+    def admin(self, force: bool = False) -> Tuple[bool, str]:
+        """(KITT LINK is in admin mode, why not). Checked again every admin_token.CHECK_S, or now if ``force``."""
+        if self.admin_check is None:
+            return False, ""
+        now = self.clock()
+        if force or self._admin_at is None or now - self._admin_at >= at.CHECK_S or now < self._admin_at:
+            try:
+                ok, why = self.admin_check()
+            except Exception as exc:          # a broken check never leaves debug open
+                ok, why = False, f"the admin check failed: {exc}"
+            self._admin, self._admin_at = (bool(ok), str(why)), now
+        return self._admin
+
+    def check_admin(self, force: bool = False) -> str:
+        """While in throttle debug: if admin mode has ended in KITT LINK, stop every loco driven here and drop
+        to full control (or no mode). Returns the message, or "" when nothing changed."""
+        if self.mode != tm.DEBUG:
+            return ""
+        ok, why = self.admin(force)
+        if ok:
+            return ""
+        return self._drop_debug(why or "admin mode is not on in KITT LINK")
+
+    def _drop_debug(self, why: str) -> str:
+        for cab in self._driven_cabs():
+            forward = self.wanted.get(cab, (0, True))[1]
+            self.wanted[cab] = (0, forward)
+            self._send(tm.cmd_speed(cab, 0, forward), f"{cab} stop: throttle debug ended")
+        self.mode = tm.FULL if any(o.mode == tm.FULL and o.available for o in self.options()) else None
+        self.extra, self.interlock_on, self.row_rules_on, self.halt_override = [], True, True, ()
+        self.last_action = self.clock()
+        self._audit("debug ended", reason=why)
+        return (f"Throttle debug ended: {why}. Every loco driven here was stopped (speed 0)"
+                + ("; back to full control." if self.mode == tm.FULL else "; no mode: the controls are locked."))
 
     # facts about a loco
     def seen(self, cab: int) -> llo.LocoSeen:
@@ -264,6 +316,9 @@ class ThrottleSession:
     def override_halt(self, confirm: str = "") -> Tuple[bool, str]:
         """Throttle debug only, with CONFIRM: drive the locos here despite a halt. The halted blocks are
         then treated as occupied (never entered). A new unaccounted detection halts again."""
+        dropped = self.check_admin(force=True)
+        if dropped:
+            return False, dropped
         if self.mode != tm.DEBUG:
             return False, "a halt can be overridden only in throttle debug"
         plan = self.row_plan(self._asking(self.cab), overridden=False)
@@ -364,7 +419,8 @@ class ThrottleSession:
         return tm.Driven(cab, speed, where.block, next_block, True)
 
     def options(self) -> List[tm.ModeOption]:
-        return tm.mode_options(self.automation(self.cab) is not None, self.password_ok)
+        admin, why = self.admin()
+        return tm.mode_options(self.automation(self.cab) is not None, self.password_ok, admin, why)
 
     def abilities(self) -> tm.Abilities:
         return tm.abilities(self.mode, self.zone(self.cab))
@@ -379,6 +435,8 @@ class ThrottleSession:
 
     # choosing a mode
     def choose(self, mode: str, password: str = "", confirm: str = "") -> Tuple[bool, str]:
+        if mode == tm.DEBUG:
+            self.admin(force=True)               # admin mode is checked again now, not from the last look
         option = next((o for o in self.options() if o.mode == mode), None)
         if option is None or not option.available:
             return False, f"{mode} is not available: {option.reason if option else 'unknown mode'}"
@@ -411,7 +469,11 @@ class ThrottleSession:
         return "Handed back." if self.automation(self.cab) else "No mode: the controls are locked."
 
     def tick(self) -> str:
-        """Idle timeouts. Returns a message when the mode changed."""
+        """Admin mode still on for throttle debug, then the idle timeouts. Returns a message when the mode
+        changed."""
+        dropped = self.check_admin()
+        if dropped:
+            return dropped
         limit = tm.IDLE_TIMEOUT_S.get(self.mode or "")
         if limit is None or self.clock() - self.last_action < limit:
             return ""
@@ -430,6 +492,9 @@ class ThrottleSession:
         """Ask for a speed. ``forward`` None: keep the direction. Slowing down is never refused; speeding
         up, starting or changing direction is checked against block protection (every mode) and the
         right-of-way plan (every mode, unless debug has the rules off)."""
+        dropped = self.check_admin(force=speed > 0)
+        if dropped:
+            return False, dropped
         able = self.abilities()
         if not able.speed:
             return False, able.speed_note or "speed is not allowed in this mode"
@@ -507,6 +572,9 @@ class ThrottleSession:
         return True, "Turnout interlock OFF: turnouts may be thrown under a train."
 
     def raw(self, command: str, confirm: str = "") -> Tuple[bool, str]:
+        dropped = self.check_admin(force=True)
+        if dropped:
+            return False, dropped
         if not self.abilities().raw:
             return False, "raw commands only in debug"
         tier, why = tm.classify_raw(command)
@@ -559,6 +627,9 @@ class ThrottleSession:
             self.row_rules_on = True
             self._audit("right of way on")
             return True, "Right-of-way rules on."
+        dropped = self.check_admin(force=True)
+        if dropped:
+            return False, dropped
         if not self.abilities().row_switch:
             return False, "the right-of-way rules can be switched off only in debug"
         self.row_rules_on = False
@@ -568,6 +639,9 @@ class ThrottleSession:
                       "never enter a block that is not clear, and turnouts still need their IR sensor.")
 
     def add_loco(self, cab: int) -> Tuple[bool, str]:
+        dropped = self.check_admin(force=True)
+        if dropped:
+            return False, dropped
         if not self.abilities().several_locos:
             return False, "several locos at once only in debug"
         if cab == self.cab or cab in self.extra:
@@ -662,7 +736,13 @@ def run(args) -> int:
         state.ingest(event)
     roster, _ = llo.load_roster()
     zones, zones_problem = tm.load_zones(pathlib.Path(args.layout) / ZONES_FILE)
-    session = ThrottleSession(args.loco, state, roster, zones, ta.Gate())
+    # Proof of KITT LINK's admin mode, handed over in the environment (never argv). Taken out of the
+    # environment at once so nothing started from here inherits it.
+    token = at.take_from_environment()
+    token_path = at.default_path()
+    pi_user = getpass.getuser()
+    admin_check = (lambda: at.check(token, token_path, pi_user)) if token else None
+    session = ThrottleSession(args.loco, state, roster, zones, ta.Gate(), admin_check=admin_check)
     entry = roster.get(args.loco)
 
     window = Gtk.OffscreenWindow() if args.snapshot is not None else Gtk.Window(title=f"KITT THROTTLE · {args.loco}")
@@ -919,7 +999,10 @@ def run(args) -> int:
             button, note = mode_buttons[option.mode], mode_notes[option.mode]
             button.set_sensitive(option.available and not ui["busy"])
             button.set_active(session.mode == option.mode)
-            needs = (" · password" if option.password else " · no password") + (" + CONFIRM" if option.confirm else "")
+            if option.mode == tm.DEBUG:
+                needs = " · no password: type CONFIRM" if option.available else ""
+            else:
+                needs = (" · password" if option.password else " · no password") + (" + CONFIRM" if option.confirm else "")
             note.set_markup(_span(option.reason + needs, None if option.available else DIM))
         able = session.abilities()
         halted = session.halt()
@@ -1010,8 +1093,17 @@ def run(args) -> int:
         if ui["updating"] or not button.get_active():
             return
         option = next(o for o in session.options() if o.mode == mode)
-        if not option.password:
+        if not option.password and not option.confirm:
             act(*session.choose(mode))
+        elif not option.password:                 # throttle debug: admin mode already proven, CONFIRM only
+            for other, b in mode_buttons.items():
+                if other != mode:
+                    ui["updating"] = True
+                    b.set_active(False)
+                    ui["updating"] = False
+            message.set_markup(_span(f"{mode}: type {tm.CONFIRM_WORD}, then Unlock (no password: KITT LINK's "
+                                     "admin mode covers it).", AMBER))
+            confirm.grab_focus()
         else:
             for other, b in mode_buttons.items():
                 if other != mode:
@@ -1027,6 +1119,7 @@ def run(args) -> int:
         button.connect("toggled", mode_toggled, mode)
     unlock.connect("clicked", unlock_clicked)
     password.connect("activate", unlock_clicked)
+    confirm.connect("activate", unlock_clicked)
     hand_back.connect("clicked", lambda _b: act(True, session.leave()))
     # Without direction control (semi-auto) no direction is passed: the loco keeps its own.
     speed.connect("value-changed", lambda s: None if ui["updating"]

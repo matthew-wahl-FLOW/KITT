@@ -194,5 +194,59 @@ class RosterTextTests(unittest.TestCase):
         self.assertIn("MLW M420B", "\n".join(lad.loco_lines(roster)))
 
 
+class ConsoleLookTests(unittest.TestCase):
+    """The Console's Markdown-style output (console_spans: pure, no GTK), its font and its colours."""
+
+    def test_heading(self) -> None:
+        self.assertEqual(lad.console_spans("# Commands"), [("Commands", (lad.H1,))])
+        self.assertEqual(lad.console_spans("## Status now"), [("Status now", (lad.H2,))])
+        self.assertEqual(lad.console_spans("### Small"), [("Small", (lad.H3,))])
+        self.assertEqual(lad.console_spans("#nospace"), [("#nospace", ())])          # not a heading
+        self.assertEqual(lad.console_spans("# 3 saved names"), [("3 saved names", (lad.H1,))])   # no tint inside
+
+    def test_bold_and_code(self) -> None:
+        self.assertEqual(lad.console_spans("Admin mode **on** for `pat`."),
+                         [("Admin mode ", ()), ("on", (lad.BOLD,)), (" for ", ()), ("pat", (lad.CODE,)), (".", ())])
+        self.assertEqual(lad.console_spans("**bold `code` here**"),
+                         [("bold ", (lad.BOLD,)), ("code", (lad.BOLD, lad.CODE)), (" here", (lad.BOLD,))])
+
+    def test_markers_never_shown_but_unclosed_ones_are_kept(self) -> None:
+        for line in ("# Commands", "- `help`  this list", "**bold** and `code`"):
+            plain = lad.console_plain(line)
+            self.assertNotIn("**", plain)
+            self.assertNotIn("`", plain)
+            self.assertFalse(plain.startswith(("#", "- ")))
+        self.assertEqual(lad.console_plain("2 * 3 and a ` tick"), "2 * 3 and a ` tick")
+        self.assertEqual(lad.console_plain("** spaced **"), "** spaced **")
+        self.assertEqual(lad.console_plain("open **bold"), "open **bold")
+
+    def test_bullets_and_notes(self) -> None:
+        self.assertEqual(lad.console_spans("- `status`  what KITT sees"),
+                         [("• ", (lad.BULLET,)), ("status", (lad.CODE,)), ("  what KITT sees", ())])
+        self.assertEqual(lad.console_spans("  * nested")[0], ("  • ", (lad.BULLET,)))
+        self.assertEqual(lad.console_spans("> a note"), [("a note", (lad.QUOTE,))])
+
+    def test_numbers_and_strings_are_tinted_in_plain_text(self) -> None:
+        self.assertEqual(lad.console_spans('loco 6313 at "west curve"'),
+                         [("loco ", ()), ("6313", (lad.NUMBER,)), (" at ", ()), ('"west curve"', (lad.STRING,))])
+        self.assertEqual(lad.console_spans("`<t 6313 0 1>`"), [("<t 6313 0 1>", (lad.CODE,))])   # not inside code
+
+    def test_backslash_escapes(self) -> None:
+        self.assertEqual(lad.console_plain("\\# not a heading"), "# not a heading")
+        self.assertEqual(lad.console_plain("\\*\\*Sam\\*\\*"), "**Sam**")
+        self.assertEqual(lad.console_plain("\\- not a bullet"), "- not a bullet")
+
+    def test_font_falls_back(self) -> None:
+        self.assertEqual(lad.console_font(["DejaVu Sans Mono", "JetBrains Mono", "Sans"]), "JetBrains Mono")
+        self.assertEqual(lad.console_font(["jetbrains mono"]), "JetBrains Mono")
+        self.assertEqual(lad.console_font(["DejaVu Sans Mono", "Sans"]), "DejaVu Sans Mono")
+        self.assertEqual(lad.console_font(["Sans"]), lad.CONSOLE_FONT_FALLBACK)
+
+    def test_darcula_colours(self) -> None:
+        self.assertEqual((lad.DARCULA["bg"], lad.DARCULA["fg"], lad.DARCULA["keyword"], lad.DARCULA["string"],
+                          lad.DARCULA["number"], lad.DARCULA["comment"], lad.DARCULA["error"]),
+                         ("#2B2B2B", "#A9B7C6", "#CC7832", "#6A8759", "#6897BB", "#808080", "#FF6B68"))
+
+
 if __name__ == "__main__":
     unittest.main()

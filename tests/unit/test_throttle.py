@@ -40,7 +40,9 @@ class ModeTests(unittest.TestCase):
         self.assertTrue(options[tm.SEMI].available)
         self.assertFalse(options[tm.SEMI].password)
         self.assertFalse(options[tm.FULL].available)
-        self.assertTrue(options[tm.DEBUG].available and options[tm.DEBUG].password and options[tm.DEBUG].confirm)
+        self.assertFalse(options[tm.DEBUG].available)                   # not from KITT LINK in admin mode
+        debug = {o.mode: o for o in tm.mode_options(on_automation=True, admin=True)}[tm.DEBUG]
+        self.assertTrue(debug.available and debug.confirm and not debug.password)
 
     def test_a_free_loco_gets_every_mode_semi_auto_without_password(self) -> None:
         options = {o.mode: o for o in tm.mode_options(on_automation=False)}
@@ -50,9 +52,28 @@ class ModeTests(unittest.TestCase):
         self.assertTrue(options[tm.FULL].available and options[tm.FULL].password)
         self.assertTrue(options[tm.SEMI].available and not tm.mode_options(False, password_works=False)[0].password)
 
-    def test_no_password_check_means_no_password_modes(self) -> None:
+    def test_no_password_check_means_no_full_control(self) -> None:
         options = {o.mode: o for o in tm.mode_options(on_automation=False, password_works=False)}
         self.assertFalse(options[tm.FULL].available or options[tm.DEBUG].available)
+        options = {o.mode: o for o in tm.mode_options(False, password_works=False, admin=True)}
+        self.assertFalse(options[tm.FULL].available)
+        self.assertTrue(options[tm.DEBUG].available)                   # admin mode covers it: no password
+
+    def test_throttle_debug_only_from_admin_mode(self) -> None:
+        """Owner, 2026-12-11: one sudo in KITT LINK covers throttle debug; then only CONFIRM."""
+        for on_automation in (False, True):
+            debug = {o.mode: o for o in tm.mode_options(on_automation)}[tm.DEBUG]
+            self.assertFalse(debug.available)
+            self.assertFalse(debug.password)
+            self.assertEqual(debug.reason, "Throttle debug opens only from KITT LINK in admin mode.")
+            debug = {o.mode: o for o in tm.mode_options(on_automation, admin=False,
+                                                         admin_reason="admin mode has timed out")}[tm.DEBUG]
+            self.assertFalse(debug.available)
+            self.assertIn("timed out", debug.reason)
+            debug = {o.mode: o for o in tm.mode_options(on_automation, admin=True)}[tm.DEBUG]
+            self.assertTrue(debug.available and debug.confirm and not debug.password)
+        full = {o.mode: o for o in tm.mode_options(False, admin=True)}[tm.FULL]
+        self.assertTrue(full.password)                                 # full control keeps the Pi password
 
     def test_semi_auto_speed_only_in_a_free_zone(self) -> None:
         self.assertTrue(tm.abilities(tm.SEMI, tm.FREE).speed)
@@ -176,7 +197,10 @@ class SessionTests(unittest.TestCase):
         for line in ["<H 1 0>", "<H 2 0>", "<H 3 0>", "<H 4 0>"] + [f"<q {100 + n}>" for n in range(1, 7)]:
             self.state.layout.update("csb1", "rx", line, 1.0)
         zones, _ = tm.load_zones(OVAL / "automation.toml")
-        self.session = tg.ThrottleSession(6313, self.state, {}, zones, gate(self.clock), self.audit, self.clock)
+        self.admin_on = True             # what KITT LINK's admin proof says (a fake: no token file here)
+        self.session = tg.ThrottleSession(6313, self.state, {}, zones, gate(self.clock), self.audit, self.clock,
+                                          admin_check=lambda: (self.admin_on, "" if self.admin_on else
+                                                               "admin mode is not on in KITT LINK"))
         self.session.password_ok = True
 
     def tearDown(self) -> None:
@@ -435,7 +459,8 @@ class SessionTests(unittest.TestCase):
         state.layout = lay.LayoutState(lay.load_layout(OVAL))
         for line in ["<H 1 0>", "<H 2 0>", "<H 3 0>", "<H 4 0>"]:
             state.layout.update("csb1", "rx", line, 1.0)
-        session = tg.ThrottleSession(6313, state, {}, {}, gate(self.clock), None, self.clock)
+        session = tg.ThrottleSession(6313, state, {}, {}, gate(self.clock), None, self.clock,
+                                     admin_check=lambda: (True, ""))
         session.password_ok = True
         session.location = lambda cab: llo.Location("west_curve", "test", "south_main") if cab == 6313 \
             else llo.Location(None, "unknown")
@@ -493,6 +518,75 @@ class SessionTests(unittest.TestCase):
                                688: SimpleNamespace(name="", tag="", train_type="freight")}
         self.assertIn("to 688", self.session.yielding(6313))              # kept until both are clear
         self.assertEqual(self.session.yielding(688), "")
+
+    def test_debug_needs_admin_mode_and_no_password(self) -> None:
+        self.admin_on = False
+        self.clock.t += 10                                                # past the cached look
+        ok, text = self.session.choose(tm.DEBUG, GOOD, "CONFIRM")
+        self.assertFalse(ok)
+        self.assertIn(tm.NOT_FROM_ADMIN, text)
+        self.admin_on = True
+        self.assertTrue(self.session.choose(tm.DEBUG, "", "CONFIRM")[0])  # no password: admin mode covers it
+        self.assertEqual(self.session.mode, tm.DEBUG)
+
+    def test_standalone_window_greys_debug(self) -> None:
+        session = tg.ThrottleSession(6313, self.state, {}, {}, gate(self.clock), None, self.clock)
+        debug = {o.mode: o for o in session.options()}[tm.DEBUG]
+        self.assertFalse(debug.available)
+        self.assertEqual(debug.reason, "Throttle debug opens only from KITT LINK in admin mode.")
+        self.assertFalse(session.choose(tm.DEBUG, GOOD, "CONFIRM")[0])
+
+    def test_debug_drops_to_full_control_when_admin_mode_ends(self) -> None:
+        self.feed("<l 6313 0 128 0>")
+        self.place(c6313=("west_curve", "south_main"), c645=("east_curve", "north_main"))
+        self.assertTrue(self.session.choose(tm.DEBUG, "", "CONFIRM")[0])
+        self.assertTrue(self.session.add_loco(645)[0])
+        self.session.wanted[6313] = (20, True)
+        self.session.wanted[645] = (10, False)
+        self.admin_on = False                                             # admin mode ended in KITT LINK
+        self.clock.t += 0.5
+        self.assertEqual(self.session.tick(), "")                         # not looked again yet (every 2 s)
+        self.clock.t += tg.at.CHECK_S
+        note = self.session.tick()
+        self.assertIn("Throttle debug ended", note)
+        self.assertIn("back to full control", note)
+        self.assertEqual(self.session.mode, tm.FULL)
+        self.assertEqual(self.session.extra, [])
+        self.assertTrue(self.session.row_rules_on and self.session.interlock_on)
+        self.assertEqual(self.session.wanted[6313][0], 0)
+        self.assertEqual(self.session.wanted[645][0], 0)
+        sent = [c for _, c, _ in self.session.sent]
+        self.assertIn("<t 6313 0 1>", sent)                               # speed 0, would-be commands
+        self.assertIn("<t 645 0 0>", sent)
+        records = [json.loads(line) for line in self.audit.read_text().splitlines()]
+        self.assertTrue(any(r["action"] == "debug ended" for r in records))
+        self.assertFalse(self.session.choose(tm.DEBUG, "", "CONFIRM")[0])  # greyed until admin mode is back
+
+    def test_debug_only_actions_check_admin_mode_at_once(self) -> None:
+        self.assertTrue(self.session.choose(tm.DEBUG, "", "CONFIRM")[0])
+        self.admin_on = False                                             # no time passes: still re-checked
+        ok, text = self.session.raw("<s>")
+        self.assertFalse(ok)
+        self.assertIn("Throttle debug ended", text)
+        self.assertNotEqual(self.session.mode, tm.DEBUG)
+
+    def test_on_an_automated_route_debug_ends_with_no_mode(self) -> None:
+        self.session.automation = lambda cab: llo.Automation("lap", 1, 0.0, 1e12) if cab == 6313 else None
+        self.assertTrue(self.session.choose(tm.DEBUG, "", "CONFIRM")[0])
+        self.admin_on = False
+        self.clock.t += tg.at.CHECK_S
+        self.assertIn("no mode", self.session.tick())
+        self.assertIsNone(self.session.mode)
+
+    def test_a_broken_admin_check_closes_debug(self) -> None:
+        def broken():
+            raise RuntimeError("boom")
+
+        self.assertTrue(self.session.choose(tm.DEBUG, "", "CONFIRM")[0])
+        self.session.admin_check = broken
+        self.clock.t += tg.at.CHECK_S
+        self.assertIn("admin check failed", self.session.tick())
+        self.assertNotEqual(self.session.mode, tm.DEBUG)
 
     def test_audit_never_holds_the_password(self) -> None:
         self.session.choose(tm.FULL, "wrong")
