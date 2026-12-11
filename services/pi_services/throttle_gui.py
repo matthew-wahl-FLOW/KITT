@@ -18,9 +18,15 @@ changing direction is refused when the plan does not let the loco go (giving way
 both holding). A loco giving way shows a YIELDING banner and may only go into the bypass the plan
 sends it to; slowing down and STOP always work. Only debug shows the "Right-of-way rules" switch,
 which turns them off for the locos driven here only. Block protection checks the block the loco would
-really enter, the one behind it when it is reversed. Turnout throws, and debug's raw commands that can
-move points, also need the turnout's IR foul sensor to confirm it clear; none is fitted yet, so every
-throw is refused.
+really enter, the one behind it when it is reversed: a block known to be occupied is refused in every
+mode; a block whose occupancy is UNKNOWN is allowed (driving by hand) with a warning. Turnout throws,
+and debug's raw commands that can move points, also need the turnout's IR foul sensor to confirm it
+clear; none is fitted yet, so every throw is refused.
+
+A detector reporting a train where no train is accounted for HALTS the plan (right_of_way.py): a red
+banner, and every speed-up is refused in every mode, debug with the rules off included. Only an admin
+acknowledgement in KITT LINK's admin mode clears it; throttle debug may override it for the locos
+driven here by typing CONFIRM, and the override ends when debug ends.
 
 KITT LINK starts it when a loco is double-clicked. Modes and rules: throttle_modes.py. Password:
 throttle_auth.py (the Pi login password). Python 3.11 compatible.
@@ -57,6 +63,7 @@ TICK_MS = 200
 FUNCTION_NAMES = {6313: {0: "Lights", 1: "Bell", 2: "Horn", 8: "Mute"}}
 DEFAULT_FUNCTIONS = (0, 1, 2, 3, 4, 5, 6, 7, 8)
 HISTORY = 400
+HALT_OVERRIDDEN = " Overridden in throttle debug for the locos driven here."
 
 
 # -- reading KITT LINK's live log -------------------------------------------------------------
@@ -157,6 +164,9 @@ class ThrottleSession:
         # yet, so this stays empty and every throw is refused (unknown counts as fouled).
         self.ir_clear: Dict[str, Optional[bool]] = {}
         self.routes: Optional[Dict[int, bool]] = None   # EX-RAIL route id -> sets turnouts (read when needed)
+        self.meets: Tuple[rw.Meet, ...] = ()       # meets in progress: their decisions hold until both are clear
+        self.acknowledged: Tuple[str, ...] = ()     # detections an admin acknowledged (none wired in yet)
+        self.halt_override: Tuple[str, ...] = ()    # throttle debug: halted blocks overridden with CONFIRM
 
     # facts about a loco
     def seen(self, cab: int) -> llo.LocoSeen:
@@ -192,10 +202,13 @@ class ThrottleSession:
     def _driven_cabs(self) -> List[int]:
         return [self.cab] + self.extra
 
-    def row_plan(self, want: Optional[Tuple[int, int, bool]] = None) -> Optional[rw.Plan]:
+    def row_plan(self, want: Optional[Tuple[int, int, bool]] = None, remember: bool = False,
+                 overridden: bool = True) -> Optional[rw.Plan]:
         """The right-of-way plan for every loco KITT knows of now, or None without a track description.
         ``want``: (cab, speed, forward) to plan as if that driven loco were asked for that speed and
-        direction (a direction against the way it is heading turns it round)."""
+        direction (a direction against the way it is heading turns it round). ``remember``: keep the
+        plan's meets for the next plan (only for the plan of things as they are). ``overridden``: apply
+        a throttle-debug halt override (False shows the halt as KITT sees it)."""
         layout = self.state.layout
         track = layout.diagram.signals if layout is not None else None
         if track is None:
@@ -225,13 +238,44 @@ class ThrottleSession:
                 leaving = "B" if leaving == "A" else "A"            # driven the other way: it turns round
             kind = self.kind(cab)
             trains.append(rw.Train(cab, rw.priority_of(kind), where.block, leaving, moving,
-                                   not (driven and debug_off), driven and self.mode == tm.DEBUG, kind))
+                                   not (driven and debug_off), driven and self.mode == tm.DEBUG, kind,
+                                   manual=driven and self.mode in tm.MODES))
         occupancy = {name: {lay.OCCUPIED: sig.OCCUPIED, lay.FREE: sig.CLEAR}.get(layout.block_state(name), sig.UNKNOWN)
                      for name in layout.diagram.blocks}
+        acknowledged = self.acknowledged + (self.halt_override if overridden and self.mode == tm.DEBUG else ())
         # The rules are switched off per train (rules_enabled above), never for the whole plan: the locos
         # not driven here keep theirs.
-        return rw.plan(topo, trains, occupancy, self._turnout_positions(), self.ir_clear,
-                       rules_on=True, debug=self.mode == tm.DEBUG)
+        plan = rw.plan(topo, trains, occupancy, self._turnout_positions(), self.ir_clear,
+                       rules_on=True, debug=self.mode == tm.DEBUG, meets=self.meets, acknowledged=acknowledged)
+        if remember:
+            self.meets = plan.meets
+        return plan
+
+    def halt(self) -> str:
+        """The HALT banner text while a detector reports a train no train accounts for, else "". Shown
+        even while throttle debug overrides it: KITT stays halted until an admin acknowledges it."""
+        plan = self.row_plan(self._asking(self.cab), overridden=False)
+        if plan is None or not plan.halt:
+            return ""
+        if self.mode == tm.DEBUG and self.halt_override and set(plan.unaccounted) <= set(self.halt_override):
+            return plan.halt + HALT_OVERRIDDEN
+        return plan.halt
+
+    def override_halt(self, confirm: str = "") -> Tuple[bool, str]:
+        """Throttle debug only, with CONFIRM: drive the locos here despite a halt. The halted blocks are
+        then treated as occupied (never entered). A new unaccounted detection halts again."""
+        if self.mode != tm.DEBUG:
+            return False, "a halt can be overridden only in throttle debug"
+        plan = self.row_plan(self._asking(self.cab), overridden=False)
+        if plan is None or not plan.halt:
+            return False, "nothing is halted"
+        if confirm.strip() != tm.CONFIRM_WORD:
+            return False, f"Type {tm.CONFIRM_WORD} to override the halt for the locos driven here."
+        self.halt_override = tuple(plan.unaccounted)
+        self.last_action = self.clock()
+        self._audit("halt override", blocks=list(plan.unaccounted))
+        return True, (f"HALT overridden for the locos driven here: {', '.join(plan.unaccounted)} stay treated as "
+                      f"occupied. KITT stays halted until an admin acknowledges it in admin mode.")
 
     def _turnout_positions(self) -> Dict[str, Optional[str]]:
         layout = self.state.layout
@@ -250,7 +294,7 @@ class ThrottleSession:
         it were asked to move, so the banner stays while it stands."""
         if self.mode == tm.DEBUG and not self.row_rules_on:
             return ""
-        plan = self.row_plan(self._asking(cab))
+        plan = self.row_plan(self._asking(cab), remember=cab == self.cab)
         to = plan.yields_to(cab) if plan is not None else None
         if to is None:
             return ""
@@ -261,9 +305,13 @@ class ThrottleSession:
         """Why the right-of-way plan does not let ``cab`` speed up (or start) in that direction, or "".
         Only the moves the plan forbids are refused: a train giving way may still go into the bypass the
         plan sends it to, and then holds there. Off for the locos driven here in debug with the rules off."""
-        if speed <= 0 or (self.mode == tm.DEBUG and not self.row_rules_on):
+        if speed <= 0:
             return ""
         plan = self.row_plan((cab, speed, forward))
+        if plan is not None and plan.halt:              # every mode, rules off included
+            return plan.halt
+        if self.mode == tm.DEBUG and not self.row_rules_on:
+            return ""
         tp = plan.get(cab) if plan is not None else None
         if tp is None:
             return ""
@@ -301,12 +349,18 @@ class ThrottleSession:
         else:
             ends = [behind]
         next_block: Optional[str] = None
+        unknown: Optional[str] = None
         for end in ends:
             path = found[end] if end in found else llo.path_ahead(layout, where.block, end)
             block, clear = _first_block(path)
+            if clear is False and block is not None and layout.block_state(block) not in (lay.OCCUPIED, lay.FREE):
+                unknown = unknown or block          # occupancy UNKNOWN: by hand, with a warning
+                continue
             if clear is not True:
                 return tm.Driven(cab, speed, where.block, block, clear)
             next_block = next_block or block
+        if unknown is not None:
+            return tm.Driven(cab, speed, where.block, unknown, None, True)
         return tm.Driven(cab, speed, where.block, next_block, True)
 
     def options(self) -> List[tm.ModeOption]:
@@ -317,7 +371,7 @@ class ThrottleSession:
 
     def warnings(self) -> List[str]:
         out = tm.warnings([self.driven(c) for c in [self.cab] + self.extra])
-        plan = self.row_plan(self._asking(self.cab))
+        plan = self.row_plan(self._asking(self.cab), remember=True)
         if plan is not None:
             mine = {str(c) for c in [self.cab] + self.extra}
             out += [n for n in plan.notices if mine & set(n.split()[:1] + n.split()[-1:])]
@@ -340,6 +394,7 @@ class ThrottleSession:
         if mode != tm.DEBUG:
             self.extra = []
             self.row_rules_on = True
+            self.halt_override = ()
         if mode == tm.SEMI:                       # semi-auto keeps the loco's direction
             seen = self.seen(self.cab)
             if seen.state is not None:
@@ -352,6 +407,7 @@ class ThrottleSession:
         """Hand back: no mode. On an automated route the automation drives again."""
         self._audit("hand back", mode=self.mode or "")
         self.mode, self.extra, self.interlock_on, self.row_rules_on = None, [], True, True
+        self.halt_override = ()
         return "Handed back." if self.automation(self.cab) else "No mode: the controls are locked."
 
     def tick(self) -> str:
@@ -365,6 +421,7 @@ class ThrottleSession:
         else:
             self.mode, self.extra, self.interlock_on = None, [], True
         self.row_rules_on = True
+        self.halt_override = ()
         self._audit("timed out", mode=old or "")
         return f"{old} timed out after {limit / 60:.0f} min idle" + (f": back to {self.mode}." if self.mode else ".")
 
@@ -391,18 +448,22 @@ class ThrottleSession:
         elif forward is None:
             forward = old_forward
         turning = forward != old_forward or (travel is not None and forward != travel)
+        caution = ""
         if speed > 0 and (speed > old_speed or turning):
             if able.block_protection:
                 self.wanted[cab] = (speed, forward)
-                why = tm.refuse_speed(self.mode, self.driven(cab, forward))
+                ahead = self.driven(cab, forward)
+                why = tm.refuse_speed(self.mode, ahead)
                 self.wanted[cab] = (old_speed, old_forward)
                 if why:
                     return False, f"Refused: {why}."
+                caution = tm.unknown_ahead(ahead)
             why = self.row_refusal(cab, speed, forward)
             if why:
                 return False, why.rstrip(".") + "."
         self.wanted[cab] = (speed, forward)
-        return self._send(tm.cmd_speed(cab, speed, forward), f"{cab} speed {speed} {'FWD' if forward else 'REV'}")
+        ok, text = self._send(tm.cmd_speed(cab, speed, forward), f"{cab} speed {speed} {'FWD' if forward else 'REV'}")
+        return ok, text + (f"  Warning: {caution}." if caution else "")
 
     def stop(self, cab: int) -> Tuple[bool, str]:
         """Speed 0 is always allowed, in any mode."""
@@ -640,6 +701,10 @@ def run(args) -> int:
                       + _span("Nothing is sent to the CSB1. What would be sent is listed at the bottom and logged. "
                               "Arming the throttle is a separate, reviewed change.", AMBER))
     left.pack_start(banner, False, False, 0)
+    halt_label = Gtk.Label(xalign=0)               # a detection no train accounts for: shown while halted
+    halt_label.set_line_wrap(True)
+    halt_label.set_no_show_all(True)
+    left.pack_start(halt_label, False, False, 4)
     yield_label = Gtk.Label(xalign=0)              # right of way: shown only while this loco gives way
     yield_label.set_line_wrap(True)
     yield_label.set_no_show_all(True)
@@ -736,6 +801,15 @@ def run(args) -> int:
     left.pack_start(row_row, False, False, 0)
 
     section("DEBUG")
+    halt_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)   # shown only in debug while halted
+    halt_confirm = Gtk.Entry(placeholder_text=f"type {tm.CONFIRM_WORD}")
+    halt_button = Gtk.Button(label="Override HALT for the locos driven here")
+    halt_row.pack_start(halt_confirm, False, False, 0)
+    halt_row.pack_start(halt_button, False, False, 0)
+    halt_row.set_no_show_all(True)
+    halt_confirm.show()
+    halt_button.show()
+    left.pack_start(halt_row, False, False, 0)
     raw_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     raw = Gtk.Entry(placeholder_text="raw DCC-EX command, e.g. <s>")
     raw.set_width_chars(28)
@@ -848,6 +922,13 @@ def run(args) -> int:
             needs = (" · password" if option.password else " · no password") + (" + CONFIRM" if option.confirm else "")
             note.set_markup(_span(option.reason + needs, None if option.available else DIM))
         able = session.abilities()
+        halted = session.halt()
+        if halted:
+            halt_label.set_markup(_span(f" {halted} ", "#FFFFFF", True, "large", background=RED))
+            halt_label.show()
+        else:
+            halt_label.hide()
+        halt_row.set_visible(bool(halted) and able.raw and not halted.endswith(HALT_OVERRIDDEN))
         yielding = session.yielding(args.loco)
         if yielding:
             yield_label.set_markup(_span(f" {yielding} ", "#FFFFFF", True, "x-large", background=RED))
@@ -984,6 +1065,13 @@ def run(args) -> int:
         act(ok, text)
 
     raw_send.connect("clicked", raw_clicked)
+
+    def halt_clicked(_b) -> None:
+        ok, text = session.override_halt(halt_confirm.get_text())
+        halt_confirm.set_text("")
+        act(ok, text)
+
+    halt_button.connect("clicked", halt_clicked)
     raw.connect("changed", lambda e: raw_verdict.set_markup(
         _span("{}: {}".format(*tm.classify_raw(e.get_text())), DIM) if e.get_text().strip() else ""))
     add_button.connect("clicked", lambda _b: act(*session.add_loco(int(add_combo.get_active_text())))

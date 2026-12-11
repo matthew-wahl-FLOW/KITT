@@ -79,6 +79,20 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(tm.refuse_speed(tm.DEBUG, tm.Driven(645, 30, "west_curve", "north_main", True)), "")
         self.assertEqual(tm.refuse_speed(tm.DEBUG, tm.Driven(645, 0, None, None, None)), "")    # stopping: always
 
+    def test_unknown_occupancy_by_hand_with_a_warning_never_automatic(self) -> None:
+        """Owner, 2026-12-11: UNKNOWN may be entered by hand (every throttle mode) with a warning."""
+        unknown = tm.Driven(645, 30, "west_curve", "north_main", None, True)
+        for mode in tm.MODES:
+            self.assertEqual(tm.refuse_speed(mode, unknown), "", mode)
+        self.assertIn("not known to be clear", tm.refuse_speed(tm.FULL, unknown, automatic=True))
+        self.assertIn("not known to be clear", tm.refuse_speed(None, unknown))           # no mode: no driving
+        self.assertIn("UNKNOWN", tm.unknown_ahead(unknown))
+        self.assertIn("UNKNOWN", tm.warnings([unknown])[0])
+        occupied = tm.Driven(645, 30, "west_curve", "north_main", False)
+        self.assertEqual(tm.unknown_ahead(occupied), "")
+        for mode in tm.MODES:
+            self.assertTrue(tm.refuse_speed(mode, occupied), mode)                         # never: known occupied
+
     def test_every_turnout_throw_needs_its_ir_sensor_clear(self) -> None:
         free = {"west_curve": "free"}
         for mode in (tm.FULL, tm.DEBUG):
@@ -414,6 +428,71 @@ class SessionTests(unittest.TestCase):
         self.clock.t += tm.IDLE_TIMEOUT_S[tm.FULL] + 1
         self.session.tick()
         self.assertIsNone(self.session.mode)
+
+    def test_by_hand_into_an_unknown_block_with_a_warning(self) -> None:
+        """Today's test track: only the west curve has a detector, so the blocks ahead are UNKNOWN."""
+        state = lm.MonitorState()
+        state.layout = lay.LayoutState(lay.load_layout(OVAL))
+        for line in ["<H 1 0>", "<H 2 0>", "<H 3 0>", "<H 4 0>"]:
+            state.layout.update("csb1", "rx", line, 1.0)
+        session = tg.ThrottleSession(6313, state, {}, {}, gate(self.clock), None, self.clock)
+        session.password_ok = True
+        session.location = lambda cab: llo.Location("west_curve", "test", "south_main") if cab == 6313 \
+            else llo.Location(None, "unknown")
+        state.ingest(lm.Event(ts=self.clock.t, link="csb1", dir="rx", line="<l 6313 0 128 0>"))
+        for mode in (tm.FULL, tm.DEBUG):
+            session.leave()
+            self.assertTrue(session.choose(mode, GOOD, "CONFIRM")[0], mode)
+            session.stop(6313)
+            ok, text = session.set_speed(6313, 20, True)
+            self.assertTrue(ok, text)
+            self.assertIn("UNKNOWN", text)
+            self.assertIn("north_main", text)
+            self.assertTrue(any("UNKNOWN" in w for w in session.warnings()), mode)
+
+    def test_a_detection_no_train_accounts_for_halts_until_overridden_in_debug(self) -> None:
+        self.feed("<l 6313 0 128 0>")
+        self.place(c6313=("west_curve", "south_main"))                    # heading north
+        self.state.layout.update("csb1", "rx", "<Q 102>", self.clock.t)   # east curve: nobody there
+        self.assertTrue(self.session.choose(tm.FULL, GOOD)[0])
+        self.assertIn("HALT", self.session.halt())
+        ok, text = self.session.set_speed(6313, 20, True)
+        self.assertFalse(ok)
+        self.assertIn("HALT", text)
+        self.assertIn("<!>", text)
+        self.assertFalse(self.session.override_halt("CONFIRM")[0])        # not outside throttle debug
+        self.assertTrue(self.session.stop(6313)[0])                       # stopping always works
+        self.assertTrue(self.session.choose(tm.DEBUG, GOOD, "CONFIRM")[0])
+        self.assertTrue(self.session.set_row_rules(False)[0])
+        self.assertIn("HALT", self.session.set_speed(6313, 20, True)[1])  # rules off does not skip a halt
+        self.assertIn("HALT", self.session.raw("<t 6313 20 1>")[1])
+        self.assertFalse(self.session.override_halt("")[0])               # CONFIRM needed
+        ok, text = self.session.override_halt("CONFIRM")
+        self.assertTrue(ok, text)
+        self.assertIn("east_curve", text)
+        self.assertIn("Overridden", self.session.halt())                  # still shown: KITT stays halted
+        ok, text = self.session.set_speed(6313, 20, True)
+        self.assertTrue(ok, text)
+        self.session.leave()
+        self.assertEqual(self.session.halt_override, ())                  # the override ends with debug
+        self.assertNotIn("Overridden", self.session.halt())
+        records = [json.loads(line) for line in self.audit.read_text().splitlines()]
+        self.assertTrue(any(r["action"] == "halt override" and r["blocks"] == ["east_curve"] for r in records))
+
+    def test_a_meet_keeps_its_yielder_when_the_types_change(self) -> None:
+        self.session.roster = {6313: SimpleNamespace(name="", tag="", train_type="freight"),
+                               688: SimpleNamespace(name="", tag="", train_type="beer")}
+        self.feed("<l 6313 0 128 0>")
+        self.feed("<l 688 0 160 0>")
+        self.place(c6313=("west_curve", "south_main"), c688=("east_curve", "south_main"))
+        self.session.ir_clear = {t: True for t in ("T1", "T2", "T3", "T4")}
+        self.assertTrue(self.session.choose(tm.SEMI)[0])
+        self.assertIn("to 688", self.session.yielding(6313))
+        self.assertTrue(self.session.meets)
+        self.session.roster = {6313: SimpleNamespace(name="", tag="", train_type="beer"),     # an admin swaps
+                               688: SimpleNamespace(name="", tag="", train_type="freight")}
+        self.assertIn("to 688", self.session.yielding(6313))              # kept until both are clear
+        self.assertEqual(self.session.yielding(688), "")
 
     def test_audit_never_holds_the_password(self) -> None:
         self.session.choose(tm.FULL, "wrong")

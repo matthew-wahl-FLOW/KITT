@@ -36,7 +36,19 @@ python3 -m services.pi_services.throttle_gui --loco 6313
   Off only for the locos driven in debug with the rules switched off.
 - **Reversing:** block protection checks the block the loco would actually enter. Asked to run
   against the way it is heading, the block behind it is checked. When KITT does not know which
-  decoder direction is which way (no direction reported), the blocks at both ends must be clear.
+  decoder direction is which way (no direction reported), the blocks at both ends must be clear
+  (or UNKNOWN, with a warning).
+- **UNKNOWN occupancy (2026-12-11):** a block with no detector, or no reading yet, may be entered
+  in any throttle mode, because a person is driving. The window warns ("... whose occupancy is
+  UNKNOWN ... drive at caution") in the reply and the warning list. A block known to be occupied is
+  still refused in every mode.
+- **HALT (2026-12-11):** when a detector reports a train where no train is accounted for, a red
+  HALT banner appears and every speed-up is refused in every mode, debug with the rules off
+  included. Stopping always works. Throttle debug alone may override it for the locos it drives:
+  type CONFIRM and press "Override HALT for the locos driven here". The halted blocks are then
+  treated as occupied, the banner stays (KITT is still halted), the override is logged and it ends
+  when debug ends. Clearing the halt for KITT needs an admin acknowledgement in admin mode
+  (placeholder: not built yet, so nothing can clear it from KITT LINK today).
 - **Semi-auto direction:** the loco runs in the direction it last reported. Until it has reported
   one, semi-auto cannot start it.
 - **Debug:** extra locos can be added, and a warning appears when any moving loco heads into a block
@@ -59,10 +71,14 @@ three modes. This page says how, and what stays protected in every mode.
   the dispatcher's checks and (if switched off) the right-of-way rules. It never overrides the
   e-stop, the stop sequence or power-off on a fault. Every debug action is logged.
 - **Changed 2026-12-10: no mode enters an occupied block, debug included.** Before, debug also
-  overrode block protection. Now the throttle refuses speed into a block that is not known to be
-  clear in every mode, and so do debug's raw `<t …>` speed commands. Stopping is always allowed.
-  Until detectors and RFID tags report where locos are, this means debug cannot raise a loco's
-  speed either.
+  overrode block protection. Now the throttle refuses speed into a block known to be occupied in
+  every mode, and so do debug's raw `<t …>` speed commands. Stopping is always allowed. A loco
+  whose location is not known still cannot be sped up.
+- **Changed 2026-12-11: UNKNOWN occupancy.** A block whose occupancy is UNKNOWN may be entered by
+  hand (semi-auto, full control, throttle debug) with a clear warning. Anything automatic
+  (scheduled runs, right-of-way diverts, beer runs) needs known occupancy for every block it uses.
+- **New 2026-12-11: a detection no train accounts for halts everything** (see HALT above). The
+  would-be action is "stop every loco" (`<!>`); track power stays on.
 - **New 2026-12-10: every turnout throw needs the turnout's IR foul sensor to say it is clear**, in
   every mode, debug and raw `<T id 0|1>` commands included, and with the interlock off. The sensors
   are not fitted yet. No reading counts as fouled, so every throw is refused for now.
@@ -110,7 +126,8 @@ KITT LINK (view only)  --click a loco-->  starts the Throttle window (its own pr
 | Route / turnouts | KITT keeps them | throw by hand | throw by hand |
 | IR foul sensor must confirm a turnout clear before it moves | **always** | **always** | **always** |
 | Turnout interlock (no throw under an occupied or reserved route) | on | on; off only after the password again | off |
-| Block protection (never into a block not known to be clear) | **always** | **always** | **always** (changed 2026-12-10) |
+| Block protection (never into a block known to be occupied; UNKNOWN only with a warning) | **always** | **always** | **always** (changed 2026-12-10, 2026-12-11) |
+| HALT on a detection no train accounts for | **always** | **always** | **always**; may be overridden with CONFIRM for the locos driven here |
 | Right-of-way rules (give way, no overtaking) | on | on | on; may be switched off |
 | Signals (stop before a red) | on | on | off |
 | Raw DCC-EX commands | no | no | three tiers, logged (below); speed, turnout and route-start commands still checked |
@@ -138,8 +155,17 @@ nothing and throws nothing. The Throttle window uses it for the YIELDING banner.
   passing place gives way; if both are as close, or it can't be worked out, the lower loco number
   gives way. No free passing place between them: both hold.
 - **Same direction:** no overtaking. The follower waits behind.
-- **Never into an occupied block**, in every mode and with the rules off. A block that is not known
-  to be clear counts as occupied.
+- **Never into an occupied block**, in every mode and with the rules off. A block whose occupancy
+  is UNKNOWN may be entered only by a train driven by hand (`Train.manual`), and its plan carries a
+  warning (`TrainPlan.warning`). Automatic moves, and every passing place used for giving way, need
+  blocks known to be clear (2026-12-11).
+- **HALT on a detection no train accounts for (2026-12-11).** A block reporting OCCUPIED that no
+  train accounts for halts the plan: every train holds, nothing is thrown, and `Plan.halt` gives
+  the red-banner text ("Would stop every loco (`<!>`); track power stays on"). A train accounts
+  for its own block and, while it moves on, the block directly behind it through the turnouts as
+  set (its tail). A train KITT has lost may explain one group of neighbouring detections; more
+  groups than lost trains halt too. Blocks an admin has acknowledged are passed in `acknowledged`
+  and are then plain obstacles. The admin acknowledgement itself is not built yet (placeholder).
 - **A turnout moves only when its IR foul sensor confirms it clear.** Unknown counts as fouled: the
   plan then holds the train that needed the throw and says why.
 - **A train KITT can't place, or whose direction it doesn't know,** blocks both ways: the others
@@ -150,10 +176,16 @@ nothing and throws nothing. The Throttle window uses it for the YIELDING banner.
   next block and needs no turnout thrown. A train behind it still waits (no overtaking).
 - **Passed:** two trains on the two tracks of one passing place are passing each other. Once they
   have left it, a meeting round the far side of the loop is planned as a new one.
+- **A meet keeps its decision (2026-12-11).** Every plan returns the meets it is resolving
+  (`Plan.meets`); the caller passes them into the next `plan()` (the simulator and the Throttle
+  window do). Until both trains are clear of each other, the same train gives way on the same
+  track, whatever the priorities are now, so a priority change never flips a yield or re-throws a
+  turnout. The new priorities apply from the next meet, and the plan notes it.
 - Speed zones in `automation.toml` still apply.
 
 With today's layout (one detector, no RFID tags, no IR sensors) nothing is known well enough for
-any train to be sent anywhere, so every plan holds. Run a scenario on the oval without hardware:
+any automatic move, so those plans hold; a loco driven by hand may go into the UNKNOWN blocks with a
+warning, and no turnout can be thrown. Run a scenario on the oval without hardware:
 
 ```python
 from services.pi_services import link_layout as lay, right_of_way as rw

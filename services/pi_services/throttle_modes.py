@@ -12,9 +12,14 @@ Modes:
   Turnout interlock and block protection stay on (switching the interlock off asks for the password
   again). Pi login password.
 - DEBUG: any loco, several at once. Overrides the software safeties, never the e-stop, and (owner,
-  2026-12-10) never block protection: no mode may drive a loco into a block that is not known to be
-  clear. Only debug may switch the right-of-way rules off. Raw DCC-EX commands in three tiers. Pi
-  login password and a typed confirmation.
+  2026-12-10) never block protection: no mode may drive a loco into a block known to be occupied.
+  Only debug may switch the right-of-way rules off. Raw DCC-EX commands in three tiers. Pi login
+  password and a typed confirmation.
+
+Unknown occupancy (owner, 2026-12-11): every throttle mode is driving by hand, so a loco may go into a
+block whose occupancy is UNKNOWN (no detector, or no reading yet), with a clear warning. Anything
+automatic (scheduled runs, right-of-way diverts, beer runs) needs known occupancy: ``refuse_speed``
+with ``automatic=True`` refuses UNKNOWN too.
 
 Every turnout throw, in every mode, also needs the turnout's IR foul sensor to confirm it clear.
 Those sensors are not fitted yet, so an unknown reading counts as fouled and the throw is refused.
@@ -51,8 +56,8 @@ class ModeOption:
 
 
 SEMI_FREE_RUNNING = "speed and sound only (it keeps its direction); KITT keeps the turnouts and the safety rules"
-DEBUG_REASON = ("overrides the software safeties, but never the e-stop, never enters a block not known to be "
-                "clear, and turnouts still need their IR sensor.")
+DEBUG_REASON = ("overrides the software safeties, but never the e-stop, never enters a block known to be "
+                "occupied, and turnouts still need their IR sensor.")
 
 
 def mode_options(on_automation: bool, password_works: bool = True) -> List[ModeOption]:
@@ -83,7 +88,7 @@ class Abilities:
     interlock_switch: bool    # may switch the turnout interlock off (asks for the password again)
     raw: bool
     several_locos: bool
-    block_protection: bool    # refuse speed into a block that is not clear: on in every mode
+    block_protection: bool    # refuse speed into a block known to be occupied: on in every mode
     speed_note: str = ""
     row_switch: bool = False  # may switch the right-of-way rules off: debug only
 
@@ -311,6 +316,15 @@ class Driven:
     block: Optional[str]
     next_block: Optional[str]          # the first block ahead, from link_locos.paths
     next_clear: Optional[bool]         # None: not known
+    next_unknown: bool = False         # next_block is on the track but its occupancy is UNKNOWN (no reading)
+
+
+def unknown_ahead(d: Driven) -> str:
+    """The warning for a loco driven by hand into a block whose occupancy is UNKNOWN, or ""."""
+    if not d.next_unknown or d.next_clear is True or not d.next_block:
+        return ""
+    return (f"{d.cab} is heading into {d.next_block}, whose occupancy is UNKNOWN (no detector reading): KITT "
+            f"cannot see a train there. Allowed only because it is driven by hand: drive at caution")
 
 
 def warnings(driven: Sequence[Driven]) -> List[str]:
@@ -323,6 +337,8 @@ def warnings(driven: Sequence[Driven]) -> List[str]:
             continue
         if d.next_block and d.next_block in taken and taken[d.next_block] != d.cab:
             out.append(f"{d.cab} is heading into {d.next_block}, where {taken[d.next_block]} is")
+        elif unknown_ahead(d):
+            out.append(unknown_ahead(d))
         elif d.next_clear is False:
             out.append(f"{d.cab} is heading into {d.next_block}, which is occupied or not known to be clear")
         elif d.block is None:
@@ -330,16 +346,20 @@ def warnings(driven: Sequence[Driven]) -> List[str]:
     return out
 
 
-def refuse_speed(mode: str, d: Driven) -> str:
+def refuse_speed(mode: str, d: Driven, automatic: bool = False) -> str:
     """Why a speed above 0 would be refused under block protection, or "". Applies in every mode,
-    debug included (owner, 2026-12-10): never into a block that is not known to be clear."""
+    debug included (owner, 2026-12-10): never into a block known to be occupied. A block whose
+    occupancy is UNKNOWN is allowed when driven by hand in a throttle mode, with a warning
+    (``unknown_ahead``); ``automatic`` (no one driving) refuses it (owner, 2026-12-11)."""
     if d.speed <= 0:
         return ""
     if d.block is None:
         return f"{d.cab}'s location is not known, so the block ahead cannot be checked"
-    if d.next_clear is not True:
-        return f"the block ahead of {d.cab} ({d.next_block or 'unknown'}) is not known to be clear"
-    return ""
+    if d.next_clear is True:
+        return ""
+    if unknown_ahead(d) and not automatic and mode in MODES:
+        return ""
+    return f"the block ahead of {d.cab} ({d.next_block or 'unknown'}) is not known to be clear"
 
 
 def refuse_turnout(mode: str, interlock_on: bool, turnout_block: Optional[str], block_states: Dict[str, str],

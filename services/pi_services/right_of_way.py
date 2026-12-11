@@ -16,7 +16,19 @@ bypass.
 Rules (owner, 2026-12-10):
 
 - **Never enter an occupied block.** Absolute: in every mode, debug included, and with the
-  right-of-way rules off. A block whose state is unknown is not clear, so it is not entered either.
+  right-of-way rules off.
+- **Unknown occupancy (owner, 2026-12-11).** A block whose occupancy is UNKNOWN (no detector, or no
+  reading) may be entered only by a train driven by hand (``manual=True``: semi-auto, full control or
+  throttle debug), and its plan then carries a warning. Anything automatic (scheduled runs,
+  right-of-way diverts, beer runs) needs every block it uses known to be clear, so a passing place is
+  used for giving way only when both its tracks are known clear.
+- **Unaccounted detection halts (owner, 2026-12-11).** A block reporting OCCUPIED where no train is
+  accounted for halts everything: every train holds, nothing is thrown, and ``Plan.halt`` says why.
+  The would-be action is "stop every loco" (``<!>``); track power stays on. A train is accounted for
+  in its own block and, while it moves on, in the block directly behind it (its tail may still be
+  there). A train whose location is not known may explain one group of neighbouring detections; more
+  groups than lost trains halts too. The halt clears only when an admin acknowledges the detection in
+  admin mode: the caller passes those blocks in ``acknowledged``, and they are then plain obstacles.
 - **Every turnout throw needs the turnout's IR foul sensor to say it is clear.** Those sensors are
   not fitted yet: a missing or unknown reading counts as fouled, so no throw is planned and the
   train that needed it holds, with the reason.
@@ -32,14 +44,23 @@ Rules (owner, 2026-12-10):
   taken to be in any occupied (or unknown) block no other train accounts for.
 - **Right-of-way rules off:** allowed only in debug, and only for the trains driven in debug
   (``debug=True``): every other train keeps its rules. That train then never gives way and may pass
-  others, but still never enters a block that is not clear and never needs a turnout thrown that
-  is not confirmed clear. Off outside debug is ignored, with a note.
+  others, but still never enters a block that is occupied or holds a train (UNKNOWN only by hand,
+  with a warning) and never needs a turnout thrown that is not confirmed clear. Off outside debug is
+  ignored, with a note.
 - **A stopped train** (``moving=False``) is an obstacle, not a train on the move: it takes part in no
   head-on meeting, is given no next block, claims nothing and needs no turnout thrown. A train behind
   it still waits (no overtaking), and nothing enters its block.
 - **Passed:** two trains on the two tracks of one passing place are passing each other. Neither looks
   past its own passing place for the other, so a meeting round the far side of a loop is planned as a
   new meeting once they have left it.
+- **A meet keeps its decision (owner, 2026-12-11).** Every plan returns the meets it is resolving
+  (``Plan.meets``); pass them into the next ``plan()``. While the two trains are still heading towards
+  each other, or passing each other in the passing place, the same train keeps giving way on the same
+  track, whatever the priorities are now, so a priority change never flips a yield or re-throws a
+  turnout. The change applies from the next meet. A meet is forgotten once the trains no longer face
+  each other (they have passed, or one has turned away), once its passing place is no longer between
+  them (meeting again round the far side of the loop is a new meet), or when the train giving way has
+  its rules switched off in debug.
 
 Speed zones (automation.toml) are not handled here: the throttle still applies them.
 
@@ -89,6 +110,8 @@ class Train:
     rules_enabled: bool = True           # right-of-way rules for this train; off is honoured only in debug
     debug: bool = False                  # driven in the throttle's debug mode
     kind: str = ""                       # train type word, for messages
+    manual: bool = False                 # driven by hand (semi-auto, full control, throttle debug): may
+                                         # enter a block whose occupancy is UNKNOWN, with a warning
 
     @property
     def label(self) -> str:
@@ -106,6 +129,33 @@ class TrainPlan:
     bypass: Optional[str] = None                  # the passing track it is heading for, when giving way
     yields_to: Optional[int] = None               # the train it is giving way to
     reason: str = ""
+    warning: str = ""                             # e.g. going by hand into a block whose occupancy is UNKNOWN
+
+
+@dataclass(frozen=True)
+class Meet:
+    """A head-on meet being resolved: who gives way, and on which passing track. Passed back into the
+    next plan() so the decision holds until both trains are clear of each other."""
+
+    winner: int
+    yielder: int
+    section: Optional[str] = None                 # Section.name; None while both hold (no free passing place)
+    track: Optional[str] = None                   # the yielder's track in that section
+
+    @property
+    def pair(self) -> FrozenSet[int]:
+        return frozenset((self.winner, self.yielder))
+
+
+HALT_COMMAND = "<!>"                              # the would-be action on a halt: stop every loco, power stays on
+
+
+def halt_text(blocks: Sequence[str]) -> str:
+    """The red-banner text for a halt on unaccounted detections in ``blocks``."""
+    names = ", ".join(blocks)
+    verb = "reports" if len(blocks) == 1 else "report"
+    return (f"HALT: {names} {verb} a train, and no train is accounted for there. Would stop every loco "
+            f"({HALT_COMMAND}); track power stays on. An admin must acknowledge it in admin mode to clear it.")
 
 
 @dataclass(frozen=True)
@@ -114,6 +164,9 @@ class Plan:
     throws: Tuple[Tuple[str, str, int], ...] = ()     # (turnout, position, for cab): only confirmed-clear ones
     notices: Tuple[str, ...] = ()                     # "688 yields right of way to 6313"
     notes: Tuple[str, ...] = ()
+    halt: str = ""                                    # set: everything holds (red banner, admin acknowledgement)
+    unaccounted: Tuple[str, ...] = ()                 # the blocks behind a halt
+    meets: Tuple[Meet, ...] = ()                      # pass into the next plan(): decisions in progress
 
     def get(self, cab: int) -> Optional[TrainPlan]:
         return self.trains.get(cab)
@@ -292,7 +345,7 @@ def _ahead(topo: Topology, train: Train, placed: Sequence[Train]) -> Tuple[List[
 class _Planner:
     def __init__(self, topo: Topology, trains: Sequence[Train], occupancy: Mapping[str, str],
                  turnouts: Mapping[str, Optional[str]], ir_clear: Mapping[str, Optional[bool]],
-                 rules_on: bool, debug: bool) -> None:
+                 rules_on: bool, debug: bool, meets: Sequence[Meet] = (), acknowledged: Sequence[str] = ()) -> None:
         self.topo = topo
         self.trains = list(trains)
         self.occupancy = dict(occupancy)
@@ -308,6 +361,10 @@ class _Planner:
         self.located = {t.cab: t for t in self.trains if t.block is not None and t.leaving is not None}
         self.train_blocks = {t.block: t.cab for t in self.trains if t.block is not None}
         self.keep_out: Dict[str, str] = {}        # block -> why trains with the rules on keep out of it
+        self.acknowledged = frozenset(acknowledged)
+        self.meets_in: Dict[FrozenSet[int], Meet] = {m.pair: m for m in meets}
+        self.meets_out: Dict[FrozenSet[int], Meet] = {}
+        self.facing: Set[FrozenSet[int]] = set()  # pairs still heading towards, or passing, each other
         for train in self.trains:
             if not train.rules_enabled and not train.debug:
                 self.notes.append(f"Right-of-way rules stay on for {train.cab}: they can be switched off only "
@@ -321,7 +378,54 @@ class _Planner:
         return self.rules_on and train.rules_enabled
 
     def clear(self, block: str) -> bool:
+        """Known clear: what anything automatic (and every passing place used for giving way) needs."""
         return self.occupancy.get(block, UNKNOWN) == CLEAR and block not in self.train_blocks
+
+    def unknown(self, block: str) -> bool:
+        return self.occupancy.get(block, UNKNOWN) == UNKNOWN
+
+    def enterable(self, train: Train, block: str) -> bool:
+        """Whether ``train`` may go into ``block``: known clear, or (driven by hand only) UNKNOWN. Never a
+        block reported occupied or holding a train."""
+        if self.clear(block):
+            return True
+        return train.manual and self.unknown(block) and block not in self.train_blocks
+
+    # detections no train accounts for
+    def _tail_blocks(self, train: Train) -> Set[str]:
+        """The blocks directly behind ``train``, through the turnouts as set (either leg where a turnout's
+        position is not known): its tail may still be there. Both ends when its direction is not known."""
+        ends = [_other(train.leaving)] if train.leaving is not None else list(sig.BLOCK_ENDS)
+        out: Set[str] = set()
+        for end in ends:
+            for route in self.topo.routes(train.block, end):
+                if all(self.turnouts.get(t) in (None, pos) for t, pos in route.needs):
+                    out.add(route.block)
+        return out
+
+    def unaccounted(self) -> List[str]:
+        """Blocks reporting OCCUPIED that no train accounts for (and no admin has acknowledged), when
+        the trains KITT has lost cannot explain them all."""
+        accounted: Set[str] = set(self.train_blocks)
+        for train in self.trains:
+            if train.block is not None and train.block in self.topo.blocks:
+                accounted |= self._tail_blocks(train)
+        found = sorted(b for b in self.topo.blocks
+                       if self.occupancy.get(b) == OCCUPIED and b not in accounted and b not in self.acknowledged)
+        lost = sum(1 for t in self.trains if t.block is None)
+        if not found or lost == 0:
+            return found
+        groups = 0                                 # one lost train may span neighbouring blocks
+        left = set(found)
+        while left:
+            groups += 1
+            todo = [left.pop()]
+            while todo:
+                block = todo.pop()
+                near = self.topo.neighbours(block) & left
+                left -= near
+                todo += list(near)
+        return [] if groups <= lost else found
 
     def why_not_clear(self, block: str) -> str:
         if block in self.train_blocks:
@@ -358,6 +462,7 @@ class _Planner:
                 if other.cab == train.cab or self.topo.node(other.block) != here:
                     continue
                 if self.topo.gate(other.block, other.leaving) != self.topo.gate(train.block, train.leaving):
+                    self.facing.add(frozenset((train.cab, other.cab)))
                     continue                                     # passing each other in a passing place
                 pair = frozenset((train.cab, other.cab))
                 if pair in done:
@@ -377,9 +482,10 @@ class _Planner:
                         self.directives[train.cab].append(_Directive(
                             WAIT, f"{train.cab} waits behind {other.cab}: no overtaking"))
                     continue
+                pair = frozenset((train.cab, other.cab))
+                self.facing.add(pair)
                 if not (train.moving and other.moving):
                     continue                     # a stopped train is an obstacle (block protection), not a meeting
-                pair = frozenset((train.cab, other.cab))
                 if pair not in done:
                     done.add(pair)
                     self.meet(train, other, nodes)
@@ -406,24 +512,30 @@ class _Planner:
             section = self.topo.section(nodes[i])
             if section is None:
                 continue
-            if yielder.block in section.tracks:
-                ytrack = yielder.block
-                ok = self._usable(section.other(ytrack))
-            elif winner.block in section.tracks:
-                ytrack = section.other(winner.block)
-                ok = self._usable(ytrack)
-            else:
-                ytrack = section.bypass
-                ok = self._usable(section.bypass) and self._usable(section.main)
-            if ok:
+            ytrack = self._fit(section, yielder, winner)
+            if ytrack is not None:
                 return distance, section, ytrack, section.other(ytrack)
         return None
 
-    def meet(self, x: Train, y: Train, nodes: List[str]) -> None:
-        """x and y head towards each other; ``nodes`` runs from x's place to y's."""
+    def _fit(self, section: Section, yielder: Train, winner: Train, want: Optional[str] = None) -> Optional[str]:
+        """The yielder's track in ``section`` when the two trains can pass there now, else None.
+        ``want``: keep the yielder on this track (a meet already decided), or None."""
+        if yielder.block in section.tracks:
+            ytrack = yielder.block
+            ok = self._usable(section.other(ytrack))
+        elif winner.block in section.tracks:
+            ytrack = section.other(winner.block)
+            ok = self._usable(ytrack)
+        else:
+            ytrack = want if want in section.tracks else section.bypass
+            ok = self._usable(section.bypass) and self._usable(section.main)
+        if want is not None and ytrack != want:
+            return None
+        return ytrack if ok else None
+
+    def _decide(self, x: Train, y: Train, nodes: List[str]) -> Tuple[Train, Train, str]:
+        """(winner, yielder, why) for a new meet, from the priorities and rules now."""
         rx, ry = self.rules(x), self.rules(y)
-        if not rx and not ry:
-            return                                   # both in debug with the rules off: block protection only
         if rx and ry and _rank(x.priority) == _rank(y.priority):
             px = self._passing(nodes, x, y, True)
             py = self._passing(nodes, y, x, False)
@@ -440,15 +552,52 @@ class _Planner:
         else:
             winner, yielder = self._order(x, y)
             why = "its right-of-way rules are off (debug)" if not self.rules(winner) else "it has the higher priority"
+        return winner, yielder, why
+
+    def meet(self, x: Train, y: Train, nodes: List[str]) -> None:
+        """x and y head towards each other; ``nodes`` runs from x's place to y's. A meet already being
+        resolved (passed in from the last plan) keeps its decision: the same train gives way, on the same
+        track while that track can still be used, whatever the priorities are now."""
+        rx, ry = self.rules(x), self.rules(y)
+        if not rx and not ry:
+            return                                   # both in debug with the rules off: block protection only
+        pair = frozenset((x.cab, y.cab))
+        record = self.meets_in.get(pair)
+        if record is not None:
+            yielder = x if record.yielder == x.cab else y
+            winner = y if yielder is x else x
+            if not self.rules(yielder):
+                record = None                        # its rules are now off in debug: it never gives way
+            elif record.section is not None and record.section not in nodes:
+                record = None                        # they passed there already: this is a new meet
+        if record is not None:
+            why = "decided when this meet began, and kept until both trains are clear"
+            now_winner, _, _ = self._decide(x, y, nodes)
+            if now_winner.cab != winner.cab:
+                self.notes.append(f"The priorities changed during the meet of {winner.cab} and {yielder.cab}: "
+                                  f"{yielder.cab} keeps giving way until both are clear; the new priorities "
+                                  f"apply from the next meet.")
+        else:
+            winner, yielder, why = self._decide(x, y, nodes)
         self.notices.append(f"{yielder.cab} yields right of way to {winner.cab}")
-        found = self._passing(nodes, yielder, winner, yielder is x)
+        found = None
+        if record is not None and record.section is not None:
+            section = self.topo.section(record.section)
+            if section is not None and section.name in nodes:
+                ytrack = self._fit(section, yielder, winner, record.track)
+                if ytrack is not None:
+                    found = (0, section, ytrack, section.other(ytrack))
         if found is None:
+            found = self._passing(nodes, yielder, winner, yielder is x)
+        if found is None:
+            self.meets_out[pair] = Meet(winner.cab, yielder.cab)
             text = (f"{yielder.cab} and {winner.cab} are heading towards each other with no free passing place "
                     f"between them: both hold until one is free")
             self.directives[yielder.cab].append(_Directive(HOLD, text, yields_to=winner.cab))
             self.directives[winner.cab].append(_Directive(HOLD, text))
             return
         _, section, ytrack, wtrack = found
+        self.meets_out[pair] = Meet(winner.cab, yielder.cab, section.name, ytrack)
         where = (f"stays in {ytrack}" if yielder.block == ytrack else f"into {ytrack} to hold there")
         self.directives[yielder.cab].append(_Directive(
             DIVERT, f"{yielder.cab} gives way to {winner.label} ({why}): {where} until {winner.cab} has passed",
@@ -477,12 +626,20 @@ class _Planner:
             return sum(self.turnouts.get(t) != pos for t, pos in r.needs)
 
         def key(r: Route):
-            ok = self.clear(r.block) and not (self.rules(train) and r.block in self.keep_out)
-            return (not ok, throws(r), sum(p != STRAIGHT for _, p in r.needs), r.block)
+            ok = self.enterable(train, r.block) and not (self.rules(train) and r.block in self.keep_out)
+            return (not ok, throws(r), not self.clear(r.block), sum(p != STRAIGHT for _, p in r.needs), r.block)
 
         return min(routes, key=key) if routes else None
 
+    def _halted(self, blocks: List[str]) -> Plan:
+        text = halt_text(blocks)
+        trains = {t.cab: TrainPlan(t.cab, HOLD, False, reason=text) for t in self.trains}
+        return Plan(trains, (), (), tuple(self.notes) + (text,), text, tuple(blocks), tuple(self.meets_in.values()))
+
     def plan(self) -> Plan:
+        ghosts = self.unaccounted()
+        if ghosts:
+            return self._halted(ghosts)
         self.unknowns()
         self.conflicts()
         result: Dict[int, TrainPlan] = {}
@@ -535,7 +692,7 @@ class _Planner:
             if route is None:
                 result[cab] = held("the track ends ahead of it")
                 continue
-            if not self.clear(route.block):
+            if not self.enterable(train, route.block):
                 result[cab] = held(self.why_not_clear(route.block))
                 continue
             if route.block in claimed_blocks:
@@ -566,13 +723,30 @@ class _Planner:
                     throws.append((turnout, position))
                     authorised.append((turnout, position, cab))
             setting = (" once " + " and ".join(f"{t} is set {p}" for t, p in throws)) if throws else ""
+            warning = (unknown_warning(cab, route.block) if not self.clear(route.block) else "")
             result[cab] = TrainPlan(cab, DIVERT if diverting else PROCEED, True, route.block, route.entered,
-                                    route.needs, bypass, yields, lead + f"{cab} may go into {route.block}{setting}.")
-        return Plan(result, tuple(authorised), tuple(self.notices), tuple(self.notes))
+                                    route.needs, bypass, yields,
+                                    lead + f"{cab} may go into {route.block}{setting}." + (f" {warning}" if warning else ""),
+                                    warning)
+        # A meet is kept while its two trains still face (or are passing) each other: decided again this
+        # time, or carried over unchanged while one of them stands.
+        meets = dict(self.meets_out)
+        for pair, record in self.meets_in.items():
+            if pair in self.facing and pair not in meets:
+                meets[pair] = record
+        kept = tuple(meets[k] for k in sorted(meets, key=lambda k: sorted(k)))
+        return Plan(result, tuple(authorised), tuple(self.notices), tuple(self.notes), meets=kept)
+
+
+def unknown_warning(cab: int, block: str) -> str:
+    """The warning for a train driven by hand into a block whose occupancy is UNKNOWN."""
+    return (f"Warning: {block}'s occupancy is UNKNOWN (no detector reading), so KITT cannot see a train there. "
+            f"{cab} may go in only because it is driven by hand: drive at caution.")
 
 
 def plan(track, trains: Sequence[Train], occupancy: Mapping[str, str], turnouts: Mapping[str, Optional[str]],
-         ir_clear: Optional[Mapping[str, Optional[bool]]] = None, rules_on: bool = True, debug: bool = False) -> Plan:
+         ir_clear: Optional[Mapping[str, Optional[bool]]] = None, rules_on: bool = True, debug: bool = False,
+         meets: Sequence[Meet] = (), acknowledged: Sequence[str] = ()) -> Plan:
     """What every train may do next.
 
     ``track``: a link_signals.Track or a Topology. ``occupancy``: block -> CLEAR / OCCUPIED / UNKNOWN
@@ -580,9 +754,11 @@ def plan(track, trains: Sequence[Train], occupancy: Mapping[str, str], turnouts:
     ``ir_clear``: turnout -> True when its IR foul sensor confirms it clear (missing, None or False =
     fouled). ``rules_on`` False switches the right-of-way rules off for the trains with ``debug=True``
     only, and is honoured only with ``debug``. To switch them off for some debug trains only, leave
-    ``rules_on`` True and give those trains ``rules_enabled=False``."""
+    ``rules_on`` True and give those trains ``rules_enabled=False``. ``meets``: the last plan's
+    ``Plan.meets``, so meets in progress keep their decisions. ``acknowledged``: blocks whose
+    unaccounted detection an admin has acknowledged in admin mode (they are then obstacles, not a halt)."""
     topo = track if isinstance(track, Topology) else Topology(track)
-    return _Planner(topo, trains, occupancy, turnouts, ir_clear or {}, rules_on, debug).plan()
+    return _Planner(topo, trains, occupancy, turnouts, ir_clear or {}, rules_on, debug, meets, acknowledged).plan()
 
 
 # -- simulator ------------------------------------------------------------------------------
@@ -598,7 +774,7 @@ class Snapshot:
 
 def simulate(track, trains: Sequence[Train], occupancy: Mapping[str, str], turnouts: Mapping[str, Optional[str]],
              ir_clear: Optional[Mapping[str, Optional[bool]]] = None, steps: int = 8, rules_on: bool = True,
-             debug: bool = False) -> List[Snapshot]:
+             debug: bool = False, acknowledged: Sequence[str] = ()) -> List[Snapshot]:
     """Step a scenario forward one block at a time: plan, set the turnouts the plan may set, and move
     each moving train the plan lets go into its next block. Nothing real is touched."""
     topo = track if isinstance(track, Topology) else Topology(track)
@@ -609,8 +785,10 @@ def simulate(track, trains: Sequence[Train], occupancy: Mapping[str, str], turno
             occ[t.block] = OCCUPIED
     points: Dict[str, Optional[str]] = dict(turnouts)
     out: List[Snapshot] = []
+    meets: Tuple[Meet, ...] = ()
     for step in range(steps):
-        current = plan(topo, trains, occ, points, ir_clear, rules_on, debug)
+        current = plan(topo, trains, occ, points, ir_clear, rules_on, debug, meets, acknowledged)
+        meets = current.meets
         out.append(Snapshot(step, {t.cab: t.block for t in trains}, dict(points), dict(occ), current))
         for turnout, position, _ in current.throws:
             points[turnout] = position
@@ -634,4 +812,4 @@ def describe(p: Plan) -> List[str]:
     """One plain line per train, then the notices and notes."""
     lines = [f"{cab}: {tp.action}" + (f" into {tp.next_block}" if tp.speed_allowed else "") + f" - {tp.reason}"
              for cab, tp in sorted(p.trains.items())]
-    return lines + list(p.notices) + list(p.notes)
+    return lines + list(p.notices) + [n for n in p.notes if n != p.halt] + ([p.halt] if p.halt else [])
