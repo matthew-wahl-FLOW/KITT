@@ -177,21 +177,35 @@ class OrderAndUsersTests(unittest.TestCase):
 
 
 class RosterTextTests(unittest.TestCase):
-    def test_roster_rows_by_priority_with_history(self) -> None:
+    def test_roster_rows_by_priority_with_no_history_column(self) -> None:
         roster, problem = llo.load_roster(overrides=None)
         self.assertEqual(problem, "")
         rows = lad.roster_rows(roster)
         self.assertEqual([r[0] for r in rows], [3176, 6313, 645, 688])
         by_id = {r[0]: r for r in rows}
-        self.assertEqual(by_id[6313][2], "not known yet")
-        self.assertEqual(by_id[6313][5], "history not known yet")
-        self.assertIn("Wrecked at Squamish", by_id[688][5])
-        self.assertEqual(by_id[645][3:5], ("freight", "2"))
-        self.assertEqual(lad.type_cell(roster[3176]), "beer train · 1")
-        self.assertEqual(lad.type_cell(None), "not on the roster · 9")
+        self.assertEqual(by_id[6313], (6313, "Kokanee Express 1", "EMD SD40-2", "EMDX", "PRECIOUS CARGO",
+                                       "1 (highest)"))
+        self.assertEqual(by_id[645][4:], ("FREIGHT", "2"))
+        self.assertFalse(any("Squamish" in cell or "http" in cell for r in rows for cell in map(str, r)))
+        self.assertEqual(lad.type_cell(roster[3176]), "PRECIOUS CARGO · 1 (highest)")
+        self.assertEqual(lad.type_cell(None), "not on the roster · none (last)")
         self.assertIn("Serial number: 6088-08", lad.history_tooltip(roster[688]))
-        self.assertEqual([k for k, _ in lad.type_choices()], ["beer", "freight", "passenger", ""])
-        self.assertIn("MLW M420B", "\n".join(lad.loco_lines(roster)))
+        self.assertNotIn("Source:", lad.history_tooltip(roster[688]))          # sources only in admin mode
+        self.assertIn("Source: https://", lad.history_tooltip(roster[688], admin=True))
+        self.assertEqual(lad.type_choices(), [("beer", "PRECIOUS CARGO"), ("freight", "FREIGHT"),
+                                              ("passenger", "PASSENGER"), ("", "NO TYPE")])
+        lines = "\n".join(lad.loco_lines(roster))
+        self.assertIn("MLW M420B", lines)
+        self.assertIn("Priority: 1 is highest", lines)
+        self.assertIn("PRECIOUS CARGO, priority 1 (highest)", lines)
+
+    def test_audit_lines_name_the_type_of_a_type_priority_change(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = pathlib.Path(tmp) / "admin_audit.jsonl"
+            audit.write_text(json.dumps({"when": "2026-12-11T10:00:00", "by": "Pat Example", "what": "type priority",
+                                         "type": "beer", "before": 1, "after": 2}) + "\n")
+            self.assertEqual(lad.audit_lines(audit),
+                             ["2026-12-11 10:00:00  Pat Example  type priority PRECIOUS CARGO: 1 → 2"])
 
 
 if __name__ == "__main__":

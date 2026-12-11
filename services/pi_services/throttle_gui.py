@@ -167,6 +167,8 @@ class ThrottleSession:
         self.meets: Tuple[rw.Meet, ...] = ()       # meets in progress: their decisions hold until both are clear
         self.acknowledged: Tuple[str, ...] = ()     # detections an admin acknowledged (none wired in yet)
         self.halt_override: Tuple[str, ...] = ()    # throttle debug: halted blocks overridden with CONFIRM
+        self._roster_checked: Optional[float] = None    # reload_roster(): when the files were last looked at
+        self._roster_stamps: Optional[list] = None       # and their (mtime, size) then
 
     # facts about a loco
     def seen(self, cab: int) -> llo.LocoSeen:
@@ -192,6 +194,42 @@ class ThrottleSession:
             if isinstance(value, str) and value:
                 return value
         return ""
+
+    def reload_roster(self, roster_path=llo.ROSTER, overrides_path=llo.OVERRIDES, every_s: float = 2.0) -> bool:
+        """Read the roster again when roster.toml or roster_overrides.json changed (checked at most every
+        ``every_s``), so a type or priority an admin changed in KITT LINK applies to the next
+        right-of-way decision. A meet already being resolved keeps its decision (self.meets). True if
+        reloaded. A roster that cannot be read keeps the one in use."""
+        now = self.clock()
+        if self._roster_checked is not None and now - self._roster_checked < every_s:
+            return False
+        self._roster_checked = now
+        stamps = []
+        for path in (roster_path, overrides_path):
+            try:
+                stat = pathlib.Path(path).stat()
+                stamps.append((stat.st_mtime_ns, stat.st_size))
+            except OSError:
+                stamps.append(None)
+        first = self._roster_stamps is None
+        if stamps == self._roster_stamps:
+            return False
+        self._roster_stamps = stamps
+        if first:
+            return False                  # the roster given at start is the one these files describe
+        roster, _problem = llo.load_roster(roster_path, overrides_path)
+        if not roster:
+            return False
+        self.roster = roster
+        return True
+
+    def priority(self, cab: int) -> Optional[int]:
+        """The loco's right-of-way priority (1 highest; None = none, last): from the roster with what an
+        admin changed in KITT LINK (the type's priority, or the loco's own), else from its type word."""
+        entry = self.roster.get(cab) if self.roster else None
+        if isinstance(entry, llo.RosterLoco):
+            return llo.row_priority(entry)
+        return rw.priority_of(self.kind(cab))
 
     def travel_forward(self, cab: int) -> Optional[bool]:
         """The decoder direction the loco last reported (True: forward), which is the direction that
@@ -237,7 +275,7 @@ class ThrottleSession:
             if driven and leaving is not None and travel is not None and forward != travel:
                 leaving = "B" if leaving == "A" else "A"            # driven the other way: it turns round
             kind = self.kind(cab)
-            trains.append(rw.Train(cab, rw.priority_of(kind), where.block, leaving, moving,
+            trains.append(rw.Train(cab, self.priority(cab), where.block, leaving, moving,
                                    not (driven and debug_off), driven and self.mode == tm.DEBUG, kind,
                                    manual=driven and self.mode in tm.MODES))
         occupancy = {name: {lay.OCCUPIED: sig.OCCUPIED, lay.FREE: sig.CLEAR}.get(layout.block_state(name), sig.UNKNOWN)
@@ -881,8 +919,8 @@ def run(args) -> int:
         from services.pi_services import link_monitor_gui as gui
 
         now = time.time()
-        focus, note = gui.loco_focus(state, roster, args.loco, now)
-        svg = lp.styled_svg(plan_text, state.layout, focus, gui.loco_marks(state, roster, now, args.loco))
+        focus, note = gui.loco_focus(state, session.roster, args.loco, now)
+        svg = lp.styled_svg(plan_text, state.layout, focus, gui.loco_marks(state, session.roster, now, args.loco))
         alloc = plan_box.get_allocation()
         key = (svg, (alloc.width, alloc.height))
         if key != ui["plan"] and alloc.width > 10 and alloc.height > 10:
@@ -1114,6 +1152,7 @@ def run(args) -> int:
         events = tail.drain()
         for event in events:
             state.ingest(event)
+        session.reload_roster()           # priorities changed in KITT LINK apply to the next decision
         note = session.tick()
         if note:
             act(False, note)

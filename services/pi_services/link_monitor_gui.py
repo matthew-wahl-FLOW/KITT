@@ -1,7 +1,9 @@
 """KITT Link Monitor, graphical window (GTK 3), in tabs. Shown to everyone:
 
 - Monitor: the layout's track plan on the top half, the CSB1 and RFID link panes below; under the
-  plan, the active locos with their train type, and their history as a tooltip;
+  plan, the active locos with their train type, and their history as a tooltip. Clicking a train's
+  ID on the plan shows a small info card (id, name, TYPE, priority, model, road, where, speed) with a
+  "View entire roster" button, which opens the read-only Roster window (link_roster_view.py);
 - Sensors: every sensor, what it says now, its last report and the value before;
 - System: the whole system (Pi, CSB1, Mega, sensors, track, power and logic links) coloured by
   what KITT LINK sees now. Click a device for details. View only;
@@ -21,7 +23,9 @@ after 15 min idle):
   sensor. While a lap runs, this tab stays shown even outside admin mode, so STOP LAP stays in view;
 - Users & totals: rename or delete users, correct totals (recorded as corrections, with a reason),
   backups (Backup now, Restore) and the newest admin changes. Every change goes to the audit log;
-- Roster: the four locos with model, train type (changeable), priority and history.
+- Roster: the same roster view as the read-only Roster window, with edit controls: a loco's train
+  type, its own priority, and the priority of each type (each change logged). The source of each
+  loco's history (a web address) is shown only in admin mode, everywhere.
 
 "debug" means only the Throttle window's debug mode; there is no Debug tab.
 
@@ -72,6 +76,8 @@ from services.pi_services import link_decode as ld
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
 from services.pi_services import link_plan as lp
+from services.pi_services import link_roster as lr
+from services.pi_services import link_roster_view as lrv
 from services.pi_services import link_routes as lro
 from services.pi_services import link_schedule as lsc
 from services.pi_services import link_stats as lst
@@ -291,9 +297,11 @@ class LocoRow:
     history: str = ""       # tooltip: model, type and history (link_locos.history_lines)
 
 
-def loco_rows(state: lm.MonitorState, roster, now: float, names: Optional[Dict[int, str]] = None) -> List[LocoRow]:
+def loco_rows(state: lm.MonitorState, roster, now: float, names: Optional[Dict[int, str]] = None,
+              admin: bool = False) -> List[LocoRow]:
     """One row per active loco for the table on the Monitor tab. ``names``: route id -> descriptive name
-    (kitt/routes/routes.toml); a route without one shows the sketch's title."""
+    (kitt/routes/routes.toml); a route without one shows the sketch's title. ``admin``: admin mode is
+    on, so the tooltip may show where the history came from."""
     book = state.locos
     active = book.active(now)
     holders = state.untapped.get("csb1", [])
@@ -314,8 +322,18 @@ def loco_rows(state: lm.MonitorState, roster, now: float, names: Optional[Dict[i
                             f"{auto.route} · {(names or {}).get(auto.route) or auto.name}" if auto else "—",
                             control, level, place,
                             lm.fmt_age(now - last) if last >= 0 else "",
-                            lad.type_cell(entry), lad.history_tooltip(entry)))
+                            lad.type_cell(entry), lad.history_tooltip(entry, admin)))
     return rows
+
+
+def card_rows(cab: int, roster, rows: List[LocoRow], admin: bool) -> List[Tuple[str, str]]:
+    """The info card of a train clicked on the plan (link_roster.card_lines): (label, value) markup."""
+    row = next((r for r in rows if r.cab == cab), None)
+    entry = roster.get(cab)
+    speed = f"{row.speed} {row.direction}".strip() if row is not None else ""
+    lines = lr.card_lines(cab, entry, row.where if row is not None else "", speed, admin)
+    return [(_span(label.upper(), ADMIN_PURPLE if label == "Source" else DIM, True),
+             _span(value, None, label in ("ID", "TYPE", "Priority"))) for label, value in lines]
 
 
 def loco_marks(state: lm.MonitorState, roster, now: float, picked: Optional[int] = None) -> Tuple[lp.LocoMark, ...]:
@@ -570,6 +588,13 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                 self._on_click((event.x - left) / self._scale, (event.y - top) / self._scale)
             return True
 
+        def to_widget(self, x: float, y: float) -> Optional[Tuple[float, float]]:
+            """A point in drawing units as a position in this widget (None until drawn)."""
+            if self._scale <= 0 or self._drawn == (0, 0):
+                return None
+            width, height = self._size
+            return ((width - self._drawn[0]) / 2 + x * self._scale, (height - self._drawn[1]) / 2 + y * self._scale)
+
         def set_svg(self, svg: str) -> None:
             self.svg = svg
             self._render()
@@ -736,7 +761,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     css.load_from_data(b"button.kitt-stop { background-image: none; background-color: #C62828; color: #FFFFFF; }"
                        b" button.kitt-stop:disabled { background-color: #E0B4B4; }"
                        b" button.kitt-muted { background-image: none; background-color: #B45309; color: #FFFFFF; }"
-                       b" box.kitt-admin { background-color: #6A1B9A; border-radius: 4px; }")
+                       b" box.kitt-admin { background-color: #6A1B9A; border-radius: 4px; }"
+                       b" frame.kitt-card { background-color: #FFFFFF; border: 2px solid #8E24AA;"
+                       b" border-radius: 6px; }")
     Gtk.StyleContext.add_provider_for_screen(window.get_screen(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     notebook = Gtk.Notebook()
@@ -750,7 +777,37 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     top.set_label_widget(top_title)
     top_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
     top_box.set_border_width(4)
-    plan_view = PlanView()
+    plan_view = PlanView(on_click=lambda x, y: plan_clicked(x, y))
+    # Clicking a train's ID on the plan shows its info card beside it, over the top half (Gtk.Overlay).
+    plan_overlay = Gtk.Overlay()
+    card = Gtk.Frame()
+    card.get_style_context().add_class("kitt-card")
+    card.set_halign(Gtk.Align.START)
+    card.set_valign(Gtk.Align.START)
+    card_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    card_box.set_border_width(8)
+    card_head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    card_title = Gtk.Label(xalign=0)
+    card_head.pack_start(card_title, True, True, 0)
+    card_close = Gtk.Button(label="×")
+    card_close.set_relief(Gtk.ReliefStyle.NONE)
+    card_close.set_tooltip_text("Close this card (Esc)")
+    card_head.pack_start(card_close, False, False, 0)
+    card_box.pack_start(card_head, False, False, 0)
+    card_grid = Gtk.Grid(column_spacing=10, row_spacing=1)
+    card_box.pack_start(card_grid, False, False, 0)
+    card_foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    card_key = Gtk.Label(xalign=0)
+    card_key.set_markup(_span(llo.PRIORITY_KEY, DIM))
+    card_foot.pack_start(card_key, True, True, 0)
+    card_roster = Gtk.Button(label="View entire roster")
+    card_roster.set_tooltip_text("Opens the roster in its own window: view only.")
+    card_foot.pack_start(card_roster, False, False, 0)
+    card_box.pack_start(card_foot, False, False, 0)
+    card.add(card_box)
+    card.set_no_show_all(True)
+    card_box.show_all()
+    plan_overlay.add_overlay(card)
     top_box.pack_start(plan_view, True, True, 0)
     side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     side.set_size_request(SIDE_WIDTH, -1)
@@ -776,14 +833,23 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     data_dir = pathlib.Path(args.data_dir)
     overrides_path = data_dir / llo.OVERRIDES.name
     roster, roster_problem = llo.load_roster(overrides=overrides_path)
+    type_ranks = llo.type_priorities(overrides_path)       # each type's priority in force
+    writeups, writeups_problem = lr.load_writeups()
+    RosterView = lrv.roster_view_class()
     route_names: Dict[int, str] = {}      # route id -> descriptive name (filled with the Test & routes tab's routes)
     top_v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     top_v.pack_start(top_box, True, True, 0)
     loco_head = Gtk.Label(xalign=0)
     loco_head.set_markup(_span("LOCOMOTIVES", None, True) + "   "
                          + _span("click: show it and its clear path ahead · double-click: control it · Esc: clear"
-                                 " · point at a row: its history", DIM))
-    top_v.pack_start(loco_head, False, False, 0)
+                                 " · point at a row: its history · click a train on the plan: its card", DIM))
+    loco_head.set_ellipsize(Pango.EllipsizeMode.END)
+    loco_head_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    loco_head_row.pack_start(loco_head, True, True, 0)
+    roster_open_button = Gtk.Button(label="View entire roster")
+    roster_open_button.set_tooltip_text("Opens the roster in its own window: view only.")
+    loco_head_row.pack_start(roster_open_button, False, False, 0)
+    top_v.pack_start(loco_head_row, False, False, 0)
     # picture, cab, loco, speed, direction, route, control, control colour, where, last report, type,
     # history tooltip (markup)
     loco_store = Gtk.ListStore(GdkPixbuf.Pixbuf, int, str, str, str, str, str, str, str, str, str, str)
@@ -809,7 +875,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     loco_info.set_line_wrap(True)
     loco_info.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
     top_v.pack_start(loco_info, False, False, 0)
-    top.add(top_v)
+    plan_overlay.add(top_v)
+    top.add(plan_overlay)
     pictures: Dict[str, Optional[object]] = {}
 
     def picture(path: Optional[str]):
@@ -842,7 +909,100 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     halves.pack_start(bottom, True, True, 0)
 
     ui = {"sensor": None, "device": None, "job": None, "loco": None, "tab": TABS.index(args.tab),
-          "wiring": "power", "note": "", "route": None}
+          "wiring": "power", "note": "", "route": None, "card": None, "marks": {}}
+    roster_window: Dict[str, object] = {"window": None, "view": None}
+
+    def plan_clicked(x: float, y: float) -> None:
+        """A click on the plan: on a train's ID, pick it and show its info card; elsewhere, close the card."""
+        hit = lp.hit_mark(ui["marks"], x, y)
+        if hit is None:
+            ui["card"] = None
+        else:
+            ui["card"] = int(hit)
+            ui["loco"], ui["note"] = int(hit), ""
+            for row in loco_store:              # the table follows the pick
+                if row[1] == ui["loco"]:
+                    loco_table.get_selection().select_iter(row.iter)
+        refresh(clock(), force=True)
+
+    def refresh_card(rows: List[LocoRow]) -> None:
+        cab = ui["card"]
+        if cab is not None and not any(r.cab == cab for r in rows):
+            ui["card"] = cab = None              # no longer active: the card closes
+        if cab is None:
+            card.hide()
+            return
+        entry = roster.get(cab)
+        content = card_rows(cab, roster, rows, admin_view())
+        if content != ui.get("card_content"):
+            ui["card_content"] = content
+            card_title.set_markup(_span(f"{cab}" + (f" · {entry.name}" if entry is not None and entry.name else ""),
+                                        None, True, "large"))
+            for child in card_grid.get_children():
+                card_grid.remove(child)
+            for i, (label, value) in enumerate(content):   # two columns of four; the source (admin) below
+                column, row = (0, 4 + i - 8) if i >= 8 else (2 * (i // 4), i % 4)
+                name = Gtk.Label(xalign=0, yalign=0)
+                name.set_markup(label)
+                text = Gtk.Label(xalign=0)     # no wrapping: the card keeps its natural height
+                text.set_markup(value)
+                text.set_ellipsize(Pango.EllipsizeMode.END)
+                text.set_max_width_chars(30 if i < 8 else 64)
+                card_grid.attach(name, column, row, 1, 1)
+                card_grid.attach(text, column + 1, row, 1 if i < 8 else 3, 1)
+            card_grid.show_all()
+        mark = ui["marks"].get(str(cab))
+        at = plan_view.to_widget(*mark) if mark is not None else None
+        at = plan_view.translate_coordinates(plan_overlay, int(at[0]), int(at[1])) if at is not None else None
+        if at is not None:                       # beside the train's ID, kept inside the top half
+            alloc = plan_overlay.get_allocation()
+            width, height = card.get_preferred_width()[1], card.get_preferred_height()[1]
+            x = at[0] + 24 if at[0] + 24 + width <= alloc.width else at[0] - 24 - width
+            y = min(max(0, at[1] - 20), max(0, alloc.height - height))
+            card.set_margin_start(int(max(0, x)))
+            card.set_margin_top(int(y))
+        card.show()
+
+    def roster_type_ranks() -> Dict[str, int]:
+        return type_ranks
+
+    def open_roster_window(_button=None) -> None:
+        """The read-only Roster window: the same view as the Roster tab, without edit controls."""
+        win = roster_window["window"]
+        if win is not None:
+            win.present()
+            return
+        offscreen = args.snapshot is not None
+        win = Gtk.OffscreenWindow() if offscreen else Gtk.Window(title="KITT LINK · Roster (view only)")
+        if offscreen:
+            win.set_size_request(1400, 720)
+        else:
+            win.set_transient_for(window)
+            win.set_default_size(1400, 720)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.set_border_width(6)
+        view = RosterView(editable=False)
+        box.pack_start(view, True, True, 0)
+        if not offscreen:
+            close = Gtk.Button(label="Close")
+            close.set_halign(Gtk.Align.END)
+            close.connect("clicked", lambda _b: win.destroy())
+            box.pack_start(close, False, False, 0)
+        win.add(box)
+
+        def gone(*_args) -> None:
+            roster_window["window"], roster_window["view"] = None, None
+
+        win.connect("destroy", gone)
+        roster_window["window"], roster_window["view"] = win, view
+        view.update(roster, roster_problem, writeups, writeups_problem, roster_type_ranks(), admin_view())
+        if ui["card"] is not None:
+            view.select(ui["card"])
+        win.show_all()
+
+    card_close.connect("clicked", lambda _b: (ui.__setitem__("card", None), refresh(clock(), force=True)))
+    card_roster.connect("clicked", open_roster_window)
+    roster_open_button.connect("clicked", open_roster_window)
 
     def open_throttle(cab: int) -> None:
         """The Throttle window is its own program: KITT LINK only starts it and never sends anything."""
@@ -1757,119 +1917,40 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     backup_now_button.connect("clicked", backup_now_clicked)
     restore_button.connect("clicked", restore_clicked)
 
-    # -- Roster tab (admin): the four locos, their type (changeable), priority and history --
-    roster_page = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-    roster_page.set_border_width(6)
-    roster_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-    roster_head = Gtk.Label(xalign=0)
-    roster_head.set_markup(_span("ROSTER", None, True) + "   "
-                           + _span("kitt/locos/roster.toml; a type changed here is kept on the Pi in "
-                                   "services/data/roster_overrides.json and logged", DIM))
-    roster_left.pack_start(roster_head, False, False, 0)
-    # picture, id, name, model, type, priority, history (one line)
-    roster_store = Gtk.ListStore(GdkPixbuf.Pixbuf, int, str, str, str, str, str)
-    roster_table = Gtk.TreeView(model=roster_store)
-    roster_table.append_column(Gtk.TreeViewColumn("", Gtk.CellRendererPixbuf(), pixbuf=0))
-    for index, heading in ((1, "ID"), (2, "Name"), (3, "Model"), (4, "Type"), (5, "Priority"), (6, "History")):
-        renderer = Gtk.CellRendererText()
-        column = Gtk.TreeViewColumn(heading, renderer, text=index)
-        column.set_resizable(True)
-        if index == 6:
-            renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
-            column.set_expand(True)
-        roster_table.append_column(column)
-    roster_scroll = Gtk.ScrolledWindow()
-    roster_scroll.add(roster_table)
-    roster_left.pack_start(roster_scroll, True, True, 0)
-    roster_rule = Gtk.Label(xalign=0)
-    roster_rule.set_line_wrap(True)
-    roster_rule.set_markup(_span("Right of way: beer 1 (highest), freight 2, passenger 3, no type last. Two trains "
-                                 "head-on: the lower one waits in a bypass. Same direction: no overtaking.", DIM))
-    roster_left.pack_start(roster_rule, False, False, 0)
-    roster_page.pack_start(roster_left, True, True, 0)
-    roster_right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-    roster_frame, roster_detail = detail_panel()
-    roster_right.pack_start(roster_frame, True, True, 0)
-    type_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-    type_bar.pack_start(Gtk.Label(label="Train type"), False, False, 0)
-    type_combo = Gtk.ComboBoxText()
-    for kind, label in lad.type_choices():
-        type_combo.append(kind or "none", label)
-    type_bar.pack_start(type_combo, True, True, 0)
-    type_button = Gtk.Button(label="Change type")
-    type_bar.pack_start(type_button, False, False, 0)
-    roster_right.pack_start(type_bar, False, False, 0)
-    roster_result = Gtk.Label(xalign=0)
-    roster_result.set_line_wrap(True)
-    roster_result.set_max_width_chars(48)
-    roster_right.pack_start(roster_result, False, False, 0)
-    roster_page.pack_start(roster_right, False, False, 0)
+    # -- Roster tab (admin): the same roster view as the read-only window, with edit controls --
+    def roster_edit(change: Callable[[], Tuple[bool, str]]) -> Tuple[bool, str]:
+        """Every roster edit first checks that admin mode is still on, then reloads the roster."""
+        if not session.is_admin():
+            apply_admin_view()
+            return False, "Admin mode is off: nothing was changed. Type sudo on the Console tab."
+        session.touch()
+        ok, message = change()
+        reload_roster()
+        refresh_roster(pick_controls=True)
+        return ok, message
+
+    audit_path = data_dir / ku.AUDIT_FILE
+    roster_actions = lrv.RosterActions(
+        set_type=lambda cab, kind: roster_edit(lambda: llo.set_type(
+            cab, kind, by=session.user, overrides_path=overrides_path, audit_path=audit_path)),
+        set_loco_priority=lambda cab, rank: roster_edit(lambda: llo.set_loco_priority(
+            cab, rank, by=session.user, overrides_path=overrides_path, audit_path=audit_path)),
+        set_type_priority=lambda kind, rank: roster_edit(lambda: llo.set_type_priority(
+            kind, rank, by=session.user, overrides_path=overrides_path, audit_path=audit_path)),
+        can_edit=lambda: session.is_admin(),
+        touched=lambda: session.touch() if session.is_admin() else None)
+    roster_view = RosterView(editable=True, actions=roster_actions)
+    roster_page = roster_view
     notebook.append_page(roster_page, Gtk.Label(label=TAB_TITLES["roster"]))
 
     def reload_roster() -> None:
-        nonlocal roster, roster_problem
+        nonlocal roster, roster_problem, type_ranks
         roster, roster_problem = llo.load_roster(overrides=overrides_path)
+        type_ranks = llo.type_priorities(overrides_path)
 
-    def roster_selected(selection) -> None:
-        model, it = selection.get_selected()
-        ui["roster"] = model[it][1] if it is not None else None
-        if session.is_admin():
-            session.touch()
-        refresh_roster(pick_type=True)
-
-    def type_clicked(_button) -> None:
-        cab = ui.get("roster")
-        if cab is None or not admin_allowed(roster_result):
-            return
-        kind = type_combo.get_active_id()
-        kind = "" if kind in (None, "none") else kind
-        ok, message = llo.set_type(cab, kind, by=session.user, overrides_path=overrides_path,
-                                   audit_path=data_dir / ku.AUDIT_FILE)
-        roster_result.set_markup(_span(message[:1].upper() + message[1:], "#1A7F37" if ok else "#C62828", True))
-        reload_roster()
-        refresh_roster(pick_type=True)
-
-    def refresh_roster(pick_type: bool = False) -> None:
-        rows = lad.roster_rows(roster)
-        values = [[picture(str(roster[r[0]].picture) if roster[r[0]].picture else None), *r] for r in rows]
-        selection = roster_table.get_selection()
-        if [list(v)[1:] for v in roster_store] != [v[1:] for v in values]:
-            selection.handler_block(roster_handler)     # rebuilding must not look like a new pick
-            try:
-                roster_store.clear()
-                for v in values:
-                    roster_store.append(v)
-                for row in roster_store:
-                    if row[1] == ui.get("roster"):
-                        selection.select_iter(row.iter)
-            finally:
-                selection.handler_unblock(roster_handler)
-        if (ui.get("roster") not in roster) and len(roster_store):
-            ui["roster"] = roster_store[0][1]           # nothing picked yet: the first loco
-            selection.handler_block(roster_handler)
-            selection.select_iter(roster_store[0].iter)
-            selection.handler_unblock(roster_handler)
-            pick_type = True
-        entry = roster.get(ui.get("roster"))
-        if entry is None:
-            roster_detail.set_markup(_span(roster_problem or "Select a loco to see its history.", DIM))
-        else:
-            lines = llo.history_lines(entry)
-            text = [_span(lines[0], None, True, "large"), ""]
-            for line in lines[1:]:
-                label, _, value = line.partition(": ")
-                text.append(_span(f"{label.upper()}  ", DIM) + _esc(value) if value else _esc(line))
-            if roster_problem:
-                text += ["", _span(roster_problem, "#C62828", True)]
-            roster_detail.set_markup("\n".join(text))
-            if pick_type:
-                type_combo.set_active_id(entry.type or "none")
-        can = entry is not None and session.is_admin()
-        type_combo.set_sensitive(can)
-        type_button.set_sensitive(can)
-
-    roster_handler = roster_table.get_selection().connect("changed", roster_selected)
-    type_button.connect("clicked", type_clicked)
+    def refresh_roster(pick_controls: bool = False) -> None:
+        roster_view.update(roster, roster_problem, writeups, writeups_problem, type_ranks, admin_view(),
+                           pick_controls=pick_controls)
 
     # -- admin mode: which tabs are shown, and the banner --
     pages = {"test": debug_page, "users": users_page, "roster": roster_page}
@@ -2170,12 +2251,14 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             focus, note = (None, "")
             if ui["loco"] is not None:
                 focus, note = loco_focus(state, roster, ui["loco"], now)
-            plan_view.set_svg(lp.styled_svg(plan_text, state.layout, focus,
-                                            loco_marks(state, roster, now, ui["loco"])))
+            marks = loco_marks(state, roster, now, ui["loco"])
+            ui["marks"] = lp.mark_positions(plan_text, marks)
+            plan_view.set_svg(lp.styled_svg(plan_text, state.layout, focus, marks))
             loco_info.set_markup(_span(ui["note"] or note, "#8E24AA" if note and not ui["note"] else DIM)
                                  if (ui["note"] or note) else
                                  _span(roster_problem, "#B45309") if roster_problem else "")
-        refresh_locos(now)
+        refresh_card(refresh_locos(now))
+        refresh_roster_window()
         refresh_mute(now)
         apply_admin_view()
         if state.version != timing["panes_version"]:
@@ -2315,8 +2398,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         footer += [_span(p, "#C62828", True) for p in stats.problems]
         stats_footer.set_markup("\n".join(footer))
 
-    def refresh_locos(now: float) -> None:
-        rows = loco_rows(state, roster, now, route_names)
+    def refresh_locos(now: float) -> List[LocoRow]:
+        rows = loco_rows(state, roster, now, route_names, admin_view())
         values = [[picture(r.picture), r.cab, r.label, r.speed, r.direction, r.route, r.control,
                    CONTROL_COLOURS[r.control_level], r.where, r.age, r.kind, _esc(r.history)] for r in rows]
         if [v[1] for v in values] != [row[1] for row in loco_store]:
@@ -2334,6 +2417,12 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         if not rows:
             loco_info.set_markup(_span("No locomotive reported yet. The CSB1 reports a loco when a throttle or "
                                        "an automation drives it.", DIM))
+        return rows
+
+    def refresh_roster_window() -> None:
+        view = roster_window["view"]
+        if view is not None:
+            view.update(roster, roster_problem, writeups, writeups_problem, roster_type_ranks(), admin_view())
 
     def refresh_sensors(now: float) -> None:
         rows = lsn.sensor_rows(state, now, lm.fmt_age, system)
@@ -2420,11 +2509,14 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             return
         result["done"] = True
         try:
+            if args.snapshot is not None and getattr(args, "card_loco", None) is not None:
+                ui["card"] = ui["loco"] = args.card_loco     # TEST ONLY: its info card, as if its ID were clicked
             refresh(clock(), force=True)
             if args.snapshot is not None:
                 while Gtk.events_pending():
                     Gtk.main_iteration_do(False)
-                pixbuf = window.get_pixbuf()
+                shot = roster_window["window"] if getattr(args, "roster_window", False) else None
+                pixbuf = (shot or window).get_pixbuf()
                 if pixbuf is None:
                     result["code"] = 1
                 else:
@@ -2490,7 +2582,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             refresh(clock(), force=True)
         elif name == "escape":
             loco_table.get_selection().unselect_all()
-            ui["loco"], ui["note"] = None, ""
+            ui["loco"], ui["note"], ui["card"] = None, "", None
             refresh(clock(), force=True)
         elif name in lad.TAB_KEYS:
             tab = lad.tab_for_key(name, admin_ui["shown"] or lad.visible_tabs(False))
@@ -2530,6 +2622,18 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                 console_show(console.cancel_password())
     if getattr(args, "pick_loco", None) is not None:     # snapshots: start with a loco picked
         ui["loco"] = args.pick_loco
+    if args.snapshot is not None:                        # TEST ONLY: the roster views in a picture
+        refresh_roster()
+        if getattr(args, "pick_roster", None) is not None:
+            roster_view.select(args.pick_roster)
+        if getattr(args, "roster_window", False):
+            open_roster_window()
+            if getattr(args, "pick_roster", None) is not None:
+                roster_window["view"].select(args.pick_roster)
+        if getattr(args, "writeup", None):
+            roster_view.show_writeup(args.writeup)
+            if roster_window["view"] is not None:
+                roster_window["view"].show_writeup(args.writeup)
     if getattr(args, "pick_route", None) is not None:    # snapshots: start with a route picked on the Test & routes tab
         refresh(clock(), force=True)
         select_route(args.pick_route)

@@ -2,14 +2,16 @@
 #
 # id       DCC address (what the CSB1 reports in <l ...>)
 # type     the train it pulls: "beer", "freight" or "passenger" (optional; no type = lowest priority).
-#          The type sets right of way: beer 1 (highest), freight 2, passenger 3, no type last.
-#          An admin can change it in KITT LINK's Roster tab (admin mode: type sudo on the Console
-#          tab). That change is kept on the Pi in services/data/roster_overrides.json (not in git)
-#          and wins over the type here.
+#          KITT LINK shows the types in capitals: beer is "PRECIOUS CARGO", then FREIGHT, PASSENGER,
+#          NO TYPE. The type sets right of way: by default beer 1 (highest), freight 2, passenger 3, no
+#          type last. In admin mode (type sudo on KITT LINK's Console tab) the Roster tab can change a
+#          loco's type, the priority of each type, and give one loco its own priority. Those changes are
+#          kept on the Pi in services/data/roster_overrides.json (not in git) and win over this file.
 # name     short name for the table (optional; the address is shown when empty)
 # model    the prototype (optional)
-# road     road name / reporting marks (optional)
+# road     road name / reporting mark (optional)
 # picture  an image next to this file (SVG or PNG), shown in the loco table (optional)
+# picture_note  what the picture does and does not show, shown under it on the Roster (optional)
 # tag      the RFID tag id on this loco, 10 hex digits (optional). KITT LINK uses it to put the
 #          loco on the block where the reader saw it.
 # colour   body colour for its icon on the layout map, "#RRGGBB" (optional; grey when not given)
@@ -17,10 +19,13 @@
 #          (optional). Only set it once it has been checked: KITT LINK's MUTE button skips, and names,
 #          every loco without it. Never assume F8.
 #
-# [locos.history]  the prototype's history, shown in KITT LINK on the Roster tab and as the loco
+# [locos.history]  the prototype's history, shown in KITT LINK on the Roster and as the loco
 #          table's tooltip (every key optional):
-#   owner, serial, built, built_as, other_numbers (a list), notes, decoder, source (where the facts
-#   came from).
+#   marks (reporting marks and number), owner, serial, built, built_as, other_numbers (a list), notes,
+#   decoder, source (where the facts came from: shown only in admin mode).
+#
+# The road, model, owner and built-as entries are links on the Roster: each opens a short write-up
+# from writeups.toml (drafts, marked "Draft: for review" until the owner has checked them).
 #
 # Pictures are original side-view drawings made for KITT LINK (not copies of photos), nose to the right.
 
@@ -28,16 +33,25 @@
 id = 6313
 type = "beer"
 name = "Kokanee Express 1"
-model = ""               # not known yet
-road = ""
+model = "EMD SD40-2"
+road = "EMDX"
+picture = "sd40-2-emdx-6313.svg"
+picture_note = "Drawn in EMDX-style dark blue with white EMDX 6313 lettering. Not confirmed: the owner has not confirmed the model's actual livery."
+colour = "#1E2F6B"       # EMDX-style dark blue (the model's livery is not confirmed)
 mute = 8                 # checked 2026-12-09 on the decoder and in the JMRI roster ("Mute" on F8)
 # Tsunami2 decoder: F0 lights, F1 bell, F2 horn, F8 mute (docs/lap-test.md, "Loco 6313 decoder").
-# No picture: the model is not known yet.
 
+# Source: https://www.rrpicturearchives.net/locomotives/emdx-6313/45012 (roster page, read 2026-12-11)
 [locos.history]
-decoder = "SoundTraxx Tsunami2: F0 lights, F1 bell, F2 horn, F8 mute"
-notes = "Model and history not known yet."
-source = "docs/lap-test.md, Loco 6313 decoder (read on the programming track 2026-12-09)"
+marks = "EMDX 6313"
+owner = "EMDX (EMD leasing fleet)"
+serial = "72643-4 (order 72643)"
+built = "7/1973"
+built_as = "MILW 29 (Milwaukee Road)"
+other_numbers = ["SOO 6313", "GSWR 6313", "GSWR 4000", "BAYL 4000", "GSWR 3309", "GSCX 3309", "AGR 3309"]
+notes = "Photographed 2002-2006 as lease power on the Georgia Southwestern at Smithville, GA."
+decoder = "SoundTraxx Tsunami2: F0 lights, F1 bell, F2 horn, F8 mute (read on the programming track 2026-12-09, docs/lap-test.md)"
+source = "https://www.rrpicturearchives.net/locomotives/emdx-6313/45012"
 
 [[locos]]
 id = 3176
@@ -50,6 +64,7 @@ colour = "#2456B8"       # CEFX blue
 
 # Source: https://rrpicturearchives.net/locomotives/cefx-3176/39343 (roster page, read 2026-12-10)
 [locos.history]
+marks = "CEFX 3176"
 owner = "CEFX (CIT Group/Capital Finance)"
 serial = "786166-50"
 built = "12/1978"
@@ -69,6 +84,7 @@ colour = "#1F5C3A"       # BC Rail green
 
 # Source: https://www.rrpicturearchives.net/locomotives/bcol-645/25555 (roster page, read 2026-12-10)
 [locos.history]
+marks = "BCOL 645"
 owner = "BCOL (now Canadian National)"
 serial = "6068-06"
 built = "10/1973"
@@ -88,6 +104,7 @@ colour = "#1F5C3A"       # BC Rail green
 
 # Source: https://www.rrpicturearchives.net/locomotives/bcol-688/25491 (roster page, read 2026-12-10)
 [locos.history]
+marks = "BCOL 688"
 owner = "BCOL (now Canadian National)"
 serial = "6088-08"
 built = "7/1975"

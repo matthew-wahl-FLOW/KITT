@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 64" width="240" height="64">
+  <!-- EMD SD40-2, side view, nose (short hood) to the right: EMDX 6313 (Kokanee Express 1) in an
+       EMDX-style dark blue with white lettering. The same SD40-2 drawing as sd40-2-cefx-3176.svg,
+       recoloured and relettered. An original drawing for KITT LINK, not a copy of any photograph.
+       NOT CONFIRMED: the owner has not confirmed the model's actual livery (kitt/locos/roster.toml,
+       picture_note). Mirror it (scale -1, 1) to face left. -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2A3D85"/>
+      <stop offset="1" stop-color="#1A2A63"/>
+    </linearGradient>
+    <clipPath id="nose">
+      <polygon points="200,21 230,21 233,24 233,41 200,41"/>
+    </clipPath>
+  </defs>
+  <!-- trucks (HTC, three axles each) and wheels -->
+  <g fill="#262626">
+    <rect x="24" y="47" width="62" height="7" rx="2"/>
+    <rect x="154" y="47" width="62" height="7" rx="2"/>
+  </g>
+  <g fill="#3A3A3A" stroke="#151515" stroke-width="0.8">
+    <circle cx="33" cy="57" r="5.4"/><circle cx="55" cy="57" r="5.4"/><circle cx="77" cy="57" r="5.4"/>
+    <circle cx="163" cy="57" r="5.4"/><circle cx="185" cy="57" r="5.4"/><circle cx="207" cy="57" r="5.4"/>
+  </g>
+  <g fill="#555"><circle cx="33" cy="57" r="1.4"/><circle cx="55" cy="57" r="1.4"/><circle cx="77" cy="57" r="1.4"/>
+    <circle cx="163" cy="57" r="1.4"/><circle cx="185" cy="57" r="1.4"/><circle cx="207" cy="57" r="1.4"/></g>
+  <!-- fuel tank and air reservoirs -->
+  <rect x="92" y="45.5" width="56" height="9" rx="3.5" fill="#303030"/>
+  <rect x="96" y="44" width="48" height="2" fill="#1E1E1E"/>
+  <!-- frame, walkway and pilots -->
+  <rect x="7" y="41" width="226" height="5" fill="#1C1C1C"/>
+  <polygon points="7,46 3,46 4,51 10,51 12,46" fill="#1C1C1C"/>
+  <polygon points="233,46 237,46 236,51 230,51 228,46" fill="#1C1C1C"/>
+  <!-- long hood (engine room), with the radiator section at the rear (left) -->
+  <rect x="10" y="14" width="158" height="27" fill="url(#body)"/>
+  <!-- radiator grilles, rear upper sides -->
+  <rect x="14" y="16" width="38" height="9" fill="#3E4652"/>
+  <g stroke="#2E343D" stroke-width="0.6"><line x1="14" y1="19" x2="52" y2="19"/><line x1="14" y1="22" x2="52" y2="22"/></g>
+  <!-- radiator fans on the roof -->
+  <g fill="#1F1F1F"><rect x="15" y="11.5" width="10" height="2.5" rx="1"/><rect x="28" y="11.5" width="10" height="2.5" rx="1"/>
+    <rect x="41" y="11.5" width="10" height="2.5" rx="1"/></g>
+  <!-- engine room doors -->
+  <g stroke="#14204D" stroke-width="0.7">
+    <line x1="58" y1="17" x2="58" y2="40"/><line x1="70" y1="17" x2="70" y2="40"/><line x1="82" y1="17" x2="82" y2="40"/>
+    <line x1="94" y1="17" x2="94" y2="40"/><line x1="106" y1="17" x2="106" y2="40"/><line x1="118" y1="17" x2="118" y2="40"/>
+    <line x1="130" y1="17" x2="130" y2="40"/>
+  </g>
+  <!-- dynamic brake grille and fan, at the cab end of the long hood -->
+  <rect x="140" y="16" width="24" height="8" fill="#3E4652"/>
+  <rect x="146" y="11.5" width="12" height="2.5" rx="1" fill="#1F1F1F"/>
+  <!-- exhaust stack -->
+  <rect x="99" y="11" width="6" height="3" fill="#1F1F1F"/>
+  <!-- cab -->
+  <rect x="168" y="9" width="32" height="32" fill="url(#body)"/>
+  <rect x="166.5" y="7.5" width="35" height="2.5" rx="1" fill="#9AA3AD"/>
+  <rect x="172" y="13" width="9" height="8" fill="#CFE3F5" stroke="#1C1C1C" stroke-width="0.6"/>
+  <rect x="185" y="13" width="9" height="8" fill="#CFE3F5" stroke="#1C1C1C" stroke-width="0.6"/>
+  <line x1="168" y1="25" x2="200" y2="25" stroke="#14204D" stroke-width="0.6"/>
+  <!-- short hood (nose), lower than the long hood -->
+  <rect x="200" y="21" width="30" height="20" fill="url(#body)"/>
+  <polygon points="230,21 233,24 233,41 230,41" fill="#1A2A63"/>
+  <rect x="200" y="21" width="30" height="1.2" fill="#3A4F9C"/>
+  <!-- headlight -->
+  <circle cx="232" cy="27" r="1.6" fill="#FFF3B0" stroke="#1C1C1C" stroke-width="0.5"/>
+  <!-- white handrails and stanchions -->
+  <g stroke="#F2F2F2" stroke-width="0.7">
+    <line x1="9" y1="35" x2="166" y2="35"/><line x1="202" y1="35" x2="232" y2="35"/>
+    <line x1="12" y1="35" x2="12" y2="41"/><line x1="40" y1="35" x2="40" y2="41"/><line x1="68" y1="35" x2="68" y2="41"/>
+    <line x1="96" y1="35" x2="96" y2="41"/><line x1="124" y1="35" x2="124" y2="41"/><line x1="152" y1="35" x2="152" y2="41"/>
+    <line x1="210" y1="35" x2="210" y2="41"/><line x1="230" y1="35" x2="230" y2="41"/>
+  </g>
+  <!-- steps -->
+  <g fill="#1C1C1C"><rect x="8" y="46" width="5" height="4"/><rect x="227" y="46" width="5" height="4"/></g>
+  <!-- reporting mark on the long hood, road number on the cab side, both white -->
+  <text x="98" y="31" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="bold" fill="#FFFFFF"
+        text-anchor="middle" letter-spacing="2">EMDX</text>
+  <text x="184" y="33" font-family="DejaVu Sans, sans-serif" font-size="7.5" font-weight="bold" fill="#FFFFFF"
+        text-anchor="middle">6313</text>
+</svg>

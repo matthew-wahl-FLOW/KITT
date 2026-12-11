@@ -42,7 +42,7 @@ Admin tabs, shown only in admin mode:
 |---|---|
 | **Test & routes** | Every route and automation under a descriptive name, the last route run, ★ quick-access pins; the supervised test lap in a terminal on the tab with a STOP LAP button; and a live readout of the CSB1 link, the Mega link and every sensor. |
 | **Users & totals** | Every user with this week's and all-time beers; rename, delete, correct a total (with a reason); the backups with **Backup now** and **Restore selected…**; the newest admin changes. |
-| **Roster** | The four locos: picture, ID, name, model, train type, priority and history. An admin can change a loco's train type. |
+| **Roster** | The four locos: picture, ID, name, model, road, TYPE and priority; click one for its history and the write-ups. The same view as the read-only Roster window, plus the edit controls: a loco's train type, its own priority, and the priority of each type. |
 
 The System and Wiring tabs both draw `hardware/wiring/kitt-system.toml`. **It is a draft.** Items
 taken from KITT's firmware and BOM notes are drawn solid, but they have not been checked against
@@ -266,10 +266,29 @@ pre-restore backup, then restores. Below that are the newest admin changes from 
 
 ### Roster tab
 
-An admin tab. One row per loco in `kitt/locos/roster.toml`: picture, ID, name, model, train type,
-priority and a one-line history. Select a loco to see its full history (owner, serial number,
-built, built as, later numbers, notes, decoder and the source). Pick a train type and press
-**Change type** to change it (see "Train types and right of way").
+An admin tab. It is the same roster view as the read-only **Roster window** (see "Locomotives, and
+the path ahead"), with edit controls added; everything the window shows is shown here too.
+
+- **Table:** one row per loco in `kitt/locos/roster.toml`: picture, ID, name, model, road, TYPE
+  and priority. There is no history column. Types are shown in capitals: the beer type is
+  **PRECIOUS CARGO** (its key in the files stays `beer`), then **FREIGHT**, **PASSENGER** and
+  **NO TYPE**. Priority is shown as `1 (highest)`, `2`, `3 (lowest)`, with the key
+  "Priority: 1 is highest". A `*` marks a type or a priority changed in admin mode.
+- **Side panel:** click a loco to see its picture (with a note when the picture is not confirmed),
+  marks, model, road, type, priority and where it comes from, owner, serial number, built, built
+  as, later numbers, decoder and notes. The **source** of these facts (a web address) is shown only
+  in admin mode, here, in the loco table's tooltip and on the info card.
+- **Write-ups:** the road, model, owner and built-as entries are links. Each opens a short
+  paragraph under the history: what that railway, leasing fleet or locomotive type is, what trains
+  it typically pulled and where it ran. They come from `kitt/locos/writeups.toml`. All of them are
+  drafts for now, shown with the marker **Draft: for review** and the facts still to check; the
+  owner marks one `status = "reviewed"` once checked. A value with no write-up (for example BN 7124)
+  is plain text.
+- **Edit controls (admin mode):** **TYPE** with **Change type**; **Own priority** with **Set
+  priority** (`none: follow its type`, or 1 to 3); and **Priority of each type** with **Save type
+  priorities**. Each change is checked again for admin mode, kept in
+  `services/data/roster_overrides.json` and logged (see "Train types and right of way"). In a
+  `--snapshot-admin` picture they are shown but cannot be used.
 
 ### Users, orders and backups
 
@@ -426,7 +445,8 @@ block signal controller.
 Under the plan, **LOCOMOTIVES** lists every loco the CSB1 has reported or been told about in the
 last 30 minutes, with:
 - its picture, from `kitt/locos/roster.toml`;
-- its train type and priority (`beer train · 1`); point at the row to see its model and history;
+- its TYPE and priority (`PRECIOUS CARGO · 1 (highest)`); point at the row to see its model and
+  history (the source only in admin mode);
 - speed and direction, from the CSB1's `<l …>` reports;
 - the automated route driving it: a `</ START n>` of a route that sends that loco out, in the flashed
   sketch. It ends at `</ KILL ALL>`, an e-stop, power off, a CSB1 restart or the lap's length plus 20 s;
@@ -453,29 +473,52 @@ from the block the loco was last seen in before. Until that is known, both ways 
 under the table says the same in words. **Double-click** a loco to control it (the Throttle
 window). **Esc** clears the pick.
 
+**Click a train on the plan** (its ID) for its **info card**, beside it over the plan: ID, name,
+TYPE, priority, model, road, where it is and its speed, with the key "Priority: 1 is highest" (and,
+in admin mode only, the source of its history). The click also picks the loco as above. **View
+entire roster** on the card, or above the loco table, opens the **Roster window**: the same roster
+view as the Roster tab (table, side panel, write-ups), for everyone and view only. Click elsewhere
+on the plan, the card's **×**, or **Esc** to close the card.
+
 `kitt/locos/roster.toml` lists KITT's four locos. For each it can give a name, a train type, a
-model, a road, a picture, an RFID tag and the prototype's history.
+model, a road, a picture (and a note on what the picture does not confirm), an RFID tag and the
+prototype's history.
 
 | Loco | Train | Model | Picture |
 |---|---|---|---|
-| 6313 | Kokanee beer train 1 | not known yet | none |
+| EMDX 6313 | Kokanee beer train 1 | EMD SD40-2 | `sd40-2-emdx-6313.svg` (livery not confirmed) |
 | CEFX 3176 | Kokanee beer train 2 | EMD SD40-2 | `sd40-2-cefx-3176.svg` |
 | BC Rail 645 | freight | MLW M420W | `m420w-bcr-645.svg` |
 | BC Rail 688 | freight | MLW M420B (cabless booster) | `m420b-bcr-688.svg` |
 
 The pictures are original side-view drawings (not copies of photos), nose to the right. Replace one
-by changing `picture`.
+by changing `picture`. 6313's drawing is the SD40-2 drawing of 3176 in an EMDX-style dark blue with
+white "EMDX 6313" lettering; the owner has not confirmed the model's actual livery, and the Roster
+says so under the picture (`picture_note`).
 
-**Train types and right of way.** `type` is `beer`, `freight` or `passenger`. It sets the loco's
-priority: beer 1 (highest), freight 2, passenger 3; a loco with no type comes last (9). An admin can
-change a type in the Roster tab (admin mode). The change is kept on the Pi in `services/data/roster_overrides.json`
-(not in git), wins over `roster.toml`, and is logged to `services/data/admin_audit.jsonl` with who,
-when, before and after. Setting a loco back to its `roster.toml` type removes the change.
+**Train types and right of way.** `type` is `beer`, `freight` or `passenger`; KITT LINK shows them
+as PRECIOUS CARGO, FREIGHT and PASSENGER (NO TYPE for none). The type sets the loco's priority, by
+default PRECIOUS CARGO 1 (highest), FREIGHT 2, PASSENGER 3 (lowest); a loco with no type comes last.
+In admin mode the Roster tab can change:
 
-**History.** `[locos.history]` holds the owner, serial number, build date, the number it was built
-as, later numbers, notes and the source (the rrpicturearchives.net roster page for 3176, 645 and
-688). `link_locos.history_lines()` gives it as text: on the Roster tab and as the loco table's
-tooltip. 6313's model and history are not known yet.
+- a loco's **type**;
+- the **priority of each type** (1 to 3); setting a type back to its default removes the change;
+- a loco's **own priority** (1 to 3), which wins over its type's; `none: follow its type` removes it.
+
+Each change is kept on the Pi in `services/data/roster_overrides.json` (not in git; sections
+`types`, `type_priority` and `loco_priority`, written whole and atomically), wins over
+`roster.toml`, and is logged to `services/data/admin_audit.jsonl` with who, when, before and after.
+If the audit line cannot be written, the change is undone. A priority change applies to the **next**
+right-of-way decision: a meet already being resolved keeps its decision until both trains are
+clear, and no turnout is thrown because of the change (`right_of_way.py`, `Plan.meets`). The Throttle
+window takes each loco's priority from the roster with these changes and reads them again within
+2 s of a change.
+
+**History.** `[locos.history]` holds the marks, owner, serial number, build date, the number it was
+built as, later numbers, notes, decoder and the source (the rrpicturearchives.net roster page for
+each loco; for 6313 https://www.rrpicturearchives.net/locomotives/emdx-6313/45012).
+`link_locos.history_lines()` gives it as text: in the roster views' side panel and as the loco
+table's tooltip. The source is shown only in admin mode.
 
 ### Programming track
 
@@ -667,6 +710,17 @@ python3 -m services.pi_services.link_monitor --gui --demo --duration 4 --data-di
     --tab users --snapshot-admin --snapshot /tmp/users.png
 ```
 
+For the roster views, also only with `--snapshot`: `--card-loco N` shows loco N's info card on the
+Monitor tab, as if its ID were clicked (the demo reaches 6313 sooner with `--demo-speed 3`);
+`--roster-window` saves the read-only Roster window instead of the main window; `--pick-roster N`
+picks loco N in the roster views; `--writeup KEY` opens that write-up (a `key` in
+`kitt/locos/writeups.toml`). For example:
+
+```bash
+python3 -m services.pi_services.link_monitor --gui --demo --duration 4 --data-dir /tmp/kitt-sample \
+    --roster-window --pick-roster 6313 --writeup emdx --snapshot /tmp/roster.png
+```
+
 Live events are appended to `services/data/link_monitor.jsonl` (gitignored, rotated to `.1` at
 5 MB). On start the last 200 events are reloaded and shown dimmed.
 
@@ -755,7 +809,11 @@ tests use an `os.openpty()` pair, as `test_dispatch.py` does).
 routes also while a lap runs), the number keys, the `--tab` rule, ordering beer (saved, similar and
 new names, quantity limits), the Users & totals and Roster text, and that the daily backup never
 raises. `tests/unit/test_kitt_admin.py` covers admin mode and the Console with fake password checks
-only.
+only. `tests/unit/test_link_roster.py` covers the roster views: exactly the four locos and their
+pictures, the write-ups (every road, model and owner has one; all marked as drafts), the table and
+info card text with the source only in admin mode, priority changes per type and per loco with their
+audit lines, and that edited priorities reach the right-of-way planner while a meet already being
+resolved keeps its decision.
 
 `tests/unit/test_link_debug.py` covers the Test & routes tab and the MUTE button:
 - the route list, its names and its start rules (every route in the flashed sketch must have a name);

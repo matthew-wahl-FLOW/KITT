@@ -197,26 +197,57 @@ def _style_focus(el: ET.Element, state: lay.LayoutState, focus: Focus) -> None:
         el.set("stroke-opacity", "1")
 
 
+def _placements(root: ET.Element, locos: Tuple[LocoMark, ...]) -> List[Tuple[LocoMark, float, float, str]]:
+    """(mark, x, y, text side) for each loco drawn: at its block's ``data-loco-anchor``; a second loco
+    in the same block sits 40 units beside the first."""
+    anchors = {el.get("data-loco-anchor"): el for el in root.iter() if el.get("data-loco-anchor")}
+    placed: Dict[str, int] = {}
+    out = []
+    for mark in locos:
+        anchor = anchors.get(mark.block)
+        if anchor is None:
+            continue
+        n = placed.get(mark.block, 0)
+        placed[mark.block] = n + 1
+        side = anchor.get("data-text-side", "right")
+        x = float(anchor.get("cx")) + (40 * n if side == "left" else -40 * n)
+        out.append((mark, x, float(anchor.get("cy")), side))
+    return out
+
+
+MARK_HIT = 22.0         # a click this close (drawing units) to a loco's ID picks it
+
+
+def mark_positions(svg_text: str, locos: Tuple[LocoMark, ...]) -> Dict[str, Tuple[float, float]]:
+    """Where each loco's ID is drawn on the plan (drawing units), by its label, as styled_svg draws it."""
+    try:
+        root = ET.fromstring(svg_text)
+    except ET.ParseError:
+        return {}
+    return {mark.label: (x, y) for mark, x, y, _side in _placements(root, locos)}
+
+
+def hit_mark(positions: Dict[str, Tuple[float, float]], x: float, y: float, radius: float = MARK_HIT) -> Optional[str]:
+    """The label of the loco whose ID is nearest a click at (x, y), within ``radius``; None if none."""
+    best: Optional[Tuple[float, str]] = None
+    for label, (mx, my) in positions.items():
+        d = ((mx - x) ** 2 + (my - y) ** 2) ** 0.5
+        if d <= radius and (best is None or d < best[0]):
+            best = (d, label)
+    return best[1] if best else None
+
+
 def styled_svg(svg_text: str, state: lay.LayoutState, focus: Optional[Focus] = None,
                locos: Tuple[LocoMark, ...] = ()) -> str:
     """A copy of the plan coloured for ``state``, with ``focus`` (a picked loco) and every active
     loco with a known block (``locos``) on top."""
     root = ET.fromstring(svg_text)
     _strip_signals(root)
-    anchors = {el.get("data-loco-anchor"): el for el in root.iter() if el.get("data-loco-anchor")}
     if locos:
         layer = ET.SubElement(root, _tag("g"))
         layer.set("data-locos", "true")
-        placed: Dict[str, int] = {}
-        for mark in locos:
-            anchor = anchors.get(mark.block)
-            if anchor is None:
-                continue
-            n = placed.get(mark.block, 0)          # a second loco in the same block sits beside the first
-            placed[mark.block] = n + 1
-            side = anchor.get("data-text-side", "right")
-            x = float(anchor.get("cx")) + (40 * n if side == "left" else -40 * n)
-            _loco_icon(layer, x, float(anchor.get("cy")), mark, side)
+        for mark, x, y, side in _placements(root, locos):
+            _loco_icon(layer, x, y, mark, side)
     trains: Dict[str, str] = {name: seen.train for name, seen in state.blocks.items() if seen.train}
     for el in root.iter():
         if el.get("data-block") is not None:
