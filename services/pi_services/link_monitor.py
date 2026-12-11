@@ -1051,6 +1051,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pick-job", help=argparse.SUPPRESS)
     p.add_argument("--show-code", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--go-ref", type=int, help=argparse.SUPPRESS)            # with --where-used: press Go on reference N
+    # TEST ONLY, with --snapshot: the roster views in a picture. --card-loco N: N's info card on the plan, as if
+    # its ID were clicked; --roster-window: save the read-only Roster window instead of the main window;
+    # --pick-roster N: N picked in the roster views; --writeup KEY: that write-up opened in them.
+    p.add_argument("--card-loco", type=int, help=argparse.SUPPRESS)
+    p.add_argument("--roster-window", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--pick-roster", type=int, help=argparse.SUPPRESS)
+    p.add_argument("--writeup", help=argparse.SUPPRESS)
     # TEST ONLY, for screenshots: with --snapshot (off screen), draw the window as in admin mode so the admin
     # tabs can be checked. Refused without --snapshot. It never turns admin mode on: nothing can be changed.
     p.add_argument("--snapshot-admin", action="store_true", help=argparse.SUPPRESS)

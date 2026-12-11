@@ -26,6 +26,7 @@ from services.pi_services import kitt_admin as ka
 from services.pi_services import kitt_backup as kb
 from services.pi_services import kitt_users as ku
 from services.pi_services import link_locos as llo
+from services.pi_services import link_roster as lr
 
 TABS = ("monitor", "sensors", "system", "wiring", "schedule", "statistics", "console", "test", "users", "roster")
 TAB_TITLES = {"monitor": "Monitor", "sensors": "Sensors", "system": "System", "wiring": "Wiring (draft)",
@@ -329,6 +330,8 @@ def audit_lines(path: pathlib.Path, count: int = AUDIT_SHOWN) -> List[str]:
         what = str(rec.get("action") or rec.get("event") or rec.get("what") or "?")
         if "loco" in rec:
             what = f"{what} {rec['loco']}"
+        elif rec.get("what") == "type priority" and "type" in rec:
+            what = f"{what} {llo.type_name(str(rec['type']))}"
         line = f"{when}  {who}  {what}"
         if "before" in rec or "after" in rec:
             line += f": {_short(rec.get('before'))} → {_short(rec.get('after'))}"
@@ -357,48 +360,32 @@ def daily_backup(data_dir: pathlib.Path, now: Optional[dt.datetime] = None) -> T
 # -- Roster ------------------------------------------------------------------------------------------
 
 def roster_rows(roster: Dict[int, llo.RosterLoco]) -> List[Tuple[int, str, str, str, str, str]]:
-    """(id, name, model, type, priority, history in one line) per loco, by priority then id."""
-    rows = []
-    for entry in sorted(roster.values(), key=lambda e: (llo.priority(e), e.id)):
-        rank = llo.priority(entry)
-        kind = llo.TYPE_LABELS.get(entry.type, entry.type)
-        if entry.type_changed_by:
-            kind += f" (changed by {entry.type_changed_by})"
-        h = entry.history
-        parts = []
-        if h is not None:
-            parts = [x for x in (f"built {h.built}" if h.built else "", f"as {h.built_as}" if h.built_as else "",
-                                 h.notes) if x]
-        summary = "; ".join(parts) if parts and (h.built or h.built_as) else "history not known yet"
-        rows.append((entry.id, entry.name or str(entry.id), entry.model or "not known yet", kind,
-                     str(rank) + (" (lowest)" if rank == llo.NO_TYPE_PRIORITY else ""), summary))
-    return rows
+    """(id, name, model, road, TYPE, priority) per loco, by priority then id (link_roster.table_rows)."""
+    return lr.table_rows(roster)
 
 
 def type_choices() -> List[Tuple[str, str]]:
-    """(type, label) for the Roster tab's selector: the types by priority, then no type."""
-    ranked = sorted(llo.TYPES.items(), key=lambda item: item[1])
-    return ([(k, f"{llo.TYPE_LABELS[k]} (priority {p})") for k, p in ranked]
-            + [("", f"no type (priority {llo.NO_TYPE_PRIORITY}, lowest)")])
+    """(type, label) for the Roster's type selector: the types in capitals, then NO TYPE."""
+    return lr.type_choices()
 
 
 def type_cell(entry: Optional[llo.RosterLoco]) -> str:
-    """The loco table's Type column: 'beer train · 1'."""
+    """The loco table's Type column: 'PRECIOUS CARGO · 1 (highest)'."""
     if entry is None:
-        return f"not on the roster · {llo.NO_TYPE_PRIORITY}"
-    return f"{llo.TYPE_LABELS.get(entry.type, entry.type)} · {llo.priority(entry)}"
+        return f"not on the roster · {llo.priority_text(None)}"
+    return f"{llo.type_name(entry.type)} · {llo.priority_text(llo.priority(entry))}"
 
 
-def history_tooltip(entry: Optional[llo.RosterLoco]) -> str:
-    """The loco table's tooltip: model, type and history as plain lines."""
-    return "\n".join(llo.history_lines(entry))
+def history_tooltip(entry: Optional[llo.RosterLoco], admin: bool = False) -> str:
+    """The loco table's tooltip: model, type and history as plain lines (the source only in admin mode)."""
+    return "\n".join(llo.history_lines(entry, admin))
 
 
 def loco_lines(roster: Dict[int, llo.RosterLoco]) -> List[str]:
     """The Console's locos command."""
     if not roster:
         return ["No locos in kitt/locos/roster.toml."]
-    lines = [f"# {len(roster)} locos", "From `kitt/locos/roster.toml`:"]
-    for ident, name, model, kind, rank, _summary in roster_rows(roster):
+    lines = [f"# {len(roster)} locos", f"From `kitt/locos/roster.toml`. {llo.PRIORITY_KEY}."]
+    for ident, name, model, _road, kind, rank in roster_rows(roster):
         lines.append(ka.md_escape(f"  {ident:>5}  {name:<18} {model:<14} {kind}, priority {rank}"))
     return lines

@@ -156,8 +156,13 @@ KITT LINK (view only)  --click a loco-->  starts the Throttle window (its own pr
 heading and its train type, what each train may do next. It plans and simulates only: it sends
 nothing and throws nothing. The Throttle window uses it for the YIELDING banner.
 
-- **Priority by train type:** beer 1 (highest), freight 2, passenger 3; a loco with no type is
-  lowest. The type comes from the roster.
+- **Priority by train type:** by default beer (shown as PRECIOUS CARGO) 1 (highest), freight 2,
+  passenger 3; a loco with no type is lowest. The type comes from the roster. In KITT LINK's admin
+  mode (Roster tab) an admin can give a type another priority, or one loco its own priority
+  (`services/data/roster_overrides.json`, audited). The Throttle window takes each loco's priority
+  from the roster with those changes (`link_locos.row_priority`) and reads them again within 2 s of
+  a change (2026-12-11). The change applies to the next decision; a meet already being resolved keeps
+  its decision (see below).
 - **Head-on:** the lower-priority train turns into the nearest free bypass between the two trains
   and holds there until the other has passed. With equal priority, the one closer to a free
   passing place gives way; if both are as close, or it can't be worked out, the lower loco number
