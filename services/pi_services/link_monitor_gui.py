@@ -1,12 +1,17 @@
 """KITT Link Monitor, graphical window (GTK 3), in tabs. Shown to everyone:
 
-- Monitor: the layout's track plan on the top half, the CSB1 and RFID link panes below; under the
-  plan, the active locos with their train type, and their history as a tooltip;
-- Sensors: every sensor, what it says now, its last report and the value before;
+- Monitor: in quarters. The layout's track plan always holds the top-left quarter, with the active locos
+  (train type, and their history as a tooltip) in a panel at its side that folds away; blocks, turnouts
+  and a SENSORS table top right (click a sensor: an info popover; double-click: the Sensors tab); the
+  CSB1 and Mega link panes across the bottom half;
+- Sensors: every sensor grouped by type (groups open on a click), what it says now, its last report and
+  the value before; double-click a sensor for "Where this sensor is used" (link_xref.py), with Go buttons
+  to the Wiring tab (device highlighted), the Schedule tab (code line highlighted) or a read-only file;
 - System: the whole system (Pi, CSB1, Mega, sensors, track, power and logic links) coloured by
   what KITT LINK sees now. Click a device for details. View only;
 - Wiring: the power and logic wiring drawings, a draft with placeholders;
-- Schedule: every timed or automatic job and the train it drives;
+- Schedule: every timed or automatic job and the train it drives; a job opens a side panel with its
+  description and, behind "Show code", its EX-RAIL code read-only, sensor and turnout ids clickable;
 - Statistics: beers, volume, delivery distance, the leaderboards and the test laps, and an Order beer
   box (a saved name or a new one, 1 to 24 beers, recorded through the order service);
 - Console: a few KITT commands (kitt_admin.Console). It is not a shell. Typing ``sudo`` there (and
@@ -78,6 +83,7 @@ from services.pi_services import link_stats as lst
 from services.pi_services import link_sensors as lsn
 from services.pi_services import link_system as ls
 from services.pi_services import link_tap as lt
+from services.pi_services import link_xref as lx
 
 TICK_MS = 100
 REFRESH_S = 0.5
@@ -107,6 +113,8 @@ SLOW_REFRESH_S = 5.0      # Schedule and Statistics read files and /proc: not ev
 JOB_COLOURS = {lsc.RUNNING: "#1A7F37", lsc.STOPPED: "#B45309", lsc.ON_DEMAND: "#0B6E99", lsc.ON_CSB1: "#5F5F5F",
                lsc.PLACEHOLDER: ls.PLACEHOLDER_GREY, lsc.PROBLEM: "#C62828"}
 DETAIL_WIDTH = 380
+WHERE_USED_SIZE = (820, 600)
+JOB_PANEL_WIDTH = 660
 HEALTH_COLOURS = {ls.OK: "#1A7F37", ls.STALE: "#B45309", ls.FAULT: "#C62828", ls.WAITING: DIM,
                   ls.UNWATCHED: "#5F5F5F", ls.PLACEHOLDER: ls.PLACEHOLDER_GREY}
 
@@ -190,16 +198,15 @@ def side_markup(state: lm.MonitorState, now: float) -> str:
 
 
 def key_markup(state: lm.MonitorState) -> str:
-    """The colour key, in its own column beside the list. It never scrolls, so it is always in view."""
+    """The colour key: one short wrapped line under the plan, outside any scrolled window, so it is always
+    in view and leaves the plan as much height as possible."""
     layout = state.layout
     if layout is None:
         return ""
-    lines = [_span("KEY", None, True)]
-    for colour, meaning in lp.KEY:
-        lines.append(_span("━━ ", colour, True) + _span(meaning, DIM))
-    for colour, meaning in lp.FOCUS_KEY:
-        lines.append(_span("━━ ", colour, True) + _span(meaning, DIM))
-    return "\n".join(lines)
+    parts = [_span("KEY", None, True)]
+    for colour, meaning in lp.KEY + lp.FOCUS_KEY:
+        parts.append(_span("━━ ", colour, True, "small") + _span(meaning, DIM, size="small"))
+    return "   ".join(parts)
 
 
 def sensor_detail_markup(row: lsn.SensorRow, now: float) -> str:
@@ -235,13 +242,38 @@ def device_detail_markup(lines: List[Tuple[str, str]]) -> str:
     return "\n".join(out)
 
 
-def job_detail_markup(job: lsc.Job) -> str:
-    """The panel beside the schedule table for the selected job."""
+def wire_values(system: ls.System, mode: str, device: Optional[str] = None) -> List[list]:
+    """Rows of the wire table: number, from, to, what, status, colour, weight. The wires of ``device`` (the one
+    highlighted from "Where this sensor is used") are bold and blue."""
+    out = []
+    links = dict(ls.wire_numbers(system, mode))
+    for number, src, dst, what, status, placeholder in ls.schedule_rows(system, mode):
+        link = links.get(number)
+        mine = device is not None and link is not None and device in (link.src, link.dst)
+        colour = ls.LOGIC_BLUE if mine else ls.PLACEHOLDER_GREY if placeholder else ls.INK
+        out.append([number, src, dst, what, status, colour, 700 if mine else 400])
+    return out
+
+
+def code_link_markup(code: lx.CodeView, shown: bool) -> str:
+    """The "Show code" link in a job's description (empty when the job has no code)."""
+    if not code.sections:
+        return ""
+    return (f'<a href="kitt:code">{"Hide code" if shown else "Show code"}</a>'
+            + _span(f"  {code.title}, read-only", DIM))
+
+
+def job_detail_markup(job: lsc.Job, code_link: str = "") -> str:
+    """The panel beside the schedule table for the selected job. ``code_link``: the Show code link, under
+    the job's name."""
     colour = JOB_COLOURS[job.status]
-    lines = [_span(job.name, None, True, "large"), _span(f"{job.kind} · train {job.train}", DIM), "",
-             _span("STATUS  ", DIM) + _span(job.status, colour, True),
-             _span("WHEN  ", DIM) + _esc(job.when), _span("NEXT  ", DIM) + _esc(job.next),
-             _span("LAST  ", DIM) + _esc(job.last), ""]
+    lines = [_span(job.name, None, True, "large"), _span(f"{job.kind} · train {job.train}", DIM)]
+    if code_link:
+        lines.append(code_link)
+    lines += ["",
+              _span("STATUS  ", DIM) + _span(job.status, colour, True),
+              _span("WHEN  ", DIM) + _esc(job.when), _span("NEXT  ", DIM) + _esc(job.next),
+              _span("LAST  ", DIM) + _esc(job.last), ""]
     for line in job.details:
         lines.append(_span(line, ls.PLACEHOLDER_GREY if line.startswith("PLACEHOLDER") else
                            "#C62828" if line.startswith("PROBLEM") else None))
@@ -272,7 +304,7 @@ def leaderboard_rows(rows: List[Tuple[str, int]]) -> List[Tuple[str, str, str]]:
 
 
 CONTROL_COLOURS = {llo.AUTOMATION: "#0B6E99", llo.MANUAL: "#1A7F37", llo.UNKNOWN_CONTROL: DIM}
-LOCO_STRIP_HEIGHT = 86
+LOCO_PANEL_WIDTH = 260
 
 
 @dataclass
@@ -316,6 +348,81 @@ def loco_rows(state: lm.MonitorState, roster, now: float, names: Optional[Dict[i
                             lm.fmt_age(now - last) if last >= 0 else "",
                             lad.type_cell(entry), lad.history_tooltip(entry)))
     return rows
+
+
+def loco_cell_markup(row: LocoRow) -> str:
+    """One loco in the narrow panel beside the plan: three short lines instead of eight columns."""
+    first = _span(str(row.cab), None, True) + _span(row.label[len(str(row.cab)):], DIM)
+    second = _esc(" · ".join(p for p in (row.kind, f"{row.speed} {row.direction}".strip()) if p))
+    third = (_span(row.control, CONTROL_COLOURS.get(row.control_level, DIM), True) + _span(" · " + row.where, DIM)
+             + (_span(" · " + row.age, DIM) if row.age else ""))
+    lines = [first, second, third]
+    if row.route and row.route != "—":
+        lines.append(_span(row.route, "#0B6E99"))
+    return "\n".join(lines)
+
+
+# -- Sensors: groups, the info popover, the where-used window (no GTK here, so they can be tested) ---------
+
+WORST = (ls.FAULT, ls.STALE, ls.WAITING, ls.OK, ls.UNWATCHED, ls.PLACEHOLDER)
+
+
+def sensor_groups(rows: List[lsn.SensorRow]) -> List[Tuple[str, str, str, str, List[lsn.SensorRow]]]:
+    """(group key, title with count, summary, summary colour, rows) per group of the Sensors tab, in order."""
+    by_key = {r.key: r for r in rows}
+    out = []
+    for group, title, keys in lx.groups_in(by_key):
+        members = [by_key[k] for k in keys]
+        counts: Dict[str, int] = {}
+        for r in members:
+            counts[r.health] = counts.get(r.health, 0) + 1
+        summary = " · ".join(f"{counts[h]} {ls.HEALTH_WORDS[h]}" for h in WORST if counts.get(h))
+        worst = next(h for h in WORST if counts.get(h))
+        out.append((group, f"{title} ({len(members)})", summary, HEALTH_COLOURS[worst], members))
+    return out
+
+
+def sensor_xref_markup(spec: Optional[lx.SensorSpec]) -> str:
+    """What a sensor is and where it is wired, for the Sensors tab details."""
+    if spec is None:
+        return ""
+    lines = [_span("WIRED TO  ", DIM) + _esc(f"{spec.board}, {spec.pin}"), _span("SERVES  ", DIM) + _esc(spec.serves)]
+    if spec.placeholder:
+        lines.append(_span("PLACEHOLDER: not wired, or not known yet.", ls.PLACEHOLDER_GREY, True))
+    lines.append(_span("Double-click the row to see where this sensor is used.", DIM))
+    return "\n".join(lines)
+
+
+def sensor_popover_markup(row: Optional[lsn.SensorRow], spec: Optional[lx.SensorSpec], refs: List[lx.Ref],
+                          now: float) -> str:
+    """The small info popover for a sensor clicked on the Monitor tab."""
+    name = row.name if row is not None else spec.name if spec is not None else "?"
+    lines = [_span(name, None, True)]
+    for label, value in lx.popover_lines(spec, refs):
+        colour = ls.PLACEHOLDER_GREY if value.startswith("PLACEHOLDER") else None
+        lines.append(_span(f"{label}: ", DIM) + _span(value, colour, bool(colour)))
+    if row is not None:
+        lines.append(_span("Now: ", DIM) + _span(row.now, HEALTH_COLOURS[row.health], True))
+        if row.last is not None:
+            lines.append(_span("Last report: ", DIM) + _esc(f"{row.last.value}, {lm.fmt_age(now - row.last.ts)}"))
+        lines.append(_span("Before that: ", DIM) + _esc(
+            f"{row.previous.value}, until {lm.fmt_age(now - row.previous.ts)}" if row.previous is not None
+            else "none seen"))
+    lines.append(_span("Double-click the row to open it on the Sensors tab.", DIM))
+    return "\n".join(lines)
+
+
+def ref_go_label(ref: lx.Ref) -> str:
+    """The Go button's label for one reference."""
+    return {"wiring": "Go to Wiring", "schedule": "Go to Schedule"}.get(ref.tab or "", "Open file")
+
+
+def ref_markup(ref: lx.Ref) -> str:
+    """One reference line in the where-used window."""
+    head = _span(f"{ref.source}:{ref.line}", "#0B6E99", True)
+    if ref.note:
+        head += _span(f"  {ref.note}", ls.PLACEHOLDER_GREY if ref.note == "PLACEHOLDER" else DIM)
+    return head + "\n" + f'<span font_family="monospace">{_esc(ref.text)}</span>'
 
 
 def loco_marks(state: lm.MonitorState, roster, now: float, picked: Optional[int] = None) -> Tuple[lp.LocoMark, ...]:
@@ -736,81 +843,99 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     css.load_from_data(b"button.kitt-stop { background-image: none; background-color: #C62828; color: #FFFFFF; }"
                        b" button.kitt-stop:disabled { background-color: #E0B4B4; }"
                        b" button.kitt-muted { background-image: none; background-color: #B45309; color: #FFFFFF; }"
-                       b" box.kitt-admin { background-color: #6A1B9A; border-radius: 4px; }")
+                       b" box.kitt-admin { background-color: #6A1B9A; border-radius: 4px; }"
+                       b" box.kitt-focus { background-color: #FFF3C4; border-radius: 4px; }"
+                       b" treeview.kitt-locos:selected { background-color: #F1E1F7; color: #202020; }")
     Gtk.StyleContext.add_provider_for_screen(window.get_screen(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     notebook = Gtk.Notebook()
     outer.pack_start(notebook, True, True, 0)
-    halves = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, homogeneous=True)
-    halves.set_border_width(4)
-    notebook.append_page(halves, Gtk.Label(label=TAB_TITLES["monitor"]))
+    # The Monitor tab in quarters: the layout always holds the top-left quarter (homogeneous rows and columns,
+    # so it keeps a quarter at every window size), blocks, turnouts and sensors the top-right, the two link
+    # panes the bottom half.
+    quarters = Gtk.Grid(row_homogeneous=True, column_homogeneous=True, row_spacing=6, column_spacing=6)
+    quarters.set_border_width(4)
+    notebook.append_page(quarters, Gtk.Label(label=TAB_TITLES["monitor"]))
 
     top = Gtk.Frame()
     top_title = Gtk.Label(xalign=0)
     top.set_label_widget(top_title)
-    top_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    top_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     top_box.set_border_width(4)
+    plan_column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
     plan_view = PlanView()
-    top_box.pack_start(plan_view, True, True, 0)
-    side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-    side.set_size_request(SIDE_WIDTH, -1)
-    side_label = Gtk.Label(xalign=0, yalign=0)
-    side_label.set_line_wrap(True)
-    side_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-    side_scroll = Gtk.ScrolledWindow()      # so the list never makes the window taller than the screen
-    side_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-    side_scroll.set_shadow_type(Gtk.ShadowType.NONE)
-    side_scroll.add(side_label)
-    side.pack_start(side_scroll, True, True, 0)
-    watch_label = Gtk.Label(xalign=0)
-    watch_label.set_line_wrap(True)
-    side.pack_end(watch_label, False, False, 0)
-    top_box.pack_start(side, False, False, 0)
-    # The key: a column of its own beside the list, outside any scrolled window, so the window
-    # cannot hide it at any size (it is part of the window's minimum size).
-    key_label = Gtk.Label(xalign=0, yalign=0)
+    plan_column.pack_start(plan_view, True, True, 0)
+    # The key: a short wrapped line under the plan, outside any scrolled window, so it is always in view.
+    key_label = Gtk.Label(xalign=0)
+    key_label.set_line_wrap(True)
+    key_label.set_line_wrap_mode(Pango.WrapMode.WORD)
     key_label.set_markup(key_markup(state))
-    top_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
-    top_box.pack_start(key_label, False, False, 0)
-    # -- the locomotives under the plan: single click highlights, double click controls --
+    plan_column.pack_start(key_label, False, False, 0)
+    loco_info = Gtk.Label(xalign=0)
+    loco_info.set_line_wrap(True)
+    loco_info.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    plan_column.pack_start(loco_info, False, False, 0)
+    top_box.pack_start(plan_column, True, True, 0)
+    # -- the locomotives, in a panel at the plan's side that folds away: click highlights, double click controls --
     data_dir = pathlib.Path(args.data_dir)
     overrides_path = data_dir / llo.OVERRIDES.name
     roster, roster_problem = llo.load_roster(overrides=overrides_path)
     route_names: Dict[int, str] = {}      # route id -> descriptive name (filled with the Test & routes tab's routes)
-    top_v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-    top_v.pack_start(top_box, True, True, 0)
+    loco_toggle = Gtk.ToggleButton()
+    loco_toggle.set_relief(Gtk.ReliefStyle.NONE)
+    loco_toggle_label = Gtk.Label()
+    loco_toggle_label.set_angle(90)
+    loco_toggle.add(loco_toggle_label)
+    loco_toggle.set_active(True)
+    top_box.pack_start(loco_toggle, False, False, 0)
+    loco_revealer = Gtk.Revealer()
+    loco_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_LEFT)
+    loco_revealer.set_reveal_child(True)
+    loco_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    loco_panel.set_size_request(LOCO_PANEL_WIDTH, -1)
     loco_head = Gtk.Label(xalign=0)
-    loco_head.set_markup(_span("LOCOMOTIVES", None, True) + "   "
-                         + _span("click: show it and its clear path ahead · double-click: control it · Esc: clear"
-                                 " · point at a row: its history", DIM))
-    top_v.pack_start(loco_head, False, False, 0)
+    loco_head.set_line_wrap(True)
+    loco_head.set_max_width_chars(30)
+    loco_head.set_markup(_span("LOCOMOTIVES", None, True) + "\n"
+                         + _span("click: show it and its clear path · double-click: control it · Esc: clear · "
+                                 "point at a row: its history", DIM, size="small"))
+    loco_panel.pack_start(loco_head, False, False, 0)
     # picture, cab, loco, speed, direction, route, control, control colour, where, last report, type,
-    # history tooltip (markup)
-    loco_store = Gtk.ListStore(GdkPixbuf.Pixbuf, int, str, str, str, str, str, str, str, str, str, str)
+    # history tooltip (markup), the row as three short lines (markup)
+    loco_store = Gtk.ListStore(GdkPixbuf.Pixbuf, int, str, str, str, str, str, str, str, str, str, str, str)
     loco_table = Gtk.TreeView(model=loco_store)
+    loco_table.set_headers_visible(False)
+    loco_table.get_style_context().add_class("kitt-locos")     # a light pick colour, so the dim text stays readable
     loco_table.set_tooltip_column(11)       # each row: the loco's model, train type and history
     picture_column = Gtk.TreeViewColumn("", Gtk.CellRendererPixbuf(), pixbuf=0)
     loco_table.append_column(picture_column)
-    for index, heading in ((2, "Loco"), (10, "Type · priority"), (3, "Speed"), (4, "Dir"), (5, "Automated route"),
-                           (6, "Control"), (8, "Where"), (9, "Last report")):
-        renderer = Gtk.CellRendererText()
-        column = Gtk.TreeViewColumn(heading, renderer, text=index)
-        if index == 6:
-            column.add_attribute(renderer, "foreground", 7)
-            renderer.set_property("weight", Pango.Weight.BOLD)
-        column.set_resizable(True)
-        column.set_expand(index in (5, 6))
-        loco_table.append_column(column)
+    loco_renderer = Gtk.CellRendererText()
+    loco_renderer.set_property("wrap-mode", Pango.WrapMode.WORD_CHAR)
+    loco_renderer.set_property("wrap-width", LOCO_PANEL_WIDTH - 110)
+    loco_table.append_column(Gtk.TreeViewColumn("Loco", loco_renderer, markup=12))
     loco_scroll = Gtk.ScrolledWindow()
-    loco_scroll.set_size_request(-1, LOCO_STRIP_HEIGHT)
+    loco_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
     loco_scroll.add(loco_table)
-    top_v.pack_start(loco_scroll, False, False, 0)
-    loco_info = Gtk.Label(xalign=0)
-    loco_info.set_line_wrap(True)
-    loco_info.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-    top_v.pack_start(loco_info, False, False, 0)
-    top.add(top_v)
+    loco_panel.pack_start(loco_scroll, True, True, 0)
+    loco_empty = Gtk.Label(xalign=0, yalign=0)
+    loco_empty.set_line_wrap(True)
+    loco_empty.set_max_width_chars(30)
+    loco_empty.set_markup(_span("No locomotive reported yet. The CSB1 reports a loco when a throttle or an "
+                                "automation drives it.", DIM))
+    loco_panel.pack_start(loco_empty, False, False, 0)
+    loco_revealer.add(loco_panel)
+    top_box.pack_start(loco_revealer, False, False, 0)
+    top.add(top_box)
     pictures: Dict[str, Optional[object]] = {}
+
+    def loco_toggled(button) -> None:
+        shown = button.get_active()
+        loco_revealer.set_reveal_child(shown)
+        loco_toggle_label.set_markup(_span(("▸  " if shown else "◂  ") + "LOCOMOTIVES", None, True, "small"))
+        loco_toggle.set_tooltip_text("Hide the locomotives panel" if shown else "Show the locomotives panel")
+
+    loco_toggle.connect("toggled", loco_toggled)
+    loco_toggled(loco_toggle)
 
     def picture(path: Optional[str]):
         if path is None:
@@ -833,16 +958,84 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
 
     loco_table.get_selection().connect("changed", loco_selected)
     loco_table.connect("row-activated", loco_activated)
-    halves.pack_start(top, True, True, 0)
+    quarters.attach(top, 0, 0, 1, 1)
 
+    # -- top right: blocks and turnouts, and the sensors (click: what it is; double-click: the Sensors tab) --
+    right = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    blocks_frame = Gtk.Frame()
+    blocks_title = Gtk.Label(xalign=0)
+    blocks_title.set_markup(_span("BLOCKS & TURNOUTS", None, True))
+    blocks_frame.set_label_widget(blocks_title)
+    side_label = Gtk.Label(xalign=0, yalign=0)
+    side_label.set_line_wrap(True)
+    side_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    side_label.set_margin_start(6)
+    side_label.set_margin_top(4)
+    side_scroll = Gtk.ScrolledWindow()      # so the list never makes the window taller than the screen
+    side_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    side_scroll.set_shadow_type(Gtk.ShadowType.NONE)
+    side_scroll.add(side_label)
+    side_scroll.set_size_request(SIDE_WIDTH, -1)
+    blocks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    blocks_box.pack_start(side_scroll, True, True, 0)
+    watch_label = Gtk.Label(xalign=0)
+    watch_label.set_line_wrap(True)
+    watch_label.set_max_width_chars(40)
+    watch_label.set_margin_start(6)
+    watch_label.set_margin_bottom(4)
+    blocks_box.pack_start(watch_label, False, False, 0)
+    blocks_frame.add(blocks_box)
+    right.pack_start(blocks_frame, False, False, 0)
+    monitor_sensors_frame = Gtk.Frame()
+    monitor_sensors_title = Gtk.Label(xalign=0)
+    monitor_sensors_title.set_markup(_span("SENSORS", None, True))
+    monitor_sensors_frame.set_label_widget(monitor_sensors_title)
+    # key, name, where, status, now, last report, before that, status colour (shared with the Test & routes tab)
+    sensor_store = Gtk.ListStore(str, str, str, str, str, str, str, str)
+    monitor_sensors = Gtk.TreeView(model=sensor_store)
+    monitor_sensors.set_tooltip_text("Click a sensor: what it is and where it is wired. "
+                                     "Double-click: open it on the Sensors tab.")
+    for index, heading in ((1, "Sensor"), (3, "Status"), (4, "Now")):
+        renderer = Gtk.CellRendererText()
+        column = Gtk.TreeViewColumn(heading, renderer, text=index)
+        if index in (3, 4):
+            column.add_attribute(renderer, "foreground", 7)
+            renderer.set_property("weight", Pango.Weight.BOLD)
+        if index != 3:
+            renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
+        column.set_resizable(True)
+        column.set_expand(index in (1, 4))
+        monitor_sensors.append_column(column)
+    monitor_sensors_scroll = Gtk.ScrolledWindow()
+    monitor_sensors_scroll.add(monitor_sensors)
+    monitor_sensors_frame.add(monitor_sensors_scroll)
+    right.pack_start(monitor_sensors_frame, True, True, 0)
+    quarters.attach(right, 1, 0, 1, 1)
+    sensor_popover = Gtk.Popover()
+    sensor_popover.set_relative_to(monitor_sensors)
+    sensor_popover.set_position(Gtk.PositionType.LEFT)
+    popover_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    popover_box.set_border_width(8)
+    popover_label = Gtk.Label(xalign=0)
+    popover_label.set_line_wrap(True)
+    popover_label.set_width_chars(46)
+    popover_label.set_max_width_chars(52)
+    popover_box.pack_start(popover_label, False, False, 0)
+    popover_button = Gtk.Button(label="Open on the Sensors tab")
+    popover_box.pack_start(popover_button, False, False, 0)
+    popover_box.show_all()
+    sensor_popover.add(popover_box)
+
+    # -- bottom half: the two link panes --
     bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, homogeneous=True)
     panes: Dict[str, Pane] = {link: Pane(link) for link in lt.LINKS}
     for link in lt.LINKS:
         bottom.pack_start(panes[link], True, True, 0)
-    halves.pack_start(bottom, True, True, 0)
+    quarters.attach(bottom, 0, 1, 2, 1)
 
     ui = {"sensor": None, "device": None, "job": None, "loco": None, "tab": TABS.index(args.tab),
-          "wiring": "power", "note": "", "route": None}
+          "wiring": "power", "note": "", "route": None, "sensor_focus": None, "expanded": set(),
+          "wiring_device": None, "wiring_for": None, "code_shown": False, "code_hl": None, "code_key": None}
 
     def open_throttle(cab: int) -> None:
         """The Throttle window is its own program: KITT LINK only starts it and never sends anything."""
@@ -880,18 +1073,30 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         label.set_margin_top(6)
         return frame, label
 
-    # -- Sensors tab: a table, and the selected sensor's details beside it --
+    # -- where each sensor is used (link_xref): built once; a problem is shown, never fatal --
+    try:
+        xref = lx.build(diagram=state.layout.diagram if state.layout is not None else None, system=system,
+                        layout_dir=args.layout, system_path=args.system)
+    except Exception as exc:       # a damaged file must not stop KITT LINK
+        xref = lx.Index(problems=[f"where-used index not built: {exc}"])
+    xref_vpins = [(int(k[5:]), s.name, s.serves) for k, s in xref.specs.items() if k.startswith("vpin:")]
+    code_css = Gtk.CssProvider()
+    code_css.load_from_data(b"textview.kitt-code, textview.kitt-code text { font-family: 'JetBrains Mono', "
+                            b"'DejaVu Sans Mono', monospace; font-size: 10pt; }")
+    Gtk.StyleContext.add_provider_for_screen(window.get_screen(), code_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    # -- Sensors tab: the sensors grouped by type (click a group to open it), and the selected one's details --
     sensors_page = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     sensors_page.set_border_width(6)
-    # key, name, where, status, now, last report, before that, status colour
-    sensor_store = Gtk.ListStore(str, str, str, str, str, str, str, str)
-    sensor_table = Gtk.TreeView(model=sensor_store)
+    # key, name, where, status, now, last report, before that, status colour, weight, background
+    sensor_tree_store = Gtk.TreeStore(str, str, str, str, str, str, str, str, int, str)
+    sensor_filter = sensor_tree_store.filter_new()
+    sensor_table = Gtk.TreeView(model=sensor_filter)
     for index, heading in enumerate(("Sensor", "Where", "Status", "Now", "Last report", "Before that"), 1):
         renderer = Gtk.CellRendererText()
-        column = Gtk.TreeViewColumn(heading, renderer, text=index)
+        column = Gtk.TreeViewColumn(heading, renderer, text=index, weight=8, cell_background=9)
         if index in (3, 4):
             column.add_attribute(renderer, "foreground", 7)
-            renderer.set_property("weight", Pango.Weight.BOLD)
         if index == 4:
             renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
             column.set_expand(True)
@@ -900,22 +1105,331 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     table_scroll = Gtk.ScrolledWindow()
     table_scroll.add(sensor_table)
     sensors_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    sensors_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     sensors_note = Gtk.Label(xalign=0)
-    sensors_note.set_markup(_span("Every sensor KITT knows about. Grey = PLACEHOLDER (not wired yet). "
-                                  "Select a row for details. View only.", DIM))
-    sensors_left.pack_start(sensors_note, False, False, 0)
+    sensors_note.set_line_wrap(True)
+    sensors_note.set_markup(_span("Every sensor KITT knows about, by type. Click a group to open it. Grey = "
+                                  "PLACEHOLDER (not wired yet). Double-click a sensor: where it is used. View only.",
+                                  DIM))
+    sensors_bar.pack_start(sensors_note, True, True, 0)
+    expand_button = Gtk.Button(label="Expand all")
+    collapse_button = Gtk.Button(label="Collapse all")
+    sensors_bar.pack_start(expand_button, False, False, 0)
+    sensors_bar.pack_start(collapse_button, False, False, 0)
+    sensors_left.pack_start(sensors_bar, False, False, 0)
+    # The focus bar: shown while the tab shows one sensor only (from the Monitor tab or a code link).
+    focus_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    focus_bar.get_style_context().add_class("kitt-focus")
+    focus_label = Gtk.Label(xalign=0)
+    focus_label.set_margin_start(8)
+    focus_bar.pack_start(focus_label, True, True, 0)
+    focus_all = Gtk.Button(label="Show all")
+    focus_all.set_margin_top(2)
+    focus_all.set_margin_bottom(2)
+    focus_all.set_margin_end(4)
+    focus_bar.pack_start(focus_all, False, False, 0)
+    focus_bar.set_no_show_all(True)
+    focus_label.show()
+    focus_all.show()
+    sensors_left.pack_start(focus_bar, False, False, 0)
     sensors_left.pack_start(table_scroll, True, True, 0)
+    if xref.problems:
+        xref_note = Gtk.Label(xalign=0)
+        xref_note.set_line_wrap(True)
+        xref_note.set_markup(_span("Where-used index: " + "; ".join(xref.problems), "#B45309"))
+        sensors_left.pack_start(xref_note, False, False, 0)
     sensors_page.pack_start(sensors_left, True, True, 0)
     sensor_frame, sensor_detail = detail_panel()
     sensors_page.pack_start(sensor_frame, False, False, 0)
     notebook.append_page(sensors_page, Gtk.Label(label=TAB_TITLES["sensors"]))
+    tree = {"shape": None, "rows": {}}      # the groups and keys the tree was built for; key -> row (last refresh)
+
+    def sensor_visible(model, it, _data=None) -> bool:
+        """While focused on one sensor, only that sensor and its group are shown."""
+        focus = ui["sensor_focus"]
+        key = model[it][0]
+        if not focus or key is None:
+            return True
+        return key == focus or key == f"group:{lx.group_for(focus)}"
+
+    sensor_filter.set_visible_func(sensor_visible)
+
+    def tree_iter(key: str):
+        """The filter-model iter of a sensor or group row, or None (also while it is filtered out)."""
+        found = []
+
+        def look(model, _path, it, _data=None) -> bool:
+            if model[it][0] == key:
+                found.append(it.copy())
+                return True
+            return False
+
+        sensor_tree_store.foreach(look)
+        if not found:
+            return None
+        ok, it = sensor_filter.convert_child_iter_to_iter(found[0])
+        return it if ok else None
+
+    def show_sensor(key: str) -> None:
+        """Open the sensor's group, select the sensor and scroll to it."""
+        group = f"group:{lx.group_for(key)}"
+        ui["expanded"].add(group)
+        group_it = tree_iter(group)
+        if group_it is not None:
+            sensor_table.expand_row(sensor_filter.get_path(group_it), False)
+        it = tree_iter(key)
+        if it is None:
+            return
+        path = sensor_filter.get_path(it)
+        sensor_table.get_selection().select_path(path)
+        sensor_table.scroll_to_cell(path, None, True, 0.3, 0.0)
+
+    def go_to_sensor(key: Optional[str], focus: bool = True) -> None:
+        """The Sensors tab with this sensor highlighted (selected and scrolled to); ``focus`` shows only it."""
+        if not key or (key not in tree["rows"] and key not in xref.specs):
+            return
+        ui["sensor"] = key
+        ui["sensor_focus"] = key if focus else None
+        sensor_popover.popdown()
+        notebook.set_current_page(TABS.index("sensors"))
+        refresh(clock(), force=True)
+        sensor_filter.refilter()
+        show_sensor(key)
+
+    def leave_focus(_button=None) -> None:
+        key = ui["sensor_focus"]
+        ui["sensor_focus"] = None
+        sensor_filter.refilter()
+        for group in list(ui["expanded"]):
+            it = tree_iter(group)
+            if it is not None:
+                sensor_table.expand_row(sensor_filter.get_path(it), False)
+        if key:
+            show_sensor(key)
+        refresh(clock(), force=True)
 
     def sensor_selected(selection) -> None:
         model, it = selection.get_selected()
-        ui["sensor"] = model[it][0] if it is not None else None
+        key = model[it][0] if it is not None else None
+        if key is not None and key.startswith("group:"):
+            return
+        ui["sensor"] = key
         refresh(clock(), force=True)
 
-    sensor_table.get_selection().connect("changed", sensor_selected)
+    def sensor_clicked(view, event) -> bool:
+        """A single click on a group row opens or closes it."""
+        if event.type != Gdk.EventType.BUTTON_PRESS or event.button != 1:
+            return False
+        hit = view.get_path_at_pos(int(event.x), int(event.y))
+        if hit is None:
+            return False
+        path = hit[0]
+        key = sensor_filter[path][0]
+        if key and key.startswith("group:"):
+            if view.row_expanded(path):
+                view.collapse_row(path)
+            else:
+                view.expand_row(path, False)
+            return True
+        return False
+
+    def sensor_activated(_view, path, _column) -> None:
+        key = sensor_filter[path][0]
+        if key and not key.startswith("group:"):
+            open_where_used(key)
+
+    def row_toggled(it, opened: bool) -> None:
+        key = sensor_filter[it][0]
+        if key:
+            (ui["expanded"].add if opened else ui["expanded"].discard)(key)
+
+    def expand_all(_button=None) -> None:
+        sensor_table.expand_all()
+
+    def collapse_all(_button=None) -> None:
+        sensor_table.collapse_all()
+        ui["expanded"].clear()
+
+    sensor_select_handler = sensor_table.get_selection().connect("changed", sensor_selected)
+    sensor_table.connect("button-press-event", sensor_clicked)
+    sensor_table.connect("row-activated", sensor_activated)
+    sensor_table.connect("row-expanded", lambda _v, it, _p: row_toggled(it, True))
+    sensor_table.connect("row-collapsed", lambda _v, it, _p: row_toggled(it, False))
+    expand_button.connect("clicked", expand_all)
+    collapse_button.connect("clicked", collapse_all)
+    focus_all.connect("clicked", leave_focus)
+
+    # -- the Monitor tab's SENSORS panel: a single click shows the info popover (after the double-click time,
+    # so a double click does not flash it); a double click opens the sensor on the Sensors tab --
+    popover_wait = {"id": 0, "key": None}
+
+    def show_popover(key: str, path=None) -> bool:
+        popover_wait["id"] = 0
+        rows = {r[0]: r for r in sensor_store}
+        if key not in rows:
+            return False
+        popover_wait["key"] = key
+        markup = sensor_popover_markup(tree["rows"].get(key), xref.specs.get(key), xref.where_used(key), clock())
+        popover_label.set_markup(markup)
+        if args.snapshot is not None:
+            # TEST ONLY: an off-screen window cannot show a popover, so its content is drawn on its own and
+            # saved beside the main picture (<snapshot>-popover.png).
+            snap = Gtk.OffscreenWindow()
+            frame = Gtk.Frame()
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            box.set_border_width(8)
+            label = Gtk.Label(xalign=0)
+            label.set_line_wrap(True)
+            label.set_width_chars(46)
+            label.set_max_width_chars(52)
+            label.set_markup(markup)
+            box.pack_start(label, False, False, 0)
+            box.pack_start(Gtk.Button(label=popover_button.get_label()), False, False, 0)
+            frame.add(box)
+            snap.add(frame)
+            snap.show_all()
+            where["popover"] = snap
+            return False
+        if path is None:
+            path = rows[key].path
+        area = monitor_sensors.get_cell_area(path, monitor_sensors.get_column(0))
+        x, y = monitor_sensors.convert_bin_window_to_widget_coords(area.x, area.y)
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = x, y, max(area.width, 40), max(area.height, 10)
+        sensor_popover.set_pointing_to(rect)
+        sensor_popover.popup()
+        return False
+
+    def monitor_sensor_pressed(view, event) -> bool:
+        if event.button != 1:
+            return False
+        hit = view.get_path_at_pos(int(event.x), int(event.y))
+        if hit is None:
+            return False
+        key = sensor_store[hit[0]][0]
+        if popover_wait["id"]:
+            GLib.source_remove(popover_wait["id"])
+            popover_wait["id"] = 0
+        if event.type == Gdk.EventType._2BUTTON_PRESS:
+            go_to_sensor(key)
+            return True
+        if event.type == Gdk.EventType.BUTTON_PRESS:
+            wait = Gtk.Settings.get_default().get_property("gtk-double-click-time") or 400
+            popover_wait["id"] = GLib.timeout_add(wait, show_popover, key, hit[0].copy())
+        return False
+
+    monitor_sensors.connect("button-press-event", monitor_sensor_pressed)
+    popover_button.connect("clicked", lambda _b: go_to_sensor(popover_wait["key"]))
+
+    # -- "Where this sensor is used": every reference, each with a Go button --
+    where = {"window": None}
+
+    def open_where_used(key: str) -> None:
+        spec = xref.specs.get(key)
+        refs = xref.where_used(key)
+        if where["window"] is not None:
+            where["window"].destroy()
+        if args.snapshot is not None:
+            win = Gtk.OffscreenWindow()
+            win.set_size_request(*WHERE_USED_SIZE)
+        else:
+            win = Gtk.Window(title="Where this sensor is used")
+            win.set_transient_for(window)
+            win.set_default_size(*WHERE_USED_SIZE)
+        where["window"] = win
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_border_width(10)
+        head = Gtk.Label(xalign=0)
+        head.set_line_wrap(True)
+        name = spec.name if spec is not None else key
+        lines = [_span("WHERE THIS SENSOR IS USED", DIM, True), _span(name, None, True, "large")]
+        if spec is not None:
+            lines.append(_esc(f"{spec.what[:1].upper()}{spec.what[1:]}. Wired to {spec.board}, {spec.pin}. "
+                              f"Serves {spec.serves}."))
+            if spec.placeholder:
+                lines.append(_span("PLACEHOLDER: not wired, or not known yet.", ls.PLACEHOLDER_GREY, True))
+        lines.append(_span("Go opens that tab with this sensor's place highlighted. A file with no tab opens "
+                           "read-only. Nothing here can change a file or a board.", DIM))
+        head.set_markup("\n".join(lines))
+        box.pack_start(head, False, False, 0)
+        listing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        listing.set_border_width(4)
+        if not refs:
+            empty = Gtk.Label(xalign=0)
+            empty.set_markup(_span("No reference found in the wiring, logic, route or firmware files.", DIM))
+            listing.pack_start(empty, False, False, 0)
+        for category in lx.CATEGORIES:
+            found = [r for r in refs if r.category == category]
+            if not found:
+                continue
+            title = Gtk.Label(xalign=0)
+            title.set_markup(_span(f"{lx.CATEGORY_TITLES[category].upper()} ({len(found)})", None, True))
+            title.set_margin_top(6)
+            listing.pack_start(title, False, False, 0)
+            for ref in found:
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                text = Gtk.Label(xalign=0)
+                text.set_line_wrap(True)
+                text.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                text.set_markup(ref_markup(ref))
+                row.pack_start(text, True, True, 0)
+                go = Gtk.Button(label=ref_go_label(ref))
+                go.set_valign(Gtk.Align.CENTER)
+                go.connect("clicked", lambda _b, r=ref: go_to_ref(r))
+                row.pack_start(go, False, False, 0)
+                listing.pack_start(row, False, False, 0)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.add(listing)
+        box.pack_start(scroll, True, True, 0)
+        close = Gtk.Button(label="Close")
+        close.set_halign(Gtk.Align.END)
+        close.connect("clicked", lambda _b: win.destroy())
+        box.pack_start(close, False, False, 0)
+        win.add(box)
+        win.connect("destroy", lambda _w: where.update(window=None) if where["window"] is win else None)
+        win.show_all()
+
+    def go_to_ref(ref: lx.Ref) -> None:
+        if ref.tab == "wiring" and system is not None:
+            ui["wiring_device"] = ref.target
+            ui["wiring_for"] = ref.key
+            ui["wiring"] = ref.mode or "logic"
+            (power_button if ui["wiring"] == "power" else logic_button).set_active(True)
+            notebook.set_current_page(TABS.index("wiring"))
+        elif ref.tab == "schedule":
+            notebook.set_current_page(TABS.index("schedule"))
+            open_job(ref.target, (ref.source, ref.line))
+        else:
+            open_file_view(ref.source, ref.line)
+        refresh(clock(), force=True)
+
+    def open_file_view(source: str, line: int) -> None:
+        """A read-only view of a file the index has read, with the line highlighted."""
+        lines = xref.texts.get(source)
+        if lines is None:
+            return
+        win = Gtk.Window(title=f"{source} (read-only)")
+        win.set_transient_for(window)
+        win.set_default_size(900, 560)
+        view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
+        view.get_style_context().add_class("kitt-code")
+        buf = view.get_buffer()
+        buf.create_tag("num", foreground=DIM)
+        buf.create_tag("hl", background="#FFF3C4", weight=Pango.Weight.BOLD)
+        width = len(str(len(lines)))
+        for number, text in enumerate(lines, 1):
+            start = buf.get_end_iter().get_offset()
+            buf.insert_with_tags_by_name(buf.get_end_iter(), f"{number:>{width}}  ", "num")
+            buf.insert(buf.get_end_iter(), text + ("\n" if number < len(lines) else ""))
+            if number == line:
+                buf.apply_tag_by_name("hl", buf.get_iter_at_offset(start), buf.get_end_iter())
+        mark = buf.create_mark("hl", buf.get_iter_at_line(max(0, line - 1)), True)
+        scroll = Gtk.ScrolledWindow()
+        scroll.add(view)
+        win.add(scroll)
+        win.show_all()
+        GLib.idle_add(lambda: (view.scroll_to_mark(mark, 0.0, True, 0.0, 0.3), False)[1])
 
     # -- System tab: the drawing, and the clicked device's details beside it --
     def system_clicked(x: float, y: float) -> None:
@@ -944,14 +1458,29 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                            + _span(f"Fill it in: {ls.DEFAULT_SYSTEM.relative_to(ls.REPO)}", DIM))
     wiring_bar.pack_start(wiring_note, False, False, 12)
     wiring_page.pack_start(wiring_bar, False, False, 0)
+    # Shown while a device is highlighted (a Go button in "Where this sensor is used").
+    wiring_focus = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    wiring_focus.get_style_context().add_class("kitt-focus")
+    wiring_focus_label = Gtk.Label(xalign=0)
+    wiring_focus_label.set_margin_start(8)
+    wiring_focus.pack_start(wiring_focus_label, True, True, 0)
+    wiring_all = Gtk.Button(label="Show all")
+    wiring_all.set_margin_top(2)
+    wiring_all.set_margin_bottom(2)
+    wiring_all.set_margin_end(4)
+    wiring_focus.pack_start(wiring_all, False, False, 0)
+    wiring_focus.set_no_show_all(True)
+    wiring_focus_label.show()
+    wiring_all.show()
+    wiring_page.pack_start(wiring_focus, False, False, 0)
     wiring_view = PlanView()
     wiring_page.pack_start(wiring_view, True, True, 0)
-    # number, from, to, what, status, colour
-    wire_store = Gtk.ListStore(str, str, str, str, str, str)
+    # number, from, to, what, status, colour, weight
+    wire_store = Gtk.ListStore(str, str, str, str, str, str, int)
     wire_table = Gtk.TreeView(model=wire_store)
     for index, heading in enumerate(("No.", "From", "To", "What (pins, voltage, wire)", "Status")):
         renderer = Gtk.CellRendererText()
-        column = Gtk.TreeViewColumn(heading, renderer, text=index, foreground=5)
+        column = Gtk.TreeViewColumn(heading, renderer, text=index, foreground=5, weight=6)
         column.set_resizable(True)
         column.set_expand(index == 3)
         wire_table.append_column(column)
@@ -966,10 +1495,16 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             ui["wiring"] = "power" if button is power_button else "logic"
             refresh(clock(), force=True)
 
+    def wiring_show_all(_button=None) -> None:
+        ui["wiring_device"], ui["wiring_for"] = None, None
+        refresh(clock(), force=True)
+
     power_button.connect("toggled", wiring_toggled)
     logic_button.connect("toggled", wiring_toggled)
+    wiring_all.connect("clicked", wiring_show_all)
 
-    # -- Schedule tab: every timed or automatic job, and the train it drives --
+    # -- Schedule tab: every timed or automatic job and the train it drives; a job's side panel with its
+    # written description and, behind "Show code", its EX-RAIL code (read-only, ids clickable) --
     schedule_page = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     schedule_page.set_border_width(6)
     # key, name, kind, train, when, next, last, status, status colour
@@ -991,21 +1526,145 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     schedule_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     schedule_note = Gtk.Label(xalign=0)
     schedule_note.set_markup(_span("Every timed or automatic job KITT has, and the train it drives. "
-                                   "Select a row for details. View only.", DIM))
+                                   "Click a job to open its panel. View only.", DIM))
     schedule_left.pack_start(schedule_note, False, False, 0)
     schedule_left.pack_start(job_scroll, True, True, 0)
     schedule_page.pack_start(schedule_left, True, True, 0)
+    job_revealer = Gtk.Revealer()
+    job_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_LEFT)
+    job_side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    job_side.set_size_request(JOB_PANEL_WIDTH, -1)
+    job_side_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    job_side_title = Gtk.Label(xalign=0)
+    job_side_title.set_markup(_span("JOB", DIM, True))
+    job_side_bar.pack_start(job_side_title, True, True, 0)
+    job_close = Gtk.Button(label="Close ✕")
+    job_close.set_relief(Gtk.ReliefStyle.NONE)
+    job_side_bar.pack_start(job_close, False, False, 0)
+    job_side.pack_start(job_side_bar, False, False, 0)
+    job_split = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
     job_frame, job_detail = detail_panel()
-    schedule_page.pack_start(job_frame, False, False, 0)
+    job_frame.get_child().set_size_request(-1, 120)
+    job_split.pack1(job_frame, True, False)
+    code_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    code_note = Gtk.Label(xalign=0)
+    code_note.set_line_wrap(True)
+    code_box.pack_start(code_note, False, False, 0)
+    code_view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
+    code_view.get_style_context().add_class("kitt-code")
+    code_view.set_left_margin(6)
+    code_buf = code_view.get_buffer()
+    code_buf.create_tag("head", foreground=DIM, weight=Pango.Weight.BOLD)
+    code_buf.create_tag("comment", foreground="#6A737D")
+    code_buf.create_tag("link", foreground="#0B6E99", underline=Pango.Underline.SINGLE, weight=Pango.Weight.BOLD)
+    code_buf.create_tag("hl", paragraph_background="#FFF3C4")
+    code_scroll = Gtk.ScrolledWindow()
+    code_scroll.add(code_view)
+    code_box.pack_start(code_scroll, True, True, 0)
+    code_box.set_no_show_all(True)
+    code_note.show()
+    code_view.show()
+    code_scroll.show()
+    job_split.pack2(code_box, True, False)
+    job_side.pack_start(job_split, True, True, 0)
+    job_revealer.add(job_side)
+    schedule_page.pack_start(job_revealer, False, False, 0)
     notebook.append_page(schedule_page, Gtk.Label(label=TAB_TITLES["schedule"]))
+    code_links: List[Tuple[int, int, str]] = []      # (start, end offset, sensor key) in the code view
 
     def job_selected(selection) -> None:
         model, it = selection.get_selected()
-        ui["job"] = model[it][0] if it is not None else None
+        key = model[it][0] if it is not None else None
+        if key != ui["job"]:
+            ui["code_shown"], ui["code_hl"], ui["code_key"] = False, None, None
+        ui["job"] = key
         timing["slow"] = 0.0
         refresh(clock(), force=True)
 
+    def open_job(key: str, highlight: Optional[Tuple[str, int]] = None) -> None:
+        """The Schedule tab's side panel for a job, its code shown and ``highlight`` (source, line) marked."""
+        refresh_schedule()
+        for row in job_store:
+            if row[0] == key:
+                job_table.get_selection().select_iter(row.iter)
+                job_table.scroll_to_cell(row.path, None, False, 0, 0)
+        ui["job"] = key
+        ui["code_shown"] = True
+        ui["code_hl"] = highlight
+        ui["code_key"] = None
+        refresh_schedule()
+
+    def job_link(_label, uri: str) -> bool:
+        if uri == "kitt:code":
+            ui["code_shown"] = not ui["code_shown"]
+            ui["code_hl"] = None if not ui["code_shown"] else ui["code_hl"]
+            ui["code_key"] = None
+            refresh_schedule()
+        return True
+
+    def render_code(key: str) -> None:
+        """Fill the code view for a job (read-only), with sensor and turnout ids as links."""
+        view = lx.job_code(xref, key)
+        code_buf.set_text("")
+        code_links.clear()
+        code_note.set_markup(_span(view.note, DIM) + ("\n" + _span("Underlined ids open that sensor on the Sensors "
+                                                                     "tab.", DIM) if view.sections else ""))
+        hl_mark = None
+        for row, (text, source, number) in enumerate(view.text_lines()):
+            if row:
+                code_buf.insert(code_buf.get_end_iter(), "\n")
+            start = code_buf.get_end_iter().get_offset()
+            if not source:
+                code_buf.insert_with_tags_by_name(code_buf.get_end_iter(), text, "head")
+                continue
+            links = xref.line_links(source, text) if source == xref.flashed else []
+            comment = text.find("//") if source.endswith(".ino") else -1
+            if source.endswith(".toml"):
+                comment = text.find("#")
+            pos = 0
+            for left, right, sensor in links:
+                code_buf.insert(code_buf.get_end_iter(), text[pos:left])
+                code_buf.insert_with_tags_by_name(code_buf.get_end_iter(), text[left:right], "link")
+                code_links.append((start + left, start + right, sensor))
+                pos = right
+            code_buf.insert(code_buf.get_end_iter(), text[pos:])
+            if comment >= 0:
+                code_buf.apply_tag_by_name("comment", code_buf.get_iter_at_offset(start + comment),
+                                           code_buf.get_end_iter())
+            if ui["code_hl"] == (source, number):
+                code_buf.apply_tag_by_name("hl", code_buf.get_iter_at_offset(start), code_buf.get_end_iter())
+                hl_mark = code_buf.create_mark(None, code_buf.get_iter_at_offset(start), True)
+        if hl_mark is not None:
+            GLib.idle_add(lambda: (code_view.scroll_to_mark(hl_mark, 0.0, True, 0.0, 0.3), False)[1])
+
+    def code_clicked(view, event) -> bool:
+        if event.button != 1:
+            return False
+        x, y = view.window_to_buffer_coords(Gtk.TextWindowType.TEXT, int(event.x), int(event.y))
+        found, it = view.get_iter_at_location(x, y)
+        if not found:
+            return False
+        offset = it.get_offset()
+        for left, right, sensor in code_links:
+            if left <= offset < right:
+                go_to_sensor(sensor)
+                return True
+        return False
+
+    def code_motion(view, event) -> bool:
+        x, y = view.window_to_buffer_coords(Gtk.TextWindowType.TEXT, int(event.x), int(event.y))
+        found, it = view.get_iter_at_location(x, y)
+        over = found and any(l <= it.get_offset() < r for l, r, _ in code_links)
+        target = view.get_window(Gtk.TextWindowType.TEXT)
+        if target is not None:
+            target.set_cursor(Gdk.Cursor.new_from_name(view.get_display(), "pointer" if over else "text"))
+        return False
+
     job_table.get_selection().connect("changed", job_selected)
+    job_detail.connect("activate-link", job_link)
+    job_close.connect("clicked", lambda _b: job_table.get_selection().unselect_all())
+    code_view.connect("button-release-event", code_clicked)
+    code_view.connect("motion-notify-event", code_motion)
 
     # -- users, orders and admin mode (kitt_users, kitt_admin): shared by Statistics, Console and the admin tabs --
     pi_user = getpass.getuser()
@@ -2185,11 +2844,10 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             for pane in debug_panes.values():
                 pane.refresh(state)
         tab = TABS[ui["tab"]]
+        if tab in ("monitor", "sensors", "test"):
+            refresh_sensors(now, tab)
         if tab == "test":
-            refresh_sensors(now)
             refresh_debug(now)
-        elif tab == "sensors":
-            refresh_sensors(now)
         elif tab == "system":
             refresh_system(now)
         elif tab in ("schedule", "statistics", "users", "roster"):
@@ -2203,13 +2861,23 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                 wiring_view.set_svg("")
                 wiring_note.set_markup(_span(system_error, "#B45309", True))
             else:
-                wiring_view.set_svg(ls.render_svg(system, ui["wiring"], schedule=False))
-                rows = ls.schedule_rows(system, ui["wiring"])
-                if [r[0] for r in wire_store] != [r[0] for r in rows]:
+                device = ui["wiring_device"] if ui["wiring_device"] in system.devices else None
+                wiring_view.set_svg(ls.render_svg(system, ui["wiring"], schedule=False, selected=device))
+                values = wire_values(system, ui["wiring"], device)
+                if [list(r) for r in wire_store] != values:
                     wire_store.clear()
-                    for number, src, dst, what, status, placeholder in rows:
-                        colour = ls.PLACEHOLDER_GREY if placeholder else ls.INK
-                        wire_store.append([number, src, dst, what, status, colour])
+                    for v in values:
+                        wire_store.append(v)
+                    first = next((row.path for row in wire_store if row[6] == 700), None)
+                    if first is not None:       # the highlighted device's first wire in view
+                        GLib.idle_add(lambda p=first: (wire_table.scroll_to_cell(p, None, True, 0.2, 0.0), False)[1])
+                wiring_focus.set_visible(device is not None)
+                if device is not None:
+                    spec = xref.specs.get(ui["wiring_for"] or "")
+                    wiring_focus_label.set_markup(
+                        _span("Showing ", None) + _span(system.devices[device].title, ls.LOGIC_BLUE, True)
+                        + (_span(f", where {spec.name} is wired", None) if spec is not None else "")
+                        + _span("  (outlined in blue; its wires are in bold below)", DIM))
 
     def refresh_debug(now: float) -> None:
         mono = time.monotonic()
@@ -2285,8 +2953,22 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                 if list(row) != v:
                     job_store[row.iter] = v
         chosen = next((j for j in found if j.key == ui["job"]), None)
-        job_detail.set_markup(job_detail_markup(chosen) if chosen is not None
-                              else _span("Select a job to see its details.", DIM))
+        job_revealer.set_reveal_child(chosen is not None)
+        if chosen is None:
+            code_box.set_visible(False)
+            return
+        job_side_title.set_markup(_span("JOB  ", DIM, True) + _span(chosen.name, None, True))
+        code = lx.job_code(xref, chosen.key)
+        job_detail.set_markup(job_detail_markup(chosen, code_link_markup(code, ui["code_shown"])))
+        shown = ui["code_shown"] and bool(code.sections)
+        if shown and ui["code_key"] != (chosen.key, ui["code_hl"]):
+            ui["code_key"] = (chosen.key, ui["code_hl"])
+            render_code(chosen.key)
+        if shown and not code_box.get_visible():
+            code_box.set_visible(True)
+            GLib.idle_add(lambda: (job_split.set_position(max(140, job_split.get_allocated_height() // 3)), False)[1])
+        elif not shown:
+            code_box.set_visible(False)
 
     def refresh_stats() -> None:
         refresh_names()
@@ -2318,7 +3000,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     def refresh_locos(now: float) -> None:
         rows = loco_rows(state, roster, now, route_names)
         values = [[picture(r.picture), r.cab, r.label, r.speed, r.direction, r.route, r.control,
-                   CONTROL_COLOURS[r.control_level], r.where, r.age, r.kind, _esc(r.history)] for r in rows]
+                   CONTROL_COLOURS[r.control_level], r.where, r.age, r.kind, _esc(r.history), loco_cell_markup(r)]
+                  for r in rows]
         if [v[1] for v in values] != [row[1] for row in loco_store]:
             selected = ui["loco"]
             loco_store.clear()
@@ -2331,12 +3014,11 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             for row, v in zip(loco_store, values):
                 if list(row)[1:] != v[1:]:
                     loco_store[row.iter] = v
-        if not rows:
-            loco_info.set_markup(_span("No locomotive reported yet. The CSB1 reports a loco when a throttle or "
-                                       "an automation drives it.", DIM))
+        loco_empty.set_visible(not rows)
 
-    def refresh_sensors(now: float) -> None:
-        rows = lsn.sensor_rows(state, now, lm.fmt_age, system)
+    def refresh_sensors(now: float, tab: str = "sensors") -> None:
+        rows = lsn.sensor_rows(state, now, lm.fmt_age, system, xref_vpins)
+        tree["rows"] = {r.key: r for r in rows}
         values = []
         for row in rows:
             cells = lsn.row_cells(row, now, lm.fmt_age)
@@ -2350,9 +3032,61 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             for it_row, v in zip(sensor_store, values):
                 if list(it_row) != v:
                     sensor_store[it_row.iter] = v
+        if tab != "sensors":
+            return
+        refresh_sensor_tree(rows, now)
         chosen = next((r for r in rows if r.key == ui["sensor"]), None)
-        sensor_detail.set_markup(sensor_detail_markup(chosen, now) if chosen is not None
-                                 else _span("Select a sensor to see its details.", DIM))
+        sensor_detail.set_markup(sensor_detail_markup(chosen, now) + "\n\n" + sensor_xref_markup(xref.specs.get(chosen.key))
+                                 if chosen is not None else _span("Select a sensor to see its details.", DIM))
+        focus = ui["sensor_focus"]
+        focus_bar.set_visible(bool(focus))
+        if focus:
+            name = tree["rows"][focus].name if focus in tree["rows"] else focus
+            focus_label.set_markup(_span("Showing sensor ", None) + _span(name, None, True)
+                                   + _span("  (only this sensor is listed)", DIM))
+
+    def refresh_sensor_tree(rows: List[lsn.SensorRow], now: float) -> None:
+        """The grouped tree: rebuilt only when the groups or sensors change, otherwise updated in place, so
+        open groups and the selection stay as they are."""
+        groups = sensor_groups(rows)
+        shape = [(g, [r.key for r in members]) for g, _, _, _, members in groups]
+        values: Dict[str, list] = {}
+        for group, title, summary, colour, members in groups:
+            values[f"group:{group}"] = [f"group:{group}", title, "", summary, "", "", "", colour, 700, None]
+            for r in members:
+                cells = lsn.row_cells(r, now, lm.fmt_age)
+                back = "#FFF3C4" if r.key == ui["sensor_focus"] else None
+                values[r.key] = [r.key, *cells, HEALTH_COLOURS[r.health], 400, back]
+        if shape != tree["shape"]:
+            tree["shape"] = shape
+            selection = sensor_table.get_selection()
+            selection.handler_block(sensor_select_handler)
+            try:
+                sensor_tree_store.clear()
+                for group, keys in shape:
+                    parent = sensor_tree_store.append(None, values[f"group:{group}"])
+                    for key in keys:
+                        sensor_tree_store.append(parent, values[key])
+                for group, _ in shape:
+                    if f"group:{group}" in ui["expanded"]:
+                        it = tree_iter(f"group:{group}")
+                        if it is not None:
+                            sensor_table.expand_row(sensor_filter.get_path(it), False)
+                if ui["sensor"]:
+                    it = tree_iter(ui["sensor"])
+                    if it is not None:
+                        selection.select_iter(it)
+            finally:
+                selection.handler_unblock(sensor_select_handler)
+            return
+
+        def update(model, _path, it, _data=None) -> bool:
+            v = values.get(model[it][0])
+            if v is not None and list(model[it]) != v:
+                model[it] = v
+            return False
+
+        sensor_tree_store.foreach(update)
 
     def refresh_system(now: float) -> None:
         if system is None:
@@ -2429,8 +3163,51 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                     result["code"] = 1
                 else:
                     pixbuf.savev(str(args.snapshot), "png", [], [])
+                save_extra_snapshots()
         finally:
             Gtk.main_quit()             # quits even if the last refresh fails
+
+    def snapshot_picks(options) -> None:
+        """TEST ONLY (--snapshot): start with a sensor picked, a sensor focused, its where-used window open, or a
+        Schedule job's panel and code shown, so each can be checked in a picture."""
+        tab = TABS[ui["tab"]]
+        refresh(clock(), force=True)
+        picked = getattr(options, "pick_sensor", None) or getattr(options, "focus_sensor", None)
+        if getattr(options, "focus_sensor", None):
+            go_to_sensor(options.focus_sensor, focus=True)
+        elif picked and tab == "sensors":
+            ui["sensor"] = picked
+            refresh(clock(), force=True)
+            show_sensor(picked)
+        elif picked and tab == "monitor":
+            while Gtk.events_pending():
+                Gtk.main_iteration_do(False)
+            show_popover(picked)
+        if picked and getattr(options, "where_used", False):
+            open_where_used(picked)
+            refs = xref.where_used(picked)
+            number = getattr(options, "go_ref", None)
+            if number is not None and 0 <= number < len(refs) and refs[number].tab is not None:
+                go_to_ref(refs[number])
+        if getattr(options, "pick_job", None):
+            refresh_schedule()
+            for row in job_store:
+                if row[0] == options.pick_job:
+                    job_table.get_selection().select_iter(row.iter)
+            if getattr(options, "show_code", False):
+                ui["code_shown"], ui["code_key"] = True, None
+            refresh_schedule()
+
+    def save_extra_snapshots() -> None:
+        """TEST ONLY: the where-used window and the sensor popover are drawn on their own, and saved beside the
+        main picture as <snapshot>-where-used.png and <snapshot>-popover.png."""
+        if args.snapshot is None:
+            return
+        path = pathlib.Path(args.snapshot)
+        for name, win in (("where-used", where.get("window")), ("popover", where.get("popover"))):
+            pixbuf = win.get_pixbuf() if win is not None else None
+            if pixbuf is not None:
+                pixbuf.savev(str(path.with_name(f"{path.stem}-{name}{path.suffix}")), "png", [], [])
 
     def lap_here() -> bool:
         return debug["lap_pid"] is not None
@@ -2489,6 +3266,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             state.cycle_filter()
             refresh(clock(), force=True)
         elif name == "escape":
+            sensor_popover.popdown()
             loco_table.get_selection().unselect_all()
             ui["loco"], ui["note"] = None, ""
             refresh(clock(), force=True)
@@ -2533,6 +3311,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     if getattr(args, "pick_route", None) is not None:    # snapshots: start with a route picked on the Test & routes tab
         refresh(clock(), force=True)
         select_route(args.pick_route)
+    if args.snapshot is not None:                        # TEST ONLY: sensors, where-used and Schedule pictures
+        snapshot_picks(args)
     refresh(clock(), force=True)
     try:
         Gtk.main()

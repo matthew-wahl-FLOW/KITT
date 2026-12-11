@@ -1,10 +1,11 @@
 # KITT Link Monitor
 
-A permanent, read-only window on the Pi. The top half is the layout's track plan (the same
-drawing as in the layout's README), recoloured live to show which blocks were last reported
-occupied, which way each turnout is set, and what each block-entrance signal would show. The bottom
-half shows the serial traffic between the Pi and the EX-CSB1 command station (left pane), and on
-the RFID side everything between the Pi, the Arduino Mega and the tag reader (right pane).
+A permanent, read-only window on the Pi. Its Monitor tab is in quarters. The top-left quarter is
+the layout's track plan (the same drawing as in the layout's README), recoloured live to show which
+blocks were last reported occupied and which way each turnout is set, with the locomotives in a
+panel at its side. The top-right quarter lists the blocks, turnouts and sensors. The bottom half
+shows the serial traffic between the Pi and the EX-CSB1 command station (left pane), and on the
+Mega side everything between the Pi, the Arduino Mega and the tag reader (right pane).
 
 > **The Link Monitor is not a safety device.** It shows what was *last seen* on a link. That can
 > be stale, incomplete or missing entirely. **Never use this screen to decide that track power is
@@ -28,11 +29,11 @@ was called Debug is now **Test & routes**.
 
 | Tab | What it shows |
 |---|---|
-| **Monitor** | The track plan and the two link panes, as described below. |
-| **Sensors** | One row per sensor: track power, each track's current and alerts, the loco on the PROG track, each block detector, the RFID reader, the Mega link and the turnout positions. Each row shows the status, the reading now, the last report and the value before that. Select a row for its details and the raw line. Sensors that are planned but not wired (lift, elevator, fridge, IR, load cell, detectors B2-B6) are listed grey as PLACEHOLDER. |
+| **Monitor** | In quarters: the track plan top left (always a quarter of the tab, whatever the window size) with the locomotives in a panel at its side that folds away; BLOCKS & TURNOUTS and SENSORS top right; the two link panes across the bottom half. See "Monitor tab" below. |
+| **Sensors** | Every sensor, grouped by type: track power and current, block detectors, RFID readers, turnout positions (one row each), IR sensors, the EX-RAIL sensors of the flashed sketch, the lift, elevator, fridge and load cell, and the board links. Click a group to open it (all start closed; **Expand all** / **Collapse all**). Each row shows the status, the reading now, the last report and the value before that. Select a row for its details, the board and pin it is wired to and what it serves. **Double-click** a sensor for "Where this sensor is used". Sensors that are planned but not wired are grey PLACEHOLDER rows. See "Where a sensor is used" below. |
 | **System** | A BMS-style drawing of the whole system: power supplies, e-stop, Pi, CSB1, Mega, sensors, track and outputs, with power (red) and logic (blue) links. Each device is coloured by what KITT LINK sees now: green OK, amber stale or not visible, red fault, grey no report yet. Click a device for its live facts, notes and connections. |
 | **Wiring (draft)** | The power and logic wiring drawings, with a wire number on each line and a wire schedule underneath (pins, voltage, wire colour). |
-| **Schedule** | Every timed or automatic job and the train it drives: the timed lap test (run times, next run, last run, whether `lap_scheduler serve` is running and in which mode), the supervised lap (its log), the PROG track reader, the CSB1's own EX-RAIL routes and automations from the flashed sketch, and the beer delivery (PLACEHOLDER until it is built). Select a row for details. |
+| **Schedule** | Every timed or automatic job and the train it drives: the timed lap test (run times, next run, last run, whether `lap_scheduler serve` is running and in which mode), the supervised lap (its log), the PROG track reader, the CSB1's own EX-RAIL routes and automations from the flashed sketch, and the beer delivery (PLACEHOLDER until it is built). Click a job to open its side panel with the written description; **Show code** in it shows the job's EX-RAIL code, read-only. See "Schedule: a job's code" below. |
 | **Statistics** | Total beers, total volume, delivery distance and deliveries, the weekly and all-time leaderboards, deliveries per train, and the test laps run. **Order beer**: a name box (it completes saved names), 1 to 24 beers and an Order button. See "Order beer". |
 | **Console** | A few KITT commands (`help`, `status`, `locos`, `users`, `order`, `stats`, `whoami`, `clear`). It is not a shell. Admin mode is entered here. See "Console" and "Admin mode". |
 
@@ -55,6 +56,66 @@ python3 -m services.pi_services.link_system --write
 
 `services/pi_services/link_sensors.py` keeps each sensor's newest and previous readings, and
 `services/pi_services/link_system.py` loads and draws the system file. Neither opens a device.
+
+### Monitor tab
+
+- **Top left, LAYOUT:** the track plan, with the colour key in one short line under it. The tab is a
+  grid of equal rows and columns, so the plan keeps the top-left quarter as the window is resized.
+  At its right side, **LOCOMOTIVES** lists each active loco in three short lines (ID and model; train
+  type, priority, speed and direction; who controls it, where it is and when it was last reported).
+  The bar with the vertical word LOCOMOTIVES folds the panel away and brings it back. Click, double-click
+  and Esc work as before (see "Locomotives, and the path ahead").
+- **Top right:** BLOCKS & TURNOUTS (each block's state and age, the PROG track, the turnouts, whether
+  the CSB1's replies are live), and **SENSORS**: every sensor with its status and reading. **Click** a
+  sensor for a small popover: what it is, the board and pin it is wired to, the block or turnout it
+  serves, its reading now and the one before, whether it is a placeholder, and how many files name it.
+  **Double-click** opens it on the Sensors tab, selected and scrolled to, with only that sensor listed
+  and a bar "Showing sensor X · Show all" to list them all again. The popover waits the desktop's
+  double-click time, so a double click does not flash it.
+- **Bottom half:** the CSB1 pane and the ARDUINO MEGA pane (its sensor link: BD20, RFID and,
+  later, the lift, elevator, fridge and IR sensors).
+
+### Where a sensor is used
+
+Double-click a sensor on the Sensors tab. The window "Where this sensor is used" lists every file
+line that names it, in four groups, each with a button:
+
+| Group | Files | Button |
+|---|---|---|
+| Wiring diagram | `hardware/wiring/kitt-system.toml`: the device and its connections | **Go to Wiring**: the Wiring tab with the device outlined in blue, its wires bold in the table, and a bar "Showing <device> · Show all" |
+| Logic | the layout folder's `block_signals.toml`, `map.toml`, `automation.toml`, `diagram.toml` and `occupancy.toml` (when it exists), and the IR foul check rule in `throttle_modes.py` | **Open file**: the file, read-only, with the line marked |
+| Routes and EX-RAIL | `kitt/routes/routes.toml`, the flashed sketch `kitt/ex-csb1/myAutomation.ino` and the oval's candidate sketch | flashed sketch and routes.toml: **Go to Schedule**, the job's side panel with its code shown and the line marked; candidate sketch: **Open file** |
+| Firmware pins | the pin constants in `firmware/*/` (pseudocode, not flashed) | **Open file** |
+
+The index is built once at start by `services/pi_services/link_xref.py`, from the files on disk. A
+configuration line names a sensor when it holds the sensor's id (`occ:B1`, `turnout:T1`), its block
+(`west_curve`), its Mega channel (`B1`) or its turnout (`T1`); comments are skipped. Another layout
+file is added by naming it in `LOGIC_FILES` in that module. A file that cannot be read is listed as
+a problem on the Sensors tab and never stops KITT LINK. Nothing in this window can change a file or
+a board.
+
+Two things to know:
+
+- The flashed sketch belongs to a different track plan (main loop, staging siding, delivery spur).
+  Its `SENSOR_LOOP_EXIT`, `SENSOR_STAGING_EXIT` and `SENSOR_DELIVERY_EXIT` (VPIN 40, 41, 42) are listed
+  as EX-RAIL sensors, PLACEHOLDER until the CSB1 reports them (`<Q n>` / `<q n>`). Its turnouts 1
+  and 2 are CSB1 turnout ids 1 and 2, the ids the oval's T1 and T2 use, so they are listed under T1 and
+  T2 with the note "flashed sketch".
+- How pins could later be reassigned from admin mode is a design only: `docs/sensor-pins.md`.
+
+### Schedule: a job's code
+
+Click a job: a panel opens at the right with its written description (close it with **Close ✕**).
+Under the job's name, **Show code** shows the code behind it, read-only, in a monospace font
+(JetBrains Mono when it is installed, else DejaVu Sans Mono):
+
+- an EX-RAIL route or automation: its lines in the flashed sketch, the SEQUENCE it starts with
+  `SENDLOCO`, and its entry in `kitt/routes/routes.toml`;
+- the lap test (timed or supervised): ROUTE 101 and SEQUENCE 201;
+- the PROG track reader and the beer delivery have no EX-RAIL code, and say so.
+
+Sensor and turnout ids in the code (`SENSOR_LOOP_EXIT`, `CLOSE(1)`) are underlined: click one to open
+that sensor on the Sensors tab. Changing the code means reflashing the CSB1; KITT LINK never does that.
 
 ### Console
 
@@ -346,7 +407,7 @@ kernel copy of the CSB1's USB traffic, which needs no change to any program that
   has the port open*) and the old value dimmed as *was OFF 2 h ago*. A value from before watching
   began reads **NOT REPORTED YET** until the CSB1 says it again (it does on every power change and
   whenever a program asks for status).
-- **Track diagram** (top half): see [Track diagram](#track-diagram).
+- **Track diagram** (top-left quarter): see [Track diagram](#track-diagram).
 - **Two panes** (bottom half): every tapped line with a millisecond timestamp and its meaning.
   - cyan `→` Pi to board, green `←` board to Pi
   - red `✖` a command the transport refused (nothing was written)
@@ -413,8 +474,8 @@ What it shows, from what the boards said (never from what the Pi sent):
 | `TAG <hex>` from the reader | train name beside the reader block's label | name in the block list |
 | (computed) | each **signal lamp** red, yellow or green | not shown |
 
-Beside the plan the window lists every block's state and age, every turnout's state, the signal
-count by colour, where the reader is, and a colour key.
+Under the plan is a colour key. In the quarter to the right, BLOCKS & TURNOUTS lists every block's
+state and age, every turnout's state and where the reader is.
 
 ### Locomotives, and the path ahead
 
@@ -423,7 +484,7 @@ Trains run both ways round the oval, so KITT LINK draws **no signal lamps** on i
 still marks where the real block-entrance lamps will stand (`data-signal`), for the README and the
 block signal controller.
 
-Under the plan, **LOCOMOTIVES** lists every loco the CSB1 has reported or been told about in the
+Beside the plan, **LOCOMOTIVES** lists every loco the CSB1 has reported or been told about in the
 last 30 minutes, with:
 - its picture, from `kitt/locos/roster.toml`;
 - its train type and priority (`beer train · 1`); point at the row to see its model and history;
@@ -660,7 +721,12 @@ Other options:
 `--snapshot-admin` (only with `--snapshot`) draws it as in admin mode so the admin tabs can be
 checked; it never turns admin mode on, and nothing can be changed. `--console-input LINE`
 (repeatable, only with `--snapshot`) types Console commands before the picture; `sudo` is never
-run there. For example:
+run there. `--pick-sensor KEY` (Monitor tab: the sensor's popover, saved as `<snapshot>-popover.png`;
+Sensors tab: the sensor selected and its group open), `--focus-sensor KEY` (the Sensors tab showing only
+that sensor), `--where-used` (with a picked sensor: its "Where this sensor is used" window, saved as
+`<snapshot>-where-used.png`), `--go-ref N` (then its Go button number N, counting from 0), `--pick-job KEY`
+and `--show-code` (the Schedule tab's side panel and its code) are honoured only with `--snapshot`.
+For example:
 
 ```bash
 python3 -m services.pi_services.link_monitor --gui --demo --duration 4 --data-dir /tmp/kitt-sample \
@@ -691,7 +757,7 @@ cp deploy/link-monitor/kitt-link-monitor.desktop ~/.local/share/applications/
 It runs `deploy/link-monitor/run-link-monitor.sh`. The `.desktop` file names the repo at
 `/home/flowtrain/KITT`; edit the `Exec=` path if the checkout is somewhere else. Notes:
 
-- The window opens at 1800 x 1000 and can be resized; the plan scales to fit the top half.
+- The window opens at 1800 x 1000 and can be resized; the plan scales to fit the top-left quarter.
 - The `.desktop` file keeps the old terminal window as a commented-out `Exec=` line. For that one,
   `lxterminal --no-remote` is needed (without it a second `lxterminal` hands its window to the first
   process and exits at once), and `--geometry=132x40` fits the large text drawing.
@@ -747,9 +813,14 @@ or a display, as on CI). `tests/unit/test_link_signals.py` checks the signal rul
 occupancy, turnout and train-label rules, and that the window puts the diagram above the panes at
 80 x 24, 132 x 40 and 180 x 50. `tests/unit/test_link_monitor.py` checks that the transports behave identically with no tap, a
 broken tap and a real tap; the decoder case table; a static check that `link_monitor`,
-`link_decode`, `link_tap`, `link_layout`, `link_plan`, `link_signals`, `link_usbmon` and `link_monitor_gui` never open `/dev/tty*` or import a write path; and that the viewer runs
+`link_decode`, `link_tap`, `link_layout`, `link_plan`, `link_signals`, `link_usbmon`, `link_xref` and `link_monitor_gui` never open `/dev/tty*` or import a write path; and that the viewer runs
 headless in `--demo` and live from the socket. No test opens a real serial device (the transport
 tests use an `os.openpty()` pair, as `test_dispatch.py` does).
+
+`tests/unit/test_link_xref.py` covers the where-used index: every Sensors tab row has an entry and a
+group, each reference points at its own line, comments are skipped, `occupancy.toml` is read when it is
+there, Go targets are real devices and Schedule jobs, the code behind a job and its clickable ids, the
+`<Q n>` / `<q n>` readings, one row per turnout, and the Monitor, Sensors and Schedule text helpers.
 
 `tests/unit/test_link_admin.py` covers which tabs are shown (admin tabs only in admin mode, Test &
 routes also while a lap runs), the number keys, the `--tab` rule, ordering beer (saved, similar and

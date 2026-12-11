@@ -256,8 +256,8 @@ class ProgTrackTests(unittest.TestCase):
                 lp.load_plan(bad, self.diagram)
 
 
-class KeyColumnTests(unittest.TestCase):
-    def test_key_is_its_own_column_not_under_the_list(self) -> None:
+class KeyTests(unittest.TestCase):
+    def test_key_is_under_the_plan_not_in_the_list(self) -> None:
         from services.pi_services import link_monitor as lm
         from services.pi_services import link_monitor_gui as gui
 
