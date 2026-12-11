@@ -30,9 +30,16 @@ Rules (owner, 2026-12-10):
 - **Unknown direction or location:** a train whose direction is not known blocks both ways: other
   trains keep out of its block and every block next to it. A train whose location is not known is
   taken to be in any occupied (or unknown) block no other train accounts for.
-- **Right-of-way rules off:** allowed only in debug. That train then never gives way and may pass
+- **Right-of-way rules off:** allowed only in debug, and only for the trains driven in debug
+  (``debug=True``): every other train keeps its rules. That train then never gives way and may pass
   others, but still never enters a block that is not clear and never needs a turnout thrown that
   is not confirmed clear. Off outside debug is ignored, with a note.
+- **A stopped train** (``moving=False``) is an obstacle, not a train on the move: it takes part in no
+  head-on meeting, is given no next block, claims nothing and needs no turnout thrown. A train behind
+  it still waits (no overtaking), and nothing enters its block.
+- **Passed:** two trains on the two tracks of one passing place are passing each other. Neither looks
+  past its own passing place for the other, so a meeting round the far side of a loop is planned as a
+  new meeting once they have left it.
 
 Speed zones (automation.toml) are not handled here: the throttle still applies them.
 
@@ -78,7 +85,7 @@ class Train:
     priority: Optional[int] = None       # 1 highest; None = no type, lowest
     block: Optional[str] = None          # None: location not known
     leaving: Optional[str] = None        # "A" / "B": the end of its block it is heading for; None: not known
-    moving: bool = True                  # running or wanting to run (the simulator moves only these)
+    moving: bool = True                  # running or wanting to run; a stopped train is only an obstacle
     rules_enabled: bool = True           # right-of-way rules for this train; off is honoured only in debug
     debug: bool = False                  # driven in the throttle's debug mode
     kind: str = ""                       # train type word, for messages
@@ -265,7 +272,7 @@ def _ahead(topo: Topology, train: Train, placed: Sequence[Train]) -> Tuple[List[
     start = topo.node(train.block)
     by_node: Dict[str, List[Train]] = {}
     for other in placed:
-        if other.cab != train.cab:
+        if other.cab != train.cab and topo.node(other.block) != start:    # one passing place: conflicts() decides
             by_node.setdefault(topo.node(other.block), []).append(other)
     frontier = [([start], n, g) for n, g in topo.step(start, topo.gate(train.block, train.leaving))]
     visited = {start}
@@ -307,7 +314,9 @@ class _Planner:
                                   f"in debug.")
 
     def rules(self, train: Train) -> bool:
-        if not train.rules_enabled and not train.debug:
+        """Whether the right-of-way rules apply to ``train``. They can be off only for a train driven in
+        debug: the plan-wide switch never turns them off for any other train."""
+        if not train.debug:
             return True
         return self.rules_on and train.rules_enabled
 
@@ -364,10 +373,12 @@ class _Planner:
                     continue                                     # kept away by keep_out
                 head_on = self.topo.gate(other.block, other.leaving) == entered
                 if not head_on:
-                    if len(nodes) == 2 and self.rules(train):
+                    if len(nodes) == 2 and self.rules(train) and train.moving:
                         self.directives[train.cab].append(_Directive(
                             WAIT, f"{train.cab} waits behind {other.cab}: no overtaking"))
                     continue
+                if not (train.moving and other.moving):
+                    continue                     # a stopped train is an obstacle (block protection), not a meeting
                 pair = frozenset((train.cab, other.cab))
                 if pair not in done:
                     done.add(pair)
@@ -491,6 +502,11 @@ class _Planner:
                     f"KITT does not know which way {cab} is heading: it holds, and other trains keep out of "
                     f"{train.block} and the blocks next to it."))
                 continue
+            if not train.moving:
+                result[cab] = TrainPlan(cab, HOLD, False, reason=(
+                    f"{cab} is stopped: nothing is planned for it until it moves, and nothing enters "
+                    f"{train.block}."))
+                continue
             directive = self._directive(cab)
             yields = directive.yields_to if directive else None
             if directive is not None and directive.kind in (HOLD, WAIT):
@@ -562,7 +578,9 @@ def plan(track, trains: Sequence[Train], occupancy: Mapping[str, str], turnouts:
     ``track``: a link_signals.Track or a Topology. ``occupancy``: block -> CLEAR / OCCUPIED / UNKNOWN
     (missing = UNKNOWN). ``turnouts``: turnout -> STRAIGHT / DIVERGING / None (missing = unknown).
     ``ir_clear``: turnout -> True when its IR foul sensor confirms it clear (missing, None or False =
-    fouled). ``rules_on`` False switches the right-of-way rules off, honoured only with ``debug``."""
+    fouled). ``rules_on`` False switches the right-of-way rules off for the trains with ``debug=True``
+    only, and is honoured only with ``debug``. To switch them off for some debug trains only, leave
+    ``rules_on`` True and give those trains ``rules_enabled=False``."""
     topo = track if isinstance(track, Topology) else Topology(track)
     return _Planner(topo, trains, occupancy, turnouts, ir_clear or {}, rules_on, debug).plan()
 

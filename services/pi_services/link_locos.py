@@ -237,7 +237,11 @@ def set_type(loco: int, kind: str, by: str, roster_path=ROSTER, overrides_path=O
     current, _ = read_overrides(overrides_path)
     now = clock()
     stamp = dt.datetime.fromtimestamp(now).isoformat(timespec="seconds")
-    types = {str(k): {"type": t, "by": b} for k, (t, b) in current.items()}
+    # Keep every other loco's entry exactly as saved (its "when" included); only this loco's changes.
+    raw = json.loads(old_text).get("types") if old_text is not None else None
+    types = {str(k): (dict(raw[str(k)]) if isinstance(raw, dict) and isinstance(raw.get(str(k)), dict)
+                      else {"type": t, "by": b})
+             for k, (t, b) in current.items()}
     if kind == entry.roster_type:
         types.pop(str(entry.id), None)
     else:

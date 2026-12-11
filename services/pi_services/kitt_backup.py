@@ -39,7 +39,7 @@ import shutil
 import sqlite3
 import sys
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from services.pi_services import kitt_users as ku
 
@@ -205,7 +205,15 @@ def backup_now(data_dir: pathlib.Path = ku.DATA_DIR, by: str = "", now: Optional
         raise BackupError("Say who is making the backup.")
     now = ku.aware(now or ku.now_local())
     made = _make(data_dir, _stamped(data_dir, "manual", now), "manual", now)
-    ku.audit(data_dir, "backup", by, None, {"backup": made.name}, now)
+    try:
+        ku.audit(data_dir, "backup", by, None, {"backup": made.name}, now)
+    except OSError as exc:              # every admin action is logged: no log line, no backup
+        try:
+            shutil.rmtree(made)
+        except OSError as undo_exc:
+            raise BackupError(f"Cannot write the audit log ({exc}); backup {made.name} was made but could "
+                              f"not be removed ({undo_exc}).") from exc
+        raise BackupError(f"Cannot write the audit log ({exc}), so no backup was made.") from exc
     return made
 
 
@@ -254,26 +262,47 @@ def restore(name: str, data_dir: pathlib.Path = ku.DATA_DIR, by: str = "", now: 
     pre_name = _stamped(data_dir, "pre-restore", now)
     result = RestoreResult(chosen.name, _make(data_dir, pre_name, "pre-restore", now))
 
+    # What will change, worked out first: the audit line is written before anything is replaced, so a
+    # restore that cannot be logged replaces nothing.
+    plan: List[Tuple[str, bool]] = []          # (file, True: copy it back / False: remove it)
     for fname in FILES:
         if fname in NOT_RESTORED:
             continue
-        live = data_dir / fname
         if fname in chosen.files:
-            _copy_file(chosen.path / fname, live)
+            plan.append((fname, True))
             result.restored.append(fname)
-        elif live.exists():
-            live.unlink()                 # it did not exist then; the pre-restore backup has it
+        elif (data_dir / fname).exists():
+            plan.append((fname, False))        # it did not exist then; the pre-restore backup has it
             result.removed.append(fname)
     if ORDERS_DB in chosen.files:
-        _copy_db(chosen.path / ORDERS_DB, data_dir / ORDERS_DB)
         result.restored.append(ORDERS_DB)
     elif (data_dir / ORDERS_DB).exists():
         result.left.append(ORDERS_DB)
     result.left += [f for f in NOT_RESTORED]
+    try:
+        ku.audit(data_dir, "restore", by, {"current_state_saved_as": result.pre_restore.name},
+                 {"restored_from": chosen.name, "restored": result.restored, "removed": result.removed,
+                  "left_as_is": result.left}, now)
+    except OSError as exc:
+        raise BackupError(f"Cannot write the audit log ({exc}), so nothing was restored.") from exc
 
-    ku.audit(data_dir, "restore", by, {"current_state_saved_as": result.pre_restore.name},
-             {"restored_from": chosen.name, "restored": result.restored, "removed": result.removed,
-              "left_as_is": result.left}, now)
+    try:
+        for fname, copy in plan:
+            live = data_dir / fname
+            if copy:
+                _copy_file(chosen.path / fname, live)
+            else:
+                live.unlink()
+        if ORDERS_DB in chosen.files:
+            _copy_db(chosen.path / ORDERS_DB, data_dir / ORDERS_DB)
+    except (OSError, sqlite3.Error) as exc:
+        try:
+            ku.audit(data_dir, "restore_failed", by, {"restoring_from": chosen.name},
+                     {"error": str(exc), "state_before_saved_as": result.pre_restore.name}, now)
+        except OSError:
+            pass
+        raise BackupError(f"Restore from {chosen.name} failed part way ({exc}). The state before is saved as "
+                          f"{result.pre_restore.name}: restore that to go back.") from exc
     return result
 
 

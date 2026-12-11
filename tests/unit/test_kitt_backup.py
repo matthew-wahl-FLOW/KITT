@@ -7,6 +7,7 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 from services.orders.api import OrderService
 from services.pi_services import kitt_backup as kb
@@ -106,6 +107,20 @@ class BackupTests(unittest.TestCase):
         with self.assertRaises(kb.BackupError):
             kb.restore("2026-12-10", self.data, by="", now=NOW)
         self.assertFalse(any(b.kind == "pre-restore" for b in kb.list_backups(self.data)))
+
+    def test_no_audit_line_means_no_backup_and_no_restore(self) -> None:
+        kb.daily_backup(self.data, NOW)
+        self.users.place_order("Alex", 3, by="test")
+        before = {b.name for b in kb.list_backups(self.data)}
+        with mock.patch.object(ku, "audit", side_effect=OSError("disk full")):
+            with self.assertRaises(kb.BackupError) as ctx:
+                kb.backup_now(self.data, by="admin", now=NOW)
+            self.assertIn("no backup was made", str(ctx.exception))
+            self.assertEqual({b.name for b in kb.list_backups(self.data)}, before)
+            with self.assertRaises(kb.BackupError) as ctx:
+                kb.restore("2026-12-10", self.data, by="admin", now=NOW + dt.timedelta(hours=1))
+            self.assertIn("nothing was restored", str(ctx.exception))
+        self.assertEqual(self.beers("Alex"), 5)             # nothing was replaced
 
     def test_cli(self) -> None:
         def run(*argv):

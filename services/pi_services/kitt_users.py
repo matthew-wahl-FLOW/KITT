@@ -9,16 +9,23 @@ Files (all in services/data, on the Pi only; none of them is in git):
 - ``kitt_adjustments.jsonl``: corrections to a user's total, one JSON object per line. An admin edit
   of a total is stored here as a correction; orders are never rewritten.
 - ``admin_audit.jsonl``: every admin change (rename, delete, total correction, restore), with who,
-  when, and the before and after values.
+  when, and the before and after values. If that line cannot be written, the change is undone and
+  the caller is told nothing was changed.
+- the web app's leaderboards (webapp/backend/data, read only): ``leaderboard_all_time.json`` and
+  ``leaderboard_weekly.json``, written by the web app's POST /leaderboard/record with the real
+  number of beers.
 
 Names: spaces are trimmed and collapsed, and two names that differ only in capitals are the same name.
 A rename keeps the old name (with the time it stopped being used), so orders recorded under the old
 name still count for the same person. A deleted user is hidden from the name box and the leaderboards;
 their orders stay in the database and still count in the grand totals.
 
-Totals: each order counts its ``metadata["beers"]`` (1 if it does not say); cancelled orders do not
-count. This week starts on Monday at 00:00 local time. A correction counts in the week it was made,
-and a week total never shows below 0.
+Totals: beers on KITT LINK orders, plus the web app's beers, plus corrections. An order counts its
+``metadata["beers"]``; cancelled orders do not count. The web app's /order does not store how many
+beers were ordered, so an order without ``metadata["beers"]`` adds no beers: the web app's beers are
+taken from its leaderboards instead (this week's from leaderboard_weekly.json, as the web app keeps
+it). Such orders are counted as web app orders. This week starts on Monday at 00:00 local time. A
+correction counts in the week it was made, and a week total never shows below 0.
 
 Nothing here opens a serial port or talks to a board. Python 3.11 compatible. Standard library only.
 
@@ -45,7 +52,10 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 DATA_DIR = REPO / "services" / "data"
-STAFF_ROSTER = REPO / "webapp" / "backend" / "data" / "staff_roster.json"
+WEBAPP_DATA = REPO / "webapp" / "backend" / "data"
+STAFF_ROSTER = WEBAPP_DATA / "staff_roster.json"
+WEB_ALL_TIME = "leaderboard_all_time.json"
+WEB_WEEKLY = "leaderboard_weekly.json"
 USERS_FILE = "kitt_users.json"
 ADJUSTMENTS_FILE = "kitt_adjustments.jsonl"
 AUDIT_FILE = "admin_audit.jsonl"
@@ -168,6 +178,63 @@ def audit(data_dir: pathlib.Path, action: str, by: str, before: object, after: o
     return record
 
 
+def audit_failed(exc: OSError, undo: Callable[[], None]) -> UserError:
+    """Every admin change is logged: when the audit line cannot be written, undo the change and return
+    the error to raise. If the undo fails too, the message says the change was made."""
+    try:
+        undo()
+    except OSError as undo_exc:
+        return UserError(f"Cannot write the audit log ({exc}), and the change could not be undone "
+                         f"({undo_exc}): the change WAS made but is not logged.")
+    return UserError(f"Cannot write the audit log ({exc}), so nothing was changed.")
+
+
+def file_snapshot(path: pathlib.Path) -> Optional[bytes]:
+    """The file's bytes, or None if it does not exist (for undoing a change)."""
+    try:
+        return pathlib.Path(path).read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def put_back(path: pathlib.Path, before: Optional[bytes]) -> None:
+    """Undo a change to a file: write back ``before``, or remove the file if it did not exist."""
+    path = pathlib.Path(path)
+    if before is None:
+        path.unlink(missing_ok=True)
+        return
+    tmp = path.with_name(f".{path.name}.undo-{os.getpid()}")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(before)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def read_leaderboard(path: pathlib.Path) -> Tuple[List[Tuple[str, int]], str]:
+    """A web app leaderboard: (name, beers) highest first, and a problem ("" if none). A missing file
+    is an empty board."""
+    try:
+        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return [], ""
+    except (OSError, ValueError) as exc:
+        return [], f"{pathlib.Path(path).name}: {exc}"
+    rows = []
+    for item in data.get("leaderboard", []) if isinstance(data, dict) else []:
+        try:
+            name, count = str(item["name"]), int(item.get("count", 0))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        if name and count > 0:
+            rows.append((name, count))
+    return sorted(rows, key=lambda r: (-r[1], r[0].lower())), ""
+
+
 # --------------------------------------------------------------------------------------------
 # Orders (read only)
 
@@ -176,7 +243,7 @@ def audit(data_dir: pathlib.Path, action: str, by: str, before: object, after: o
 class OrderLine:
     name: str
     ts: dt.datetime
-    beers: int
+    beers: Optional[int]      # None: the order does not say (a web app order; its beers are on the web leaderboard)
 
 
 def read_orders(db_path: pathlib.Path) -> Tuple[List[OrderLine], str]:
@@ -203,9 +270,9 @@ def read_orders(db_path: pathlib.Path) -> Tuple[List[OrderLine], str]:
         except (TypeError, ValueError):
             bad += 1
             continue
-        beers = metadata.get("beers", 1) if isinstance(metadata, dict) else 1
+        beers = metadata.get("beers") if isinstance(metadata, dict) else None
         if isinstance(beers, bool) or not isinstance(beers, int) or beers < 1:
-            beers = 1
+            beers = None
         out.append(OrderLine(_tidy(user_id), when, beers))
     return out, (f"{db_path.name}: {bad} order(s) could not be read" if bad else "")
 
@@ -219,9 +286,11 @@ class UserTotal:
     name: str
     all_time: int = 0
     week: int = 0
-    ordered: int = 0          # beers on orders, all time
+    ordered: int = 0          # beers on orders that say how many (KITT LINK orders), all time
     adjusted: int = 0         # sum of corrections, all time
-    orders: int = 0
+    orders: int = 0           # orders that say how many beers
+    web: int = 0              # beers on the web app's all-time leaderboard
+    web_orders: int = 0       # orders that do not say how many beers (web app orders)
     registered: bool = True   # False: a name on orders (for example from the web app) not in the registry
     user_id: str = ""
 
@@ -232,14 +301,18 @@ class Totals:
     all_time: int = 0         # every counted beer, deleted users included
     week: int = 0
     week_start: Optional[dt.datetime] = None
-    orders: int = 0
+    orders: int = 0           # orders that say how many beers
+    ordered: int = 0          # beers on those orders
+    web_orders: int = 0       # orders that do not say (web app orders: their beers are in web_all_time)
+    web_all_time: int = 0     # beers on the web app's all-time leaderboard
+    web_week: int = 0         # beers on the web app's weekly leaderboard
     deleted_all_time: int = 0  # the part of all_time that belongs to deleted users (hidden from the boards)
     adjustments: int = 0
     problems: List[str] = field(default_factory=list)
 
     @property
     def has_data(self) -> bool:
-        return bool(self.orders or self.adjustments)
+        return bool(self.orders or self.adjustments or self.web_orders or self.web_all_time or self.web_week)
 
     def leaderboard(self, which: str = "all_time") -> List[Tuple[str, int]]:
         """(name, beers) highest first, for "all_time" or "week"; zero rows left out."""
@@ -285,13 +358,16 @@ class Users:
     """The user registry and everything that changes it. Every change re-reads the file first."""
 
     def __init__(self, data_dir: pathlib.Path = DATA_DIR, seed_file: pathlib.Path = STAFF_ROSTER,
-                 db_path: Optional[pathlib.Path] = None, clock: Optional[Callable[[], dt.datetime]] = None) -> None:
+                 db_path: Optional[pathlib.Path] = None, clock: Optional[Callable[[], dt.datetime]] = None,
+                 webapp_data: Optional[pathlib.Path] = None) -> None:
         self.data_dir = pathlib.Path(data_dir)
         self.path = self.data_dir / USERS_FILE
         self.adjustments_path = self.data_dir / ADJUSTMENTS_FILE
         self.audit_path = self.data_dir / AUDIT_FILE
         self.db_path = pathlib.Path(db_path) if db_path is not None else self.data_dir / ORDERS_DB
         self.seed_file = pathlib.Path(seed_file)
+        # the web app's data folder (its leaderboards); by default the folder of its staff list
+        self.webapp_data = pathlib.Path(webapp_data) if webapp_data is not None else self.seed_file.parent
         self._clock = clock or now_local
 
     # -- file
@@ -341,6 +417,16 @@ class Users:
 
     def _audit(self, action: str, by: str, before: object, after: object) -> None:
         audit(self.data_dir, action, by, before, after, self._clock())
+
+    def _save_audited(self, data: dict, action: str, by: str, before: object, after: object) -> None:
+        """Save an admin change and log it. If the log line cannot be written, the file is put back and
+        UserError says nothing was changed."""
+        old = file_snapshot(self.path)
+        self._save(data)
+        try:
+            self._audit(action, by, before, after)
+        except OSError as exc:
+            raise audit_failed(exc, lambda: put_back(self.path, old)) from exc
 
     @staticmethod
     def _active(data: dict) -> List[dict]:
@@ -410,9 +496,8 @@ class Users:
             if not u.get("deleted"):
                 raise UserError(f"{u['name']} is already saved.")
             u["deleted"] = None
-            self._save(data)
-            self._audit("undelete", by, {"name": u["name"], "status": "deleted"},
-                        {"name": u["name"], "status": "active"})
+            self._save_audited(data, "undelete", by, {"name": u["name"], "status": "deleted"},
+                               {"name": u["name"], "status": "active"})
             return u["name"]
         data["users"].append({"id": f"u{data['next_id']}", "name": name, "added": iso(self._clock()),
                               "added_by": by, "former_names": [], "deleted": None})
@@ -436,8 +521,7 @@ class Users:
         if key(before) != key(new):
             user.setdefault("former_names", []).append({"name": before, "until": iso(self._clock())})
         user["name"] = new
-        self._save(data)
-        self._audit("rename", by, {"name": before}, {"name": new})
+        self._save_audited(data, "rename", by, {"name": before}, {"name": new})
         return new
 
     def delete(self, name: str, by: str) -> None:
@@ -450,8 +534,7 @@ class Users:
         if row is not None:
             before.update(all_time=row.all_time, week=row.week)
         user["deleted"] = {"ts": iso(self._clock()), "by": by}
-        self._save(data)
-        self._audit("delete", by, before, {"name": user["name"], "status": "deleted", "orders": "kept"})
+        self._save_audited(data, "delete", by, before, {"name": user["name"], "status": "deleted", "orders": "kept"})
 
     def place_order(self, name: str, beers: int, by: str = SOURCE):
         """Record an order for a saved name through the order service; returns the OrderRecord.
@@ -484,12 +567,16 @@ class Users:
             raise UserError(f"That would make the total for {user['name']} less than 0 (it is {before.all_time}).")
         record = {"ts": iso(self._clock()), "user_id": user["id"], "name": user["name"], "delta": delta,
                   "reason": reason, "by": by}
+        old = file_snapshot(self.adjustments_path)
         append_jsonl(self.adjustments_path, record)
         after = self.totals().row(user["name"]) or UserTotal(user["name"])
-        self._audit("adjust_total", by,
-                    {"name": user["name"], "all_time": before.all_time, "week": before.week},
-                    {"name": user["name"], "all_time": after.all_time, "week": after.week,
-                     "delta": delta, "reason": reason})
+        try:
+            self._audit("adjust_total", by,
+                        {"name": user["name"], "all_time": before.all_time, "week": before.week},
+                        {"name": user["name"], "all_time": after.all_time, "week": after.week,
+                         "delta": delta, "reason": reason})
+        except OSError as exc:
+            raise audit_failed(exc, lambda: put_back(self.adjustments_path, old)) from exc
         return record
 
     # -- totals
@@ -530,10 +617,30 @@ class Users:
             out.problems.append(problem)
         for order in orders:
             row = row_for(order.name, order.ts)
+            if order.beers is None:         # a web app order: its beers come from the web leaderboards
+                row.web_orders += 1
+                out.web_orders += 1
+                continue
             row.ordered += order.beers
             row.orders += 1
+            out.orders += 1
+            out.ordered += order.beers
             count(row, order.beers, order.ts)
-        out.orders = len(orders)
+
+        early = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)   # a name on a board: whoever used it first
+        for board, weekly in ((WEB_ALL_TIME, False), (WEB_WEEKLY, True)):
+            entries, problem = read_leaderboard(self.webapp_data / board)
+            if problem:
+                out.problems.append(f"web app {problem}")
+            for name, beers in entries:
+                row = row_for(name, early)
+                if weekly:
+                    row.week += beers
+                    out.web_week += beers
+                else:
+                    row.web += beers
+                    row.all_time += beers
+                    out.web_all_time += beers
 
         records, bad = read_jsonl(self.adjustments_path)
         unreadable = bad

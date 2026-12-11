@@ -46,6 +46,20 @@ def visible_tabs(admin: bool, lap_running: bool = False) -> Tuple[str, ...]:
     return tuple(t for t in TABS if t not in ADMIN_TABS or admin or (t == "test" and lap_running))
 
 
+LAP_KEY_TO_LAP, LAP_KEY_STOP, LAP_KEY_DROP = "to lap", "stop", "drop"
+
+
+def lap_key(admin: bool, ctrl: bool, key: str) -> str:
+    """What a key typed while the lap's terminal has focus does. In admin mode it goes to the lap (and
+    counts as activity). Outside admin mode the lap's questions (checklist, ON, GO) cannot be answered:
+    only Ctrl-C works, and it does what STOP LAP does."""
+    if admin:
+        return LAP_KEY_TO_LAP
+    if ctrl and key.lower() == "c":
+        return LAP_KEY_STOP
+    return LAP_KEY_DROP
+
+
 def tab_for_key(key: str, shown: Sequence[str]) -> Optional[str]:
     """The tab a number key opens: 1 is the first tab shown, 0 the tenth. None if no such tab is shown."""
     if key not in TAB_KEYS:
@@ -136,13 +150,17 @@ def user_rows(totals: ku.Totals) -> List[Tuple[str, str, str, str, str, str, boo
     for r in totals.rows:
         note = "" if r.registered else "not a saved user (web app order)"
         corrections = f"{r.adjusted:+d}" if r.adjusted else ""
-        rows.append((r.name, str(r.week), str(r.all_time), f"{r.ordered} in {r.orders} order(s)", corrections,
-                     note, r.registered))
+        on_orders = f"{r.ordered} in {r.orders} order(s)"
+        if r.web or r.web_orders:
+            on_orders += f"; web app {r.web}" + (f" ({r.web_orders} order(s))" if r.web_orders else "")
+        rows.append((r.name, str(r.week), str(r.all_time), on_orders, corrections, note, r.registered))
     return rows
 
 
 def totals_line(totals: ku.Totals) -> str:
-    text = f"Total: {totals.all_time} beers all time, {totals.week} this week, {totals.orders} order(s)"
+    text = f"Total: {totals.all_time} beers all time, {totals.week} this week, {totals.orders} KITT LINK order(s)"
+    if totals.web_all_time or totals.web_orders:
+        text += f", {totals.web_all_time} on the web app's leaderboard ({totals.web_orders} web app order(s))"
     if totals.adjustments:
         text += f", {totals.adjustments} correction(s)"
     if totals.deleted_all_time:

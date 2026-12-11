@@ -175,20 +175,33 @@ ESTOP = ("<!>", "<0>")       # every loco stopped, then all track power off
 
 
 # -- debug raw commands ---------------------------------------------------------------------
+#
+# Every raw command is first put in the form the CSB1 reads it in (canonical_raw): DCC-EX takes the
+# first character after "<" as the command and splits the rest on any run of spaces, so "<t  6313
+# 50 1 >" is the same command as "<t 6313 50 1>". Every check below runs on that form, and that form
+# is what is sent.
 
+_UNTIL_IR = "(blocked until the IR foul sensors are fitted)"
 _BLOCKED = (
     (re.compile(r"^<e>$"), "erases the CSB1's stored settings, with no undo"),
     (re.compile(r"^<E>$"), "saves the current definitions permanently"),
     (re.compile(r"^<= ?[A-H] DCX?\b", re.I), "puts DC on the rails: every loco runs uncontrolled"),
     (re.compile(r"^<\+"), "WiFi/AT passthrough to the radio module"),
+    (re.compile(r"^</ ?(RESUME|FREE|LATCH|UNLATCH)\b", re.I),
+     "lets waiting EX-RAIL sequences go on, which can throw turnouts with no IR foul check " + _UNTIL_IR),
+    (re.compile(r"^</ ?start\b(?! (\d{1,5} )?\d{1,5}>$)", re.I),
+     "an EX-RAIL start in a form the throttle cannot check"),
+    (re.compile(r"^<a "), "drives an accessory decoder directly: it can move points with no IR foul check"),
+    (re.compile(r"^<Z \d"), "drives or defines a CSB1 output pin, which can move points with no IR foul check"),
 )
 _ALLOWED = (
     (re.compile(r"^<t( -?\d{1,5})? \d{1,5} -?\d{1,3} [01]>$"), "loco speed and direction"),
     (re.compile(r"^<F \d{1,5} \d{1,2} [01]>$"), "loco function"),
     (re.compile(r"^<!>$"), "emergency stop all locos"),
-    (re.compile(r"^<T \d{1,5} [01]>$"), "throw or close a turnout"),
-    (re.compile(r"^</ ?(START|PAUSE|RESUME|KILL ALL|KILL \d+|FREE \d+|RESERVE \d+|LATCH \d+|UNLATCH \d+)\b[^>]*>$"),
-     "EX-RAIL control"),
+    (re.compile(r"^<T \d{1,5} [01TCX]>$"), "throw or close a turnout"),
+    (re.compile(r"^</ ?START (\d{1,5} )?\d{1,5}>$", re.I),
+     "starts an EX-RAIL route (refused if it sets turnouts: they have no IR foul check yet)"),
+    (re.compile(r"^</ ?(PAUSE|KILL ALL|KILL \d+|RESERVE \d+)\b[^>]*>$"), "EX-RAIL control"),
     (re.compile(r"^<[01]( (MAIN|PROG))?>$"), "track power"),
     (re.compile(r"^<(s|R|Q|c|#|=|T|S|Z|J [A-Z]+|D CABS|V \d+ \d+)>$"), "a read or status query"),
 )
@@ -197,34 +210,87 @@ _CONFIRM_WHY = (
     (re.compile(r"^<D RESET>$"), "reboots the CSB1: power drops, every sequence stops"),
     (re.compile(r"^<= ?[A-H] "), "changes what a track output is"),
     (re.compile(r"^<1 JOIN>$"), "joins the programming track to the main: PROG goes live at full power"),
-    (re.compile(r"^<[TSZ] \d+ "), "defines a turnout, sensor or output, or drives a CSB1 output pin"),
+    (re.compile(r"^<[TS] \d+ "), "defines a turnout or sensor"),
 )
 
 
 _RAW_SPEED = re.compile(r"^<t (?:-?\d{1,5} )?(\d{1,5}) (-?\d{1,3}) ([01])>$")
-_RAW_TURNOUT = re.compile(r"^<T (\d{1,5}) ([01])>$")
+_RAW_TURNOUT = re.compile(r"^<T (\d{1,5}) ([01TCX])>$")
+
+
+def canonical_raw(command: str) -> str:
+    """A raw command as the CSB1 reads it: "<", the command letter, then its parameters separated by
+    single spaces, then ">". Anything that is not one "<...>" comes back stripped and unchanged."""
+    command = command.strip()
+    if not (command.startswith("<") and command.endswith(">")) or len(command) < 2:
+        return command
+    inner = command[1:-1].lstrip()
+    if not inner:
+        return "<>"
+    rest = inner[1:].split()
+    return "<" + inner[0] + (" " + " ".join(rest) if rest else "") + ">"
 
 
 def raw_speed(command: str) -> Optional[Tuple[int, int, bool]]:
     """(cab, speed, forward) when a raw command is a loco speed command, else None."""
-    match = _RAW_SPEED.match(command.strip())
+    match = _RAW_SPEED.match(canonical_raw(command))
     return (int(match.group(1)), int(match.group(2)), match.group(3) == "1") if match else None
 
 
-def raw_turnout(command: str) -> Optional[Tuple[int, bool]]:
-    """(turnout id, thrown) when a raw command throws or closes a turnout, else None."""
-    match = _RAW_TURNOUT.match(command.strip())
-    return (int(match.group(1)), match.group(2) == "1") if match else None
+def raw_turnout(command: str) -> Optional[Tuple[int, Optional[bool]]]:
+    """(turnout id, thrown) when a raw command can move a turnout, else None. ``thrown`` is None for
+    "X", which the throttle does not treat as leaving the points alone."""
+    match = _RAW_TURNOUT.match(canonical_raw(command))
+    if not match:
+        return None
+    return int(match.group(1)), {"1": True, "T": True, "0": False, "C": False}.get(match.group(2))
+
+
+_RAW_START = re.compile(r"^</ ?START (?:\d{1,5} )?(\d{1,5})>$", re.I)
+
+
+def raw_start(command: str) -> Optional[int]:
+    """The route id when a raw command starts an EX-RAIL route (</ START id> or </ START cab id>)."""
+    match = _RAW_START.match(canonical_raw(command))
+    return int(match.group(1)) if match else None
+
+
+def refuse_start(route: Optional[int], sets_turnouts: Optional[bool]) -> str:
+    """Why starting EX-RAIL route ``route`` from a raw command is refused, or "". ``sets_turnouts``: from
+    the flashed sketch; None when the route is not in it. A route that sets turnouts would move them with
+    no IR foul check, so it is refused until those sensors are fitted."""
+    if sets_turnouts is None:
+        return f"route {route} is not in the flashed sketch, so what it does cannot be checked"
+    if sets_turnouts:
+        return (f"route {route} sets turnouts, and the CSB1 would throw them with no IR foul check "
+                + _UNTIL_IR)
+    return ""
+
+
+def _unchecked_form(command: str) -> str:
+    """Why a "<t ...>" or "<T id x>" command in a form the throttle cannot check is blocked, or ""."""
+    letter, params = command[1:2], command[2:-1].split()
+    if letter == "t" and len(params) >= 2 and raw_speed(command) is None:
+        return "a loco speed command in a form the throttle cannot check for block protection"
+    if letter == "T" and len(params) == 2 and raw_turnout(command) is None:
+        return "a turnout command in a form the throttle cannot check with the IR foul sensor"
+    return ""
 
 
 def classify_raw(command: str) -> Tuple[str, str]:
     """(ALLOWED / CONFIRM / BLOCKED, what it does). Anything not recognised needs CONFIRM."""
     command = command.strip()
-    if not (command.startswith("<") and command.endswith(">")) or "\n" in command:
+    if not (command.startswith("<") and command.endswith(">")) or "\n" in command or "\r" in command:
         return BLOCKED, "not a single DCC-EX command (<...>)"
+    if command.count("<") != 1 or command.count(">") != 1:
+        return BLOCKED, "not a single DCC-EX command (<...>)"
+    command = canonical_raw(command)
     for pattern, why in _BLOCKED:
         if pattern.search(command):
             return BLOCKED, why
+    why = _unchecked_form(command)
+    if why:
+        return BLOCKED, why
     for pattern, why in _ALLOWED:
         if pattern.match(command):
             return ALLOWED, why

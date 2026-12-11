@@ -315,6 +315,37 @@ class UnknownAndDebugTests(SafetyChecks, unittest.TestCase):
         self.assertEqual(p.trains[645].action, rw.HOLD)
 
 
+class StoppedPassedAndScopeTests(SafetyChecks, unittest.TestCase):
+    def test_a_stopped_higher_priority_train_is_an_obstacle_not_a_meeting(self) -> None:
+        trains = [beer(6313, "north_main", "B", moving=False), freight(645, "east_curve", "A")]
+        p = rw.plan(TOPO, trains, ALL_CLEAR, CLOSED, IR_CLEAR)
+        self.check_plan(p, trains, ALL_CLEAR, IR_CLEAR)
+        self.assertEqual(p.notices, ())
+        self.assertIsNone(p.yields_to(645))
+        self.assertEqual(p.trains[6313].action, rw.HOLD)
+        self.assertIsNone(p.trains[6313].next_block)                     # nothing planned for a stopped train
+        self.assertFalse([t for t in p.throws if t[2] == 6313])
+        snaps = self.run_sim(trains, steps=8)
+        self.assertFalse(any(s.plan.yields_to(645) for s in snaps))
+
+    def test_trains_passing_in_one_passing_place_have_passed(self) -> None:
+        trains = [freight(688, "north_bypass", "B"), beer(6313, "north_main", "A")]
+        p = rw.plan(TOPO, trains, ALL_CLEAR, CLOSED, IR_CLEAR)
+        self.check_plan(p, trains, ALL_CLEAR, IR_CLEAR)
+        self.assertIsNone(p.yields_to(688))
+        self.assertEqual(p.notices, ())
+        self.assertTrue(p.trains[688].speed_allowed)
+        self.assertTrue(p.trains[6313].speed_allowed)
+
+    def test_rules_off_for_the_whole_plan_reaches_only_debug_trains(self) -> None:
+        trains = [freight(645, "west_curve", "A", rules_enabled=False, debug=True), beer(6313, "east_curve", "A")]
+        for rules_on in (True, False):
+            p = rw.plan(TOPO, trains, ALL_CLEAR, CLOSED, IR_CLEAR, rules_on=rules_on, debug=True)
+            self.check_plan(p, trains, ALL_CLEAR, IR_CLEAR)
+            self.assertEqual(p.notices, ("6313 yields right of way to 645",), rules_on)
+            self.assertEqual(p.trains[6313].next_block, "north_bypass")
+
+
 class PlannerIsPureTests(unittest.TestCase):
     def test_no_device_no_sending(self) -> None:
         tree = ast.parse((REPO / "services" / "pi_services" / "right_of_way.py").read_text())

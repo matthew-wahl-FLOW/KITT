@@ -93,14 +93,21 @@ Users & totals, Roster).
   min idle` with the minutes left, and has a **Leave admin mode** button. The Console prompt
   changes from `kitt>` to `kitt#`.
 - **Leaving it:** the Leave button, `exit` (or `leave`) in the Console, or 15 minutes without
-  activity (a key in KITT LINK, a command, an action on an admin tab). The admin tabs disappear.
+  activity. Activity is a key in KITT LINK (keys typed into the lap's terminal included), a command,
+  or an action on an admin tab (selecting a route or a user, STOP LAP, an edit). The admin tabs
+  disappear.
 - **Every admin change is checked again:** if admin mode re-locked in the meantime, nothing is
-  changed and the tab says so.
+  changed and the tab says so. Delete and Restore check again after their question is answered, so a
+  question left open past the re-lock changes nothing.
+- **Logged or not done:** if the audit line for an admin change cannot be written (disk full, file
+  not writable), the change is undone and the tab says nothing was changed.
 - **Logged:** entering, a refused or wrong password, leaving, and every admin change go to
   `services/data/admin_audit.jsonl` (who, when, what; for edits the before and after).
 - **One exception to hiding:** while a supervised lap runs, the Test & routes tab stays shown even
-  outside admin mode, so its STOP LAP button never disappears under a running lap. Starting a lap
-  needs admin mode.
+  outside admin mode, so its STOP LAP button never disappears under a running lap. After the lap
+  ends it stays shown until you leave the tab, so its last lines (power off confirmed or not) can be
+  read. Starting a lap needs admin mode, and so does answering its questions: outside admin mode the
+  lap's terminal takes no typing, and Ctrl-C in it does what STOP LAP does.
 - A user who is not in the `sudo` group is told so; no password is asked.
 
 The Throttle window is a separate program with its own password for debug mode; admin mode does not
@@ -136,7 +143,9 @@ python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0
 
 It runs in a terminal on the tab, so the lap's own checks all stay: the test-track checklist, the
 Mute question, `ON`, `GO`, the CSB1's replies line by line, and the stop sequence with power off
-confirmed. Type into the terminal as you would in any terminal (Ctrl-C works there too). The lap
+confirmed. In admin mode, type into the terminal as you would in any terminal (Ctrl-C works there
+too); each key counts as activity. If admin mode turns off during the lap, the terminal stops taking
+typing (so nobody else can answer `ON` or `GO`), and Ctrl-C there stops the lap like STOP LAP. The lap
 is its own program and owns the CSB1 port; KITT LINK never writes to the CSB1.
 
 - **■ STOP LAP** sends the lap Ctrl-C (SIGINT), whether it was started here or from another
@@ -196,13 +205,19 @@ it says so.
 - **Timed lap:** the running `lap_scheduler serve` command line (`--times`, `--live`,
   `--state-file`), else the default times; the last run from `services/data/lap_scheduler_state.json`.
 - **Supervised laps:** `services/data/supervised_laps.log`.
-- **Beers and leaderboards:** the order database `services/data/orders.db` (orders from KITT LINK
-  and the web app) plus the admin corrections in `services/data/kitt_adjustments.jsonl`, counted by
-  `kitt_users.py`. Each order counts its `metadata.beers` (1 if it does not say); cancelled orders do
-  not count. "This week" starts on Monday at 00:00 local time. Deleted users are left off the
-  leaderboards but their beers stay in the total. Only while the database has no orders and there
-  are no corrections, the web app's `webapp/backend/data/leaderboard_weekly.json` and
-  `leaderboard_all_time.json` are shown instead.
+- **Beers and leaderboards:** three sources added up per person by `kitt_users.py`, on the
+  Statistics tab and the Users & totals tab alike:
+  - KITT LINK orders in the order database `services/data/orders.db`: each counts its
+    `metadata.beers`; cancelled orders do not count;
+  - the web app's beers, from its leaderboards `webapp/backend/data/leaderboard_all_time.json` and
+    (this week) `leaderboard_weekly.json`. The web app's `/order` does not store how many beers were
+    ordered, so its orders in `orders.db` add no beers (that would count each one as 1); they are
+    counted as web app orders only, and their beers come from the leaderboards, never twice;
+  - the admin corrections in `services/data/kitt_adjustments.jsonl`.
+
+  "This week" starts on Monday at 00:00 local time for orders and corrections; the web app's weekly
+  board is taken as the web app keeps it. Deleted users are left off the leaderboards but their beers
+  stay in the total.
 - **Deliveries, volume and distance:** `services/data/deliveries.jsonl`, one JSON object per
   completed delivery. Nothing writes it yet; the delivery service will. Format:
 
@@ -235,7 +250,7 @@ through the order service (`services/data/orders.db`) with `by` set to `KITT LIN
 ### Users & totals tab
 
 An admin tab. The left side lists every user with this week's beers, all-time beers, beers on
-orders and corrections. Select a user to:
+KITT LINK orders and on the web app's leaderboard, and corrections. Select a user to:
 
 - **Rename** them. Orders under the old name still count for them.
 - **Delete** them (asks first). They leave the name box and the leaderboards; their orders are kept

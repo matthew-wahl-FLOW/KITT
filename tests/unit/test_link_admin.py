@@ -33,6 +33,32 @@ class TabTests(unittest.TestCase):
         self.assertNotIn("users", shown)
         self.assertNotIn("roster", shown)
 
+    def test_lap_terminal_keys_only_in_admin_mode(self) -> None:
+        self.assertEqual(lad.lap_key(True, False, "G"), lad.LAP_KEY_TO_LAP)
+        self.assertEqual(lad.lap_key(True, True, "c"), lad.LAP_KEY_TO_LAP)     # Ctrl-C reaches the lap itself
+        for key in ("G", "O", "N", "Return", "y"):
+            self.assertEqual(lad.lap_key(False, False, key), lad.LAP_KEY_DROP)  # no GO outside admin mode
+        self.assertEqual(lad.lap_key(False, True, "c"), lad.LAP_KEY_STOP)
+        self.assertEqual(lad.lap_key(False, True, "C"), lad.LAP_KEY_STOP)
+
+    def test_gui_admin_handlers_check_again_after_their_question(self) -> None:
+        """A confirm dialog may stay open past the idle re-lock: Delete and Restore check admin mode again
+        once it is answered."""
+        import ast
+
+        source = (lm.REPO / "services" / "pi_services" / "link_monitor_gui.py").read_text()
+        functions = {node.name: node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.FunctionDef)}
+
+        def calls(fn: ast.FunctionDef, name: str):
+            return [n.lineno for n in ast.walk(fn) if isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Name) and n.func.id == name]
+
+        for handler in ("delete_clicked", "restore_clicked"):
+            fn = functions[handler]
+            asked = calls(fn, "confirm")
+            self.assertEqual(len(asked), 1, handler)
+            self.assertTrue(any(line > asked[0] for line in calls(fn, "admin_allowed")), handler)
+
     def test_number_keys_only_reach_shown_tabs(self) -> None:
         normal = lad.visible_tabs(False)
         self.assertEqual(lad.tab_for_key("1", normal), "monitor")

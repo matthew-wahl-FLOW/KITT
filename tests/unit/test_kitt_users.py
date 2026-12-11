@@ -8,6 +8,7 @@ import pathlib
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 
 from services.orders.storage import OrderStorage
 from services.pi_services import kitt_users as ku
@@ -157,16 +158,31 @@ class OrderTests(Base):
     def test_week_starts_monday_and_cancelled_orders_do_not_count(self) -> None:
         self.order_at("Jordan", MONDAY - dt.timedelta(minutes=1), beers=5)   # Sunday night: last week
         self.order_at("Jordan", MONDAY, beers=2)
-        self.order_at("Jordan", THU - dt.timedelta(hours=1))                  # no beers given: 1
+        self.order_at("Jordan", THU - dt.timedelta(hours=1))      # no beers given (web app): counted as an order only
         self.order_at("Jordan", THU - dt.timedelta(hours=1), beers=9, status="cancelled")
-        self.order_at("Web Visitor", THU - dt.timedelta(hours=1), beers=1)   # from the web app, not saved
+        self.order_at("Web Visitor", THU - dt.timedelta(hours=1), beers=1)   # not a saved name
         totals = self.users.totals(THU)
         self.assertEqual(totals.week_start, MONDAY)
         row = totals.row("Jordan")
-        self.assertEqual((row.all_time, row.week, row.orders), (8, 3, 3))
-        self.assertFalse(totals.row("Web Visitor").registered)
-        self.assertEqual(totals.leaderboard("week"), [("Jordan", 3), ("Web Visitor", 1)])
-        self.assertEqual((totals.all_time, totals.week), (9, 4))
+        self.assertEqual((row.all_time, row.week, row.orders, row.web_orders), (7, 2, 2, 1))
+        self.assertEqual((totals.orders, totals.web_orders), (3, 1))
+        self.assertEqual(totals.leaderboard("week"), [("Jordan", 2), ("Web Visitor", 1)])
+        self.assertEqual((totals.all_time, totals.week), (8, 3))
+
+    def test_web_app_leaderboards_add_their_beers(self) -> None:
+        web = self.root / "web"
+        web.mkdir()
+        (web / ku.WEB_ALL_TIME).write_text(json.dumps({"leaderboard": [{"name": "jordan", "count": 40},
+                                                                       {"name": "Old Hand", "count": 7}]}))
+        (web / ku.WEB_WEEKLY).write_text(json.dumps({"leaderboard": [{"name": "Jordan", "count": 4}]}))
+        self.order_at("Jordan", THU - dt.timedelta(hours=1), beers=2)
+        users = ku.Users(self.data, seed_file=self.seed, clock=self.clock, webapp_data=web)
+        totals = users.totals(THU)
+        row = totals.row("Jordan")
+        self.assertEqual((row.all_time, row.week, row.web, row.ordered), (42, 6, 40, 2))
+        self.assertFalse(totals.row("Old Hand").registered)
+        self.assertEqual((totals.all_time, totals.web_all_time, totals.web_week), (49, 47, 4))
+
 
 
 class AdjustmentTests(Base):
@@ -201,6 +217,50 @@ class AdjustmentTests(Base):
         with self.assertRaises(ku.UserError):
             self.users.adjust_total("Nobody", 1, "x", by="admin")
         self.assertFalse((self.data / ku.ADJUSTMENTS_FILE).exists())
+
+
+class AuditFailureTests(Base):
+    """Every admin change is logged: if the audit line cannot be written, the change is undone."""
+
+    def no_audit(self):
+        return mock.patch.object(ku, "audit", side_effect=OSError("disk full"))
+
+    def test_rename_delete_undelete_are_undone(self) -> None:
+        self.users.add("Kim", by="test")
+        saved = (self.data / ku.USERS_FILE).read_bytes()
+        for change in (lambda: self.users.rename("Kim", "Kim Lee", by="admin"),
+                       lambda: self.users.delete("Kim", by="admin")):
+            with self.no_audit(), self.assertRaises(ku.UserError) as ctx:
+                change()
+            self.assertIn("nothing was changed", str(ctx.exception))
+            self.assertEqual((self.data / ku.USERS_FILE).read_bytes(), saved)
+        self.users.delete("Kim", by="admin")
+        saved = (self.data / ku.USERS_FILE).read_bytes()
+        with self.no_audit(), self.assertRaises(ku.UserError):
+            self.users.add("Kim", by="admin")
+        self.assertEqual((self.data / ku.USERS_FILE).read_bytes(), saved)
+        self.assertNotIn("Kim", self.users.names())
+
+    def test_first_change_to_the_seeded_registry_leaves_no_file(self) -> None:
+        with self.no_audit(), self.assertRaises(ku.UserError):
+            self.users.rename("Jordan", "Jordan B", by="admin")
+        self.assertFalse((self.data / ku.USERS_FILE).exists())
+        self.assertIn("Jordan", self.users.names())
+
+    def test_correction_is_undone(self) -> None:
+        self.users.adjust_total("Jordan", 2, "first", by="admin")
+        saved = (self.data / ku.ADJUSTMENTS_FILE).read_bytes()
+        with self.no_audit(), self.assertRaises(ku.UserError):
+            self.users.adjust_total("Jordan", 5, "second", by="admin")
+        self.assertEqual((self.data / ku.ADJUSTMENTS_FILE).read_bytes(), saved)
+        self.assertEqual(self.users.totals(THU).row("Jordan").all_time, 2)
+
+    def test_real_audit_file_failure(self) -> None:
+        (self.data / ku.AUDIT_FILE).mkdir(parents=True)        # appending to it fails
+        with self.assertRaises(ku.UserError):
+            self.users.adjust_total("Jordan", 3, "tally", by="admin")
+        self.assertFalse((self.data / ku.ADJUSTMENTS_FILE).exists())
+        self.assertEqual(self.users.totals(THU).row("Jordan").all_time, 0)
 
 
 class CliTests(Base):

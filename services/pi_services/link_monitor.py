@@ -1034,7 +1034,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--data-dir", type=pathlib.Path, default=lsn.lsc.DATA_DIR, metavar="DIR",
                    help="--gui: services/data folder read by the Schedule and Statistics tabs")
     p.add_argument("--webapp-data", type=pathlib.Path, default=lsn.lst.WEBAPP_DATA, metavar="DIR",
-                   help="--gui: the web app's data folder (leaderboards) for the Statistics tab")
+                   help="--gui: the web app's data folder (leaderboards) for the Statistics and Users & totals tabs")
     p.add_argument("--tab", choices=lad.TABS, default="monitor",
                    help="--gui: the tab to open on (test, users and roster are admin tabs: shown only in "
                         "admin mode, which is entered on the Console tab)")

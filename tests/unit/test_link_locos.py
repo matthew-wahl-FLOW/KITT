@@ -173,6 +173,16 @@ class RosterTests(unittest.TestCase):
         self.assertTrue(llo.set_type(688, "", "admin-a", overrides_path=self.overrides, audit_path=self.audit)[0])
         self.assertEqual(llo.priority(self.roster()[688]), llo.NO_TYPE_PRIORITY)
 
+    def test_set_type_keeps_the_other_locos_saved_entries(self) -> None:
+        kw = dict(overrides_path=self.overrides, audit_path=self.audit)
+        self.assertTrue(llo.set_type(645, "beer", "admin-a", clock=lambda: 1_800_000_000.0, **kw)[0])
+        first = json.loads(self.overrides.read_text())["types"]["645"]
+        self.assertIn("when", first)
+        self.assertTrue(llo.set_type(688, "beer", "admin-b", clock=lambda: 1_800_000_600.0, **kw)[0])
+        saved = json.loads(self.overrides.read_text())["types"]
+        self.assertEqual(saved["645"], first)                          # its "when" is still there
+        self.assertEqual(saved["688"]["by"], "admin-b")
+
     def test_set_type_refuses_bad_input(self) -> None:
         kw = dict(overrides_path=self.overrides, audit_path=self.audit)
         self.assertFalse(llo.set_type(645, "coal", "admin-a", **kw)[0])

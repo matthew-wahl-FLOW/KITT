@@ -1009,7 +1009,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
 
     # -- users, orders and admin mode (kitt_users, kitt_admin): shared by Statistics, Console and the admin tabs --
     pi_user = getpass.getuser()
-    users = ku.Users(data_dir)
+    users = ku.Users(data_dir, webapp_data=pathlib.Path(args.webapp_data))
     session = ka.AdminSession(user=pi_user, audit=data_dir / ku.AUDIT_FILE)
     snapshot_admin = snapshot_admin and args.snapshot is not None     # test snapshots only: never admin mode
     admin_ui = {"shown": None, "checking": False, "history": [], "back": 0, "banner": "", "was_on": False,
@@ -1637,6 +1637,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                        "kept and still count in the grand total. Adding the same name again brings them back.",
                        "Delete user"):
             return
+        if not admin_allowed(users_result):    # the question may have been open past the idle re-lock
+            return
         try:
             users.delete(name, by=session.user)
         except (ku.UserError, OSError) as exc:
@@ -1678,6 +1680,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         if not confirm(f"Restore backup {name}?", "The current users, orders, corrections and roster type changes "
                        f"are saved first as a pre-restore backup, then replaced by those in {name}. The audit "
                        "log is never rolled back.", f"Restore {name}"):
+            return
+        if not admin_allowed(backup_note):     # the question may have been open past the idle re-lock
             return
         try:
             result = kb.restore(name, data_dir, by=session.user)
@@ -1871,7 +1875,10 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     pages = {"test": debug_page, "users": users_page, "roster": roster_page}
 
     def lap_active() -> bool:
-        return bool(debug["laps"]) or debug["lap_pid"] is not None or debug["closing"] is not None
+        """A lap runs, or has just ended and its last lines have not been looked at yet: Test & routes
+        stays shown (outside admin mode too) so STOP LAP and the lap's result never disappear."""
+        return (bool(debug["laps"]) or debug["lap_pid"] is not None or debug["closing"] is not None
+                or debug["show_result"])
 
     def apply_admin_view() -> None:
         """Show the admin tabs only in admin mode (Test & routes also while a lap runs), and the banner."""
@@ -1891,6 +1898,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             admin_ui["banner"] = text
             banner_label.set_markup(_span(text, "#FFFFFF", True))
         banner.set_visible(on)
+        if terminal is not None and hasattr(terminal, "set_input_enabled"):
+            terminal.set_input_enabled(real)     # outside admin mode nobody answers the lap's questions
         if shown == admin_ui["shown"]:
             return
         admin_ui["shown"] = shown
@@ -1912,7 +1921,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     leave_button.connect("clicked", leave_clicked)
     debug = {"laps": [], "lap_scan": 0.0, "lap_pid": None, "lap_note": "", "closing": None, "lap_runs": [],
              "runs_read": 0.0, "pins": None, "mute_sent": None, "mute_problem": "", "mute_read": 0.0,
-             "muted": False, "close_auto": False, "starting": 0.0}
+             "muted": False, "close_auto": False, "starting": 0.0, "show_result": False}
     STARTING_S = 5.0        # after a start, the button stays off this long while the lap appears in /proc
 
     def rebuild_pins() -> None:
@@ -1945,6 +1954,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     def route_selected(selection) -> None:
         model, it = selection.get_selected()
         ui["route"] = model[it][0] if it is not None else None
+        if session.is_admin():
+            session.touch()
         refresh(clock(), force=True)
 
     def run_selected(_button) -> None:
@@ -2031,6 +2042,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         debug["lap_pid"] = None
         debug["lap_scan"] = 0.0
         debug["starting"] = 0.0
+        debug["show_result"] = True       # Test & routes stays shown until the person leaves the tab
         debug["lap_note"] = "The lap has ended: read its last lines in the terminal (power off confirmed or not)."
         if debug["closing"] is not None:
             if debug["close_auto"]:          # KITT LINK was told to quit (SIGTERM, logout): nobody is reading
@@ -2045,6 +2057,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         refresh(clock(), force=True)
 
     def stop_lap(_button) -> None:
+        if session.is_admin():
+            session.touch()
         sent, failed = ldb.stop_laps()
         notes = []
         if sent:
@@ -2110,7 +2124,11 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         mute_button.set_tooltip_text(tip)
 
     def tab_switched(_notebook, _page, number: int) -> None:
+        left = ui["tab"]
         ui["tab"] = number
+        if debug["show_result"] and isinstance(left, int) and 0 <= left < len(TABS) and TABS[left] == "test" \
+                and TABS[number] != "test":
+            debug["show_result"] = False      # the lap's last lines have been seen
         if TABS[number] in lad.ADMIN_TABS and session.is_admin():
             session.touch()
         if TABS[number] == "console" and args.snapshot is None:
@@ -2448,7 +2466,14 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
 
     def on_key(_widget, event) -> bool:
         if terminal is not None and terminal.has_focus():
-            return False                 # every key goes to the lap's terminal, Ctrl-C included
+            ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+            what = lad.lap_key(session.is_admin(), ctrl, Gdk.keyval_name(event.keyval) or "")
+            if what == lad.LAP_KEY_TO_LAP:
+                session.touch()          # typing into the lap counts as activity in admin mode
+                return False             # every key goes to the lap's terminal, Ctrl-C included
+            if what == lad.LAP_KEY_STOP:
+                stop_lap(None)           # outside admin mode Ctrl-C does what STOP LAP does
+            return True                  # outside admin mode nothing else reaches the lap
         if session.is_admin():
             session.touch()              # any key in KITT LINK counts as activity in admin mode
         focus = window.get_focus()
