@@ -424,7 +424,7 @@ VIEWER_MODULES = ("link_monitor.py", "link_decode.py", "link_tap.py", "link_layo
                   "link_monitor_gui.py", "link_signals.py", "link_usbmon.py", "link_sensors.py", "link_system.py",
                   "link_schedule.py", "link_stats.py", "link_locos.py", "link_routes.py", "link_debug.py",
                   "kitt_mute.py", "kitt_admin.py", "throttle_auth.py", "kitt_users.py", "kitt_backup.py",
-                  "link_admin.py")
+                  "link_admin.py", "link_xref.py")
 # The one device the viewer may open: a usbmon node, read-only, in this one function.
 USBMON_OPEN = ("link_usbmon.py", "_open_readonly")
 FORBIDDEN_IMPORTS = {"serial", "pty", "services.pi_services.lap_scheduler", "services.pi_services.supervised_lap",
@@ -750,7 +750,7 @@ class RichRenderTests(unittest.TestCase):
             if not compact:
                 self.assertIn("TRACK POWER (last seen)", text)
                 self.assertIn("NOT A SAFETY DEVICE", text)
-                self.assertIn("SENSORS  ·  Arduino Mega  (lift, elevator, fridge, BD20, IR, RFID)", text)
+                self.assertIn("ARDUINO MEGA  ·  sensor link", text)
 
     def test_track_power_colours_in_terminal(self) -> None:
         """Terminal header: ON green, OFF red, unknown yellow (the same rule as the GUI)."""

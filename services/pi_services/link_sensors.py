@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from services.pi_services import link_decode as ld
 from services.pi_services import link_schedule as lsc   # noqa: F401  (re-exported for link_monitor's options)
@@ -28,6 +28,7 @@ _OCC_RE = re.compile(r"^OCC ([A-Za-z][A-Za-z0-9_-]{0,31}) (OCCUPIED|CLEAR)$")
 _TAG_RE = re.compile(r"^TAG ([0-9A-Fa-f]{10})$")
 _BYTES_RE = re.compile(r"^BYTES:((?:\s+[0-9A-Fa-f]{2})+)\s*$")
 _POWER_RE = re.compile(r"^<p[012](?: [A-Z]+)?>$")
+_VPIN_RE = re.compile(r"^<([Qq]) (\d{1,5})>$")     # a CSB1 sensor went active / inactive
 
 # Health words shared with link_system.
 OK, STALE, FAULT, WAITING, UNWATCHED, PLACEHOLDER = ls.OK, ls.STALE, ls.FAULT, ls.WAITING, ls.UNWATCHED, ls.PLACEHOLDER
@@ -97,6 +98,10 @@ class SensorBook:
                 self.record(f"current:{current.group(1)}", f"{int(current.group(2))} mA", ts, line)
                 self.record(f"alert:{current.group(1)}", "NORMAL", ts, line)
                 return
+            vpin = _VPIN_RE.match(line)
+            if vpin:
+                self.record(f"vpin:{int(vpin.group(2))}", "active" if vpin.group(1) == "Q" else "inactive", ts, line)
+                return
             alert = _TRACK_ALERT_RE.match(line)
             if alert:
                 self.record(f"alert:{alert.group(1)}", alert.group(2).strip(), ts, line)
@@ -131,8 +136,10 @@ def _ago(fmt_age, now: float, reading: Optional[Reading]) -> str:
     return f"{reading.value} {fmt_age(now - reading.ts)}" if reading else "none"
 
 
-def sensor_rows(state, now: float, fmt_age, system: Optional[ls.System] = None) -> List[SensorRow]:
-    """One row per sensor, from a link_monitor.MonitorState (duck-typed)."""
+def sensor_rows(state, now: float, fmt_age, system: Optional[ls.System] = None,
+                vpins: Sequence[Tuple[int, str, str]] = ()) -> List[SensorRow]:
+    """One row per sensor, from a link_monitor.MonitorState (duck-typed). ``vpins``: (VPIN, name, note) for
+    each EX-RAIL sensor a sketch names that is not a block detector (link_xref), shown as its own row."""
     book: SensorBook = state.sensors
     rows: List[SensorRow] = []
     layout = state.layout
@@ -235,11 +242,23 @@ def sensor_rows(state, now: float, fmt_age, system: Optional[ls.System] = None) 
 
     if layout is not None and layout.diagram.turnouts:
         reported = layout.diagram.turnouts_reported
-        words = layout.turnout_text()
-        rows.append(SensorRow("turnouts", "Turnout positions", "CSB1 (<H id state>)" if reported else "not reported",
-                              (csb1_health(False) if reported else PLACEHOLDER),
-                              words if reported else f"PLACEHOLDER: no turnout feedback ({words})", None, None,
-                              ["Shown as assumed closed until turnout servos are fitted and reported."]))
+        for name, ident in layout.diagram.turnouts.items():
+            word = layout.turnout_word(name).split(" ", 1)[-1]
+            seen = layout.turnouts.get(name)
+            ts = getattr(seen, "ts", None)
+            rows.append(SensorRow(f"turnout:{name}", f"Turnout {name}",
+                                  f"CSB1 turnout {ident} (<H {ident} 0|1>)" if reported else "not reported",
+                                  (csb1_health(False) if reported else PLACEHOLDER),
+                                  word if reported else f"PLACEHOLDER: no turnout feedback ({word})",
+                                  Reading(word, ts, ts) if reported and ts is not None else None, None,
+                                  ["Shown as assumed closed until turnout servos are fitted and reported."]))
+
+    for number, name, note in vpins:
+        seen = book.reading(f"vpin:{number}")
+        rows.append(SensorRow(f"vpin:{number}", name, f"CSB1 VPIN {number}", PLACEHOLDER if seen is None else
+                              csb1_health(False), "PLACEHOLDER: nothing known to be wired" if seen is None
+                              else board_now(seen.value), seen, book.previous.get(f"vpin:{number}"),
+                              [note, "Reported by the CSB1 as <Q n> (active) and <q n> (inactive)."]))
 
     if system is not None:
         for device in system.devices.values():
