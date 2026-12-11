@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from services.pi_services import link_layout as lay
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
+from services.pi_services import occupancy as oc
 from services.pi_services import throttle_auth as ta
 from services.pi_services import throttle_gui as tg
 from services.pi_services import throttle_modes as tm
@@ -92,6 +93,29 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(tm.unknown_ahead(occupied), "")
         for mode in tm.MODES:
             self.assertTrue(tm.refuse_speed(mode, occupied), mode)                         # never: known occupied
+
+    def test_a_halt_refuses_every_speed_unless_throttle_debug_overrides_it(self) -> None:
+        clear = tm.Driven(645, 30, "west_curve", "north_main", True)
+        halt = "HALT: east_curve reports a train, and no train KITT tracks can be there."
+        for mode in tm.MODES:
+            self.assertEqual(tm.refuse_speed(mode, clear, halt=halt), halt, mode)
+        self.assertEqual(tm.refuse_speed(tm.DEBUG, clear, halt=halt, override=True), "")
+        self.assertEqual(tm.refuse_speed(tm.FULL, clear, halt=halt, override=True), halt)     # debug only
+        self.assertEqual(tm.refuse_speed(tm.DEBUG, clear, automatic=True, halt=halt, override=True), halt)
+        self.assertEqual(tm.refuse_speed(tm.FULL, tm.Driven(645, 0, "west_curve", "north_main", True), halt=halt), "")
+        occupied = tm.Driven(645, 30, "west_curve", "north_main", False)
+        self.assertTrue(tm.refuse_speed(tm.DEBUG, occupied, halt=halt, override=True))        # block protection stays
+
+    def test_automation_needs_every_block_known_clear(self) -> None:
+        blocks = {"west_curve": oc.BlockReport("west_curve", oc.CLEAR, oc.SENSOR, ""),
+                  "north_main": oc.BlockReport("north_main", oc.UNKNOWN, oc.UNKNOWN, "")}
+        report = oc.Report(blocks, {}, (), None, 0.0)
+        self.assertEqual(tm.refuse_automation(report, ["west_curve"]), "")
+        self.assertIn("north_main is UNKNOWN", tm.refuse_automation(report, ["west_curve", "north_main"]))
+        self.assertIn("east_curve is UNKNOWN", tm.refuse_automation(report, ["east_curve"]))   # not reported
+        self.assertTrue(tm.refuse_automation(None, ["west_curve"]))
+        halted = oc.Report(blocks, {}, (), oc.Halt(1, ("a test reason",), ("west_curve",), 0.0), 0.0)
+        self.assertIn("HALT", tm.refuse_automation(halted, ["west_curve"]))
 
     def test_every_turnout_throw_needs_its_ir_sensor_clear(self) -> None:
         free = {"west_curve": "free"}
@@ -478,6 +502,65 @@ class SessionTests(unittest.TestCase):
         self.assertNotIn("Overridden", self.session.halt())
         records = [json.loads(line) for line in self.audit.read_text().splitlines()]
         self.assertTrue(any(r["action"] == "halt override" and r["blocks"] == ["east_curve"] for r in records))
+
+    # -- the occupancy engine's report (shared by KITT LINK) ---------------------------------
+
+    def occ_report(self, states=None, halt=None) -> oc.Report:
+        states = states or {}
+        blocks = {b: oc.BlockReport(b, states.get(b, oc.CLEAR), oc.SENSOR, "test")
+                  for b in self.state.layout.diagram.blocks}
+        return oc.Report(blocks, {}, (), halt, self.clock.t)
+
+    def test_the_occupancy_engine_holds_the_one_halt_latch(self) -> None:
+        self.feed("<l 6313 0 128 0>")
+        self.place(c6313=("west_curve", "south_main"))                    # heading north
+        self.state.layout.update("csb1", "rx", "<Q 102>", self.clock.t)   # the plan alone would halt on this
+        self.session.set_occupancy(self.occ_report())                     # the engine accounts for it: no halt
+        self.assertTrue(self.session.choose(tm.FULL, GOOD)[0])
+        self.assertEqual(self.session.halt(), "")
+        ok, text = self.session.set_speed(6313, 20, True)
+        self.assertTrue(ok, text)
+        first = oc.Halt(1, ("east_curve reports a train, and no train KITT tracks can be there",), ("east_curve",),
+                        self.clock.t)
+        self.session.set_occupancy(self.occ_report(halt=first))
+        self.assertIn("HALT", self.session.halt())
+        ok, text = self.session.set_speed(6313, 40, True)
+        self.assertFalse(ok)
+        self.assertIn("<!>", text)
+        self.assertTrue(self.session.stop(6313)[0])                       # stopping always works
+        self.assertFalse(self.session.override_halt("CONFIRM")[0])        # not outside throttle debug
+        self.assertTrue(self.session.choose(tm.DEBUG, GOOD, "CONFIRM")[0])
+        self.assertIn("HALT", self.session.raw("<t 6313 20 1>")[1])
+        self.assertFalse(self.session.override_halt("confirm please")[0])
+        ok, text = self.session.override_halt("CONFIRM")
+        self.assertTrue(ok, text)
+        self.assertTrue(self.session.halt().endswith(tg.HALT_OVERRIDDEN))
+        ok, text = self.session.set_speed(6313, 20, True)
+        self.assertTrue(ok, text)
+        second = oc.Halt(2, first.reasons + ("south_main reports a train",), ("east_curve", "south_main"), first.since)
+        self.session.set_occupancy(self.occ_report(halt=second))           # a new reason: halted again
+        self.assertIsNone(self.session.occ_override)
+        self.assertIn("HALT", self.session.set_speed(6313, 40, True)[1])
+        records = [json.loads(line) for line in self.audit.read_text().splitlines()]
+        self.assertTrue(any(r["action"] == "halt override" and r.get("serial") == 1 for r in records))
+
+    def test_known_occupied_from_the_engine_is_refused_even_in_debug_unknown_is_allowed(self) -> None:
+        self.feed("<l 6313 0 128 0>")
+        self.place(c6313=("west_curve", "south_main"))
+        self.session.set_occupancy(self.occ_report({"north_main": oc.OCCUPIED}))   # a train's span, say
+        self.assertTrue(self.session.choose(tm.DEBUG, GOOD, "CONFIRM")[0])
+        ok, text = self.session.set_speed(6313, 20, True)
+        self.assertFalse(ok)
+        self.assertIn("north_main", text)
+        self.session.set_occupancy(self.occ_report({"north_main": oc.UNKNOWN}))
+        ok, text = self.session.set_speed(6313, 20, True)
+        self.assertTrue(ok, text)
+        self.assertIn("UNKNOWN", text)
+        self.assertTrue(any("Occupancy unknown in 1 block" in w for w in self.session.warnings()))
+
+    def test_no_report_is_said_and_the_plan_check_stands_in(self) -> None:
+        self.session.set_occupancy(None, "KITT LINK has not written an occupancy report (is it running?)")
+        self.assertTrue(any(w.startswith("Occupancy: KITT LINK") for w in self.session.warnings()))
 
     def test_a_meet_keeps_its_yielder_when_the_types_change(self) -> None:
         self.session.roster = {6313: SimpleNamespace(name="", tag="", train_type="freight"),

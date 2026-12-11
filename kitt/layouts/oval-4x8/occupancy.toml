@@ -1,0 +1,142 @@
+# Occupancy and train tracking for the 4' x 8' oval (services/pi_services/occupancy.py,
+# docs/commissioning.md). Read by KITT LINK and the Throttle window. Nothing here sends anything.
+#
+# What this file says:
+#   * which blocks have a train detector, and whether that detector is commissioned (proved to sit at
+#     the block it is assigned to, docs/commissioning.md). An uncommissioned detector's reading is
+#     shown, and trusted when it says OCCUPIED, but never trusted to say a block is CLEAR;
+#   * where the RFID readers are, and which two readers in a row form a direction pair;
+#   * which blocks are reversing sections (none on the oval; supported for reversing loops and wyes);
+#   * the IR sensors: turnout foul sensors and the sensors in the bypass sidings (placeholders);
+#   * the beer trains' parking siding (not defined yet) and the bypass speed limit.
+#
+# Block names are the dispatch map's (map.toml). Turnout names are the diagram's (T1 to T4).
+#
+# CW and CCW (clockwise and counter-clockwise) are as seen on the track plan (track-plan.svg) from
+# above, north at the top:
+#   CW  = T1 -> north_main | north_bypass -> T2 -> east_curve -> T3 -> south_main | south_bypass
+#         -> T4 -> west_curve -> T1  (west to east along the north side, east to west along the south)
+#   CCW = the other way round.
+# A CW train leaves north_main by its B (east) end. That one fact (cw_reference) fixes every block:
+# KITT works out each block's CW end from the connections in block_signals.toml. On the oval:
+#   west_curve CW end A (north)   north_main / north_bypass CW end B (east)
+#   east_curve CW end B (south)   south_main / south_bypass CW end A (west)
+
+schema_version = 1
+
+[direction]
+cw_reference = "north_main.B"
+
+[timing]
+stale_s = 5.0          # a detector that repeats its reading (the Mega, once a second) is UNKNOWN after this long without one
+coast_s = 10.0         # after speed 0 a loco may still coast (decoder momentum) this long: it can still reach the next block
+pair_window_s = 10.0   # the two readers of a direction pair must read the same tag within this many seconds
+
+# -- block detectors ----------------------------------------------------------------------------
+# sensor: "mega:<channel>" for a BD20 read by the Arduino Mega ("OCC B1 OCCUPIED"), or "csb1:<n>" for a
+# CSB1 sensor input (<Q n> / <q n>). repeats: true when the board sends the reading again every second
+# (the Mega does), so a missing report means the reading is stale. The CSB1 reports only on change.
+# The other five blocks have no detector yet: their occupancy is UNKNOWN unless logic proves it.
+
+[[detectors]]
+block = "west_curve"
+sensor = "mega:B1"
+repeats = true
+commissioned = true
+date = "2026-12-11"
+notes = "Accepted by owner 2026-12-11: the BD20 on the west curve's feed, read by the Mega on pin 24 (test track)."
+
+# -- RFID readers -------------------------------------------------------------------------------
+# PLACEHOLDERS: no reader is mounted on the oval yet. A read identifies the train in the reader's block.
+# position: where along the block (free text, for the commissioning sheet).
+
+[[rfid_readers]]
+id = "RFID-A"
+block = ""
+position = "PLACEHOLDER: first reader of the direction pair"
+placeholder = true
+
+[[rfid_readers]]
+id = "RFID-B"
+block = ""
+position = "PLACEHOLDER: second reader, more than one tag's read range further on"
+placeholder = true
+
+# -- direction pairs ----------------------------------------------------------------------------
+# Two readers in a row in one block, spaced more than one tag's read range apart. Whichever reads a tag
+# first gives the train's direction: cw_first is the reader that reads first when the train runs CW.
+# KITT learns the loco's facing then, follows the DCC direction bit afterwards, and checks again on
+# every pass: a pass against the expected direction HALTS everything.
+
+[[direction_pairs]]
+id = "DIR-1"
+block = ""
+first = "RFID-A"
+second = "RFID-B"
+cw_first = "RFID-A"
+placeholder = true
+notes = "PLACEHOLDER: not mounted. Put it on a straight (not a reversing section)."
+
+# -- reversing sections -------------------------------------------------------------------------
+# Blocks where a train comes out running the other way round the loop (reversing loop, wye leg).
+# Passing one flips a train's direction. Without a commissioned detector at its exit, the direction
+# becomes UNKNOWN until a direction pair reads the train again.
+reversing_sections = []
+
+# -- IR sensors (PLACEHOLDERS) ------------------------------------------------------------------
+# Turnout foul sensors: every throw needs its turnout's sensor to confirm the turnout clear.
+[[foul_ir]]
+id = "IR-T1"
+turnout = "T1"
+placeholder = true
+
+[[foul_ir]]
+id = "IR-T2"
+turnout = "T2"
+placeholder = true
+
+[[foul_ir]]
+id = "IR-T3"
+turnout = "T3"
+placeholder = true
+
+[[foul_ir]]
+id = "IR-T4"
+turnout = "T4"
+placeholder = true
+
+# Siding sensors: one near each end of each bypass. A yielding train in the bypass is stopped at the
+# sensor before it leaves the siding, until block logic clears the way ahead.
+[[siding_ir]]
+id = "IR-NB-W"
+block = "north_bypass"
+end = "A"
+placeholder = true
+
+[[siding_ir]]
+id = "IR-NB-E"
+block = "north_bypass"
+end = "B"
+placeholder = true
+
+[[siding_ir]]
+id = "IR-SB-W"
+block = "south_bypass"
+end = "A"
+placeholder = true
+
+[[siding_ir]]
+id = "IR-SB-E"
+block = "south_bypass"
+end = "B"
+placeholder = true
+
+# -- beer trains --------------------------------------------------------------------------------
+[parking]
+block = ""            # PLACEHOLDER: the beer trains' parking siding is not defined yet
+notes = "PLACEHOLDER: not defined. A beer train that runs out of beer mid-order goes here."
+
+# -- bypass speed limit -------------------------------------------------------------------------
+[bypass]
+speed_limit = 40      # PLACEHOLDER value: DCC speed step (of 126) for a train in a bypass. Check on the track.
+placeholder = true

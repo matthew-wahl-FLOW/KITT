@@ -67,6 +67,10 @@ services/data/roster_overrides.json
 services/data/backups/
 services/data/.*.tmp-*
 services/data/.*.tmp
+# Occupancy engine (link_occupancy.py): KITT LINK's HALT latch and its report for the Throttle window
+services/data/occupancy_halt.json
+services/data/occupancy_report.json
+services/data/throttle_audit.jsonl
 
 instance/
 .webassets-cache

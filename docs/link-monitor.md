@@ -416,6 +416,44 @@ What it shows, from what the boards said (never from what the Pi sent):
 Beside the plan the window lists every block's state and age, every turnout's state, the signal
 count by colour, where the reader is, and a colour key.
 
+### Occupancy and the HALT banner (occupancy engine)
+
+KITT LINK feeds the occupancy engine (`services/pi_services/occupancy.py`, through
+`link_occupancy.py`) with the same tapped lines: detector reports, RFID tags, the locos' speeds and
+directions, and the turnouts as reported (a turnout shown *closed (assumed)* counts as UNKNOWN). Its
+settings are in the layout folder's `occupancy.toml`: which blocks have a detector and whether each
+is commissioned ([commissioning.md](commissioning.md)), the RFID readers and direction pairs,
+reversing sections, the IR sensors (placeholders), the beer trains' parking siding (not defined yet)
+and the bypass speed limit. CW and CCW are as seen on the track plan from above: CW runs west to east
+along the north side.
+
+The engine never guesses. A train that leaves a detected block is somewhere up to the next detector,
+and every block it may be in is OCCUPIED; a turnout or direction that is not known counts both ways.
+A block is CLEAR only when a commissioned detector says so, or when an admin checked it by eye and
+no train can have reached it since. On the plan:
+
+| Mark | Meaning |
+|---|---|
+| `[S]` after the block's name | its state comes from a detector |
+| `[L]`, block red and dashed | logic says a train may be there (its span), no detector shows it |
+| `[S+L]` | a detector and logic agree |
+| `[?]`, amber hatching | occupancy UNKNOWN: by hand only, with a warning; nothing automatic may use it |
+
+Under the plan: "Occupancy unknown in N blocks" and the engine's other warnings (an unidentified
+train, a detector that is not commissioned).
+
+**HALT.** A detector reporting a train where no train can be (or where a train's route says no train
+should be), a direction pair reading a train going the other way, or a loco read in two places
+latches a HALT: a red banner under the header on every tab, with the reason. The would-be action is
+"stop every loco" (`<!>`); track power stays on. Only an admin clears it: in admin mode the banner
+has an **Acknowledge halt** button (logged in the admin audit). The blocks behind it stay occupied
+until their detectors read clear. Throttle debug may override a halt for the locos it drives, with
+CONFIRM. Lines reloaded from the log when KITT LINK starts never halt.
+
+The latch is kept in `services/data/occupancy_halt.json`, so restarting KITT LINK does not forget it,
+and the newest report in `services/data/occupancy_report.json` for the Throttle window. Neither file
+is written in `--demo`, `--replay` or a `--snapshot`.
+
 ### Locomotives, and the path ahead
 
 Trains run both ways round the oval, so KITT LINK draws **no signal lamps** on its map (removed

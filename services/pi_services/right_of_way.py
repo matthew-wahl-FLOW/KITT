@@ -29,6 +29,8 @@ Rules (owner, 2026-12-10):
   there). A train whose location is not known may explain one group of neighbouring detections; more
   groups than lost trains halts too. The halt clears only when an admin acknowledges the detection in
   admin mode: the caller passes those blocks in ``acknowledged``, and they are then plain obstacles.
+  Where the occupancy engine runs (occupancy.py, fed by KITT LINK), it keeps the one HALT latch: the
+  caller passes its halt in ``plan(halt=...)`` and this check is not used, so the two never disagree.
 - **Every turnout throw needs the turnout's IR foul sensor to say it is clear.** Those sensors are
   not fitted yet: a missing or unknown reading counts as fouled, so no throw is planned and the
   train that needed it holds, with the reason.
@@ -345,8 +347,10 @@ def _ahead(topo: Topology, train: Train, placed: Sequence[Train]) -> Tuple[List[
 class _Planner:
     def __init__(self, topo: Topology, trains: Sequence[Train], occupancy: Mapping[str, str],
                  turnouts: Mapping[str, Optional[str]], ir_clear: Mapping[str, Optional[bool]],
-                 rules_on: bool, debug: bool, meets: Sequence[Meet] = (), acknowledged: Sequence[str] = ()) -> None:
+                 rules_on: bool, debug: bool, meets: Sequence[Meet] = (), acknowledged: Sequence[str] = (),
+                 halt: Optional[str] = None) -> None:
         self.topo = topo
+        self.halt = halt
         self.trains = list(trains)
         self.occupancy = dict(occupancy)
         self.turnouts = {k: v for k, v in turnouts.items() if v in (STRAIGHT, DIVERGING)}
@@ -631,15 +635,19 @@ class _Planner:
 
         return min(routes, key=key) if routes else None
 
-    def _halted(self, blocks: List[str]) -> Plan:
-        text = halt_text(blocks)
+    def _halted(self, blocks: Sequence[str], text: str = "") -> Plan:
+        text = text or halt_text(blocks)
         trains = {t.cab: TrainPlan(t.cab, HOLD, False, reason=text) for t in self.trains}
         return Plan(trains, (), (), tuple(self.notes) + (text,), text, tuple(blocks), tuple(self.meets_in.values()))
 
     def plan(self) -> Plan:
-        ghosts = self.unaccounted()
-        if ghosts:
-            return self._halted(ghosts)
+        if self.halt is not None:               # the occupancy engine's latch: the one source of truth
+            if self.halt:
+                return self._halted((), self.halt)
+        else:
+            ghosts = self.unaccounted()
+            if ghosts:
+                return self._halted(ghosts)
         self.unknowns()
         self.conflicts()
         result: Dict[int, TrainPlan] = {}
@@ -746,7 +754,7 @@ def unknown_warning(cab: int, block: str) -> str:
 
 def plan(track, trains: Sequence[Train], occupancy: Mapping[str, str], turnouts: Mapping[str, Optional[str]],
          ir_clear: Optional[Mapping[str, Optional[bool]]] = None, rules_on: bool = True, debug: bool = False,
-         meets: Sequence[Meet] = (), acknowledged: Sequence[str] = ()) -> Plan:
+         meets: Sequence[Meet] = (), acknowledged: Sequence[str] = (), halt: Optional[str] = None) -> Plan:
     """What every train may do next.
 
     ``track``: a link_signals.Track or a Topology. ``occupancy``: block -> CLEAR / OCCUPIED / UNKNOWN
@@ -756,9 +764,14 @@ def plan(track, trains: Sequence[Train], occupancy: Mapping[str, str], turnouts:
     only, and is honoured only with ``debug``. To switch them off for some debug trains only, leave
     ``rules_on`` True and give those trains ``rules_enabled=False``. ``meets``: the last plan's
     ``Plan.meets``, so meets in progress keep their decisions. ``acknowledged``: blocks whose
-    unaccounted detection an admin has acknowledged in admin mode (they are then obstacles, not a halt)."""
+    unaccounted detection an admin has acknowledged in admin mode (they are then obstacles, not a halt).
+    ``halt``: the occupancy engine's HALT (occupancy.py keeps the one HALT latch): its banner text, or ""
+    when it reports none. Given (not None), the plan does not look for unaccounted detections itself
+    (``acknowledged`` is then not used), and a non-empty halt holds every train. None: no engine report,
+    so the plan's own check above runs."""
     topo = track if isinstance(track, Topology) else Topology(track)
-    return _Planner(topo, trains, occupancy, turnouts, ir_clear or {}, rules_on, debug, meets, acknowledged).plan()
+    return _Planner(topo, trains, occupancy, turnouts, ir_clear or {}, rules_on, debug, meets, acknowledged,
+                    halt).plan()
 
 
 # -- simulator ------------------------------------------------------------------------------
