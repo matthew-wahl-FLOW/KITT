@@ -1,0 +1,198 @@
+"""Tests for link_admin.py: which tabs KITT LINK shows (admin tabs only in admin mode), the number keys,
+the --tab rule, ordering beer from KITT LINK, and the text of the Users & totals and Roster tabs.
+Temporary folders and made-up names only; no hardware, no real password."""
+
+import datetime as dt
+import json
+import pathlib
+import tempfile
+import unittest
+
+from services.pi_services import kitt_backup as kb
+from services.pi_services import kitt_users as ku
+from services.pi_services import link_admin as lad
+from services.pi_services import link_locos as llo
+from services.pi_services import link_monitor as lm
+
+NOW = dt.datetime(2026, 12, 10, 15, 0).astimezone()
+
+
+class TabTests(unittest.TestCase):
+    def test_admin_tabs_only_in_admin_mode(self) -> None:
+        normal = lad.visible_tabs(False)
+        self.assertEqual(normal, ("monitor", "sensors", "system", "wiring", "schedule", "statistics", "console"))
+        self.assertEqual(lad.visible_tabs(True), lad.TABS)
+        for tab in lad.ADMIN_TABS:
+            self.assertNotIn(tab, normal)
+        self.assertNotIn("debug", lad.TABS)
+        self.assertEqual(lad.TAB_TITLES["test"], "Test & routes")
+
+    def test_a_running_lap_keeps_its_stop_button_in_view(self) -> None:
+        shown = lad.visible_tabs(False, lap_running=True)
+        self.assertIn("test", shown)
+        self.assertNotIn("users", shown)
+        self.assertNotIn("roster", shown)
+
+    def test_lap_terminal_keys_only_in_admin_mode(self) -> None:
+        self.assertEqual(lad.lap_key(True, False, "G"), lad.LAP_KEY_TO_LAP)
+        self.assertEqual(lad.lap_key(True, True, "c"), lad.LAP_KEY_TO_LAP)     # Ctrl-C reaches the lap itself
+        for key in ("G", "O", "N", "Return", "y"):
+            self.assertEqual(lad.lap_key(False, False, key), lad.LAP_KEY_DROP)  # no GO outside admin mode
+        self.assertEqual(lad.lap_key(False, True, "c"), lad.LAP_KEY_STOP)
+        self.assertEqual(lad.lap_key(False, True, "C"), lad.LAP_KEY_STOP)
+
+    def test_gui_admin_handlers_check_again_after_their_question(self) -> None:
+        """A confirm dialog may stay open past the idle re-lock: Delete and Restore check admin mode again
+        once it is answered."""
+        import ast
+
+        source = (lm.REPO / "services" / "pi_services" / "link_monitor_gui.py").read_text()
+        functions = {node.name: node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.FunctionDef)}
+
+        def calls(fn: ast.FunctionDef, name: str):
+            return [n.lineno for n in ast.walk(fn) if isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Name) and n.func.id == name]
+
+        for handler in ("delete_clicked", "restore_clicked"):
+            fn = functions[handler]
+            asked = calls(fn, "confirm")
+            self.assertEqual(len(asked), 1, handler)
+            self.assertTrue(any(line > asked[0] for line in calls(fn, "admin_allowed")), handler)
+
+    def test_number_keys_only_reach_shown_tabs(self) -> None:
+        normal = lad.visible_tabs(False)
+        self.assertEqual(lad.tab_for_key("1", normal), "monitor")
+        self.assertEqual(lad.tab_for_key("7", normal), "console")
+        self.assertIsNone(lad.tab_for_key("8", normal))
+        self.assertIsNone(lad.tab_for_key("0", normal))
+        admin = lad.visible_tabs(True)
+        self.assertEqual(lad.tab_for_key("8", admin), "test")
+        self.assertEqual(lad.tab_for_key("0", admin), "roster")
+        self.assertIsNone(lad.tab_for_key("x", admin))
+        self.assertEqual(lad.keys_text(normal), "1-7")
+        self.assertEqual(lad.keys_text(admin), "1-9, 0")
+
+    def test_tab_argument(self) -> None:
+        self.assertEqual(lad.check_tab_arg("statistics", False, False), "")
+        self.assertEqual(lad.check_tab_arg("console", False, False), "")
+        for tab in lad.ADMIN_TABS:
+            self.assertIn("admin mode", lad.check_tab_arg(tab, False, False))
+            self.assertIn("admin mode", lad.check_tab_arg(tab, True, False))
+            self.assertEqual(lad.check_tab_arg(tab, True, True), "")
+        self.assertIn("needs --snapshot", lad.check_tab_arg("users", False, True))
+        self.assertIn("needs --snapshot", lad.check_tab_arg("monitor", False, True))
+
+    def test_parser_knows_the_tabs_and_no_debug_tab(self) -> None:
+        parser = lm.build_parser()
+        args = parser.parse_args(["--gui", "--tab", "users", "--snapshot", "/tmp/x.png", "--snapshot-admin"])
+        self.assertEqual(args.tab, "users")
+        self.assertTrue(args.snapshot_admin)
+        with self.assertRaises(SystemExit):
+            parser.parse_args(["--gui", "--tab", "debug"])
+
+    def test_gui_refuses_an_admin_tab_without_a_snapshot(self) -> None:
+        from services.pi_services import link_monitor_gui as gui
+
+        for argv in (["--gui", "--demo", "--tab", "test"], ["--gui", "--demo", "--tab", "users", "--snapshot-admin"]):
+            args = lm.build_parser().parse_args(argv)
+            self.assertEqual(gui.run_gui(args), 2)
+
+    def test_banner(self) -> None:
+        text = lad.banner_text("pi", 14 * 60 + 5)
+        self.assertTrue(text.startswith("ADMIN MODE · pi · re-locks after 15 min idle"))
+        self.assertIn("15 min left", text)
+        self.assertIn("test snapshot only", lad.banner_text("pi", 0, snapshot=True))
+
+
+class OrderAndUsersTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.data = pathlib.Path(self._tmp.name) / "data"
+        seed = pathlib.Path(self._tmp.name) / "staff.json"
+        seed.write_text(json.dumps({"staff": ["Alex Moss", "Jordan Hale"]}))
+        self.users = ku.Users(self.data, seed_file=seed)     # real time: orders are stamped now
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_lookup_and_suggestions(self) -> None:
+        self.assertEqual(lad.lookup(self.users, "  alex   moss "), ("Alex Moss", []))
+        found, similar = lad.lookup(self.users, "Alx Moss")
+        self.assertIsNone(found)
+        self.assertIn("Alex Moss", similar)
+        self.assertEqual(lad.lookup(self.users, "   "), (None, []))
+
+    def test_order_for_a_saved_name_counts_in_the_totals(self) -> None:
+        ok, message = lad.place_order(self.users, 2, "jordan hale", False, lad.order_by("pi", "Statistics tab"))
+        self.assertTrue(ok, message)
+        self.assertIn("Ordered 2 beers for Jordan Hale", message)
+        row = self.users.totals().row("Jordan Hale")
+        self.assertEqual((row.all_time, row.week, row.orders), (2, 2, 1))
+
+    def test_new_name_is_added_only_when_asked(self) -> None:
+        ok, message = lad.place_order(self.users, 1, "Sam Reed", False, "test")
+        self.assertFalse(ok)
+        self.assertIn("Add it first", message)
+        self.assertIsNone(self.users.find("Sam Reed"))
+        ok, message = lad.place_order(self.users, 1, "Sam Reed", True, "test")
+        self.assertTrue(ok, message)
+        self.assertTrue(message.startswith("Added Sam Reed. Ordered 1 beer for Sam Reed"))
+        self.assertEqual(self.users.find("sam reed"), "Sam Reed")
+
+    def test_quantity_limits(self) -> None:
+        for qty in (0, lad.MAX_ORDER_QTY + 1, "two"):
+            ok, _ = lad.place_order(self.users, qty, "Alex Moss", False, "test")
+            self.assertFalse(ok)
+        self.assertEqual(self.users.totals().orders, 0)
+
+    def test_user_rows_totals_and_audit_lines(self) -> None:
+        lad.place_order(self.users, 3, "Alex Moss", False, "test")
+        self.users.adjust_total("Alex Moss", -1, "spilt", by="admin")
+        self.users.rename("Jordan Hale", "Jordan H", by="admin")
+        totals = self.users.totals()
+        rows = {r[0]: r for r in lad.user_rows(totals)}
+        self.assertEqual(rows["Alex Moss"][1:5], ("2", "2", "3 in 1 order(s)", "-1"))
+        self.assertTrue(rows["Jordan H"][6])
+        self.assertIn("2 beers all time", lad.totals_line(totals))
+        lines = lad.audit_lines(self.data / ku.AUDIT_FILE)
+        self.assertTrue(lines[0].endswith("rename: name Jordan Hale → name Jordan H"), lines)
+        self.assertIn("adjust_total", lines[1])
+        self.assertEqual(lad.audit_lines(self.data / "missing.jsonl"), [])
+
+    def test_backup_rows_and_daily_backup_never_raise(self) -> None:
+        lad.place_order(self.users, 1, "Alex Moss", False, "test")
+        ok, message = lad.daily_backup(self.data, NOW)
+        self.assertTrue(ok, message)
+        self.assertIn("daily backup made", message)
+        ok, message = lad.daily_backup(self.data, NOW)
+        self.assertEqual((ok, message), (True, "today's backup was already made"))
+        rows = lad.backup_rows(kb.list_backups(self.data))
+        self.assertEqual(rows[0][0], NOW.date().isoformat())
+        self.assertIn("orders.db", rows[0][3])
+        blocked = pathlib.Path(self._tmp.name) / "file"
+        blocked.write_text("not a folder")
+        ok, message = lad.daily_backup(blocked, NOW)
+        self.assertFalse(ok)
+        self.assertIn("daily backup failed", message)
+
+
+class RosterTextTests(unittest.TestCase):
+    def test_roster_rows_by_priority_with_history(self) -> None:
+        roster, problem = llo.load_roster(overrides=None)
+        self.assertEqual(problem, "")
+        rows = lad.roster_rows(roster)
+        self.assertEqual([r[0] for r in rows], [3176, 6313, 645, 688])
+        by_id = {r[0]: r for r in rows}
+        self.assertEqual(by_id[6313][2], "not known yet")
+        self.assertEqual(by_id[6313][5], "history not known yet")
+        self.assertIn("Wrecked at Squamish", by_id[688][5])
+        self.assertEqual(by_id[645][3:5], ("freight", "2"))
+        self.assertEqual(lad.type_cell(roster[3176]), "beer train · 1")
+        self.assertEqual(lad.type_cell(None), "not on the roster · 9")
+        self.assertIn("Serial number: 6088-08", lad.history_tooltip(roster[688]))
+        self.assertEqual([k for k, _ in lad.type_choices()], ["beer", "freight", "passenger", ""])
+        self.assertIn("MLW M420B", "\n".join(lad.loco_lines(roster)))
+
+
+if __name__ == "__main__":
+    unittest.main()

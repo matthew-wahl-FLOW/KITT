@@ -1,4 +1,4 @@
-"""Unit tests for KITT LINK's Debug tab and MUTE button: the route list and names, the route history, the
+"""Unit tests for KITT LINK's Test & routes tab and MUTE button: the route list and names, the route history, the
 supervised-lap launcher and stop, the quick-access pins, the remembered MUTE setting and the request a
 running lap receives. No hardware, no GTK window, no real process is signalled.
 """
@@ -326,7 +326,7 @@ class MuteStateTests(Tmp):
         self.assertEqual(problem, "")
         reach = ldb.mute_reach(roster, seen=[688])
         self.assertEqual(reach.muted_by, {6313: 8})
-        self.assertEqual(reach.skipped, [688, 6303])
+        self.assertEqual(reach.skipped, [645, 688, 3176])
         self.assertEqual((reach.not_reached, reach.problems), ([], []))
 
     def test_reach_names_only_what_the_lap_sends(self) -> None:
@@ -349,17 +349,17 @@ class MuteStateTests(Tmp):
             self.assertIn("mute", problem)
 
     def test_mute_line_says_where_it_went(self) -> None:
-        reach = ldb.MuteReach({6313: 8}, not_reached=[645], skipped=[6303])
+        reach = ldb.MuteReach({6313: 8}, not_reached=[645], skipped=[3176])
         line, tip = gui.mute_markup(True, reach, [42], (True, True), None)
         self.assertIn("not reached yet: 645", line)
         self.assertIn("sent to the running lap", line)
-        self.assertIn("6303", line)
+        self.assertIn("3176", line)
         self.assertIn("Skipped", tip)
         line, _ = gui.mute_markup(True, reach, [], None, None)
         self.assertIn("next supervised lap applies it", line)
         line, _ = gui.mute_markup(False, reach, [42], (True, False), None)
         self.assertIn("not listening", line)
-        line, _ = gui.mute_markup(True, ldb.MuteReach({}, skipped=[6303]), [], None, None)
+        line, _ = gui.mute_markup(True, ldb.MuteReach({}, skipped=[3176]), [], None, None)
         self.assertIn("no loco", line)
 
     def test_last_mute_command_seen(self) -> None:

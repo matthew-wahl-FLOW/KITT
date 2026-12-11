@@ -1,6 +1,7 @@
 """Tests for KITT LINK's loco table and path highlight (link_locos.py and the plan focus). Text only,
 no GTK window, no hardware."""
 
+import json
 import pathlib
 import tempfile
 import unittest
@@ -28,11 +29,11 @@ class LocoBookTests(unittest.TestCase):
     def test_reports_give_speed_and_direction(self) -> None:
         state = lm.MonitorState()
         feed(state, 1.0, "<l 6313 0 151 3>")          # forward, speed byte 23 -> step 22, F0 F1
-        feed(state, 2.0, "<l 6303 0 5 0>")            # reverse, step 4
+        feed(state, 2.0, "<l 3176 0 5 0>")            # reverse, step 4
         seen = {s.cab: s for s in state.locos.active(3.0)}
         self.assertEqual(llo.speed_text(seen[6313]), ("22/126", "FWD"))
-        self.assertEqual(llo.speed_text(seen[6303]), ("4/126", "REV"))
-        self.assertEqual([s.cab for s in state.locos.active(3.0)], [6303, 6313])   # newest first
+        self.assertEqual(llo.speed_text(seen[3176]), ("4/126", "REV"))
+        self.assertEqual([s.cab for s in state.locos.active(3.0)], [3176, 6313])   # newest first
         self.assertEqual(state.locos.active(3.0 + llo.ACTIVE_S + 10), [])
 
     def test_route_start_marks_the_automation_until_it_ends(self) -> None:
@@ -65,19 +66,154 @@ class LocoBookTests(unittest.TestCase):
 
 
 class RosterTests(unittest.TestCase):
-    def test_the_roster_has_6303_with_its_picture(self) -> None:
-        roster, problem = llo.load_roster()
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = pathlib.Path(tmp.name)
+        self.overrides = self.dir / "roster_overrides.json"
+        self.audit = self.dir / "admin_audit.jsonl"
+
+    def roster(self):
+        roster, problem = llo.load_roster(overrides=self.overrides)
         self.assertEqual(problem, "")
-        self.assertEqual(roster[6303].model, "EMD SD40-2")
-        self.assertTrue(roster[6303].picture.exists())
-        self.assertIn(6313, roster)
+        return roster
+
+    def test_the_roster_has_exactly_the_four_locos(self) -> None:
+        roster = self.roster()
+        self.assertEqual(sorted(roster), [645, 688, 3176, 6313])
+        self.assertEqual(roster[3176].model, "EMD SD40-2")
+        self.assertEqual(roster[645].model, "MLW M420W")
+        self.assertEqual(roster[688].model, "MLW M420B")
+        self.assertEqual(roster[6313].model, "")                       # not known yet
+        self.assertEqual(roster[6313].mute, 8)
+        self.assertFalse((REPO / "kitt" / "locos" / "sd40-2.svg").exists())   # 6303 is dropped
+
+    def test_every_picture_exists_and_is_an_svg(self) -> None:
+        import xml.etree.ElementTree as ET
+
+        roster = self.roster()
+        self.assertIsNone(roster[6313].picture)                       # model unknown: no picture
+        for ident in (3176, 645, 688):
+            picture = roster[ident].picture
+            self.assertTrue(picture.exists(), picture)
+            root = ET.parse(picture).getroot()
+            self.assertEqual(root.tag, "{http://www.w3.org/2000/svg}svg")
+            self.assertEqual(root.get("viewBox"), "0 0 240 64")
+            texts = [el.text for el in root.iter("{http://www.w3.org/2000/svg}text")]
+            self.assertIn(str(ident), texts)
+
+    def test_types_and_priorities(self) -> None:
+        roster = self.roster()
+        self.assertEqual({i: e.type for i, e in roster.items()},
+                         {6313: "beer", 3176: "beer", 645: "freight", 688: "freight"})
+        self.assertEqual([llo.priority(roster[i]) for i in (6313, 3176, 645, 688)], [1, 1, 2, 2])
+        self.assertEqual(llo.priority(llo.RosterLoco(5, type="passenger")), 3)
+        self.assertEqual(llo.priority(llo.RosterLoco(5)), llo.NO_TYPE_PRIORITY)
+        self.assertEqual(llo.priority(None), llo.NO_TYPE_PRIORITY)
+        self.assertGreater(llo.NO_TYPE_PRIORITY, max(llo.TYPES.values()))
+        self.assertIn("lowest", llo.type_text(llo.RosterLoco(5)))
+
+    def test_a_bad_type_is_a_problem(self) -> None:
+        path = self.dir / "roster.toml"
+        path.write_text('[[locos]]\nid = 5\ntype = "coal"\n')
+        self.assertIn("type must be one of", llo.load_roster(path, None)[1])
+
+    def test_history_lines(self) -> None:
+        roster = self.roster()
+        lines = llo.history_lines(roster[688])
+        self.assertIn("Model: MLW M420B", lines)
+        self.assertIn("Serial number: 6088-08", lines)
+        self.assertIn("Built: 7/1975", lines)
+        self.assertIn("Built as: BCOL 688", lines)
+        self.assertIn("Later numbers: DLMX 1", lines)
+        self.assertIn("Notes: Wrecked at Squamish, BC, 1/30/94, to DLMX.", lines)
+        self.assertTrue(any(line.startswith("Source: ") and "rrpicturearchives.net" in line for line in lines))
+        self.assertIn("Later numbers: CEFX 7124, CITX 3176", llo.history_lines(roster[3176]))
+        self.assertIn("Owner: BCOL (now Canadian National)", llo.history_lines(roster[645]))
+        text = "\n".join(llo.history_lines(roster[6313]))
+        self.assertIn("Model: not known yet", text)
+        self.assertIn("history not known yet", text)
+        self.assertIn("Tsunami2", text)
+        self.assertIn("History: not known yet.", llo.history_lines(llo.RosterLoco(5)))
+        self.assertIn("not known", llo.history_lines(None)[0])
+
+    def test_history_rejects_unknown_keys(self) -> None:
+        path = self.dir / "roster.toml"
+        path.write_text('[[locos]]\nid = 5\n[locos.history]\nowner = "x"\nbilt = "1975"\n')
+        self.assertIn("bilt", llo.load_roster(path, None)[1])
+
+    def test_set_type_overrides_and_logs_who_when_before_after(self) -> None:
+        clock = lambda: 1_800_000_000.0
+        ok, message = llo.set_type(645, "passenger", "admin-a", overrides_path=self.overrides,
+                                   audit_path=self.audit, clock=clock)
+        self.assertTrue(ok, message)
+        roster = self.roster()
+        self.assertEqual((roster[645].type, roster[645].roster_type), ("passenger", "freight"))
+        self.assertEqual(roster[645].type_changed_by, "admin-a")
+        self.assertEqual(llo.priority(roster[645]), 3)
+        self.assertEqual(roster[688].type, "freight")                  # the others are untouched
+        records = [json.loads(line) for line in self.audit.read_text().splitlines()]
+        self.assertEqual(len(records), 1)
+        self.assertEqual({k: records[0][k] for k in ("by", "loco", "before", "after", "ts")},
+                         {"by": "admin-a", "loco": 645, "before": "freight", "after": "passenger",
+                          "ts": 1_800_000_000.0})
+        self.assertIn("when", records[0])
+        # no change: nothing logged
+        self.assertTrue(llo.set_type(645, "passenger", "admin-a", overrides_path=self.overrides,
+                                     audit_path=self.audit)[0])
+        self.assertEqual(len(self.audit.read_text().splitlines()), 1)
+        # back to roster.toml's type: the override goes, the change is logged
+        self.assertTrue(llo.set_type(645, "freight", "admin-b", overrides_path=self.overrides,
+                                     audit_path=self.audit)[0])
+        self.assertEqual(json.loads(self.overrides.read_text()), {"types": {}})
+        self.assertEqual(self.roster()[645].type_changed_by, "")
+        last = json.loads(self.audit.read_text().splitlines()[-1])
+        self.assertEqual((last["by"], last["before"], last["after"]), ("admin-b", "passenger", "freight"))
+        # no type at all is allowed (lowest priority)
+        self.assertTrue(llo.set_type(688, "", "admin-a", overrides_path=self.overrides, audit_path=self.audit)[0])
+        self.assertEqual(llo.priority(self.roster()[688]), llo.NO_TYPE_PRIORITY)
+
+    def test_set_type_keeps_the_other_locos_saved_entries(self) -> None:
+        kw = dict(overrides_path=self.overrides, audit_path=self.audit)
+        self.assertTrue(llo.set_type(645, "beer", "admin-a", clock=lambda: 1_800_000_000.0, **kw)[0])
+        first = json.loads(self.overrides.read_text())["types"]["645"]
+        self.assertIn("when", first)
+        self.assertTrue(llo.set_type(688, "beer", "admin-b", clock=lambda: 1_800_000_600.0, **kw)[0])
+        saved = json.loads(self.overrides.read_text())["types"]
+        self.assertEqual(saved["645"], first)                          # its "when" is still there
+        self.assertEqual(saved["688"]["by"], "admin-b")
+
+    def test_set_type_refuses_bad_input(self) -> None:
+        kw = dict(overrides_path=self.overrides, audit_path=self.audit)
+        self.assertFalse(llo.set_type(645, "coal", "admin-a", **kw)[0])
+        self.assertFalse(llo.set_type(6303, "beer", "admin-a", **kw)[0])      # not in the roster
+        self.assertFalse(llo.set_type(645, "beer", "  ", **kw)[0])            # who is required
+        self.assertFalse(self.overrides.exists())
+        self.assertFalse(self.audit.exists())
+
+    def test_set_type_is_undone_when_it_cannot_be_logged(self) -> None:
+        self.audit.mkdir()                                              # a folder: appending fails
+        ok, message = llo.set_type(645, "beer", "admin-a", overrides_path=self.overrides, audit_path=self.audit)
+        self.assertFalse(ok)
+        self.assertIn("audit", message)
+        self.assertFalse(self.overrides.exists())
+        self.assertEqual(self.roster()[645].type, "freight")
+
+    def test_a_damaged_overrides_file_keeps_the_roster_types(self) -> None:
+        for text in ("{", '{"types": []}', '{"types": {"645": "coal"}}'):
+            self.overrides.write_text(text)
+            roster, problem = llo.load_roster(overrides=self.overrides)
+            self.assertTrue(problem, text)
+            self.assertEqual(roster[645].type, "freight")
+            self.assertFalse(llo.set_type(645, "beer", "admin-a", overrides_path=self.overrides,
+                                          audit_path=self.audit)[0])
 
     def test_a_bad_address_is_a_problem(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "roster.toml"
             path.write_text("[[locos]]\nid = 99999\n")
             self.assertIn("out of range", llo.load_roster(path)[1])
-            self.assertEqual(llo.load_roster(pathlib.Path(tmp) / "none.toml"), ({}, ""))
+            self.assertEqual(llo.load_roster(pathlib.Path(tmp) / "none.toml", None), ({}, ""))
 
 
 class PathTests(unittest.TestCase):
@@ -120,7 +256,7 @@ class LocateAndFocusTests(unittest.TestCase):
         where = llo.locate(seen, {}, state.layout, state.locos.active(2.0))
         self.assertEqual(where.block, "east_curve")
         self.assertTrue(where.how.startswith("assumed"))
-        feed(state, 2.0, "<l 6303 0 151 0>")                 # a second loco: no longer assumed
+        feed(state, 2.0, "<l 3176 0 151 0>")                 # a second loco: no longer assumed
         self.assertIsNone(llo.locate(seen, {}, state.layout, state.locos.active(3.0)).block)
 
     def test_focus_draws_loco_path_and_stop(self) -> None:
@@ -148,14 +284,14 @@ class LocateAndFocusTests(unittest.TestCase):
         import xml.etree.ElementTree as ET
 
         state = demo_state()
-        feed(state, 1.0, "<l 6303 0 151 0>")
+        feed(state, 1.0, "<l 3176 0 151 0>")
         state.layout.update("csb1", "rx", "<Q 101>", 1.5)     # west curve occupied
         roster, _ = llo.load_roster()
-        marks = gui.loco_marks(state, roster, 2.0, picked=6303)
-        self.assertEqual(marks, (lp.LocoMark("6303", "west_curve", "right", "#2F6EBF", True),))
+        marks = gui.loco_marks(state, roster, 2.0, picked=3176)
+        self.assertEqual(marks, (lp.LocoMark("3176", "west_curve", "right", "#2456B8", True),))
         svg = lp.styled_svg(lp.load_plan(state.layout.diagram.plan, state.layout.diagram), state.layout, None, marks)
-        label = next(el for el in ET.fromstring(svg).iter() if el.get("data-loco") == "6303")
-        self.assertEqual((label.tag.split("}")[1], label.text, label.get("x")), ("text", "6303", "116"))
+        label = next(el for el in ET.fromstring(svg).iter() if el.get("data-loco") == "3176")
+        self.assertEqual((label.tag.split("}")[1], label.text, label.get("x")), ("text", "3176", "116"))
         self.assertNotIn("<rect", ET.tostring(label, encoding="unicode"))    # the ID only, no picture
         self.assertEqual(label.get("fill"), lp.FOCUS_MAGENTA)                  # picked
 

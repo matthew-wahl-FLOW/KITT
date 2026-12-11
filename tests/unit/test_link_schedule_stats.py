@@ -149,6 +149,63 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(stats.by_train[0][:2], ("6313", 2))
         self.assertEqual(stats.problems, [f"{lst.DELIVERIES}: 1 line(s) could not be read"])
 
+    def kitt_users(self):
+        from services.pi_services import kitt_users as ku
+
+        seed = self.f.root / "staff.json"
+        seed.write_text(json.dumps({"staff": ["Alex", "Sam", "Kim"]}))
+        return ku.Users(self.f.data, seed_file=seed)
+
+    def test_orders_database_and_corrections_give_the_leaderboards(self) -> None:
+        users = self.kitt_users()
+        users.place_order("alex", 3, by="test")
+        users.place_order("Sam", 1, by="test")
+        users.place_order("Kim", 2, by="test")
+        users.adjust_total("Sam", 4, "paper tally", by="admin")
+        users.delete("Kim", by="admin")
+        stats = lst.load_stats(self.f.data, self.f.web, lsc.SKETCH, now=dt.datetime.now().astimezone())
+        self.assertEqual(stats.all_time, [("Sam", 5), ("Alex", 3)])
+        self.assertEqual(stats.weekly, stats.all_time)          # everything was recorded just now
+        self.assertEqual(stats.beers, 10)
+        self.assertIn("6 on KITT LINK orders", stats.beers_source)
+        self.assertIn("+4 in corrections", stats.beers_source)
+        self.assertIn("2 from deleted users", stats.beers_source)
+        self.assertAlmostEqual(stats.volume_l, 10 * lst.BEER_ML / 1000)
+
+    def test_web_app_beers_still_count_once_orders_exist(self) -> None:
+        """The web app's /order keeps no quantity: its beers come from its leaderboards, never as 1 per order."""
+        from services.orders.api import OrderService
+
+        users = self.kitt_users()
+        self.board("leaderboard_all_time.json", [("Alex", 40)])
+        self.board("leaderboard_weekly.json", [("Alex", 5)])
+        OrderService(db_path=self.f.data / "orders.db").create_order("Alex", {})      # as api.py stores it
+        users.place_order("Sam", 3, by="test")
+        stats = lst.load_stats(self.f.data, self.f.web, lsc.SKETCH, now=dt.datetime.now().astimezone())
+        self.assertEqual(stats.all_time, [("Alex", 40), ("Sam", 3)])
+        self.assertEqual(stats.weekly, [("Alex", 5), ("Sam", 3)])
+        self.assertEqual(stats.beers, 43)
+        self.assertIn("3 on KITT LINK orders", stats.beers_source)
+        self.assertIn("40 on the web app's leaderboard", stats.beers_source)
+        totals = users.totals()
+        self.assertEqual((totals.orders, totals.web_orders, totals.row("Alex").all_time), (1, 1, 0))
+        web = ku_users(self.f.data, self.f.root / "staff.json", self.f.web).totals()
+        self.assertEqual((web.all_time, web.row("Alex").web, web.row("Alex").web_orders), (43, 40, 1))
+
+    def test_deliveries_still_win_over_orders_for_total_beers(self) -> None:
+        users = self.kitt_users()
+        users.place_order("Alex", 2, by="test")
+        (self.f.data / lst.DELIVERIES).write_text(json.dumps({"ts": "2026-12-10T17:05:00", "train": "6313",
+                                                              "beers": 1, "distance_m": 11.6}) + "\n")
+        stats = self.stats()
+        self.assertEqual(stats.beers, 1)
+        self.assertIn("2 ordered (2 on KITT LINK orders)", stats.beers_source)
+        self.assertEqual(stats.all_time, [("Alex", 2)])
+
+    def test_reading_stats_creates_no_files(self) -> None:
+        self.stats()
+        self.assertEqual(list(self.f.data.iterdir()), [])
+
     def test_damaged_leaderboard_is_a_problem_not_a_crash(self) -> None:
         (self.f.web / "leaderboard_weekly.json").write_text("{")
         self.assertTrue(self.stats().problems)
@@ -157,6 +214,12 @@ class StatsTests(unittest.TestCase):
         for name in ("leaderboard_weekly.json", "leaderboard_all_time.json"):
             rows, problem = lst.read_leaderboard(lst.WEBAPP_DATA / name)
             self.assertEqual(problem, "")
+
+
+def ku_users(data, seed, web):
+    from services.pi_services import kitt_users as ku
+
+    return ku.Users(data, seed_file=seed, webapp_data=web)
 
 
 class GuiHelperTests(unittest.TestCase):

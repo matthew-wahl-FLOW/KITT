@@ -13,6 +13,15 @@ tab, with this loco and its path ahead highlighted. The layout comes from KITT L
 
     python3 -m services.pi_services.throttle_gui --loco 6313
 
+Right of way (right_of_way.py) is planned from the same live state: speeding up, starting or
+changing direction is refused when the plan does not let the loco go (giving way, no overtaking,
+both holding). A loco giving way shows a YIELDING banner and may only go into the bypass the plan
+sends it to; slowing down and STOP always work. Only debug shows the "Right-of-way rules" switch,
+which turns them off for the locos driven here only. Block protection checks the block the loco would
+really enter, the one behind it when it is reversed. Turnout throws, and debug's raw commands that can
+move points, also need the turnout's IR foul sensor to confirm it clear; none is fitted yet, so every
+throw is refused.
+
 KITT LINK starts it when a loco is double-clicked. Modes and rules: throttle_modes.py. Password:
 throttle_auth.py (the Pi login password). Python 3.11 compatible.
 """
@@ -35,6 +44,9 @@ from services.pi_services import link_layout as lay
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
 from services.pi_services import link_plan as lp
+from services.pi_services import link_routes as lro
+from services.pi_services import link_signals as sig
+from services.pi_services import right_of_way as rw
 from services.pi_services import throttle_auth as ta
 from services.pi_services import throttle_modes as tm
 
@@ -109,6 +121,16 @@ class LogTail:
 
 # -- the session: everything the window does, without the window ----------------------------
 
+def _first_block(path: List[Tuple[str, str]]) -> Tuple[Optional[str], Optional[bool]]:
+    """(first block, clear) on a path from link_locos.path_ahead; (None, False) where the track ends or a
+    turnout is set against it, (None, None) for no path."""
+    if path and path[0][1] != llo.END:
+        return path[0][0], path[0][1] == llo.CLEAR
+    if path:
+        return None, False
+    return None, None
+
+
 class ThrottleSession:
     """Modes, unlocks, refusals and the commands that would be sent. Testable without GTK."""
 
@@ -130,6 +152,11 @@ class ThrottleSession:
         self.sent: List[Tuple[float, str, str]] = []   # (ts, command, what)
         self.last_action = clock()
         self.password_ok = ta.available()
+        self.row_rules_on = True                   # right-of-way rules: only debug may switch them off
+        # Each turnout's IR foul sensor: True only when it confirms the turnout clear. None are fitted
+        # yet, so this stays empty and every throw is refused (unknown counts as fouled).
+        self.ir_clear: Dict[str, Optional[bool]] = {}
+        self.routes: Optional[Dict[int, bool]] = None   # EX-RAIL route id -> sets turnouts (read when needed)
 
     # facts about a loco
     def seen(self, cab: int) -> llo.LocoSeen:
@@ -143,20 +170,144 @@ class ThrottleSession:
 
     def zone(self, cab: int) -> Optional[str]:
         auto = self.automation(cab)
-        return tm.zone_at(self.zones.get(auto.route) if auto else None, self.location(cab).block)
+        return tm.zone_at(self.zones.get(auto.route) if auto else None, self.location(cab).block,
+                          free_running=auto is None)
 
-    def driven(self, cab: int) -> tm.Driven:
+    # right of way (planned from the live state; dry run: nothing is thrown or sent)
+    def kind(self, cab: int) -> str:
+        """The loco's train type word from the roster ("beer", "freight", "passenger"), or ""."""
+        entry = self.roster.get(cab) if self.roster else None
+        for attr in ("train_type", "kind", "type"):
+            value = getattr(entry, attr, "") if entry is not None else ""
+            if isinstance(value, str) and value:
+                return value
+        return ""
+
+    def travel_forward(self, cab: int) -> Optional[bool]:
+        """The decoder direction the loco last reported (True: forward), which is the direction that
+        moves it the way it is heading; None when it has not reported one."""
+        seen = self.seen(cab)
+        return seen.state.forward if seen.state is not None else None
+
+    def _driven_cabs(self) -> List[int]:
+        return [self.cab] + self.extra
+
+    def row_plan(self, want: Optional[Tuple[int, int, bool]] = None) -> Optional[rw.Plan]:
+        """The right-of-way plan for every loco KITT knows of now, or None without a track description.
+        ``want``: (cab, speed, forward) to plan as if that driven loco were asked for that speed and
+        direction (a direction against the way it is heading turns it round)."""
+        layout = self.state.layout
+        track = layout.diagram.signals if layout is not None else None
+        if track is None:
+            return None
+        topo = rw.Topology(track)
+        now = self.clock()
+        cabs = [s.cab for s in self.state.locos.active(now)]
+        for cab in self._driven_cabs():
+            # A driven loco KITT has no sign of (not reported, not placed, not asked to move) is left out:
+            # a "lost" train would hold every other train, and its own speed is refused anyway.
+            asked = (want is not None and want[0] == cab) or self.wanted.get(cab, (0, True))[0] > 0
+            if cab not in cabs and (asked or self.location(cab).block is not None):
+                cabs.append(cab)
+        debug_off = self.mode == tm.DEBUG and not self.row_rules_on
+        trains = []
+        for cab in cabs:
+            where = self.location(cab)
+            seen = self.seen(cab)
+            driven = cab in self._driven_cabs()
+            speed, forward = (want[1], want[2]) if want is not None and want[0] == cab \
+                else self.wanted.get(cab, (0, True))
+            reported = seen.state is not None and seen.state.speed_step > 0
+            moving = reported or (driven and speed > 0)
+            leaving = topo.leaving_end(where.block, where.heading_from)
+            travel = self.travel_forward(cab)
+            if driven and leaving is not None and travel is not None and forward != travel:
+                leaving = "B" if leaving == "A" else "A"            # driven the other way: it turns round
+            kind = self.kind(cab)
+            trains.append(rw.Train(cab, rw.priority_of(kind), where.block, leaving, moving,
+                                   not (driven and debug_off), driven and self.mode == tm.DEBUG, kind))
+        occupancy = {name: {lay.OCCUPIED: sig.OCCUPIED, lay.FREE: sig.CLEAR}.get(layout.block_state(name), sig.UNKNOWN)
+                     for name in layout.diagram.blocks}
+        # The rules are switched off per train (rules_enabled above), never for the whole plan: the locos
+        # not driven here keep theirs.
+        return rw.plan(topo, trains, occupancy, self._turnout_positions(), self.ir_clear,
+                       rules_on=True, debug=self.mode == tm.DEBUG)
+
+    def _turnout_positions(self) -> Dict[str, Optional[str]]:
+        layout = self.state.layout
+        return {name: None if seen is None else sig.DIVERGING if seen.thrown else sig.STRAIGHT
+                for name, seen in layout.turnouts.items()}
+
+    def _asking(self, cab: int) -> Tuple[int, int, bool]:
+        """Plan ``cab`` as if it were asked to move on (at least speed 1) in its current direction."""
+        speed, forward = self.wanted.get(cab, (0, True))
+        if not self.abilities().direction and self.travel_forward(cab) is not None:
+            forward = bool(self.travel_forward(cab))
+        return cab, max(1, speed), forward
+
+    def yielding(self, cab: int) -> str:
+        """The YIELDING banner when the right-of-way plan says ``cab`` gives way, else "". Planned as if
+        it were asked to move, so the banner stays while it stands."""
+        if self.mode == tm.DEBUG and not self.row_rules_on:
+            return ""
+        plan = self.row_plan(self._asking(cab))
+        to = plan.yields_to(cab) if plan is not None else None
+        if to is None:
+            return ""
+        kind = self.kind(to)
+        return rw.yield_banner(f"{to} ({kind})" if kind else str(to))
+
+    def row_refusal(self, cab: int, speed: int, forward: bool) -> str:
+        """Why the right-of-way plan does not let ``cab`` speed up (or start) in that direction, or "".
+        Only the moves the plan forbids are refused: a train giving way may still go into the bypass the
+        plan sends it to, and then holds there. Off for the locos driven here in debug with the rules off."""
+        if speed <= 0 or (self.mode == tm.DEBUG and not self.row_rules_on):
+            return ""
+        plan = self.row_plan((cab, speed, forward))
+        tp = plan.get(cab) if plan is not None else None
+        if tp is None:
+            return ""
+        banner = ""
+        if tp.yields_to is not None:
+            kind = self.kind(tp.yields_to)
+            banner = rw.yield_banner(f"{tp.yields_to} ({kind})" if kind else str(tp.yields_to)) + ". "
+        if not tp.speed_allowed:
+            return banner + tp.reason
+        current = self._turnout_positions()
+        pending = [(t, pos) for t, pos in tp.route if current.get(t) != pos]
+        if pending:
+            setting = " and ".join(f"{t} {pos}" for t, pos in pending)
+            return banner + (f"{cab} may go into {tp.next_block} only once {setting} is set; nothing sets "
+                             f"turnouts from here (dry run), so it waits")
+        return ""
+
+    def driven(self, cab: int, forward: Optional[bool] = None) -> tm.Driven:
+        """The loco and the first block it would enter. ``forward``: the direction it is asked to run in.
+        Against the way it is heading, the block behind it is checked; when KITT does not know which
+        decoder direction is which way, the blocks at both ends must be clear."""
         where = self.location(cab)
         speed = self.wanted.get(cab, (0, True))[0]
-        found = llo.paths(self.state.layout, where) if self.state.layout is not None else {}
-        next_block, next_clear = None, None
-        if len(found) == 1:
-            path = next(iter(found.values()))
-            if path and path[0][1] != llo.END:
-                next_block, next_clear = path[0][0], path[0][1] == llo.CLEAR
-            elif path:
-                next_clear = False
-        return tm.Driven(cab, speed, where.block, next_block, next_clear)
+        layout = self.state.layout
+        found = llo.paths(layout, where) if layout is not None else {}
+        if len(found) != 1:
+            return tm.Driven(cab, speed, where.block, None, None)
+        leaving = next(iter(found))
+        behind = "B" if leaving == "A" else "A"
+        travel = self.travel_forward(cab)
+        if forward is None or forward == travel:
+            ends = [leaving]
+        elif travel is None:
+            ends = [leaving, behind]
+        else:
+            ends = [behind]
+        next_block: Optional[str] = None
+        for end in ends:
+            path = found[end] if end in found else llo.path_ahead(layout, where.block, end)
+            block, clear = _first_block(path)
+            if clear is not True:
+                return tm.Driven(cab, speed, where.block, block, clear)
+            next_block = next_block or block
+        return tm.Driven(cab, speed, where.block, next_block, True)
 
     def options(self) -> List[tm.ModeOption]:
         return tm.mode_options(self.automation(self.cab) is not None, self.password_ok)
@@ -165,7 +316,12 @@ class ThrottleSession:
         return tm.abilities(self.mode, self.zone(self.cab))
 
     def warnings(self) -> List[str]:
-        return tm.warnings([self.driven(c) for c in [self.cab] + self.extra])
+        out = tm.warnings([self.driven(c) for c in [self.cab] + self.extra])
+        plan = self.row_plan(self._asking(self.cab))
+        if plan is not None:
+            mine = {str(c) for c in [self.cab] + self.extra}
+            out += [n for n in plan.notices if mine & set(n.split()[:1] + n.split()[-1:])]
+        return out
 
     # choosing a mode
     def choose(self, mode: str, password: str = "", confirm: str = "") -> Tuple[bool, str]:
@@ -183,6 +339,11 @@ class ThrottleSession:
         self.interlock_on = True
         if mode != tm.DEBUG:
             self.extra = []
+            self.row_rules_on = True
+        if mode == tm.SEMI:                       # semi-auto keeps the loco's direction
+            seen = self.seen(self.cab)
+            if seen.state is not None:
+                self.wanted[self.cab] = (self.wanted.get(self.cab, (0, True))[0], seen.state.forward)
         self.last_action = self.clock()
         self._audit("mode", mode=mode)
         return True, f"{mode} for {self.cab}."
@@ -190,7 +351,7 @@ class ThrottleSession:
     def leave(self) -> str:
         """Hand back: no mode. On an automated route the automation drives again."""
         self._audit("hand back", mode=self.mode or "")
-        self.mode, self.extra, self.interlock_on = None, [], True
+        self.mode, self.extra, self.interlock_on, self.row_rules_on = None, [], True, True
         return "Handed back." if self.automation(self.cab) else "No mode: the controls are locked."
 
     def tick(self) -> str:
@@ -203,25 +364,44 @@ class ThrottleSession:
             self.mode, self.extra, self.interlock_on = tm.FULL, [], True
         else:
             self.mode, self.extra, self.interlock_on = None, [], True
+        self.row_rules_on = True
         self._audit("timed out", mode=old or "")
         return f"{old} timed out after {limit / 60:.0f} min idle" + (f": back to {self.mode}." if self.mode else ".")
 
     # actions
-    def set_speed(self, cab: int, speed: int, forward: bool) -> Tuple[bool, str]:
+    def set_speed(self, cab: int, speed: int, forward: Optional[bool] = None) -> Tuple[bool, str]:
+        """Ask for a speed. ``forward`` None: keep the direction. Slowing down is never refused; speeding
+        up, starting or changing direction is checked against block protection (every mode) and the
+        right-of-way plan (every mode, unless debug has the rules off)."""
         able = self.abilities()
         if not able.speed:
             return False, able.speed_note or "speed is not allowed in this mode"
         if cab != self.cab and not (able.several_locos and cab in self.extra):
             return False, f"{cab} is not being driven here"
         old_speed, old_forward = self.wanted.get(cab, (0, True))
-        if forward != old_forward and not able.direction:
-            return False, "direction is not allowed in this mode"
-        self.wanted[cab] = (speed, forward)
-        if able.block_protection and speed > old_speed:
-            why = tm.refuse_speed(self.mode, self.driven(cab))
-            if why:
+        travel = self.travel_forward(cab)
+        if not able.direction:                      # semi-auto: the loco keeps the direction it reports
+            if travel is None and speed > 0:
+                return False, (f"KITT does not know which way {cab} is set to run (it has not reported its "
+                               f"direction), and semi-auto cannot choose one")
+            keep = travel if travel is not None else old_forward
+            if forward is not None and forward != keep:
+                return False, "direction is not allowed in this mode"
+            forward = keep
+        elif forward is None:
+            forward = old_forward
+        turning = forward != old_forward or (travel is not None and forward != travel)
+        if speed > 0 and (speed > old_speed or turning):
+            if able.block_protection:
+                self.wanted[cab] = (speed, forward)
+                why = tm.refuse_speed(self.mode, self.driven(cab, forward))
                 self.wanted[cab] = (old_speed, old_forward)
-                return False, f"Refused: {why}."
+                if why:
+                    return False, f"Refused: {why}."
+            why = self.row_refusal(cab, speed, forward)
+            if why:
+                return False, why.rstrip(".") + "."
+        self.wanted[cab] = (speed, forward)
         return self._send(tm.cmd_speed(cab, speed, forward), f"{cab} speed {speed} {'FWD' if forward else 'REV'}")
 
     def stop(self, cab: int) -> Tuple[bool, str]:
@@ -244,7 +424,8 @@ class ThrottleSession:
         block = next((b for b, info in layout.diagram.blocks.items() if name in getattr(info, "turnouts", ())), None)
         block = block or _turnout_block(layout, name)
         why = tm.refuse_turnout(self.mode, self.interlock_on, block,
-                                {b: layout.block_state(b) for b in layout.diagram.blocks})
+                                {b: layout.block_state(b) for b in layout.diagram.blocks},
+                                self.ir_clear.get(name), name)
         if why:
             return False, f"Refused: {why}."
         return self._send(tm.cmd_turnout(layout.diagram.turnouts[name], thrown),
@@ -273,7 +454,57 @@ class ThrottleSession:
             return False, f"Blocked even in debug: {why}."
         if tier == tm.CONFIRM and confirm.strip() != tm.CONFIRM_WORD:
             return False, f"This {why}. Type {tm.CONFIRM_WORD} to send it."
-        return self._send(command.strip(), f"raw ({tier}): {why}")
+        command = tm.canonical_raw(command)          # checked and sent in the form the CSB1 reads it
+        refused = self._raw_refusal(command)
+        if refused:
+            self._audit("raw refused", command=command, why=refused)
+            return False, f"Refused even in debug: {refused}."
+        return self._send(command, f"raw ({tier}): {why}")
+
+    def route_sets_turnouts(self, route: int) -> Optional[bool]:
+        """Whether EX-RAIL route ``route`` sets turnouts, from the flashed sketch; None if it is not there."""
+        if self.routes is None:
+            found, _ = lro.read_sketch()
+            self.routes = {r.id: bool(r.turnouts) for r in found}
+        return self.routes.get(route)
+
+    def _raw_refusal(self, command: str) -> str:
+        """Block protection, right of way and the IR foul check apply to raw commands too."""
+        speed = tm.raw_speed(command)
+        if speed is not None and speed[1] > 0:
+            cab, value, forward = speed
+            old_speed, old_forward = self.wanted.get(cab, (0, True))
+            self.wanted[cab] = (value, forward)
+            try:
+                why = tm.refuse_speed(self.mode, self.driven(cab, forward))
+            finally:
+                self.wanted[cab] = (old_speed, old_forward)
+            return why or self.row_refusal(cab, value, forward)
+        thrown = tm.raw_turnout(command)
+        layout = self.state.layout
+        if thrown is not None:
+            name = next((n for n, i in (layout.diagram.turnouts.items() if layout else ()) if i == thrown[0]), None)
+            if name is None:
+                return f"turnout {thrown[0]} is not on the layout, so its IR foul sensor cannot be checked"
+            return tm.refuse_turnout(self.mode, False, None, {}, self.ir_clear.get(name), name)
+        route = tm.raw_start(command)
+        if route is not None:
+            return tm.refuse_start(route, self.route_sets_turnouts(route))
+        return ""
+
+    def set_row_rules(self, on: bool) -> Tuple[bool, str]:
+        """Right-of-way rules on or off. Off only in debug; block protection stays on either way."""
+        if on:
+            self.row_rules_on = True
+            self._audit("right of way on")
+            return True, "Right-of-way rules on."
+        if not self.abilities().row_switch:
+            return False, "the right-of-way rules can be switched off only in debug"
+        self.row_rules_on = False
+        self.last_action = self.clock()
+        self._audit("right of way off")
+        return True, ("Right-of-way rules OFF for the locos driven here: they will not give way. They still "
+                      "never enter a block that is not clear, and turnouts still need their IR sensor.")
 
     def add_loco(self, cab: int) -> Tuple[bool, str]:
         if not self.abilities().several_locos:
@@ -409,6 +640,10 @@ def run(args) -> int:
                       + _span("Nothing is sent to the CSB1. What would be sent is listed at the bottom and logged. "
                               "Arming the throttle is a separate, reviewed change.", AMBER))
     left.pack_start(banner, False, False, 0)
+    yield_label = Gtk.Label(xalign=0)              # right of way: shown only while this loco gives way
+    yield_label.set_line_wrap(True)
+    yield_label.set_no_show_all(True)
+    left.pack_start(yield_label, False, False, 4)
 
     def section(text: str) -> None:
         label = Gtk.Label(xalign=0)
@@ -487,6 +722,18 @@ def run(args) -> int:
     interlock_note = Gtk.Label(xalign=0)
     interlock_row.pack_start(interlock_note, False, False, 0)
     left.pack_start(interlock_row, False, False, 0)
+    row_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)   # shown only in debug
+    row_switch = Gtk.CheckButton(label="Right-of-way rules")
+    row_switch.set_active(True)
+    row_row.pack_start(row_switch, False, False, 0)
+    row_note = Gtk.Label(xalign=0)
+    row_note.set_markup(_span("debug only. Off: the locos driven here never give way, but still never enter "
+                              "a block that is not clear", DIM))
+    row_row.pack_start(row_note, False, False, 0)
+    row_row.set_no_show_all(True)
+    row_switch.show()
+    row_note.show()
+    left.pack_start(row_row, False, False, 0)
 
     section("DEBUG")
     raw_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -601,7 +848,23 @@ def run(args) -> int:
             needs = (" · password" if option.password else " · no password") + (" + CONFIRM" if option.confirm else "")
             note.set_markup(_span(option.reason + needs, None if option.available else DIM))
         able = session.abilities()
+        yielding = session.yielding(args.loco)
+        if yielding:
+            yield_label.set_markup(_span(f" {yielding} ", "#FFFFFF", True, "x-large", background=RED))
+            yield_label.show()
+        else:
+            yield_label.hide()
+        row_row.set_visible(able.row_switch)
+        row_switch.set_active(session.row_rules_on)
+        # The speed control stays usable while yielding: slowing down is never refused, and the session
+        # refuses any move the right-of-way plan forbids. It and the direction show what was last accepted.
         speed.set_sensitive(able.speed)
+        wanted_speed, wanted_forward = session.wanted.get(args.loco, (0, True))
+        if not able.direction and session.travel_forward(args.loco) is not None:
+            wanted_forward = bool(session.travel_forward(args.loco))     # semi-auto: the loco's own direction
+        if int(speed.get_value()) != wanted_speed:
+            speed.set_value(wanted_speed)
+        (fwd if wanted_forward else rev).set_active(True)
         fwd.set_sensitive(able.direction)
         rev.set_sensitive(able.direction)
         stop_button.set_sensitive(True)
@@ -629,7 +892,7 @@ def run(args) -> int:
                 label = Gtk.Label(label=f"{cab}")
                 scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, tm.MAX_SPEED, 1)
                 scale.connect("value-changed", lambda s, c=cab: None if ui["updating"]
-                              else act(*session.set_speed(c, int(s.get_value()), True)))
+                              else act(*session.set_speed(c, int(s.get_value()))))
                 row.pack_start(label, False, False, 0)
                 row.pack_start(scale, True, True, 0)
                 extra_box.pack_start(row, False, False, 0)
@@ -684,8 +947,10 @@ def run(args) -> int:
     unlock.connect("clicked", unlock_clicked)
     password.connect("activate", unlock_clicked)
     hand_back.connect("clicked", lambda _b: act(True, session.leave()))
+    # Without direction control (semi-auto) no direction is passed: the loco keeps its own.
     speed.connect("value-changed", lambda s: None if ui["updating"]
-                  else act(*session.set_speed(args.loco, int(s.get_value()), fwd.get_active())))
+                  else act(*session.set_speed(args.loco, int(s.get_value()),
+                                              fwd.get_active() if session.abilities().direction else None)))
     fwd.connect("toggled", lambda b: None if ui["updating"] or not b.get_active()
                 else act(*session.set_speed(args.loco, int(speed.get_value()), True)))
     rev.connect("toggled", lambda b: None if ui["updating"] or not b.get_active()
@@ -709,6 +974,7 @@ def run(args) -> int:
         password.set_text("")
 
     interlock.connect("toggled", interlock_toggled)
+    row_switch.connect("toggled", lambda b: None if ui["updating"] else act(*session.set_row_rules(b.get_active())))
 
     def raw_clicked(_b) -> None:
         ok, text = session.raw(raw.get_text(), raw_confirm.get_text())

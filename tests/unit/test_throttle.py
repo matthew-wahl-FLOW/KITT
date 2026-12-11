@@ -7,8 +7,10 @@ import json
 import pathlib
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 from services.pi_services import link_layout as lay
+from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
 from services.pi_services import throttle_auth as ta
 from services.pi_services import throttle_gui as tg
@@ -40,10 +42,13 @@ class ModeTests(unittest.TestCase):
         self.assertFalse(options[tm.FULL].available)
         self.assertTrue(options[tm.DEBUG].available and options[tm.DEBUG].password and options[tm.DEBUG].confirm)
 
-    def test_a_free_loco_gets_full_control_and_debug(self) -> None:
+    def test_a_free_loco_gets_every_mode_semi_auto_without_password(self) -> None:
         options = {o.mode: o for o in tm.mode_options(on_automation=False)}
-        self.assertFalse(options[tm.SEMI].available)
+        self.assertTrue(options[tm.SEMI].available)                    # free running: speed only
+        self.assertFalse(options[tm.SEMI].password)
+        self.assertIn("keeps its direction", options[tm.SEMI].reason)
         self.assertTrue(options[tm.FULL].available and options[tm.FULL].password)
+        self.assertTrue(options[tm.SEMI].available and not tm.mode_options(False, password_works=False)[0].password)
 
     def test_no_password_check_means_no_password_modes(self) -> None:
         options = {o.mode: o for o in tm.mode_options(on_automation=False, password_works=False)}
@@ -63,7 +68,40 @@ class ModeTests(unittest.TestCase):
         for mode in (tm.SEMI, tm.FULL):
             self.assertFalse(tm.abilities(mode, tm.FREE).several_locos or tm.abilities(mode, tm.FREE).raw)
         self.assertTrue(tm.abilities(tm.DEBUG).several_locos and tm.abilities(tm.DEBUG).raw)
-        self.assertFalse(tm.abilities(tm.DEBUG).block_protection)
+
+    def test_block_protection_in_every_mode_and_right_of_way_switch_only_in_debug(self) -> None:
+        for mode in (tm.SEMI, tm.FULL, tm.DEBUG, None):
+            self.assertTrue(tm.abilities(mode, tm.FREE).block_protection, mode)
+            self.assertEqual(tm.abilities(mode, tm.FREE).row_switch, mode == tm.DEBUG, mode)
+        moving = tm.Driven(645, 30, "west_curve", "north_main", False)
+        self.assertIn("not known to be clear", tm.refuse_speed(tm.DEBUG, moving))      # debug too (2026-12-10)
+        self.assertIn("not known", tm.refuse_speed(tm.DEBUG, tm.Driven(645, 30, None, None, None)))
+        self.assertEqual(tm.refuse_speed(tm.DEBUG, tm.Driven(645, 30, "west_curve", "north_main", True)), "")
+        self.assertEqual(tm.refuse_speed(tm.DEBUG, tm.Driven(645, 0, None, None, None)), "")    # stopping: always
+
+    def test_every_turnout_throw_needs_its_ir_sensor_clear(self) -> None:
+        free = {"west_curve": "free"}
+        for mode in (tm.FULL, tm.DEBUG):
+            for interlock in (True, False):
+                self.assertIn("IR foul sensor", tm.refuse_turnout(mode, interlock, "west_curve", free))
+                self.assertIn("fouled", tm.refuse_turnout(mode, interlock, "west_curve", free, False, "T1"))
+                self.assertEqual(tm.refuse_turnout(mode, interlock, "west_curve", free, True, "T1"), "")
+        self.assertIn("T1's IR foul sensor", tm.refuse_turnout(tm.DEBUG, False, None, {}, None, "T1"))
+
+    def test_raw_command_parsers(self) -> None:
+        self.assertEqual(tm.raw_speed("<t 645 30 1>"), (645, 30, True))
+        self.assertEqual(tm.raw_speed("<t 1 645 0 0>"), (645, 0, False))
+        self.assertIsNone(tm.raw_speed("<s>"))
+        self.assertEqual(tm.raw_turnout("<T 2 1>"), (2, True))
+        self.assertIsNone(tm.raw_turnout("<T 5 DCC 100 0>"))
+        self.assertEqual(tm.raw_speed("<t  6313   50 1 >"), (6313, 50, True))
+        self.assertEqual(tm.raw_speed("<t6313 50 1>"), (6313, 50, True))
+        self.assertEqual(tm.raw_turnout("<T 1 T>"), (1, True))
+        self.assertEqual(tm.raw_turnout("<T  1 C >"), (1, False))
+        self.assertEqual(tm.raw_turnout("<T 1 X>"), (1, None))
+        self.assertEqual(tm.raw_start("</ START 1>"), 1)
+        self.assertEqual(tm.raw_start("</START 6313 101>"), 101)
+        self.assertEqual(tm.canonical_raw("<  t  6313 50   1 >"), "<t 6313 50 1>")
 
     def test_zones_file(self) -> None:
         zones, problem = tm.load_zones(OVAL / "automation.toml")
@@ -71,6 +109,8 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(tm.zone_at(zones[101], "north_main"), tm.FREE)
         self.assertEqual(tm.zone_at(zones[101], "delivery_spur"), tm.LOCKED)   # not listed: locked
         self.assertIsNone(tm.zone_at(zones[101], None))
+        self.assertEqual(tm.zone_at(None, "delivery_spur", free_running=True), tm.FREE)   # no route: free
+        self.assertIsNone(tm.zone_at(None, None, free_running=True))
         with tempfile.TemporaryDirectory() as tmp:
             bad = pathlib.Path(tmp) / "automation.toml"
             bad.write_text('[[routes]]\nname = "x"\nroute = 1\n[[routes.zones]]\nblocks = ["a"]\nspeed = "fast"\n')
@@ -83,7 +123,12 @@ class RawTierTests(unittest.TestCase):
             "<t 6313 20 1>": tm.ALLOWED, "<F 6313 2 1>": tm.ALLOWED, "<!>": tm.ALLOWED, "<T 1 1>": tm.ALLOWED,
             "</ START 101>": tm.ALLOWED, "<1 MAIN>": tm.ALLOWED, "<0>": tm.ALLOWED, "<s>": tm.ALLOWED, "<R>": tm.ALLOWED,
             "<w 6313 3 20>": tm.CONFIRM, "<W 3 20>": tm.CONFIRM, "<D RESET>": tm.CONFIRM, "<= B MAIN>": tm.CONFIRM,
-            "<1 JOIN>": tm.CONFIRM, "<Z 5 1>": tm.CONFIRM, "<T 5 DCC 100 0>": tm.CONFIRM, "<X something>": tm.CONFIRM,
+            "<1 JOIN>": tm.CONFIRM, "<T 5 DCC 100 0>": tm.CONFIRM, "<X something>": tm.CONFIRM,
+            # can move points or let EX-RAIL move them with no IR foul check, or cannot be checked
+            "<Z 5 1>": tm.BLOCKED, "<a 10 1 1>": tm.BLOCKED, "</ RESUME>": tm.BLOCKED, "</ FREE 3>": tm.BLOCKED,
+            "</ START>": tm.BLOCKED, "<t 6313 fast 1>": tm.BLOCKED, "<T 1 Q>": tm.BLOCKED,
+            # DCC-EX splits on any run of spaces: these are ordinary (checked) commands
+            "<t  6313 50 1>": tm.ALLOWED, "<t 6313 50 1 >": tm.ALLOWED, "<T 1 T>": tm.ALLOWED, "<T 1 C>": tm.ALLOWED,
             "<e>": tm.BLOCKED, "<E>": tm.BLOCKED, "<= A DC 1234>": tm.BLOCKED, "<= B DCX 5>": tm.BLOCKED,
             "<+AT>": tm.BLOCKED, "hello": tm.BLOCKED, "<s>\n<e>": tm.BLOCKED,
         }
@@ -161,16 +206,184 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(self.session.function(6313, 8, True)[0])         # sound
         self.assertFalse(self.session.turnout("T1", True)[0])
 
-    def test_debug_needs_confirm_drives_several_and_warns(self) -> None:
+    def place(self, **where) -> None:
+        """Put locos on blocks for the session (as RFID tags would): cab=(block, came from)."""
+        places = {int(cab[1:]): llo.Location(block, "test", came) for cab, (block, came) in where.items()}
+        self.session.location = lambda cab: places.get(cab, llo.Location(None, "unknown"))
+
+    def test_debug_needs_confirm_drives_several_and_keeps_block_protection(self) -> None:
         self.assertFalse(self.session.choose(tm.DEBUG, GOOD)[0])         # no CONFIRM
         self.assertTrue(self.session.choose(tm.DEBUG, GOOD, "CONFIRM")[0])
-        self.assertTrue(self.session.add_loco(6303)[0])
-        self.assertTrue(self.session.set_speed(6303, 30, True)[0])       # no block protection in debug
-        self.assertTrue(any("6303 is moving" in w for w in self.session.warnings()))
+        self.assertTrue(self.session.add_loco(645)[0])
+        ok, text = self.session.set_speed(645, 30, True)                 # location unknown: refused, even in debug
+        self.assertFalse(ok)
+        self.assertIn("location is not known", text)
+        self.assertFalse(self.session.raw("<t 645 30 1>")[0])           # nor by a raw command
+        self.place(c645=("west_curve", "south_main"))
+        self.assertTrue(self.session.set_speed(645, 30, True)[0])        # north main ahead is clear
+        self.state.layout.update("csb1", "rx", "<Q 103>", self.clock.t)  # north main occupied
+        self.session.stop(645)
+        ok, text = self.session.set_speed(645, 30, True)
+        self.assertFalse(ok)                                             # never into an occupied block
+        self.assertIn("north_main", text)
+        self.assertTrue(self.session.raw("<t 645 0 1>")[0])              # stopping is always allowed
         self.assertFalse(self.session.raw("<e>")[0])
         self.assertFalse(self.session.raw("<D RESET>")[0])
         self.assertTrue(self.session.raw("<D RESET>", "CONFIRM")[0])
         self.assertTrue(self.session.raw("<s>")[0])
+
+    def test_debug_raw_turnout_needs_the_ir_sensor(self) -> None:
+        self.session.choose(tm.DEBUG, GOOD, "CONFIRM")
+        ok, text = self.session.raw("<T 2 1>")
+        self.assertFalse(ok)
+        self.assertIn("IR foul sensor", text)
+        self.session.ir_clear["T2"] = True
+        self.assertTrue(self.session.raw("<T 2 1>")[0])
+        self.assertFalse(self.session.turnout("T1", True)[0])           # debug skips the interlock, not the IR check
+        self.assertTrue(self.session.turnout("T2", False)[0])
+
+    def test_semi_auto_for_a_free_running_loco(self) -> None:
+        self.feed("<l 6313 0 0 0>")                                       # reported, reverse, stopped
+        self.assertTrue(self.session.choose(tm.SEMI)[0])                  # no automation, no password
+        self.assertFalse(self.session.wanted[6313][1])                    # keeps its own direction
+        self.assertFalse(self.session.set_speed(6313, 20, False)[0])      # location unknown: locked
+        self.place(c6313=("west_curve", "north_main"))                    # heading south, round to the south main
+        self.assertEqual(self.session.zone(6313), tm.FREE)
+        self.assertTrue(self.session.set_speed(6313, 20, False)[0])
+        ok, text = self.session.set_speed(6313, 20, True)
+        self.assertFalse(ok)
+        self.assertIn("direction", text)
+        self.assertTrue(self.session.function(6313, 2, True)[0])          # horn
+        self.assertFalse(self.session.turnout("T4", True)[0])             # KITT keeps the turnouts
+        self.assertFalse(self.session.set_row_rules(False)[0])            # only in debug
+
+    def test_yielding_right_of_way_locks_the_speed(self) -> None:
+        self.session.roster = {6313: SimpleNamespace(name="", tag="", train_type="freight"),
+                               688: SimpleNamespace(name="", tag="", train_type="beer")}
+        self.feed("<l 6313 0 128 0>")
+        self.feed("<l 688 0 160 0>")                                      # 688 is running
+        self.place(c6313=("west_curve", "south_main"), c688=("east_curve", "south_main"))   # head-on, north
+        self.session.ir_clear = {t: True for t in ("T1", "T2", "T3", "T4")}
+        self.assertTrue(self.session.choose(tm.SEMI)[0])
+        banner = self.session.yielding(6313)
+        self.assertEqual(banner, "YIELDING RIGHT OF WAY to 688 (beer): control returns when it has passed")
+        ok, text = self.session.set_speed(6313, 20, True)
+        self.assertFalse(ok)
+        self.assertIn("YIELDING RIGHT OF WAY to 688 (beer)", text)
+        self.assertTrue(self.session.stop(6313)[0])                       # stop still works
+        self.assertIn("6313 yields right of way to 688", self.session.warnings())
+        self.assertEqual(self.session.yielding(688), "")
+        # debug may switch the rules off; block protection stays
+        self.assertTrue(self.session.choose(tm.DEBUG, GOOD, "CONFIRM")[0])
+        self.assertTrue(self.session.set_row_rules(False)[0])
+        self.assertEqual(self.session.yielding(6313), "")
+        self.assertTrue(self.session.set_speed(6313, 20, True)[0])
+        self.session.leave()
+        self.assertTrue(self.session.row_rules_on)                        # back on when debug ends
+
+    def test_reversing_checks_the_block_behind_in_every_mode(self) -> None:
+        """Owner, 2026-12-10: never into an occupied block, debug included; reversing is no way round it."""
+        self.feed("<l 6313 0 128 0>")                                     # reported forward, stopped
+        self.place(c6313=("north_main", "west_curve"))                    # heading east, west curve behind
+        self.state.layout.update("csb1", "rx", "<Q 101>", self.clock.t)   # west curve occupied
+        for mode in (tm.DEBUG, tm.FULL):
+            self.session.leave()
+            self.assertTrue(self.session.choose(mode, GOOD, "CONFIRM")[0], mode)
+            self.session.stop(6313)
+            self.assertTrue(self.session.set_speed(6313, 20, True)[0], mode)       # east curve ahead is clear
+            ok, text = self.session.set_speed(6313, 20, False)                     # same speed, reversed
+            self.assertFalse(ok, mode)
+            self.assertIn("west_curve", text)
+            self.assertEqual(self.session.wanted[6313], (20, True))
+            self.session.stop(6313)
+            self.assertFalse(self.session.set_speed(6313, 20, False)[0], mode)    # from a stand, reversed
+            self.assertTrue(self.session.set_speed(6313, 10, True)[0], mode)
+        self.session.leave()
+        self.session.choose(tm.DEBUG, GOOD, "CONFIRM")
+        for command in ("<t 6313 30 0>", "<t  6313 30 0>", "<t 6313 30 0 >", "<t 1 6313 30 0>"):
+            ok, text = self.session.raw(command, "CONFIRM")
+            self.assertFalse(ok, command)
+            self.assertIn("west_curve", text)
+        self.assertTrue(self.session.raw("<t  6313 30 1 >")[0])
+        self.assertEqual(self.session.sent[-1][1], "<t 6313 30 1>")       # sent as it was checked
+
+    def test_unknown_decoder_direction_needs_both_ends_clear(self) -> None:
+        self.session.choose(tm.FULL, GOOD)
+        self.place(c6313=("north_main", "west_curve"))                    # no direction reported
+        self.state.layout.update("csb1", "rx", "<Q 101>", self.clock.t)
+        ok, text = self.session.set_speed(6313, 20, True)
+        self.assertFalse(ok)
+        self.assertIn("west_curve", text)
+
+    def test_debug_raw_cannot_move_points_without_the_ir_check(self) -> None:
+        self.session.choose(tm.DEBUG, GOOD, "CONFIRM")
+        for command in ("</ START 1>", "</ START 101>", "</ START 6313 101>", "</ START 999>"):
+            ok, text = self.session.raw(command, "CONFIRM")
+            self.assertFalse(ok, command)
+        self.assertIn("sets turnouts", self.session.raw("</ START 1>")[1])
+        self.assertIn("not in the flashed sketch", self.session.raw("</ START 999>")[1])
+        for command in ("<T 1 T>", "<T 1 C>", "<T  2 1>", "<T 2 X>"):
+            ok, text = self.session.raw(command, "CONFIRM")
+            self.assertFalse(ok, command)
+            self.assertIn("IR foul sensor", text)
+        for command in ("<a 10 1 1>", "<Z 5 1>", "</ RESUME>"):
+            self.assertIn("Blocked", self.session.raw(command, "CONFIRM")[1], command)
+        self.assertFalse([c for _, c, _ in self.session.sent if c.startswith(("</", "<T", "<a", "<Z"))])
+
+    def test_no_overtaking_is_enforced_for_a_driven_loco(self) -> None:
+        self.state.layout.update("csb1", "rx", "<H 1 1>", self.clock.t)   # T1 thrown: west curve -> north bypass
+        self.feed("<l 6313 0 128 0>")
+        self.feed("<l 645 0 128 0>")
+        self.place(c6313=("west_curve", "south_main"), c645=("north_main", "west_curve"))
+        self.assertTrue(self.session.choose(tm.FULL, GOOD)[0])
+        ok, text = self.session.set_speed(6313, 20, True)                 # the bypass is clear, but 645 is ahead
+        self.assertFalse(ok)
+        self.assertIn("no overtaking", text)
+        self.assertFalse([c for _, c, _ in self.session.sent if c.startswith("<t 6313 20")])
+
+    def test_a_stopped_higher_priority_loco_does_not_make_others_yield(self) -> None:
+        self.session.roster = {6313: SimpleNamespace(name="", tag="", train_type="freight"),
+                               688: SimpleNamespace(name="", tag="", train_type="beer")}
+        self.feed("<l 6313 0 128 0>")
+        self.feed("<l 688 0 128 0>")                                      # 688 reported, stopped
+        self.place(c6313=("west_curve", "south_main"), c688=("east_curve", "south_main"))
+        self.session.ir_clear = {t: True for t in ("T1", "T2", "T3", "T4")}
+        self.assertTrue(self.session.choose(tm.SEMI)[0])
+        self.assertEqual(self.session.yielding(6313), "")
+        self.assertTrue(self.session.set_speed(6313, 20)[0])              # into the north main
+
+    def test_a_yielding_loco_may_go_into_its_bypass_and_no_further(self) -> None:
+        self.session.roster = {6313: SimpleNamespace(name="", tag="", train_type="freight"),
+                               688: SimpleNamespace(name="", tag="", train_type="beer")}
+        self.feed("<l 6313 0 128 0>")
+        self.feed("<l 688 0 160 0>")
+        self.place(c6313=("west_curve", "south_main"), c688=("east_curve", "south_main"))
+        self.session.ir_clear = {t: True for t in ("T1", "T2", "T3", "T4")}
+        self.assertTrue(self.session.choose(tm.SEMI)[0])
+        ok, text = self.session.set_speed(6313, 20)                       # T1 is not set for the bypass yet
+        self.assertFalse(ok)
+        self.assertIn("YIELDING RIGHT OF WAY to 688 (beer)", text)
+        self.assertIn("T1 diverging", text)
+        self.state.layout.update("csb1", "rx", "<H 1 1>", self.clock.t)   # T1 now set for the bypass
+        self.assertTrue(self.session.yielding(6313))                     # the banner stays
+        self.assertTrue(self.session.set_speed(6313, 20)[0])              # but it may go into the bypass
+        self.assertTrue(self.session.set_speed(6313, 10)[0])              # and slowing down is never refused
+        # In the bypass, facing 688 on the main: they are passing, so the yield is over.
+        self.place(c6313=("north_bypass", "west_curve"), c688=("north_main", "east_curve"))
+        self.assertEqual(self.session.yielding(6313), "")
+
+    def test_semi_auto_keeps_the_reported_direction(self) -> None:
+        self.place(c6313=("west_curve", "north_main"))
+        self.assertTrue(self.session.choose(tm.SEMI)[0])
+        ok, text = self.session.set_speed(6313, 20)                       # no direction reported yet
+        self.assertFalse(ok)
+        self.assertIn("which way", text)
+        self.assertEqual(self.session.sent, [])
+        self.feed("<l 6313 0 0 0>")                                       # reported: reverse
+        ok, text = self.session.set_speed(6313, 20)
+        self.assertTrue(ok, text)
+        self.assertEqual(self.session.sent[-1][1], "<t 6313 20 0>")
+        self.assertFalse(self.session.set_speed(6313, 20, True)[0])       # no direction change in semi-auto
 
     def test_interlock_off_asks_for_the_password_again(self) -> None:
         self.session.choose(tm.FULL, GOOD)
@@ -182,10 +395,16 @@ class SessionTests(unittest.TestCase):
     def test_turnout_interlock_refuses_under_an_occupied_block(self) -> None:
         self.session.choose(tm.FULL, GOOD)
         self.state.layout.update("csb1", "rx", "<Q 101>", self.clock.t)  # west curve (T1, T4) occupied
+        ok, text = self.session.turnout("T2", True)                      # no IR sensor fitted: fouled
+        self.assertFalse(ok)
+        self.assertIn("IR foul sensor", text)
+        self.session.ir_clear = {"T1": True, "T2": True}
         ok, text = self.session.turnout("T1", True)
         self.assertFalse(ok)
         self.assertIn("interlock", text)
-        self.assertTrue(self.session.turnout("T2", True)[0])             # east curve is free
+        self.assertTrue(self.session.turnout("T2", True)[0])             # east curve is free, T2 confirmed clear
+        self.session.ir_clear["T2"] = False
+        self.assertIn("fouled", self.session.turnout("T2", False)[1])
 
     def test_idle_timeouts(self) -> None:
         self.session.choose(tm.DEBUG, GOOD, "CONFIRM")
@@ -233,7 +452,7 @@ class DryRunSafetyTests(unittest.TestCase):
 
     def test_throttle_code_has_no_way_to_send(self) -> None:
         self.assertTrue(tg.DRY_RUN)
-        for name in ("throttle_gui.py", "throttle_modes.py", "throttle_auth.py"):
+        for name in ("throttle_gui.py", "throttle_modes.py", "throttle_auth.py", "right_of_way.py"):
             tree = ast.parse((PI / name).read_text())
             for node in ast.walk(tree):
                 if isinstance(node, (ast.Import, ast.ImportFrom)):

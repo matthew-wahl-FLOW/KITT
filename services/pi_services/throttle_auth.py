@@ -16,6 +16,8 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import getpass
+import grp
+import pwd
 import time
 from typing import Callable, Optional, Tuple
 
@@ -62,8 +64,11 @@ def _load():
     return pam, libc
 
 
-def pam_check(user: str, password: str) -> bool:
-    """True if PAM accepts ``password`` for ``user``. The password is never stored or logged."""
+def pam_check(user: str, password: str, service: str = SERVICE) -> bool:
+    """True if PAM service ``service`` accepts ``password`` for ``user``.
+
+    The throttle uses the default service, "login"; KITT LINK's admin mode uses "sudo"
+    (kitt_admin.py). The password is never stored or logged."""
     pam, libc = _load()
     if pam is None:
         raise OSError("libpam is not available")
@@ -83,7 +88,7 @@ def pam_check(user: str, password: str) -> bool:
 
     conv = _Conv(_CONV_FUNC(conversation), None)
     handle = ctypes.c_void_p()
-    code = pam.pam_start(SERVICE.encode(), user.encode(), ctypes.byref(conv), ctypes.byref(handle))
+    code = pam.pam_start(service.encode(), user.encode(), ctypes.byref(conv), ctypes.byref(handle))
     if code != PAM_SUCCESS:
         return False
     try:
@@ -94,6 +99,23 @@ def pam_check(user: str, password: str) -> bool:
 
 def available() -> bool:
     return _load()[0] is not None
+
+
+def in_group(user: str, group: str) -> bool:
+    """True if ``user`` is a member of the Pi's ``group``, as a listed member or as the primary group.
+
+    This is the same membership the ``sudo`` command checks for the "sudo" group. Unknown group or
+    unknown user: False."""
+    try:
+        entry = grp.getgrnam(group)
+    except KeyError:
+        return False
+    if user in entry.gr_mem:
+        return True
+    try:
+        return pwd.getpwnam(user).pw_gid == entry.gr_gid
+    except KeyError:
+        return False
 
 
 class Gate:

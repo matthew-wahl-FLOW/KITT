@@ -9,18 +9,27 @@ an automation drives them, who controls them, where they are and the clear track
   the only active loco and exactly one block is occupied, that block (marked as assumed).
 - ``path_ahead()`` follows the track from the loco's block, through turnouts as they are set, and
   lists the blocks ahead until the first one that is not clear.
-- ``load_roster()`` reads kitt/locos/roster.toml: names, models and pictures.
+- ``load_roster()`` reads kitt/locos/roster.toml: names, models, pictures, train types and each
+  loco's history, with the train types an admin changed (services/data/roster_overrides.json).
+- ``priority()`` gives a loco's right of way from its train type; ``history_lines()`` its history
+  as lines of text; ``set_type()`` changes its type (admin only) and logs the change to
+  services/data/admin_audit.jsonl.
 
 Nothing here opens a device or sends anything. Python 3.11 compatible. Standard library only.
 """
 
 from __future__ import annotations
 
+import datetime as dt
+import json
+import os
 import pathlib
 import re
+import tempfile
+import time
 import tomllib
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from dataclasses import dataclass, field, replace
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from services.pi_services import link_decode as ld
 from services.pi_services import link_layout as lay
@@ -29,6 +38,14 @@ from services.pi_services import link_signals as sig
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 ROSTER = REPO / "kitt" / "locos" / "roster.toml"
+OVERRIDES = lsc.DATA_DIR / "roster_overrides.json"   # train types changed by an admin (on the Pi, not in git)
+AUDIT = lsc.DATA_DIR / "admin_audit.jsonl"           # every admin edit: who, when, before, after
+
+# Train types and their right of way: 1 is the highest. A loco with no type comes last.
+TYPES: Dict[str, int] = {"beer": 1, "freight": 2, "passenger": 3}
+NO_TYPE_PRIORITY = 9
+TYPE_LABELS = {"beer": "beer train", "freight": "freight", "passenger": "passenger", "": "no type"}
+_HISTORY_KEYS = ("owner", "serial", "built", "built_as", "other_numbers", "notes", "decoder", "source")
 ACTIVE_S = 30 * 60          # a loco reported within this long is listed as active
 AUTOMATION_MARGIN_S = 20.0  # an EX-RAIL lap is taken as running this long past its own length
 _THROTTLE_RE = re.compile(r"^<t (?:-?\d{1,5} )?(\d{1,5}) (-?\d{1,3}) ([01])>$")
@@ -51,10 +68,201 @@ class RosterLoco:
     tag: str = ""            # RFID tag id (10 hex digits), "" if none
     colour: str = ""         # body colour of its map icon, "#RRGGBB"
     mute: Optional[int] = None   # the function that mutes its sound, checked on the decoder; None = not checked
+    type: str = ""           # "beer", "freight", "passenger" or "" (none): the type in force
+    history: Optional["LocoHistory"] = None
+    roster_type: str = ""    # the type in roster.toml, before any admin change
+    type_changed_by: str = ""    # who changed the type (roster_overrides.json); "" = roster.toml's type
 
     @property
     def label(self) -> str:
         return self.name or str(self.id)
+
+
+@dataclass(frozen=True)
+class LocoHistory:
+    """The prototype's history, from [locos.history] in roster.toml."""
+    owner: str = ""
+    serial: str = ""
+    built: str = ""
+    built_as: str = ""
+    other_numbers: Tuple[str, ...] = ()
+    notes: str = ""
+    decoder: str = ""
+    source: str = ""
+
+
+def priority(entry: Optional[RosterLoco]) -> int:
+    """Right of way from the train type: beer 1 (highest), freight 2, passenger 3, none 9 (lowest)."""
+    if entry is None:
+        return NO_TYPE_PRIORITY
+    return TYPES.get(entry.type, NO_TYPE_PRIORITY)
+
+
+def type_text(entry: Optional[RosterLoco]) -> str:
+    """'beer train (priority 1)', or 'no type (priority 9, lowest)'."""
+    kind = entry.type if entry is not None else ""
+    rank = priority(entry)
+    return f"{TYPE_LABELS.get(kind, kind)} (priority {rank}{', lowest' if rank == NO_TYPE_PRIORITY else ''})"
+
+
+def history_lines(entry: Optional[RosterLoco]) -> List[str]:
+    """The loco's model and history as lines of text, for KITT LINK. Says so when nothing is known."""
+    if entry is None:
+        return ["Not in kitt/locos/roster.toml: model and history not known."]
+    out = [f"{entry.id}" + (f" · {entry.name}" if entry.name else "")]
+    out.append(f"Model: {entry.model}" if entry.model else "Model: not known yet")
+    if entry.road:
+        out.append(f"Road: {entry.road}")
+    out.append(f"Train type: {type_text(entry)}"
+               + (f", changed by {entry.type_changed_by}" if entry.type_changed_by else ""))
+    h = entry.history
+    if h is None or not any((h.owner, h.serial, h.built, h.built_as, h.other_numbers, h.notes, h.decoder)):
+        out.append("History: not known yet.")
+    else:
+        for label, value in (("Owner", h.owner), ("Serial number", h.serial), ("Built", h.built),
+                             ("Built as", h.built_as), ("Later numbers", ", ".join(h.other_numbers)),
+                             ("Decoder", h.decoder), ("Notes", h.notes)):
+            if value:
+                out.append(f"{label}: {value}")
+    if h is not None and h.source:
+        out.append(f"Source: {h.source}")
+    return out
+
+
+def _history(raw) -> Optional[LocoHistory]:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("history must be a table")
+    unknown = set(raw) - set(_HISTORY_KEYS)
+    if unknown:
+        raise ValueError(f"history has unknown keys: {', '.join(sorted(unknown))}")
+    others = raw.get("other_numbers", [])
+    if isinstance(others, str):
+        others = [others]
+    if not isinstance(others, list):
+        raise ValueError("history other_numbers must be a list of strings")
+    return LocoHistory(*(str(raw.get(k, "")) for k in ("owner", "serial", "built", "built_as")),
+                       tuple(str(n) for n in others),
+                       *(str(raw.get(k, "")) for k in ("notes", "decoder", "source")))
+
+
+def _check_type(kind) -> str:
+    kind = "" if kind is None else kind
+    if not isinstance(kind, str) or (kind and kind not in TYPES):
+        raise ValueError(f"type must be one of {', '.join(TYPES)} (or left out), not {kind!r}")
+    return kind
+
+
+def read_overrides(path=OVERRIDES) -> Tuple[Dict[int, Tuple[str, str]], str]:
+    """({loco id: (type, changed by)}, problem). No file means no changes; a damaged file means no
+    changes and a problem to show."""
+    path = pathlib.Path(path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}, ""
+    except (OSError, ValueError) as exc:
+        return {}, f"cannot read {path.name}: {exc}"
+    types = data.get("types") if isinstance(data, dict) else None
+    if not isinstance(types, dict):
+        return {}, f"{path.name}: 'types' must be a table of loco id -> type"
+    out: Dict[int, Tuple[str, str]] = {}
+    for key, value in types.items():
+        try:
+            kind = value.get("type") if isinstance(value, dict) else value
+            out[int(key)] = (_check_type(kind), str(value.get("by", "")) if isinstance(value, dict) else "")
+        except (TypeError, ValueError) as exc:
+            return {}, f"{path.name}: loco {key}: {exc}"
+    return out, ""
+
+
+def _write_json_atomic(path: pathlib.Path, data) -> None:
+    """A whole new file replaces the old one, so a reader never sees half a file. Raises OSError."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def append_audit(record: Dict[str, object], path=AUDIT) -> None:
+    """Add one line to the admin audit log (JSON lines; never rewritten). Raises OSError."""
+    path = pathlib.Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, sort_keys=True) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def set_type(loco: int, kind: str, by: str, roster_path=ROSTER, overrides_path=OVERRIDES,
+             audit_path=AUDIT, clock: Callable[[], float] = time.time) -> Tuple[bool, str]:
+    """Change a loco's train type (admin only: the caller checks admin mode). Saved in
+    roster_overrides.json and logged to admin_audit.jsonl with who, when, before and after. Setting
+    it back to roster.toml's type removes the change. (ok, message)."""
+    by = str(by).strip()[:80]
+    if not by:
+        return False, "who made the change is required"
+    try:
+        kind = _check_type(kind)
+    except ValueError as exc:
+        return False, str(exc)
+    roster, problem = load_roster(roster_path, overrides_path)
+    if problem:
+        return False, f"not changed: {problem}"
+    entry = roster.get(int(loco))
+    if entry is None:
+        return False, f"{loco} is not in {pathlib.Path(roster_path).name}"
+    before = entry.type
+    if kind == before:
+        return True, f"{loco} is already {TYPE_LABELS[kind]}: nothing changed"
+    overrides_path = pathlib.Path(overrides_path)
+    try:
+        old_text: Optional[str] = overrides_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        old_text = None
+    except OSError as exc:
+        return False, f"not changed: cannot read {overrides_path.name}: {exc}"
+    current, _ = read_overrides(overrides_path)
+    now = clock()
+    stamp = dt.datetime.fromtimestamp(now).isoformat(timespec="seconds")
+    # Keep every other loco's entry exactly as saved (its "when" included); only this loco's changes.
+    raw = json.loads(old_text).get("types") if old_text is not None else None
+    types = {str(k): (dict(raw[str(k)]) if isinstance(raw, dict) and isinstance(raw.get(str(k)), dict)
+                      else {"type": t, "by": b})
+             for k, (t, b) in current.items()}
+    if kind == entry.roster_type:
+        types.pop(str(entry.id), None)
+    else:
+        types[str(entry.id)] = {"type": kind, "by": by, "when": stamp}
+    try:
+        _write_json_atomic(overrides_path, {"types": types})
+    except OSError as exc:
+        return False, f"not changed: cannot write {overrides_path.name}: {exc}"
+    try:
+        append_audit({"ts": now, "when": stamp, "by": by, "what": "roster type", "loco": entry.id,
+                      "before": before, "after": kind}, audit_path)
+    except OSError as exc:              # every admin edit is logged: undo the change if it cannot be
+        try:
+            if old_text is None:
+                overrides_path.unlink()
+            else:
+                _write_json_atomic(overrides_path, json.loads(old_text))
+        except (OSError, ValueError):
+            pass
+        return False, f"not changed: cannot write the audit log: {exc}"
+    return True, f"{entry.id} is now {TYPE_LABELS[kind]} (was {TYPE_LABELS.get(before, before)})"
 
 
 @dataclass
@@ -84,8 +292,10 @@ class Location:
     heading_from: Optional[str] = None   # the block it came from, which fixes the direction of travel
 
 
-def load_roster(path=ROSTER) -> Tuple[Dict[int, RosterLoco], str]:
-    """(roster by loco id, problem). A missing file is an empty roster."""
+def load_roster(path=ROSTER, overrides=OVERRIDES) -> Tuple[Dict[int, RosterLoco], str]:
+    """(roster by loco id, problem). A missing file is an empty roster. Train types an admin changed
+    (``overrides``, roster_overrides.json; None = ignore) win over the types in the file; a damaged
+    overrides file keeps the file's types and is reported as a problem."""
     path = pathlib.Path(path)
     try:
         with open(path, "rb") as f:
@@ -108,11 +318,19 @@ def load_roster(path=ROSTER) -> Tuple[Dict[int, RosterLoco], str]:
             mute = raw.get("mute")
             if mute is not None and (isinstance(mute, bool) or not isinstance(mute, int) or not 0 <= mute <= 68):
                 raise ValueError(f"mute must be a function number 0-68, not {mute!r}")
+            kind = _check_type(raw.get("type"))
             out[ident] = RosterLoco(ident, str(raw.get("name", "")), str(raw.get("model", "")),
-                                    str(raw.get("road", "")), pic, str(raw.get("tag", "")).upper(), colour, mute)
+                                    str(raw.get("road", "")), pic, str(raw.get("tag", "")).upper(), colour, mute,
+                                    kind, _history(raw.get("history")), kind)
         except (KeyError, TypeError, ValueError) as exc:
             return out, f"{path.name} locos[{i}]: {exc}"
-    return out, ""
+    if overrides is None:
+        return out, ""
+    changed, problem = read_overrides(overrides)
+    for ident, (kind, by) in changed.items():
+        if ident in out:
+            out[ident] = replace(out[ident], type=kind, type_changed_by=by or "an admin")
+    return out, problem
 
 
 class LocoBook:

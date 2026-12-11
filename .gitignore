@@ -58,6 +58,15 @@ services/data/lap_scheduler_state.json*
 services/data/supervised_laps.log
 services/data/mute_state.json
 services/data/link_debug.json
+# KITT users, orders, roster type changes and backups (kitt_users.py, kitt_backup.py,
+# link_locos.py): names stay on the Pi
+services/data/kitt_users.json
+services/data/kitt_adjustments.jsonl
+services/data/admin_audit.jsonl*
+services/data/roster_overrides.json
+services/data/backups/
+services/data/.*.tmp-*
+services/data/.*.tmp
 
 instance/
 .webassets-cache

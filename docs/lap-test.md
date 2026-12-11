@@ -41,9 +41,9 @@ person watching. It does not use the dispatcher, which stays locked for unattend
 python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0 --checked
 ```
 
-Or from KITT LINK: the **Debug** tab's **▶ Run supervised test lap** button runs the same command
+Or from KITT LINK: the **Test & routes** tab's **▶ Run supervised test lap** button (admin mode) runs the same command
 (without `--checked`) in a terminal on the tab, with a **■ STOP LAP** button that sends it Ctrl-C
-(`docs/link-monitor.md`, "Debug tab").
+(`docs/link-monitor.md`, "Test & routes tab").
 
 It assumes the test track. `--checked` means you confirm the test-track checklist (below) by typing the
 command, so the only prompts are `ON` and `GO`. Leave it off to be asked the checklist as one `y`.

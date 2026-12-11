@@ -1,6 +1,11 @@
-# KITT's locomotives: what KITT LINK shows for each DCC address.
+# KITT's locomotives: what KITT LINK shows for each DCC address. Exactly these four run on the layout.
 #
 # id       DCC address (what the CSB1 reports in <l ...>)
+# type     the train it pulls: "beer", "freight" or "passenger" (optional; no type = lowest priority).
+#          The type sets right of way: beer 1 (highest), freight 2, passenger 3, no type last.
+#          An admin can change it in KITT LINK's Roster tab (admin mode: type sudo on the Console
+#          tab). That change is kept on the Pi in services/data/roster_overrides.json (not in git)
+#          and wins over the type here.
 # name     short name for the table (optional; the address is shown when empty)
 # model    the prototype (optional)
 # road     road name / reporting marks (optional)
@@ -11,19 +16,82 @@
 # mute     the function number that mutes all its sound, read from the decoder or its JMRI roster entry
 #          (optional). Only set it once it has been checked: KITT LINK's MUTE button skips, and names,
 #          every loco without it. Never assume F8.
+#
+# [locos.history]  the prototype's history, shown in KITT LINK on the Roster tab and as the loco
+#          table's tooltip (every key optional):
+#   owner, serial, built, built_as, other_numbers (a list), notes, decoder, source (where the facts
+#   came from).
+#
+# Pictures are original side-view drawings made for KITT LINK (not copies of photos), nose to the right.
 
 [[locos]]
 id = 6313
-name = ""
-model = ""
+type = "beer"
+name = "Kokanee Express 1"
+model = ""               # not known yet
 road = ""
 mute = 8                 # checked 2026-12-09 on the decoder and in the JMRI roster ("Mute" on F8)
 # Tsunami2 decoder: F0 lights, F1 bell, F2 horn, F8 mute (docs/lap-test.md, "Loco 6313 decoder").
+# No picture: the model is not known yet.
+
+[locos.history]
+decoder = "SoundTraxx Tsunami2: F0 lights, F1 bell, F2 horn, F8 mute"
+notes = "Model and history not known yet."
+source = "docs/lap-test.md, Loco 6313 decoder (read on the programming track 2026-12-09)"
 
 [[locos]]
-id = 6303
-name = ""
+id = 3176
+type = "beer"
+name = "Kokanee Express 2"
 model = "EMD SD40-2"
-road = "EMDX"
-picture = "sd40-2.svg"   # an original side-view drawing (not a photo); replace with your own picture
-colour = "#2F6EBF"       # EMD lease blue
+road = "CEFX"
+picture = "sd40-2-cefx-3176.svg"
+colour = "#2456B8"       # CEFX blue
+
+# Source: https://rrpicturearchives.net/locomotives/cefx-3176/39343 (roster page, read 2026-12-10)
+[locos.history]
+owner = "CEFX (CIT Group/Capital Finance)"
+serial = "786166-50"
+built = "12/1978"
+built_as = "BN 7124"
+other_numbers = ["CEFX 7124", "CITX 3176"]
+notes = "Ex-BNSF, ex-BN."
+source = "https://rrpicturearchives.net/locomotives/cefx-3176/39343"
+
+[[locos]]
+id = 645
+type = "freight"
+name = "BC Rail 645"
+model = "MLW M420W"
+road = "BC Rail"
+picture = "m420w-bcr-645.svg"
+colour = "#1F5C3A"       # BC Rail green
+
+# Source: https://www.rrpicturearchives.net/locomotives/bcol-645/25555 (roster page, read 2026-12-10)
+[locos.history]
+owner = "BCOL (now Canadian National)"
+serial = "6068-06"
+built = "10/1973"
+built_as = "BCOL 645"
+other_numbers = ["MHWA 2045/645", "DL 645/2045"]
+notes = "Sold to DL."
+source = "https://www.rrpicturearchives.net/locomotives/bcol-645/25555"
+
+[[locos]]
+id = 688
+type = "freight"
+name = "BC Rail 688"
+model = "MLW M420B"      # cabless booster
+road = "BC Rail"
+picture = "m420b-bcr-688.svg"
+colour = "#1F5C3A"       # BC Rail green
+
+# Source: https://www.rrpicturearchives.net/locomotives/bcol-688/25491 (roster page, read 2026-12-10)
+[locos.history]
+owner = "BCOL (now Canadian National)"
+serial = "6088-08"
+built = "7/1975"
+built_as = "BCOL 688"
+other_numbers = ["DLMX 1"]
+notes = "Wrecked at Squamish, BC, 1/30/94, to DLMX."
+source = "https://www.rrpicturearchives.net/locomotives/bcol-688/25491"

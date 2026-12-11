@@ -1,4 +1,4 @@
-# Descriptive names for the CSB1's routes and automations, shown in KITT LINK (Debug, Schedule and the
+# Descriptive names for the CSB1's routes and automations, shown in KITT LINK (Test & routes, Schedule and the
 # loco table) in place of bare numbers.
 #
 # These names live on the Pi only. The CSB1 keeps the short title written in the sketch
@@ -9,7 +9,7 @@
 # kind     "ROUTE" or "AUTOMATION", as in the sketch
 # name     what KITT LINK calls it: say what it does, in a few words
 # about    one or two sentences for the details panel (optional)
-# pinned   true puts it in the Debug tab's quick-access row until someone unpins it there (optional)
+# pinned   true puts it in the Test & routes tab's quick-access row until someone unpins it there (optional)
 #
 # A route or automation that is in the sketch but not listed here is still shown, under the sketch's
 # own title. One listed here but missing from the sketch is shown as "not in the flashed sketch".

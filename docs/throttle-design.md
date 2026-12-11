@@ -17,13 +17,31 @@ python3 -m services.pi_services.throttle_gui --loco 6313
 - **Right half:** the layout, as on KITT LINK's Monitor tab, with this loco and its path ahead. It is
   read from KITT LINK's live log, so KITT LINK must be running.
 - **Modes the loco can't use are greyed, with the reason.** On an automated route that's full
-  control; off one it's semi-auto. The password modes are also greyed if the password check isn't
-  available. Every control stays locked until a mode is chosen; STOP and EMERGENCY STOP always work.
+  control. The password modes are also greyed if the password check isn't available. Every control
+  stays locked until a mode is chosen; STOP and EMERGENCY STOP always work.
+- **Semi-auto, for any loco** (2026-12-10): a loco on an automated route, or one running free on no
+  schedule. Speed and sound only: the loco keeps its direction, and KITT keeps the turnouts and every
+  safety rule. No password.
 - **Semi-auto speed zones:** `automation.toml` in the layout folder lists, for each automated run, the
   blocks where speed is free. Every other block is locked, for example approaching the beer sidings.
-  Where the loco is isn't known yet (no RFID tags mapped), so its speed stays locked: the safe side.
+  A free-running loco has no zones: its speed is free wherever KITT knows it is. Where a loco is
+  isn't known yet (no RFID tags mapped), so its speed stays locked: the safe side.
+- **YIELDING banner:** the window plans right of way from the live state (below). When the plan
+  says this loco gives way, a red banner "YIELDING RIGHT OF WAY to 688 (freight): control returns
+  when it has passed" appears. The only move then allowed is the one the plan gives it: into the
+  bypass it is sent to, when the turnouts are already set for it (nothing sets turnouts from the
+  window yet). There it holds. Slowing down and STOP always work.
+- **Right of way for every move:** speeding up, starting or changing direction is refused when the
+  plan does not let the loco go (giving way, no overtaking, both holding), with the plan's reason.
+  Off only for the locos driven in debug with the rules switched off.
+- **Reversing:** block protection checks the block the loco would actually enter. Asked to run
+  against the way it is heading, the block behind it is checked. When KITT does not know which
+  decoder direction is which way (no direction reported), the blocks at both ends must be clear.
+- **Semi-auto direction:** the loco runs in the direction it last reported. Until it has reported
+  one, semi-auto cannot start it.
 - **Debug:** extra locos can be added, and a warning appears when any moving loco heads into a block
-  that is occupied, not known to be clear, or holds another driven loco.
+  that is occupied, not known to be clear, or holds another driven loco. Debug alone shows a
+  "Right-of-way rules" switch.
 - **Password:** the Pi login password, checked by PAM (`throttle_auth.py`, service `login`). After 3
   wrong tries the check locks for 60 s. The password is never logged.
 - **Dry run:** `throttle_gui.DRY_RUN` is True. A test checks the throttle code imports no serial
@@ -37,9 +55,18 @@ three modes. This page says how, and what stays protected in every mode.
 
 ## Decisions already made (owner, 2026-12-10)
 
-- **Debug mode overrides all software safeties**: turnout interlocks, signals, block reservations
-  and the dispatcher's checks. It never overrides the e-stop, the stop sequence or power-off on a
-  fault. Every debug action is logged.
+- **Debug mode overrides the software safeties**: turnout interlocks, signals, block reservations,
+  the dispatcher's checks and (if switched off) the right-of-way rules. It never overrides the
+  e-stop, the stop sequence or power-off on a fault. Every debug action is logged.
+- **Changed 2026-12-10: no mode enters an occupied block, debug included.** Before, debug also
+  overrode block protection. Now the throttle refuses speed into a block that is not known to be
+  clear in every mode, and so do debug's raw `<t …>` speed commands. Stopping is always allowed.
+  Until detectors and RFID tags report where locos are, this means debug cannot raise a loco's
+  speed either.
+- **New 2026-12-10: every turnout throw needs the turnout's IR foul sensor to say it is clear**, in
+  every mode, debug and raw `<T id 0|1>` commands included, and with the interlock off. The sensors
+  are not fitted yet. No reading counts as fouled, so every throw is refused for now.
+- **Right of way (2026-12-10):** see below. Only debug may switch the rules off.
 - **Password = the Pi's own login password** (the one the terminal and `sudo` ask for). KITT keeps
   no password of its own.
 - **Semi-auto needs no password.** It changes only the speed of a train on a set route, with every
@@ -76,12 +103,17 @@ KITT LINK (view only)  --click a loco-->  starts the Throttle window (its own pr
 | | Semi-auto | Full control | Debug |
 |---|---|---|---|
 | Password | none | Pi login password | Pi login password and a typed confirmation |
-| Speed, direction | yes | yes | yes |
+| Which locos | any loco: on an automated route, or running free | a loco not on an automated route | any, several at once |
+| Speed | yes (zones on an automated route) | yes | yes |
+| Direction | no: the loco keeps its direction | yes | yes |
 | Functions (lights, bell, horn) | yes | yes | yes |
-| Route / turnouts | fixed by the schedule | throw by hand | throw by hand |
+| Route / turnouts | KITT keeps them | throw by hand | throw by hand |
+| IR foul sensor must confirm a turnout clear before it moves | **always** | **always** | **always** |
 | Turnout interlock (no throw under an occupied or reserved route) | on | on; off only after the password again | off |
-| Signals and block protection (stop before a red, no entering an occupied block) | on | on | off |
-| Raw DCC-EX commands | no | no | three tiers, logged (below) |
+| Block protection (never into a block not known to be clear) | **always** | **always** | **always** (changed 2026-12-10) |
+| Right-of-way rules (give way, no overtaking) | on | on | on; may be switched off |
+| Signals (stop before a red) | on | on | off |
+| Raw DCC-EX commands | no | no | three tiers, logged (below); speed, turnout and route-start commands still checked |
 | Times out | when you hand back | 10 min idle | 15 min, then back to full control |
 | E-stop button, deadman, stop on fault | **always** | **always** | **always** |
 
@@ -92,6 +124,45 @@ KITT LINK (view only)  --click a loco-->  starts the Throttle window (its own pr
 - **Stop on fault:** any CSB1 track fault or overload stops driving and needs a fresh start.
 - **Audit log:** each mode change, command and refusal goes to `services/data/throttle_audit.jsonl`
   with the time and the Pi user. The password itself is never logged.
+
+## Right of way (2026-12-10, planned only)
+
+`services/pi_services/right_of_way.py` works out, from where each train is, which way it is
+heading and its train type, what each train may do next. It plans and simulates only: it sends
+nothing and throws nothing. The Throttle window uses it for the YIELDING banner.
+
+- **Priority by train type:** beer 1 (highest), freight 2, passenger 3; a loco with no type is
+  lowest. The type comes from the roster.
+- **Head-on:** the lower-priority train turns into the nearest free bypass between the two trains
+  and holds there until the other has passed. With equal priority, the one closer to a free
+  passing place gives way; if both are as close, or it can't be worked out, the lower loco number
+  gives way. No free passing place between them: both hold.
+- **Same direction:** no overtaking. The follower waits behind.
+- **Never into an occupied block**, in every mode and with the rules off. A block that is not known
+  to be clear counts as occupied.
+- **A turnout moves only when its IR foul sensor confirms it clear.** Unknown counts as fouled: the
+  plan then holds the train that needed the throw and says why.
+- **A train KITT can't place, or whose direction it doesn't know,** blocks both ways: the others
+  keep out of its block and the blocks next to it.
+- **Rules off (debug only):** the locos driven in debug don't give way and may pass others, but still
+  never enter a block that is not clear. Every other loco keeps its rules.
+- **A stopped train is an obstacle, not a meeting:** it makes no other train give way, is given no
+  next block and needs no turnout thrown. A train behind it still waits (no overtaking).
+- **Passed:** two trains on the two tracks of one passing place are passing each other. Once they
+  have left it, a meeting round the far side of the loop is planned as a new one.
+- Speed zones in `automation.toml` still apply.
+
+With today's layout (one detector, no RFID tags, no IR sensors) nothing is known well enough for
+any train to be sent anywhere, so every plan holds. Run a scenario on the oval without hardware:
+
+```python
+from services.pi_services import link_layout as lay, right_of_way as rw
+track = lay.load_layout("kitt/layouts/oval-4x8").signals
+trains = [rw.Train(6313, 1, "west_curve", "A", kind="beer"), rw.Train(688, 2, "east_curve", "A", kind="freight")]
+for step in rw.simulate(track, trains, {b: rw.CLEAR for b in track.blocks},
+                        {t: rw.STRAIGHT for t in ("T1", "T2", "T3", "T4")}, {t: True for t in ("T1", "T2", "T3", "T4")}):
+    print(step.blocks, rw.describe(step.plan))
+```
 
 ## Password check
 
@@ -119,7 +190,9 @@ command, refused or sent, goes in the audit log.
 
 **Allowed (logged):**
 - driving and functions: `<t …>`, `<F …>`, `<!>`;
-- turnouts and routes: `<T id 0|1>`, `</ START …>`, `</ …>` EX-RAIL control;
+- turnouts: `<T id 0|1|T|C|X>`, refused unless the turnout's IR foul sensor confirms it clear;
+- routes: `</ START id>` and `</ START cab id>`, refused when the route sets turnouts (every route in
+  today's sketch does) or is not in the flashed sketch; `</ PAUSE>`, `</ KILL …>`, `</ RESERVE n>`;
 - track power: `<0>`, `<1 MAIN>`, `<0 MAIN>`, `<1 PROG>`, `<0 PROG>`;
 - every read and status query: `<s>`, `<R>`, `<V …>`, `<Q>`, `<J …>`, `<D CABS>` and the like.
 
@@ -132,7 +205,7 @@ to type CONFIRM):
 | `<D RESET>` | Reboots the CSB1: power drops, every sequence stops |
 | `<= X MODE>` (except DC modes) | Changes what a track output is (MAIN, PROG, NONE) |
 | `<1 JOIN>` | Joins the programming track to the main: PROG goes live at full power |
-| `<T id …>`, `<S …>`, `<Z …>` definitions, `<Z id 0|1>` | Define turnouts, sensors or outputs, or drive a CSB1 output pin |
+| `<T id …>`, `<S …>` definitions | Define turnouts or sensors |
 
 **Blocked, even in debug:** do these deliberately from a laptop, not from a throttle window.
 
@@ -141,6 +214,14 @@ to type CONFIRM):
 | `<e>` | Erases the CSB1's stored settings. No undo |
 | `<E>` | Saves current definitions permanently: makes a temporary mistake permanent |
 | `<= X DC …>`, `<= X DCX …>` | Puts DC on the rails: every loco runs uncontrolled |
+| `<a …>` | Drives an accessory decoder directly: it can move points with no IR foul check |
+| `<Z …>` (except the `<Z>` list) | Drives or defines a CSB1 output pin, which can move points with no IR foul check |
+| `</ RESUME>`, `</ FREE n>`, `</ LATCH n>`, `</ UNLATCH n>` | Let waiting EX-RAIL sequences go on, which can throw turnouts with no IR foul check (until the IR sensors are fitted) |
+| `<t …>`, `<T id x>`, `</ START …>` in a form the throttle cannot parse | Cannot be checked for block protection, right of way or the IR foul check |
+
+The CSB1 reads a command as its letter and then the parameters split on any run of spaces, so
+`<t  6313 50 1 >` is the same command as `<t 6313 50 1>`. The window checks every command in that
+form and sends that form.
 | `<+ …>` | WiFi/AT passthrough to the radio module |
 
 Anything the box does not recognise is treated as the confirmation tier, not the allowed tier.
