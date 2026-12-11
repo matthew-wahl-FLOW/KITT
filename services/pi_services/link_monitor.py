@@ -1063,6 +1063,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--snapshot-admin", action="store_true", help=argparse.SUPPRESS)
     # TEST ONLY, with --snapshot: lines typed into the Console before the picture (never sudo or a password).
     p.add_argument("--console-input", action="append", default=[], help=argparse.SUPPRESS)
+    # TEST ONLY, with --snapshot --snapshot-admin: a user selected on the Users & totals tab, and with
+    # --edit-user its edit controls opened (drawn only; nothing can be changed in a snapshot).
+    p.add_argument("--pick-user", help=argparse.SUPPRESS)
+    p.add_argument("--edit-user", action="store_true", help=argparse.SUPPRESS)
     return p
 
 

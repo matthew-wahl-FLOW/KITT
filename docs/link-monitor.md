@@ -13,11 +13,12 @@ Mega side everything between the Pi, the Arduino Mega and the tag reader (right 
 
 ## Tabs (graphical window)
 
-The graphical window (`--gui`) has seven tabs for everyone, and three **admin tabs** that are shown
+The graphical window (`--gui`) has eight tabs for everyone, and three **admin tabs** that are shown
 only in **admin mode** (see "Admin mode" below). The number keys switch between the tabs that are
-shown: `1` is the first, `0` the tenth. `--tab NAME` opens on one (`monitor`, `sensors`, `system`,
-`wiring`, `schedule`, `statistics`, `console`); an admin tab (`test`, `users`, `roster`) is refused,
-because admin mode is entered only on the Console tab.
+shown: `1` is the first, `0` the tenth and `-` the eleventh (Roster, in admin mode). `--tab NAME`
+opens on one (`monitor`, `sensors`, `system`, `wiring`, `schedule`, `statistics`, `orders`,
+`console`); an admin tab (`test`, `users`, `roster`) is refused, because admin mode is entered only on
+the Console tab.
 
 No tab can send anything to a board. Two controls reach *other programs* (never the CSB1): the
 Test & routes tab starts the supervised lap as its own program and can send it Ctrl-C, and the MUTE
@@ -34,7 +35,8 @@ was called Debug is now **Test & routes**.
 | **System** | A BMS-style drawing of the whole system: power supplies, e-stop, Pi, CSB1, Mega, sensors, track and outputs, with power (red) and logic (blue) links. Each device is coloured by what KITT LINK sees now: green OK, amber stale or not visible, red fault, grey no report yet. Click a device for its live facts, notes and connections. |
 | **Wiring (draft)** | The power and logic wiring drawings, with a wire number on each line and a wire schedule underneath (pins, voltage, wire colour). |
 | **Schedule** | Every timed or automatic job and the train it drives: the timed lap test (run times, next run, last run, whether `lap_scheduler serve` is running and in which mode), the supervised lap (its log), the PROG track reader, the CSB1's own EX-RAIL routes and automations from the flashed sketch, and the beer delivery (PLACEHOLDER until it is built). Click a job to open its side panel with the written description; **Show code** in it shows the job's EX-RAIL code, read-only. See "Schedule: a job's code" below. |
-| **Statistics** | Total beers, total volume, delivery distance and deliveries, the weekly and all-time leaderboards, deliveries per train, and the test laps run. **Order beer**: a name box (it completes saved names), 1 to 24 beers and an Order button. See "Order beer". |
+| **Statistics** | Total beers, total volume, delivery distance and deliveries, the weekly and all-time leaderboards (every saved user, 0 too), deliveries per train, and the test laps run. An **Order beer… (Orders tab)** button opens the Orders tab. |
+| **Orders** | **Order beer** (a name box that completes saved names, 1 to 24 beers, Order), the fridge line, the big-order question when it applies, and the live beer queue: place, name, beers ordered, delivered and outstanding, state, train, and a **Cancel…** button per open order. See "Orders tab". |
 | **Console** | A few KITT commands (`help`, `status`, `locos`, `users`, `order`, `stats`, `whoami`, `clear`). It is not a shell. Admin mode is entered here. See "Console" and "Admin mode". |
 
 Admin tabs, shown only in admin mode:
@@ -42,7 +44,7 @@ Admin tabs, shown only in admin mode:
 | Tab | What it shows |
 |---|---|
 | **Test & routes** | Every route and automation under a descriptive name, the last route run, ★ quick-access pins; the supervised test lap in a terminal on the tab with a STOP LAP button; and a live readout of the CSB1 link, the Mega link and every sensor. |
-| **Users & totals** | Every user with this week's and all-time beers; rename, delete, correct a total (with a reason); the backups with **Backup now** and **Restore selected…**; the newest admin changes. |
+| **Users & totals** | **Add user…** at the top; every user with this week's and all-time beers; select a user, then **Edit <name>** to rename, delete or correct a total (with a reason); the backups with **Backup now** and **Restore selected…**; the newest admin changes. |
 | **Roster** | The four locos: picture, ID, name, model, road, TYPE and priority; click one for its history and the write-ups. The same view as the read-only Roster window, plus the edit controls: a loco's train type, its own priority, and the priority of each type. |
 
 The System and Wiring tabs both draw `hardware/wiring/kitt-system.toml`. **It is a draft.** Items
@@ -127,7 +129,7 @@ The Console tab runs a few KITT commands. Type `help` for the list:
 | `status` | what KITT LINK sees now: link status, track power (last seen), active locos, whether a lap runs, admin mode |
 | `locos` | the roster: ID, name, model, train type and priority |
 | `users` | the saved names for beer orders |
-| `order <qty> <name>` | orders beer for a saved name. A name that is not saved gets "Did you mean …?" and is added only after `yes` |
+| `order <qty> <name>` | orders beer for a saved name, with the same fridge rules as the Orders tab. A name that is not saved gets "Did you mean …?" and is added only after `yes`; a partial order, or 1 beer when nothing is free, also needs `yes` |
 | `stats` | the beer total, the top of both leaderboards and the test laps |
 | `whoami` | the Pi user KITT LINK runs as |
 | `clear` | clears the Console |
@@ -287,7 +289,8 @@ it says so.
 - **Beers and leaderboards:** three sources added up per person by `kitt_users.py`, on the
   Statistics tab and the Users & totals tab alike:
   - KITT LINK orders in the order database `services/data/orders.db`: each counts its
-    `metadata.beers`; cancelled orders do not count;
+    `metadata.beers`; a cancelled order counts only the beers it delivered before it was cancelled
+    (`metadata.delivered_beers`, written by the beer queue);
   - the web app's beers, from its leaderboards `webapp/backend/data/leaderboard_all_time.json` and
     (this week) `leaderboard_weekly.json`. The web app's `/order` does not store how many beers were
     ordered, so its orders in `orders.db` add no beers (that would count each one as 1); they are
@@ -311,25 +314,77 @@ it says so.
 `--data-dir` and `--webapp-data` point the two tabs at other folders (for example to try them with
 sample files).
 
-### Order beer
+### Orders tab
 
-On the Statistics tab, for everyone (no admin mode needed):
+For everyone (no admin mode needed). It holds the Order beer box (it used to be on the Statistics
+tab, which now has a button that opens this tab), the fridge line, the big-order question and the
+live beer queue. The queue's rules are in `services/pi_services/beer_orders.py`; the Console's
+`order` command uses the same rules.
+
+**Order beer**
 
 1. Type a name. The box completes saved names (a name, or any word in it, that starts with what you
    typed).
-2. Pick the number of beers (1 to 24) and press **Order** (or Enter).
-3. A saved name is ordered for at once. A name that is not saved shows "No saved name …", buttons
-   with similar saved names ("Did you mean …?", from `difflib`), and **Add <name>**, which saves the
-   new name and then places the order.
+2. Pick the number of beers (1 to 24 per order) and press **Order** (or Enter).
+3. A saved name (any capitals) is ordered for at once. A name that is not saved shows "No saved name
+   …", buttons with similar saved names ("Did you mean …?", from `difflib`), and **Add <name>…**.
+4. **Add** opens a text box with the name as typed, so a last name can be added or the spelling
+   fixed, and **Save and order**. The name is saved with the capitals as typed (spaces trimmed). If it
+   matches a saved name when capitals are ignored, it is not added: the tab says "<name> is already
+   saved as <Saved>. Assign the order to <Saved>?" **Yes** orders for the saved name; **No** goes back
+   to the text box.
 
-The result line says what happened, and the tiles and leaderboards update. The order is recorded
-through the order service (`services/data/orders.db`) with `by` set to `KITT LINK Statistics tab
-(<Pi user>)`. The Console's `order` command does the same.
+The order is recorded through the order service (`services/data/orders.db`) with `by` set to
+`KITT LINK Orders tab (<Pi user>)`, then put at the back of the queue.
+
+**Fridge rules.** Until the fridge sensors are set up and commissioned, the fridge line says
+"fridge level unknown: fridge sensors not set up yet" and orders are accepted with no stock limit
+(the order's note says "fridge level unknown"). Once the stock is known:
+
+- beers free = beers in the fridge − beers still to deliver on open orders;
+- if nothing is free, a new order may queue only **1** beer (a dialog offers "Order 1 beer");
+- if some are free but fewer than asked, a dialog offers a **partial order**: what is free now and
+  the rest when the fridge is restocked (or order only what is free);
+- a partial restock delivers what it can; an order the fridge runs out on waits for a restock, and
+  its beer train goes to the parking siding (PLACEHOLDER: not defined yet) and may be driven.
+
+**Big-order question.** When the order being served needs more beer than the fridge holds and orders
+are queued behind it that the stock could serve in full, a box asks whether to pause it after what
+it has, serve the orders behind it (as many as the stock allows, in queue order) and then resume it.
+Delivery never waits for the answer: until someone answers, orders are served first come, first
+served. The box goes away once it no longer applies. The answer is logged.
+
+**Live queue.** One row per open order, in the order they will be served: place, name, beers
+ordered, delivered and outstanding, state, train and a note. States: queued, in progress,
+dispensing, waiting for restock, partially delivered (paused for the big-order plan), cancel pending,
+released mid-order (needs attention). Delivery is not built yet, so orders show "queued: delivery
+not built yet". The newest delivered or cancelled orders are listed underneath.
+
+- **Cancel…** (asks first) cancels at once, unless a beer is being dispensed for that order: then
+  the order is "cancel pending", the dispense finishes, then it is cancelled and the beer train
+  released. A cancelled order still counts the beers it delivered.
+- **Beer trains:** the locos with train type beer on the roster (6313 and 3176). An order is served
+  by one that nobody is driving; if one is driven by a person the other fills the order; if both
+  are, the order waits. One order is served at a time (one fridge, one elevator).
+- **Released mid-order:** throttle debug may take a beer train off its order (with a warning and
+  typed CONFIRM). The order then shows in red, "check for beer on the train / in the elevator". In
+  admin mode, **Put back in queue…** returns it to its place once the train and the elevator were
+  checked; or cancel it.
+
+Files (on the Pi, not in git): `services/data/beer_queue.json` (the queue, the fridge state and the
+big-order answer, keyed by order id, written whole or not at all) and
+`services/data/beer_queue_log.jsonl` (one line per change: when, who, the order, before and after;
+a change whose line cannot be written is undone). Each order's status is also kept in `orders.db`
+(requested, in_progress, delivered, cancelled, with `delivered_beers`). Orders placed before the queue
+existed, and web app orders, are not in the queue.
 
 ### Users & totals tab
 
-An admin tab. The left side lists every user with this week's beers, all-time beers, beers on
-KITT LINK orders and on the web app's leaderboard, and corrections. Select a user to:
+An admin tab. **Add user…** at the top saves a new name (a dialog; capitals kept as typed; a name
+already saved in other capitals is refused with its saved spelling; logged). The left side lists every
+user with this week's beers, all-time beers, beers on KITT LINK orders and on the web app's
+leaderboard, and corrections. Selecting a user shows only **Edit <name>**; the controls below appear
+after it is clicked, and hide again when another name is selected or **Done** is clicked:
 
 - **Rename** them. Orders under the old name still count for them.
 - **Delete** them (asks first). They leave the name box and the leaderboards; their orders are kept
@@ -376,16 +431,17 @@ up. Both only read and write files in `services/data` on the Pi; none of these f
 
 - **Users:** `services/data/kitt_users.json`. If it does not exist, it starts from the web app's staff
   list (`webapp/backend/data/staff_roster.json`). Names are trimmed, extra spaces are removed, and
-  capitals do not make a different name. A rename keeps the old name with the time it changed, so
-  older orders still count for the same person. A deleted user is hidden from the name box and the
-  leaderboards; their orders are kept and still count in the grand total.
+  capitals do not make a different name; a new name is saved with the capitals as typed. A rename
+  keeps the old name with the time it changed, so older orders still count for the same person. A
+  deleted user is hidden from the name box and the leaderboards; their orders are kept and still count
+  in the grand total. The leaderboards list every saved user, those with 0 beers too.
 - **Orders:** recorded through the order service (`services/data/orders.db`) with the person's saved
   name and `{"beers": n, "source": "KITT LINK", "by": ...}`. 1 to 24 beers. A name that is not saved
-  is refused; add it first.
+  is refused; add it first. KITT LINK's orders then go through the beer queue (see "Orders tab").
 - **Corrections:** an admin change to a total is saved as a correction in
   `services/data/kitt_adjustments.jsonl` (amount, reason, who, when). Orders are never changed.
-- **Audit log:** every admin change (rename, delete, correction, bringing back a deleted name,
-  restore) is added to `services/data/admin_audit.jsonl` with who, when, before and after.
+- **Audit log:** every admin change (adding a user on Users & totals, rename, delete, correction,
+  bringing back a deleted name, restore) is added to `services/data/admin_audit.jsonl` with who, when, before and after.
 - **Backups:** `services/data/backups/YYYY-MM-DD/`, at most one per day, kept 30 days. KITT LINK makes
   it by itself at start and then once a day while it runs, in the background; a failure is shown on
   the Users & totals tab and tried again an hour later, and never stops KITT LINK. **Backup now** adds
@@ -787,7 +843,8 @@ Sensors tab: the sensor selected and its group open), `--focus-sensor KEY` (the 
 that sensor), `--where-used` (with a picked sensor: its "Where this sensor is used" window, saved as
 `<snapshot>-where-used.png`), `--go-ref N` (then its Go button number N, counting from 0), `--pick-job KEY`
 and `--show-code` (the Schedule tab's side panel and its code) are honoured only with `--snapshot`.
-For example:
+`--pick-user NAME` (with `--snapshot`) selects a user on the Users & totals tab, and `--edit-user`
+also opens its edit controls (drawn only). For example:
 
 ```bash
 python3 -m services.pi_services.link_monitor --gui --demo --duration 4 --data-dir /tmp/kitt-sample \
@@ -908,6 +965,11 @@ pictures, the write-ups (every road, model and owner has one; all marked as draf
 info card text with the source only in admin mode, priority changes per type and per loco with their
 audit lines, and that edited priorities reach the right-of-way planner while a meet already being
 resolved keeps its decision.
+`tests/unit/test_beer_orders.py` covers the beer queue: the fridge rules (unknown fridge, the
+owner's examples of 13 ordered with 1 in the fridge and 3 + 1 ordered with 2 in the fridge), the
+24-beer limit, first come first served, the beer trains, cancel (also during a dispense), release
+mid-order with CONFIRM, the big-order question, the log, the Console's `order` rules and the Add
+step's name check.
 
 `tests/unit/test_link_debug.py` covers the Test & routes tab and the MUTE button:
 - the route list, its names and its start rules (every route in the flashed sketch must have a name);

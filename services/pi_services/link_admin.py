@@ -5,10 +5,10 @@ Admin mode itself (the Pi's sudo check, the 15 min idle re-lock, the Console com
 kitt_admin.py; the users, orders and totals in kitt_users.py; the backups in kitt_backup.py; the
 roster, train types and history in link_locos.py.
 
-Tabs: seven are always shown (Monitor to Statistics, and Console). Three are admin tabs, shown only
-while admin mode is on: Test & routes, Users & totals and Roster. The number keys count only the
-tabs that are shown. ``--tab`` may open on an admin tab only for an off-screen test snapshot
-(``--snapshot`` together with ``--snapshot-admin``).
+Tabs: eight are always shown (Monitor to Statistics, Orders and Console). Three are admin tabs, shown
+only while admin mode is on: Test & routes, Users & totals and Roster. The number keys count only the
+tabs that are shown (1 to 9, then 0, then - for the eleventh). ``--tab`` may open on an admin tab only
+for an off-screen test snapshot (``--snapshot`` together with ``--snapshot-admin``).
 
 Nothing here opens a device or sends anything. Python 3.11 compatible. Standard library only.
 """
@@ -22,18 +22,21 @@ import re
 from collections import deque
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+from services.pi_services import beer_orders as bo
 from services.pi_services import kitt_admin as ka
 from services.pi_services import kitt_backup as kb
 from services.pi_services import kitt_users as ku
 from services.pi_services import link_locos as llo
 from services.pi_services import link_roster as lr
 
-TABS = ("monitor", "sensors", "system", "wiring", "schedule", "statistics", "console", "test", "users", "roster")
+TABS = ("monitor", "sensors", "system", "wiring", "schedule", "statistics", "orders", "console", "test", "users",
+        "roster")
 TAB_TITLES = {"monitor": "Monitor", "sensors": "Sensors", "system": "System", "wiring": "Wiring (draft)",
-              "schedule": "Schedule", "statistics": "Statistics", "console": "Console",
+              "schedule": "Schedule", "statistics": "Statistics", "orders": "Orders", "console": "Console",
               "test": "Test & routes", "users": "Users & totals", "roster": "Roster"}
 ADMIN_TABS = ("test", "users", "roster")
-TAB_KEYS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+# Gdk key names: 1 is the first tab shown, 0 the tenth, - (minus) the eleventh.
+TAB_KEYS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "minus")
 ORDER_BY = "KITT LINK"          # who placed an order from KITT LINK (the Pi user is added in brackets)
 MAX_ORDER_QTY = ka.MAX_ORDER_QTY
 BACKUP_RETRY_S = 3600.0         # a failed daily backup is tried again after this long
@@ -63,7 +66,8 @@ def lap_key(admin: bool, ctrl: bool, key: str) -> str:
 
 
 def tab_for_key(key: str, shown: Sequence[str]) -> Optional[str]:
-    """The tab a number key opens: 1 is the first tab shown, 0 the tenth. None if no such tab is shown."""
+    """The tab a key opens: 1 is the first tab shown, 0 the tenth, minus the eleventh. None if no such tab
+    is shown."""
     if key not in TAB_KEYS:
         return None
     index = TAB_KEYS.index(key)
@@ -71,11 +75,11 @@ def tab_for_key(key: str, shown: Sequence[str]) -> Optional[str]:
 
 
 def keys_text(shown: Sequence[str]) -> str:
-    """'1-7' or '1-9, 0', for the footer."""
+    """'1-8', '1-9, 0' or '1-9, 0, -', for the footer."""
     count = min(len(shown), len(TAB_KEYS))
     if count <= 9:
         return f"1-{count}"
-    return "1-9, 0"
+    return "1-9, 0" if count == 10 else "1-9, 0, -"
 
 
 def check_tab_arg(tab: str, snapshot: bool, snapshot_admin: bool) -> str:
@@ -268,6 +272,50 @@ def place_order(users: ku.Users, qty: int, name: str, new: bool, by: str) -> Tup
     ident = getattr(record, "order_id", None) or getattr(record, "id", None)
     return True, (added + f"Ordered {qty} beer{'s' if qty != 1 else ''} for {saved}"
                   + (f" (order {ident})." if ident else "."))
+
+
+# -- the beer queue (beer_orders.py): the Orders tab and the Console ------------------------------------
+
+def name_check(users: ku.Users, text: str) -> Tuple[str, Optional[str], str]:
+    """The Add step: (the name as it would be saved, the saved spelling if it is already saved in any
+    capitals, a problem). The name keeps its capitals as typed; spaces are trimmed and collapsed."""
+    try:
+        name = ku.normalize_name(text)
+    except ku.UserError as exc:
+        return " ".join(str(text).split()), None, str(exc)
+    try:
+        return name, users.find(name), ""
+    except ku.UserError as exc:
+        return name, None, str(exc)
+
+
+def duplicate_question(typed: str, saved: str) -> str:
+    """Asked when a name being added is already saved (capitals ignored)."""
+    return f"{typed} is already saved as {saved}. Assign the order to {saved}?"
+
+
+def console_order_check(queue: bo.BeerQueue, qty: int) -> Optional[Tuple[str, int, str]]:
+    """For the Console's order command (kitt_admin.ConsoleData.order_check): None if the order may go ahead,
+    else (kind, beers allowed, message) for a partial or limited order. Same rules as the Orders tab."""
+    check = queue.check(qty)
+    if check.kind in (bo.CHECK_PARTIAL, bo.CHECK_LIMITED):
+        return check.kind, check.allowed, check.message
+    return None
+
+
+def beer_trains(roster: Dict[int, llo.RosterLoco]) -> Tuple[int, ...]:
+    """The locos whose train type is beer, in roster order (6313 and 3176). The roster's default when the
+    roster cannot be read."""
+    trains = tuple(ident for ident, entry in roster.items() if entry.type == "beer")
+    return trains if roster else bo.DEFAULT_BEER_TRAINS
+
+
+def queue_heading(queue: bo.BeerQueue) -> str:
+    """The line above the live queue."""
+    built = "" if queue.delivery_built else " Delivery is not built yet, so orders wait in the queue."
+    return ("First come, first served; one order at a time (one fridge, one elevator). The beer trains are "
+            + (", ".join(map(str, queue.beer_trains)) or "none on the roster")
+            + ": an order uses one that nobody is driving." + built)
 
 
 # -- Users & totals ----------------------------------------------------------------------------------

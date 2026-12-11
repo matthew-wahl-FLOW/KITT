@@ -65,6 +65,9 @@ services/data/kitt_adjustments.jsonl
 services/data/admin_audit.jsonl*
 services/data/roster_overrides.json
 services/data/backups/
+# the beer order queue and its log (beer_orders.py)
+services/data/beer_queue.json
+services/data/beer_queue_log.jsonl
 services/data/.*.tmp-*
 services/data/.*.tmp
 

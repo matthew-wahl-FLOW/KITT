@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Iterable, List, Optional, Sequence, Tuple, Union
 
 from services.pi_services import admin_token as at
+from services.pi_services import kitt_users as ku
 from services.pi_services import throttle_auth as ta
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -51,7 +52,7 @@ AUDIT = REPO / "services" / "data" / "admin_audit.jsonl"
 PAM_SERVICE = "sudo"
 ADMIN_GROUP = "sudo"
 IDLE_S = 15 * 60
-MAX_ORDER_QTY = 24
+MAX_ORDER_QTY = ku.MAX_BEERS        # 24: the one limit, shared with kitt_users and beer_orders
 # An audit record never carries a key containing one of these words, whatever a caller passes.
 _SECRET_KEYS = ("password", "passwd", "secret", "token")
 TRY_AGAIN = "Sorry, try again."
@@ -270,13 +271,18 @@ class ConsoleData:
     status, locos, stats: () -> text (one string or a list of lines).
     users: () -> the saved user names.
     order: (qty, name, new) -> text. ``new`` is True when the name is to be added as a new user;
-    otherwise ``name`` is the saved name, spelled as saved."""
+    otherwise ``name`` is the saved name, spelled as saved. It is called only once the fridge rules
+    allow the order (or the person typed yes to a partial order).
+    order_check: (qty) -> None if the order may go ahead, else (kind, allowed, message) from the beer
+    queue's fridge rules: kind "partial" (fewer beers free than asked: yes orders them all, what is free
+    now and the rest after a restock) or "limited" (nothing free: yes orders ``allowed`` = 1 beer)."""
 
     status: Optional[Callable[[], Lines]] = None
     locos: Optional[Callable[[], Lines]] = None
     users: Optional[Callable[[], Sequence[str]]] = None
     order: Optional[Callable[[int, str, bool], Lines]] = None
     stats: Optional[Callable[[], Lines]] = None
+    order_check: Optional[Callable[[int], Optional[Tuple[str, int, str]]]] = None
 
 
 @dataclass
@@ -340,7 +346,9 @@ class Console:
         self.session = session
         self.data = data or ConsoleData()
         self.awaiting_password = False
-        self._pending_new: Optional[Tuple[int, str]] = None
+        # What "yes" confirms: ("name", qty, name, True) adds a new name; ("fridge", qty, name, new)
+        # accepts the fridge rule's offer (a partial order, or 1 beer when nothing is free).
+        self._pending_new: Optional[Tuple[str, int, str, bool]] = None
 
     # -- helpers ----------------------------------------------------------------------------
 
@@ -492,25 +500,46 @@ class Console:
             saved = self._saved_names()
         except Exception as exc:
             return self._error(f"The user list failed: {md_escape(exc)}", now)
-        match = next((n for n in saved if n.lower() == name.lower()), None)
+        match = next((n for n in saved if n.casefold() == name.casefold()), None)
         if match is not None:
-            return self._place(qty, match, False, now)
-        by_lower = {n.lower(): n for n in saved}
-        similar = difflib.get_close_matches(name.lower(), list(by_lower), n=3, cutoff=0.6)
+            return self._after_name(qty, match, False, now)
+        by_lower = {n.casefold(): n for n in saved}
+        similar = difflib.get_close_matches(name.casefold(), list(by_lower), n=3, cutoff=0.6)
         lines = [f"No saved name \"{md_escape(name)}\"."]
         if similar:
             lines.append("Did you mean: " + ", ".join(md_escape(by_lower[s]) for s in similar) + "?")
         lines.append(f"Type `yes` to add \"{md_escape(name)}\" and order {qty}, or type the order again with a "
                      "saved name.")
-        self._pending_new = (qty, name)
+        self._pending_new = ("name", qty, name, True)
         return self._result(lines, now)
+
+    def _after_name(self, qty: int, name: str, new: bool, now: float) -> ConsoleResult:
+        """The name is settled: apply the beer queue's fridge rules, then place the order."""
+        if self.data.order_check is not None:
+            try:
+                issue = self.data.order_check(qty)
+            except Exception as exc:
+                return self._error(f"The fridge check failed: {md_escape(exc)}", now)
+            if issue is not None:
+                kind, allowed, message = issue
+                who = md_escape(name)
+                if kind == "limited":
+                    self._pending_new = ("fridge", int(allowed), name, new)
+                    return self._result([md_escape(message),
+                                         f"Type `yes` to order {allowed} beer for {who} instead."], now)
+                self._pending_new = ("fridge", qty, name, new)
+                return self._result([md_escape(message), f"Type `yes` to order all {qty} for {who} that way, "
+                                     "or type the order again with fewer beers."], now)
+        return self._place(qty, name, new, now)
 
     def _yes(self, _args: List[str], now: float) -> ConsoleResult:
         if self._pending_new is None:
             return self._result("Nothing to confirm.", now)
-        qty, name = self._pending_new
+        stage, qty, name, new = self._pending_new
         self._pending_new = None
-        return self._place(qty, name, True, now)
+        if stage == "name":
+            return self._after_name(qty, name, True, now)
+        return self._place(qty, name, new, now)
 
     def _place(self, qty: int, name: str, new: bool, now: float) -> ConsoleResult:
         try:
