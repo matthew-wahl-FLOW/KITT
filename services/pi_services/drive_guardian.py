@@ -11,8 +11,9 @@ It is started by the drive only (spawn_guardian in supervised_drive.py); running
 
 The guardian and the drive share a control socket (a socketpair):
 
-1. The guardian sends READY ("R"). The drive waits for it (GUARDIAN_READY_S) before it sends anything, and
-   cancels with nothing sent if it does not come.
+1. The guardian sends one "open" event to KITT LINK (so KITT LINK counts it as a tapped holder of the port, not
+   an unknown program), then READY ("R"). The drive waits for READY (GUARDIAN_READY_S) before it sends
+   anything, and cancels with nothing sent if it does not come.
 2. While the drive runs, the guardian only waits on the control socket. It never reads or writes the port, so
    it cannot take the CSB1's replies away from the drive.
 3. The drive sends RELEASE ("D") only after its own stop sequence ran and the CSB1 confirmed track power off.
@@ -21,8 +22,9 @@ The guardian and the drive share a control socket (a socketpair):
    being killed (SIGKILL, the out-of-memory killer), crashing, or finishing without confirmation. The kernel
    closes a dead program's end of the socket, so this needs nothing from the drive. The guardian then sends
    the drive's stop sequence for that loco, exactly (the lap's: </ KILL ALL>, <!>, a pause, <0>,
-   </ FREE 1>, the momentum reset, bell, lights and horn off), reads 1 s for <p0>, writes one line to the
-   drive log, and says so on the terminal if it still can.
+   </ FREE 1>, the momentum reset, bell, lights and horn off), reads 1 s for <p0>, and closes the port. Only
+   then does it write one line to the drive log and say so on the terminal (time-limited, so a stalled terminal
+   cannot keep it waiting).
 
 The guardian ignores Ctrl-C, Ctrl-Z, SIGHUP (closing the terminal window), SIGTERM and SIGQUIT, and runs in its
 own session, so the keys and signals that stop the drive leave it running to check the stop. Only SIGKILL
@@ -31,7 +33,8 @@ it is not.
 
 Not covered: the Pi losing power or hanging, the USB cable pulled, the CSB1 freezing, both programs killed at
 once, and the drive frozen while still alive (SIGSTOP from another program): the drive's own watchdog covers a
-stalled loop, not a stopped process.
+stalled loop, not a stopped process. A frozen (SIGSTOP) guardian is caught by the drive, which reads its state
+from /proc on every tick.
 
 Python 3.11 compatible. Standard library only.
 """
@@ -49,6 +52,7 @@ import signal
 import socket
 import sys
 import termios
+import threading
 import time
 from typing import Callable, List, Optional, Sequence, Tuple
 
@@ -61,6 +65,7 @@ WRITE_TIMEOUT_S = 1.0         # each stop command must leave within this
 POWER_OFF_CONFIRM_S = sl.POWER_OFF_CONFIRM_S
 ESTOP_PAUSE_S = sl.ESTOP_PAUSE_S
 PROGRAM = "drive_guardian"
+SAY_TIMEOUT_S = 2.0           # the terminal message after a takeover is dropped if the terminal stalls this long
 
 # Signals that stop the drive. The guardian must outlive them to check the stop.
 IGNORED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGTSTP,
@@ -110,8 +115,17 @@ class Guardian:
 
     # -- waiting
 
+    def _port_name(self) -> str:
+        try:
+            return os.readlink(f"/proc/self/fd/{self._fd}")
+        except OSError:
+            return "(the drive's port)"
+
     def wait(self) -> str:
-        """Send READY, then block until the drive releases ("released") or its end closes ("lost")."""
+        """Tell KITT LINK, send READY, then block until the drive releases ("released") or its end closes
+        ("lost")."""
+        lt.safe_emit(self._tap, "open", self._port_name(),
+                     "drive guardian waiting: sends nothing unless the drive ends without a confirmed stop")
         try:
             self._control.sendall(READY)
         except OSError:
@@ -131,7 +145,10 @@ class Guardian:
     # -- taking over
 
     def take_over(self) -> bool:
-        """Send the stop sequence and return whether the CSB1 confirmed track power off (<p0...>)."""
+        """Send the stop sequence and return whether the CSB1 confirmed track power off (<p0...>). Does not
+        close the port: run() does, at once."""
+        lt.safe_emit(self._tap, "open", self._port_name(),
+                     "drive guardian: the drive ended without a confirmed stop; sending the stop sequence")
         try:
             fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)   # the drive's close may have unlocked it
         except OSError:
@@ -210,11 +227,23 @@ class Guardian:
 
     # -- the whole run
 
+    def close_port(self) -> None:
+        fd, self._fd = self._fd, -1
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            lt.safe_emit(self._tap, "close", "", "drive guardian done")
+
     def run(self) -> int:
         """0: released, or the stop was confirmed. 2: the stop was not confirmed."""
         if self.wait() == "released":
             return 0
-        confirmed = self.take_over()
+        try:
+            confirmed = self.take_over()
+        finally:
+            self.close_port()        # before the log and the terminal: nothing slow may keep the port held
         result = "the drive ended without a confirmed stop; the guardian sent the stop sequence"
         if self.failed:
             result += f" ({len(self.failed)} command(s) failed)"
@@ -244,12 +273,17 @@ def append_guardian_log(path, loco: int, result: str, power_off_confirmed: bool,
                  f"power_off_confirmed={'yes' if power_off_confirmed else 'no'}\n")
 
 
-def _say_stderr(msg: str) -> None:
-    """Best effort: the terminal may be closed (EIO) or gone."""
-    try:
-        os.write(2, (msg + "\n").encode("utf-8", "replace"))
-    except OSError:
-        pass
+def _say_stderr(msg: str, timeout_s: float = SAY_TIMEOUT_S) -> None:
+    """Best effort and time-limited: the terminal may be closed (EIO), gone, or not reading. The write runs in
+    a daemon thread, so a stalled terminal costs at most ``timeout_s``. The port is already closed by then."""
+    def write() -> None:
+        try:
+            os.write(2, (msg + "\n").encode("utf-8", "replace"))
+        except OSError:
+            pass
+    writer = threading.Thread(target=write, name="guardian-say", daemon=True)
+    writer.start()
+    writer.join(timeout_s)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

@@ -652,8 +652,9 @@ class FakeCSB1:
     def open(self) -> None:
         self.opened = True
 
-    def close(self) -> None:
+    def close(self, unlock: bool = True) -> None:
         self.closed = True
+        self.unlocked = unlock
 
     def fileno(self) -> Optional[int]:
         return None          # no port: nothing for a guardian to share
@@ -938,14 +939,19 @@ class SupervisedDrive(sl.SupervisedLap):
                     pass
         return ok
 
+    def _send(self, command: str) -> None:
+        """Every command but the stop sequence's: first check the guardian (so after ON is typed, power is not
+        switched on without it)."""
+        if not self._stopping:
+            self._check_guardian()
+        super()._send(command)
+
     def _run_open(self) -> str:
         self._check_guardian()
         self._power_on(on_prompt(self._dplan.loco), "")
-        self._check_guardian()
         self._set_momentum()
         if self._ask(go_prompt(self._dplan.loco), "").strip() != "GO":
             raise sl.Aborted("GO not typed")
-        self._check_guardian()
         self._go()
         self._live = True
         self._say(f"The CSB1 answered {self.last_report}: loco {self._dplan.loco} forward, speed 0. Driving.")
@@ -1121,8 +1127,8 @@ class SoleOwnerPort:
             raise dcc.TransportError(f"{self._port} is also held by {', '.join(sorted(set(names)))}, so the "
                                      "drive closed it again: close that program first")
 
-    def close(self) -> None:
-        self.inner.close()
+    def close(self, unlock: bool = True) -> None:
+        self.inner.close(unlock=unlock)
 
     def fileno(self):
         return self.inner.fileno()
@@ -1162,8 +1168,9 @@ class GuardedPort:
 
     def __init__(self, inner, loco: int, log_path=None, *,
                  launcher: Optional[Callable[[int, int, int, object], object]] = None,
-                 ready_s: float = GUARDIAN_READY_S) -> None:
+                 ready_s: float = GUARDIAN_READY_S, proc_root: str = "/proc") -> None:
         self.inner = inner
+        self._proc_root = proc_root
         self._loco = loco
         self._log_path = log_path
         self._launcher = launcher if launcher is not None else spawn_guardian
@@ -1214,10 +1221,24 @@ class GuardedPort:
                 pass
             self._control = None
 
-    def check(self) -> None:
+    def guardian_running(self) -> bool:
         proc = self.proc
-        if proc is not None and proc.poll() is not None:
+        return proc is not None and proc.poll() is None
+
+    def check(self) -> None:
+        """Raise GuardianLost if the guardian has exited, or is stopped (SIGSTOP, state T or t in /proc)."""
+        proc = self.proc
+        if proc is None:
+            return
+        if proc.poll() is not None:
             raise GuardianLost(f"the drive guardian stopped (exit {proc.returncode})")
+        try:
+            stat = pathlib.Path(self._proc_root, str(proc.pid), "stat").read_text(encoding="ascii", errors="replace")
+            state = stat[stat.rindex(")") + 1:].split()[0]
+        except (OSError, ValueError, IndexError):
+            return              # it may have just exited: the next poll() sees that
+        if state in ("T", "t"):
+            raise GuardianLost("the drive guardian is stopped (SIGSTOP), so it could not stop the train")
 
     def release(self) -> None:
         """The drive's own stop sequence ran and power off was confirmed. Never raises."""
@@ -1229,8 +1250,11 @@ class GuardedPort:
             pass
 
     def close(self) -> None:
+        # Not released and the guardian still running: it is about to send the stop sequence on this same open
+        # port, so leave the flock in place for it (TIOCEXCL also stays until its last close).
+        unlock = self.released or not self.guardian_running()
         try:
-            self.inner.close()
+            self.inner.close(unlock=unlock)
         finally:
             control, self._control = self._control, None
             if control is not None:
@@ -1307,9 +1331,9 @@ def cmd_drive(args, *, environ=None, holders: Optional[Callable[[str], List[str]
 
 def guardian_warning(plan: DrivePlan) -> str:
     return (f"DRIVE GUARDIAN: if this program is killed or crashes, a separate guardian process sends the stop "
-            f"sequence. It cannot help if the Pi loses power or hangs, or the USB cable is pulled: then loco "
-            f"{plan.loco} keeps going at up to step {plan.cap} until track power is cut. Keep a hand on the track "
-            "power.")
+            f"sequence. It cannot help if the Pi loses power or hangs, the USB cable is pulled, both programs are "
+            f"killed, or this program is frozen (SIGSTOP): then loco {plan.loco} keeps going at up to step "
+            f"{plan.cap} until track power is cut. Keep a hand on the track power.")
 
 
 def _banner(plan: DrivePlan, site: Optional[Tuple[str, int, float]]) -> None:
@@ -1326,8 +1350,8 @@ def _banner(plan: DrivePlan, site: Optional[Tuple[str, int, float]]) -> None:
     print(f"CSB1 port: {port} at {baud} baud, opened by this program alone.")
     print("Ctrl-C at any time: emergency stop and track power off.")
     print(guardian_warning(plan))
-    print("Nothing on the CSB1 stops the train if this Pi or this program stops. If you cut power by hand, press "
-          "Ctrl-C before you restore it.")
+    print("Nothing on the CSB1 stops the train if this Pi stops. If you cut power by hand, press Ctrl-C before you "
+          "restore it.")
 
 
 def _open_control(site, plan: Optional[DrivePlan] = None) -> Optional[km.ControlListener]:

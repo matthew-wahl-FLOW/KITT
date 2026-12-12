@@ -338,6 +338,7 @@ class FakeGuardianProc:
     def __init__(self) -> None:
         self.returncode = None
         self.killed = False
+        self.pid = -1          # no /proc entry: the stopped-state check finds nothing
 
     def poll(self):
         return self.returncode
@@ -698,8 +699,11 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(kw["allowed_commands"], APPROVED_645_DRIVE_COMMANDS)
         self.assertIn("Loco 645, forward only, top speed step 60 in notches of 4", out)
         self.assertIn("DRIVE GUARDIAN: if this program is killed or crashes, a separate guardian process sends "
-                      "the stop sequence. It cannot help if the Pi loses power or hangs, or the USB cable is pulled: "
-                      "then loco 645 keeps going at up to step 60 until track power is cut.", out)
+                      "the stop sequence. It cannot help if the Pi loses power or hangs, the USB cable is pulled, "
+                      "both programs are killed, or this program is frozen (SIGSTOP): then loco 645 keeps going at "
+                      "up to step 60 until track power is cut.", out)
+        self.assertIn("Nothing on the CSB1 stops the train if this Pi stops.", out)
+        self.assertNotIn("this Pi or this program stops", out)
         self.assertEqual([(g[1], str(g[2])) for g in self.guardians], [(645, str(self.drive_log))])
         self.assertEqual(self.guardian_heard(), sd.dg.RELEASE)     # released only after the confirmed stop
         self.assertIn("mode=live operators=Pat Example loco=645 cap=60 top_step=4", self.drive_log.read_text())
@@ -990,12 +994,57 @@ class GuardedPortTests(unittest.TestCase):
         self.assertTrue(inner.closed)
         self.assertEqual(self.heard(self.launched[0][-1]), sd.dg.RELEASE)
 
-    def test_close_without_release_leaves_the_stop_to_the_guardian(self) -> None:
-        g = sd.GuardedPort(sd.FakeCSB1(PLAN.commands), 6313, None, launcher=self.launcher())
+    def test_close_without_release_leaves_the_stop_and_the_lock_to_the_guardian(self) -> None:
+        inner = sd.FakeCSB1(PLAN.commands)
+        g = sd.GuardedPort(inner, 6313, None, launcher=self.launcher())
         with mock.patch.object(sd, "_raise_own_oom_score"):
             g.open()
         g.close()
         self.assertEqual(self.heard(self.launched[0][-1]), b"")   # EOF with no RELEASE: the guardian takes over
+        self.assertIs(inner.unlocked, False)                       # the shared flock stays for the guardian
+
+    def test_close_unlocks_when_released_or_the_guardian_is_gone(self) -> None:
+        for released in (True, False):
+            with self.subTest(released=released):
+                inner = sd.FakeCSB1(PLAN.commands)
+                g = sd.GuardedPort(inner, 6313, None, launcher=self.launcher())
+                with mock.patch.object(sd, "_raise_own_oom_score"):
+                    g.open()
+                if released:
+                    g.release()
+                else:
+                    self.launched[-1][3].returncode = 1
+                g.close()
+                self.assertIs(inner.unlocked, True)
+
+    def test_serial_close_without_unlock_keeps_the_flock(self) -> None:
+        t = dcc.SupervisedSerialTransport("/nonexistent", allowed_commands={"<0>"}, arm_live=True)
+        for unlock, calls in ((True, 1), (False, 0)):
+            with self.subTest(unlock=unlock):
+                t._fd = 99
+                with mock.patch.object(dcc.fcntl, "flock") as flock, mock.patch.object(dcc.os, "close") as close:
+                    t.close(unlock=unlock)
+                self.assertEqual(flock.call_count, calls)
+                close.assert_called_once_with(99)
+
+    def test_a_stopped_guardian_counts_as_lost(self) -> None:
+        with tempfile.TemporaryDirectory() as proc_root:
+            g = sd.GuardedPort(sd.FakeCSB1(PLAN.commands), 6313, None, launcher=self.launcher(), proc_root=proc_root)
+            with mock.patch.object(sd, "_raise_own_oom_score"):
+                g.open()
+            proc = self.launched[0][3]
+            proc.pid = 4321
+            stat = pathlib.Path(proc_root, "4321")
+            stat.mkdir()
+            for state, lost in (("S", False), ("R", False), ("T", True), ("t", True)):
+                with self.subTest(state=state):
+                    (stat / "stat").write_text(f"4321 (python3 (x)) {state} 1 4321 4321 0 -1")
+                    if lost:
+                        with self.assertRaisesRegex(sd.GuardianLost, "SIGSTOP"):
+                            g.check()
+                    else:
+                        g.check()
+            g.close()
 
     def test_no_ready_closes_the_port_and_sends_nothing(self) -> None:
         inner = sd.FakeCSB1(PLAN.commands)
@@ -1065,6 +1114,29 @@ class GuardianDuringDriveTests(DriveCase):
         self.assert_stop_ran(t, d)
         self.assertTrue(d.power_off_confirmed)
         self.assertFalse(g.released)         # the guardian is gone: there is nothing to release, and no error
+
+    def test_guardian_checked_after_on_is_typed_before_power_on(self) -> None:
+        launched = []
+
+        def launch(port_fd, control_fd, loco, log_path):
+            os.write(control_fd, sd.dg.READY)
+            launched.append(FakeGuardianProc())
+            return launched[-1]
+
+        t = sd.FakeCSB1(PLAN.commands, wait=self.clock.advance)
+        g = sd.GuardedPort(t, 6313, None, launcher=launch)
+
+        def ask(prompt, default=""):
+            launched[0].returncode = 1          # the guardian dies while ON is being typed
+            return "ON"
+
+        d = sd.SupervisedDrive(g, ask=ask, say=self.said.append, clock=self.clock, sleep=lambda s: None,
+                               logger=QUIET, mute=False)
+        with mock.patch.object(sd, "_raise_own_oom_score"):
+            with self.assertRaises(sd.GuardianLost):
+                d.run()
+        self.assertNotIn(sl.POWER_ON, t.sent)  # power never came on
+        self.assert_stop_ran(t, d)             # and the stop sequence still ran (not blocked by the check)
 
 
 class PreflightTests(unittest.TestCase):
