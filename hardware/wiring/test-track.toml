@@ -7,7 +7,7 @@
 #
 # NOT HERE YET: the Mega's pins (BD20 LOGIC, RFID, track-power lamp). The Mega's pin map is being
 # changed by the combined Mega sketch work and the open lamp and RFID PRs; its wires and
-# assignments go in the device inventory (inventory.toml) once that settles, so this file never fights the firmware.
+# assignments go in the device inventory (inventory.toml, PR 71) once that settles, so this file never fights the firmware.
 #
 #   python3 -m services.pi_services.cirkitt_erc --nets
 

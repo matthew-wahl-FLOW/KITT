@@ -12,7 +12,8 @@ pin's electrical type from the parts library:
   kitt-system.toml must join that link's two devices.
 
 Pin assignments and the firmware cross-check (a sketch's pin constants) belong to the device
-inventory (kitt_inventory.py), which owns the pin table.
+inventory (``hardware/wiring/inventory.toml`` and kitt_inventory.py, added by the device inventory work,
+PR 71), which owns the pin table.
 
 Results are ERROR, WARN, OK, CANNOT CHECK or INFO. Advice only: nothing here touches hardware.
 
