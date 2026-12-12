@@ -144,9 +144,13 @@ full-size hut ("hut 0")."
 - **IR foul check (required):** one IR foul sensor per turnout, read by that hut's Mega. **No throw,
   and no route through a turnout, unless its sensor reports clear. Unknown counts as fouled.** The hut
   refuses a fouled throw itself.
-- **Refused throw (ASK Block Controller Hut):** when a hut refuses a throw, EX-RAIL still believes the
-  turnout moved. KITT must trust only the reported throwbar position, never the commanded one. It
-  also needs a way for EX-RAIL to know while the Pi is offline.
+- **Refused throw (answered in PR 121, `docs/dcc-accessory-turnouts.md`):** KITT trusts only the
+  hut's report (the throwbar switch), never the command or the CSB1's own turnout state. With the Pi
+  offline, EX-RAIL can't see a refusal. **OWNER (Block Hut's Q3):**
+  - (A, recommended) routes wait on a per-turnout "lined" sensor that only the Pi confirms, so trains
+    hold while the Pi is off;
+  - (B) a direct hut-to-CSB1 input where they are close (hut 0);
+  - (C) no turnout routes without the Pi.
 - **Position feedback:** the Block Hut proposes throwbar switches on every turnout. KITT should trust
   the reported position, not the command ("the orchestrator never assumes success without
   confirmation").
@@ -219,9 +223,11 @@ port open can reset a board.
   - **Turnouts:** DCC accessory decode in each hut, now decided (section 4). Throwbar switches give
     each turnout's position.
   - **Runner-up bus:** CAN.
-- **ASK Block Controller Hut:** the report message format, once the owner picks the bus. Also the
-  ground reference between huts on different booster districts: each hut's DCC opto input and logic
-  sit near booster outputs, so the bus cable must not become a ground loop.
+- **ASK Block Controller Hut:** the report message format, once the owner picks the bus. 
+- **Ground between districts (answered in PR 121):** no hut ground touches a booster output. The DCC
+  input is opto-isolated and the BD20s are transformers. Huts share only the accessory-bus ground and
+  the RS-485 signal ground, through 100 Ω at each hut, so the Cat5e carries no return current.
+  Isolated transceivers are the fallback, with an isolated USB-RS-485 adapter at the Pi.
 - **ASK Hardware Architecture & Pin Map:** how `inventory.toml` scales from one Mega to many boards
   (board id per row), and a per-hut pin template.
 
@@ -362,6 +368,7 @@ Each goes to the owner for decision. Nothing here is wired, flashed or powered.
 | 10 | Control enclosure position | 10 |
 | 11 | Active-layout setting, and who may switch it | 11 |
 | 12 | Number and positions of e-stop buttons | 12 |
+| 13 | How EX-RAIL routes handle a hut refusing a throw while the Pi is offline (A/B/C; PR 121 Q3) | 4 |
 
 ## Questions for other sessions
 
@@ -372,7 +379,7 @@ Each goes to the owner for decision. Nothing here is wired, flashed or powered.
 | Cirkitt Designer | District-level model; full-layout wiring file next to `test-track.toml` | 1, 11 |
 | Train Detection | BD20 or a self-reporting detector at 20-plus blocks | 2 |
 | Equipment Tags | Tag numbers held in the roster | 3 |
-| Block Controller Hut, Pin Map | Per-hut turnout pin plan; how a refused throw reaches EX-RAIL | 4 |
+| Block Controller Hut, Pin Map | Per-hut turnout pin plan | 4 |
 | Block Occupancy Lights, Turnout Stop Lights | One-Mega assumptions in their designs | 5 |
 | Track Lift, Fridge | Controllers, power and surge, link to the Pi | 8 |
 | EPICAC | Per-board activity at full size | 9 |
