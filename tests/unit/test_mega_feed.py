@@ -1,13 +1,22 @@
-"""The Mega feed (mega_feed.py): lines are read whole, tapped, and the port is reopened after a failure.
+"""The Mega feed (mega_feed.py): lines are read whole, tapped, and the port is reopened after a failure;
+lamp letters from the one lamp client reach the Mega, and nothing else does.
 
-Pipes stand in for the serial port. No hardware.
+Pipes and socket pairs stand in for the serial port, and a socket in a temporary folder for the lamp
+socket. No hardware: nothing here opens a device.
 """
 
 import os
+import pathlib
+import signal
+import socket
+import stat
+import tempfile
 import threading
+import time
 import unittest
 
 from services.pi_services import mega_feed as mf
+from services.pi_services import power_lamp as pl
 
 
 class RecordingTap:
@@ -100,6 +109,346 @@ class MegaFeedTests(unittest.TestCase):
         self.assertEqual(tap.events[0][0], "linkdown")
         self.assertIn("cannot open", tap.events[0][1] + tap.events[0][2])
         self.assertEqual(len(calls), 2)
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class MegaEnd:
+    """A socket pair standing in for the Mega's port: ``fd`` is what mega_feed holds, ``mega`` plays the Mega."""
+
+    def __init__(self) -> None:
+        self.ours, self.mega = socket.socketpair()
+        self.mega.settimeout(2)
+        self.fd = self.ours.fileno()
+        self.pending = b""
+
+    def line(self) -> str:
+        while b"\n" not in self.pending:
+            chunk = self.mega.recv(64)
+            if not chunk:
+                raise AssertionError("closed")
+            self.pending += chunk
+        text, self.pending = self.pending.split(b"\n", 1)
+        return text.decode()
+
+    def nothing(self, wait: float = 0.2) -> bool:
+        self.mega.settimeout(wait)
+        try:
+            self.mega.recv(64)
+            return False
+        except socket.timeout:
+            return True
+        finally:
+            self.mega.settimeout(2)
+
+    def close(self) -> None:
+        self.ours.close()
+        self.mega.close()
+
+
+class ParseReadyTests(unittest.TestCase):
+    def test_firmware_names_and_versions(self) -> None:
+        self.assertEqual(mf.parse_ready("READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31"), ("kitt_mega", 1))
+        self.assertEqual(mf.parse_ready("READY mega_io B1 pin 24 power 33 32 31"), ("mega_io", None))
+        self.assertEqual(mf.parse_ready("READY rfid_reader_mega"), ("rfid_reader_mega", None))
+        self.assertIsNone(mf.parse_ready("OCC B1 CLEAR"))
+
+
+HELLO = "READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31"
+
+
+class LampRelayTests(unittest.TestCase):
+    """The relay after the Mega has said what it runs (a READY line for this port opening)."""
+
+    def setUp(self) -> None:
+        self.mega = MegaEnd()
+        self.tap = RecordingTap()
+        self.clock = FakeClock()
+        self.relay = mf.LampRelay(self.tap, clock=self.clock, hello_wait_s=30)
+        self.relay.port_open(self.mega.fd)
+        self.relay.mega_line(HELLO)
+
+    def tearDown(self) -> None:
+        self.relay.port_closed()
+        self.mega.close()
+
+    def test_lamp_letters_are_written_and_nothing_else(self) -> None:
+        self.assertTrue(self.relay.letter("G"))
+        self.assertEqual(self.mega.line(), "G")
+        for junk in ("X", "", "GG", "?", "<1>", "g", "\x00"):
+            self.assertFalse(self.relay.letter(junk), junk)
+        self.assertTrue(self.mega.nothing())
+
+    def test_each_heartbeat_is_written_but_tapped_once(self) -> None:
+        for _ in range(3):
+            self.relay.letter("G")
+        self.assertEqual([self.mega.line() for _ in range(3)], ["G", "G", "G"])
+        self.assertEqual([e for e in self.tap.events if e[0] == "tx"], [("tx", "G", "track-power lamp")])
+        self.assertTrue(self.relay.mega_line("OK green"))
+        self.assertFalse(self.relay.mega_line("OK green"))   # the reply to a heartbeat: shown once
+        self.assertTrue(self.relay.mega_line("OK red"))
+        self.assertTrue(self.relay.mega_line("TAG 0A1B2C3D4E"))
+
+    def test_a_mega_restart_gets_the_current_letter_again(self) -> None:
+        self.relay.letter("B")
+        self.assertEqual(self.mega.line(), "B")
+        self.assertTrue(self.relay.mega_line(HELLO))
+        self.assertEqual(self.mega.line(), "B")
+        self.assertEqual(self.relay.firmware, ("kitt_mega", 1))
+
+    def test_a_stale_letter_is_not_sent_after_a_restart(self) -> None:
+        self.relay.letter("G")
+        self.assertEqual(self.mega.line(), "G")
+        self.clock.now += mf.FRESH_S + 1      # the client stopped sending: the Mega's watchdog showed unknown
+        self.relay.mega_line("READY kitt_mega 1")
+        self.assertTrue(self.mega.nothing())
+
+    def test_the_client_going_shows_unknown(self) -> None:
+        self.relay.letter("G")
+        self.assertEqual(self.mega.line(), "G")
+        self.relay.client_gone()
+        self.assertEqual(self.mega.line(), "F")
+        self.relay.client_gone()                # no client: nothing more
+        self.assertTrue(self.mega.nothing())
+
+    def test_a_bare_err_is_only_hidden_as_the_answer_to_a_question(self) -> None:
+        self.assertTrue(self.relay.mega_line("ERR"))            # nothing asked: passed on as it is
+        self.assertTrue(self.relay.mega_line("ERR checksum"))   # an RFID reader error is always shown
+
+    def test_firmware_without_a_lamp_gets_no_letters(self) -> None:
+        self.relay.mega_line("READY rfid_reader_mega")
+        self.relay.letter("G")
+        self.relay.letter("G")
+        self.assertTrue(self.mega.nothing())
+        refused = [e for e in self.tap.events if e[0] == "refused"]
+        self.assertEqual(len(refused), 1)
+        self.assertIn("rfid_reader_mega", refused[0][2])
+
+    def test_older_lamp_firmware_still_gets_letters(self) -> None:
+        self.relay.mega_line("READY mega_io B1 pin 24 power 33 32 31")
+        self.relay.letter("R")
+        self.assertEqual(self.mega.line(), "R")
+
+    def test_no_port_no_write_and_no_error(self) -> None:
+        self.relay.port_closed()
+        self.relay.letter("G")
+        self.relay.client_gone()
+        self.assertTrue(self.mega.nothing())
+
+    def test_letters_wait_for_the_ready_line_after_the_port_opens(self) -> None:
+        """A byte during the bootloader's wait after a reset can keep the sketch from starting, so nothing is
+        written until the Mega says what it runs; then the newest letter goes out at once."""
+        mega = MegaEnd()
+        tap = RecordingTap()
+        relay = mf.LampRelay(tap, clock=self.clock, hello_wait_s=30)
+        try:
+            relay.port_open(mega.fd)
+            self.assertTrue(relay.letter("G"))
+            relay.letter("B")
+            self.assertTrue(mega.nothing())
+            held = [e for e in tap.events if e[0] == "refused"]
+            self.assertEqual(len(held), 1)                    # said once, not for every heartbeat
+            self.assertIn("READY", held[0][2])
+            relay.mega_line(HELLO)
+            self.assertEqual(mega.line(), "B")
+        finally:
+            relay.port_closed()
+            mega.close()
+
+    def test_a_reopened_port_holds_letters_again(self) -> None:
+        self.relay.letter("G")
+        self.assertEqual(self.mega.line(), "G")
+        self.relay.port_closed()
+        self.relay.port_open(self.mega.fd)    # a USB glitch, or the port back after an upload
+        self.relay.letter("G")
+        self.assertTrue(self.mega.nothing())
+
+    def test_an_older_sketch_answering_the_question_is_not_a_reader_error(self) -> None:
+        mega = MegaEnd()
+        relay = mf.LampRelay(self.tap, hello_wait_s=0.05)
+        try:
+            relay.port_open(mega.fd)
+            self.assertEqual(mega.line(), "?")
+            self.assertFalse(relay.mega_line("ERR"))         # mega_io's reply to "?"
+            self.assertTrue(relay.mega_line("ERR checksum"))
+        finally:
+            relay.port_closed()
+            mega.close()
+
+    def test_the_firmware_is_asked_for_when_no_ready_line_came(self) -> None:
+        relay = mf.LampRelay(self.tap, hello_wait_s=0.05)
+        relay.port_open(self.mega.fd)
+        self.assertEqual(self.mega.line(), mf.HELLO_QUERY)
+        self.assertIn(("tx", "?", "ask which firmware runs"), self.tap.events)
+
+    def test_an_old_hello_timer_does_not_fire_into_a_reopened_port(self) -> None:
+        """The reopened port gets the same fd number; the first opening's timer must not ask on it."""
+        mega = MegaEnd()
+        relay = mf.LampRelay(self.tap, hello_wait_s=0.3)
+        try:
+            relay.port_open(mega.fd)
+            time.sleep(0.1)
+            relay.port_closed()                  # the link drops about 0.1 s after opening
+            relay.port_open(mega.fd)             # reopened: same fd; the old timer would fire 0.2 s from now
+            self.assertTrue(mega.nothing(0.25))  # nothing before this opening's own 0.3 s
+            self.assertEqual(mega.line(), "?")   # this opening's own question, once
+            self.assertTrue(mega.nothing(0.3))
+        finally:
+            relay.port_closed()
+            mega.close()
+
+    def test_closing_the_port_cancels_the_question(self) -> None:
+        mega = MegaEnd()
+        relay = mf.LampRelay(self.tap, hello_wait_s=0.05)
+        try:
+            relay.port_open(mega.fd)
+            relay.port_closed()
+            self.assertTrue(mega.nothing(0.2))
+        finally:
+            mega.close()
+
+    def test_the_firmware_is_not_asked_for_after_a_ready_line(self) -> None:
+        relay = mf.LampRelay(self.tap, hello_wait_s=0.1)
+        relay.port_open(self.mega.fd)
+        relay.mega_line("READY kitt_mega 1")
+        self.assertTrue(self.mega.nothing(0.3))
+
+
+class RecordingRelay:
+    def __init__(self) -> None:
+        self.letters = []
+        self.gone = 0
+
+    def letter(self, text: str) -> bool:
+        self.letters.append(text)
+        return True
+
+    def client_gone(self) -> None:
+        self.gone += 1
+
+
+class MainTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # main() installs its own SIGINT/SIGTERM handlers: put the test process's back afterwards.
+        saved = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+        self.addCleanup(lambda: [signal.signal(sig, handler) for sig, handler in saved.items()])
+
+    def test_a_lamp_socket_that_cannot_be_served_leaves_the_sensors_running(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            blocker = os.path.join(folder, "lamp.sock")
+            pathlib.Path(blocker).write_text("not a socket")
+            calls = []
+
+            def fake_run(path, baud, tap, stop, relay=None):
+                calls.append(relay)
+
+            original = mf.run
+            mf.run = fake_run
+            try:
+                code = mf.main(["--port", "/dev/fake", "--socket", os.path.join(folder, "tap.sock"),
+                                "--lamp-socket", blocker, "--duration", "0.01"])
+            finally:
+                mf.run = original
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [None])           # the feed still runs, read-only
+
+
+class LampServerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "lamp.sock")
+        self.relay = RecordingRelay()
+        self.server = mf.LampServer(self.path, self.relay)
+
+    def tearDown(self) -> None:
+        self.server.close()
+        self.dir.cleanup()
+
+    def test_a_lap_lamp_reaches_the_relay_and_leaving_shows_unknown(self) -> None:
+        self.server.start()
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+        lamp = pl.FeedLamp(self.path, heartbeat_s=30)
+        lamp.open()
+        self.assertTrue(wait_for(lambda: self.relay.letters[-1:] == ["F"]))
+        lamp.show("G")
+        self.assertTrue(wait_for(lambda: self.relay.letters[-1:] == ["G"]))
+        lamp.close()
+        self.assertTrue(wait_for(lambda: self.relay.gone == 1))
+        self.assertEqual(self.relay.letters[-1], "F")
+        self.assertTrue(set(self.relay.letters) <= set(pl.LAMP_LETTERS))
+
+    def test_a_second_client_is_turned_away(self) -> None:
+        self.server.start()
+        first = pl.connect_feed(self.path)
+        first.sendall(b"G\n")
+        self.assertTrue(wait_for(lambda: self.relay.letters == ["G"]))
+        second = pl.connect_feed(self.path)
+        try:
+            self.assertEqual(second.recv(16), b"BUSY\n")
+            self.assertEqual(second.recv(16), b"")
+        finally:
+            second.close()
+            first.close()
+        self.assertTrue(wait_for(lambda: self.relay.gone == 1))
+
+    def test_a_client_that_sends_a_long_line_is_dropped(self) -> None:
+        self.server.start()
+        client = pl.connect_feed(self.path)
+        try:
+            client.sendall(b"x" * (mf.CLIENT_MAX_BYTES + 10))
+            self.assertTrue(wait_for(lambda: self.relay.gone == 1))
+        finally:
+            client.close()
+
+    def test_a_stale_socket_is_replaced_and_a_live_one_is_not(self) -> None:
+        stale = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        stale.bind(self.path)
+        stale.close()                           # the file stays, nobody listens
+        self.server.start()
+        other = mf.LampServer(self.path, RecordingRelay())
+        with self.assertRaises(OSError):
+            other.start()                       # a second mega_feed must not steal the lamp
+
+    def test_a_file_that_is_not_a_socket_is_left_alone(self) -> None:
+        pathlib.Path(self.path).write_text("keep me")
+        with self.assertRaises(OSError):
+            self.server.start()
+        self.assertEqual(pathlib.Path(self.path).read_text(), "keep me")
+        os.unlink(self.path)
+
+
+class RunWithLampTests(unittest.TestCase):
+    def test_letters_go_out_on_the_port_the_feed_reads(self) -> None:
+        mega = MegaEnd()
+        tap, stop = RecordingTap(), threading.Event()
+        relay = mf.LampRelay(tap, hello_wait_s=30)
+
+        def open_fn(path: str, baud: int) -> int:
+            return os.dup(mega.fd)
+
+        runner = threading.Thread(target=mf.run, args=("/dev/fake", 115200, tap, stop, open_fn, 0.01, relay),
+                                  daemon=True)
+        runner.start()
+        try:
+            self.assertTrue(wait_for(lambda: any(e[0] == "open" for e in tap.events)))
+            relay.letter("G")
+            self.assertTrue(mega.nothing())       # held: the Mega has not said what it runs
+            mega.mega.sendall(b"READY kitt_mega 1 occ B1:24\r\nOK green\r\nOCC B1 CLEAR\r\n")
+            self.assertTrue(wait_for(lambda: ("rx", "OCC B1 CLEAR", "") in tap.events))
+            self.assertEqual(mega.line(), "G")    # sent once the READY line was read
+            relay.letter("R")
+            self.assertEqual(mega.line(), "R")
+            self.assertIn(("rx", "READY kitt_mega 1 occ B1:24", ""), tap.events)
+        finally:
+            stop.set()
+            runner.join(3)
+            mega.close()
 
 
 if __name__ == "__main__":
