@@ -76,7 +76,8 @@ stage_date = "2026-12-11"
 evidence = "kitt_mega 1 flashed by Mom on the owner's yes; it printed its READY line and OCC B1 once a second"
 notes = [
     "/dev/ttyACM0. Owner: ONLY ONE MEGA FOR NOW.",
-    "Powered from the Pi's USB today. Owner 2026-12-12: each Arduino gets its own power supply (psu_mega); USB stays for data.",
+    "Powered from the Pi's USB, and it stays USB-powered until the owner says to switch (owner 2026-12-12).",
+    "Pending, tracked by Mom: the owner wants the Arduinos to have their own power supplies (psu_mega), but not yet.",
 ]
 
 [[items]]
@@ -217,11 +218,14 @@ kind = "power"
 board = "none"
 stage = "planned"
 notes = [
-    "Owner 2026-12-12: the Arduinos get their own power supplies; USB stays for data (memory: arduino-own-power).",
+    "Owner 2026-12-12: the Arduinos will get their own power supplies (memory: arduino-own-power).",
+    "PENDING the owner's go-ahead: \"usb to the mega should be power still too. dont change that until you are told.\"",
+    "Until then the Mega stays powered from the Pi's USB. Mom tracks the switch-over on the family page.",
     "Mega 2560 inputs (Arduino docs): barrel jack or VIN, 7-12 V recommended, through the on-board regulator; or a",
     "regulated 5 V into the 5V pin, which bypasses the regulator and the USB/VIN switch-over, so check it with USB connected.",
     "One per Arduino: add another psu_<board> item when each new board (lift, fridge, ...) is added.",
 ]
+on_hold = "pending the owner's go-ahead (2026-12-12): the Mega stays USB-powered until told to switch"
 confirm = [
     "Mega power supply: which input, the barrel jack/VIN (7-12 V) or a regulated 5 V into the 5V pin?",
     "Mega power supply: what rating (volts and amps)? It must cover the Mega plus everything powered from its 5 V.",
