@@ -28,13 +28,14 @@ CW/CCW as in `occupancy.toml` (seen from above, north up): CW runs T1, north, T2
 ### Equipment tags
 
 Each LED gets a tag in the owner's pattern `L-<blocks>-<turnout>-<CW|CCW>-<colour>-<nn>` (Equipment Tags, 2026-12-12).
-The T2 head P tags are final; the other head P tags apply the same rule (blocks = the blocks the move enters) and wait
-for Equipment Tags to confirm. Head L tags wait for the owner to say which blocks a head L lists.
+The head P tags below are final (blocks = the blocks the move enters; directions confirmed by Equipment Tags), except
+that only `G` came from the owner: the `Y` and `R` colour letters wait for the owner's OK. Head L tags wait for the
+owner to say which blocks a head L lists.
 
 | Head | Green | Yellow | Red |
 |---|---|---|---|
 | T1 P (CW, into B3/B4) | `L-B3-B4-T1-CW-G-01` | `L-B3-B4-T1-CW-Y-01` | `L-B3-B4-T1-CW-R-01` |
-| T2 P (CCW, into B3/B4), **final** | `L-B3-B4-T2-CCW-G-01` | `L-B3-B4-T2-CCW-Y-01` | `L-B3-B4-T2-CCW-R-01` |
+| T2 P (CCW, into B3/B4) | `L-B3-B4-T2-CCW-G-01` | `L-B3-B4-T2-CCW-Y-01` | `L-B3-B4-T2-CCW-R-01` |
 | T3 P (CW, into B5/B6) | `L-B5-B6-T3-CW-G-01` | `L-B5-B6-T3-CW-Y-01` | `L-B5-B6-T3-CW-R-01` |
 | T4 P (CCW, into B5/B6) | `L-B5-B6-T4-CCW-G-01` | `L-B5-B6-T4-CCW-Y-01` | `L-B5-B6-T4-CCW-R-01` |
 | T1-T4 L | TBC | TBC | TBC |
