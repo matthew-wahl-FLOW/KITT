@@ -339,7 +339,7 @@ class CommandLineTests(unittest.TestCase):
 
         def fake_holders(port):
             self.holders_called.append(port)
-            return list(holders)
+            return list(holders(port) if callable(holders) else holders)
 
         remote_parent = self.remote_parent
 
@@ -386,7 +386,7 @@ class CommandLineTests(unittest.TestCase):
         t = self.fakes[0]
         self.assertEqual(t.sent, CLEAR + [sl.POWER_ON, sl.MUTE_OFF, sd.MOMENTUM, T0, T4, T8, T0] + STOP)
         self.assertTrue(t.opened and t.closed)
-        self.assertEqual(self.holders_called, ["/dev/ttyUSB0"])
+        self.assertEqual(self.holders_called, ["/dev/ttyUSB0", "/dev/ttyUSB0"])    # before the checklist, after open
         self.assertFalse(any(p.startswith("/dev") for p in self.opened_paths))
         self.assertIn("SUPERVISED DRIVE: this drives the real train", out)
         self.assertIn("CSB1 port: /dev/ttyUSB0 at 115200 baud", out)
@@ -466,6 +466,34 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("/dev/ttyUSB0 is held by chromium", err)
         self.assertEqual(self.holders_called, ["/dev/ttyUSB0"])
         self.assert_nothing_opened()
+
+    def test_port_opened_by_another_program_during_the_checklist_sends_nothing(self) -> None:
+        # Free when checked before the checklist; another program (no flock) opens it before the drive does.
+        # The check right after the exclusive open finds it: the port is closed again and nothing is sent.
+        calls = []
+
+        def holders(port):
+            calls.append(port)
+            if len(calls) == 1:
+                return []
+            self.assertTrue(self.fakes[0].opened)       # checked only once the port is held
+            self.assertEqual(self.fakes[0].sent, [])
+            return ["jmri"]
+
+        code, out, _ = self.run_cli(["N", "y", "y", "y", "y", "y"], extra=("--drive", "--port", "/dev/ttyUSB0"),
+                                    live_fake=sd.FakeCSB1, holders=holders)
+        self.assertEqual(code, 2)
+        self.assertEqual(self.holders_called, ["/dev/ttyUSB0", "/dev/ttyUSB0"])
+        t = self.fakes[0]
+        self.assertEqual(t.sent, [])
+        self.assertTrue(t.opened and t.closed)
+        self.assertIn("Link error: /dev/ttyUSB0 is also held by jmri, so the drive closed it again: close that "
+                      "program first.", out)
+        self.assertIn("The port was not opened; nothing was sent.", out)
+        self.assertFalse(any("Type ON" in p for p in self.prompts))
+        self.assertNotIn("STOP NOT CONFIRMED", out)
+        self.assertEqual(len(self.prompts), 6)          # name, mute, checklist: never asked for ON
+        self.assertIn("power_off_confirmed=n/a", self.drive_log.read_text())
 
     def test_refusals_before_anything_opens(self) -> None:
         cases = [
@@ -635,7 +663,10 @@ class CommandLineTests(unittest.TestCase):
 
     def test_live_transport_holds_the_approved_allowlist(self) -> None:
         # Built for real with a path that does not exist: building opens nothing.
-        t = sd.live_transport("/nonexistent/ttyKITT", 115200, 2.0)
+        w = sd.live_transport("/nonexistent/ttyKITT", 115200, 2.0)
+        self.assertIsInstance(w, sd.SoleOwnerPort)
+        self.assertIs(w._holders, sd.pr.port_holders)
+        t = w.inner
         self.assertIsInstance(t, dcc.SupervisedSerialTransport)
         self.assertEqual(t._allowed_commands, APPROVED_DRIVE_COMMANDS)
         self.assertTrue(t.armed)
@@ -705,6 +736,59 @@ class RefusalFunctionTests(unittest.TestCase):
 
 
 # ---- preflight ------------------------------------------------------------------------------------------
+
+
+class SoleOwnerPortTests(unittest.TestCase):
+    def make(self, holders):
+        inner = sd.FakeCSB1(sd.DRIVE_PLAN.commands, wait=lambda s: None)
+        seen = []
+
+        def listed(port):
+            seen.append((port, inner.opened))
+            return holders(port)
+
+        return sd.SoleOwnerPort(inner, "/dev/ttyKITT", listed), inner, seen
+
+    def test_no_other_holder_passes_everything_through(self) -> None:
+        port, inner, seen = self.make(lambda p: [])
+        port.open()
+        self.assertEqual(seen, [("/dev/ttyKITT", True)])       # checked after the open, not before
+        self.assertFalse(inner.closed)
+        port.send_command(sl.POWER_ON)
+        self.assertEqual(inner.sent, [sl.POWER_ON])
+        self.assertIsNotNone(port.read_line(0.1))
+        port.close()
+        self.assertTrue(inner.closed)
+
+    def test_another_holder_closes_the_port_and_raises(self) -> None:
+        port, inner, _ = self.make(lambda p: ["arduino", "jmri", "jmri"])
+        with self.assertRaises(dcc.TransportError) as ctx:
+            port.open()
+        self.assertEqual(str(ctx.exception), "/dev/ttyKITT is also held by arduino, jmri, so the drive closed it "
+                                             "again: close that program first")
+        self.assertTrue(inner.closed)
+        self.assertEqual(inner.sent, [])
+
+    def test_a_failing_holder_check_closes_the_port(self) -> None:
+        def broken(p):
+            raise OSError("cannot read /proc")
+
+        port, inner, _ = self.make(broken)
+        with self.assertRaises(OSError):
+            port.open()
+        self.assertTrue(inner.closed)
+        self.assertEqual(inner.sent, [])
+
+    def test_a_port_that_does_not_open_is_not_checked(self) -> None:
+        class NoPort(sd.FakeCSB1):
+            def open(self):
+                raise dcc.TransportError("device busy")
+
+        seen = []
+        port = sd.SoleOwnerPort(NoPort(sd.DRIVE_PLAN.commands), "/dev/ttyKITT", lambda p: seen.append(p) or [])
+        with self.assertRaises(dcc.TransportError):
+            port.open()
+        self.assertEqual(seen, [])
 
 
 class PreflightTests(unittest.TestCase):

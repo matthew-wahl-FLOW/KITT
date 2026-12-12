@@ -14,6 +14,8 @@ The owner approved it on 2026-12-11 with these limits, which are fixed in the co
 - No route, no EX-RAIL task, no turnout command. The drive never sets or moves a turnout.
 - Run it from a terminal at the layout. SSH, mosh, tmux and screen sessions are refused, and so is
   input or output that is not a terminal. There is no password.
+- `--checked` is refused: you type `Y` to every checklist item, and `ON` and `GO`, yourself. Nothing is
+  pre-typed.
 
 Code: `services/pi_services/supervised_drive.py`. Tests: `tests/unit/test_supervised_drive.py`.
 
@@ -39,6 +41,10 @@ Without `--port` the port and baud rate come from the dispatch map. Before anyth
 checks the refusals above and that no other program holds the CSB1 port. If another program holds it, the
 drive names it and stops: close it first.
 
+The check is made again right after the port opens. If a program opened the port while you were typing the
+checklist, the drive closes the port again before it sends anything and names that program. You see
+"The port was not opened; nothing was sent."
+
 While it runs, the drive holds the port alone (flock plus exclusive mode), so no other program, including a
 browser's Web Serial, can open it. KITT LINK shows every command and reply on the CSB1 link, treats the
 drive as a running lap, refuses to start a second one, and its **■ STOP LAP** button stops the drive.
@@ -57,7 +63,7 @@ drive as a running lap, refuses to start a second one, and its **■ STOP LAP** 
    4. You can see the whole oval from this keyboard.
    5. You can reach the track power cut. If you pull track power by hand, press Ctrl-C before you restore
       it: the CSB1 keeps the last speed.
-4. The port opens. Leftover tasks and speeds are cleared with track power off (`</ KILL ALL>`, `<!>`,
+4. The port opens and is checked again for other programs. Leftover tasks and speeds are cleared with track power off (`</ KILL ALL>`, `<!>`,
    momentum reset, `</ FREE 1>`), the same clear step as the supervised lap. A CSB1 restart is waited out.
 5. Type `ON`. Track power comes on and is checked for faults. Then the mute answer is sent.
 6. `<m 6313 120 56>` sets the lap's own momentum, so speed changes are gentle. If the CSB1 refuses it
@@ -74,8 +80,8 @@ drive as a running lap, refuses to start a second one, and its **■ STOP LAP** 
 | Up or `+` | One notch (4 steps) faster. At most one notch per second: extra presses are dropped, not saved up. |
 | Down or `-` | One notch slower, at once. |
 | SPACE or `0` | Speed 0. The train eases to a stop through momentum. Track power stays on. |
-| Enter | "Still watching". Sends nothing; resets the attention timer. |
-| `q` | Finish: speed 0, wait until the CSB1 reports step 0 plus 1 s, then the stop sequence. |
+| Enter | "Still watching". Sends nothing; resets the attention timer. Use it to show you are watching. |
+| `q` | Finish: speed 0, wait until the CSB1 reports step 0 plus 1 s, then the stop sequence. If step 0 is not reported within 3 s of the speed-0 answer, the stop sequence runs anyway. |
 | Ctrl-C | Emergency stop: the stop sequence at once, track power off. |
 
 A terminal cannot see a key being released, so there is no hold-to-run. Ctrl-S, Ctrl-Q, Ctrl-\\ and
@@ -103,11 +109,12 @@ every path once the port is open:
 
 Timers:
 
-- Moving with no Enter and no speed key for 15 s: the terminal beeps. At 20 s the train eases to speed 0
-  with power on; press Up to carry on.
+- Moving with no Enter and no key that changed the speed for 15 s: the terminal beeps. At 20 s the train
+  eases to speed 0 with power on; press Up to carry on. Up at the top speed, or an extra Up within a second,
+  does not count: press Enter to show you are watching.
 - Speed 0 sent but the CSB1 still reports a step above 0 after 25 s with no key: the stop sequence runs.
 - 5 min at speed 0: the drive finishes.
-- 10 min in all: the drive finishes. No speed-ups in the last 30 s.
+- 10 min from GO: the drive finishes. No speed-ups in the last 30 s.
 
 Output to the terminal never holds up the drive: if the terminal stops reading, lines are dropped, not
 waited for.

@@ -8,9 +8,9 @@ How to run it, the limits and the power-cut drill: docs/supervised-drive.md.
 
 --simulate runs everything against an in-process stand-in for the CSB1 (FakeCSB1) and never opens a port or
 device. A live drive opens the CSB1 port through live_transport(), the only place in this module that builds
-a real link: exact commands only (DRIVE_PLAN.commands), the port held exclusively (flock plus TIOCEXCL), and
-every command and reply copied to KITT LINK. A live drive also listens for KITT LINK's MUTE button, as the
-supervised lap does.
+a real link: exact commands only (DRIVE_PLAN.commands), the port held exclusively (flock plus TIOCEXCL), a
+second check right after the open that no other program already has the port, and every command and reply
+copied to KITT LINK. A live drive also listens for KITT LINK's MUTE button, as the supervised lap does.
 
 What a run does, in order:
 
@@ -21,7 +21,9 @@ What a run does, in order:
    the CSB1 port.
 2. Preflight: your name, the mute question and five checklist items, one at a time. Nothing is pre-typed:
    you type every answer yourself, and so for ON and GO.
-3. The same start as the supervised lap (SupervisedLap._power_on): a CSB1 restart is waited out, leftover
+3. The port opens. If another program also has it open (it opened the port during the checklist), the port
+   is closed again and nothing is sent.
+   Then the same start as the supervised lap (SupervisedLap._power_on): a CSB1 restart is waited out, leftover
    tasks and speeds are cleared with track power off, you type ON, power comes on and is checked, then the
    mute answer is sent.
 4. <m 6313 120 56> sets the lap's own momentum (myAutomation.ino). A <X> refusal stops here.
@@ -999,16 +1001,56 @@ def _site(args) -> Tuple[str, int, float]:
     return port, baud, dmap.site.command_timeout_s
 
 
-def live_transport(port: str, baud: int, command_timeout_s: float):
+class SoleOwnerPort:
+    """Wraps the drive's serial link: after the exclusive open, checks that no other program has the port.
+
+    The first holder check runs before the checklist, minutes before the port opens. A program that opens
+    the port in that gap and does not use flock (DecoderPro, a serial monitor, a browser's Web Serial) is
+    not shut out by the drive's flock, and TIOCEXCL refuses only opens made after it is set. Once TIOCEXCL
+    is held nothing new can open the port, so a check right after the open closes the gap. If another
+    holder is found, the port is closed again and open() raises TransportError: nothing is sent."""
+
+    def __init__(self, inner, port: str, holders: Callable[[str], List[str]]) -> None:
+        self.inner = inner
+        self._port = port
+        self._holders = holders
+
+    def open(self) -> None:
+        self.inner.open()
+        try:
+            names = self._holders(self._port)
+        except BaseException:
+            self.inner.close()
+            raise
+        if names:
+            self.inner.close()
+            raise dcc.TransportError(f"{self._port} is also held by {', '.join(sorted(set(names)))}, so the "
+                                     "drive closed it again: close that program first")
+
+    def close(self) -> None:
+        self.inner.close()
+
+    def send_command(self, command: str) -> None:
+        self.inner.send_command(command)
+
+    def read_line(self, timeout: float) -> Optional[str]:
+        return self.inner.read_line(timeout)
+
+
+def live_transport(port: str, baud: int, command_timeout_s: float,
+                   holders: Optional[Callable[[str], List[str]]] = None) -> SoleOwnerPort:
     """The drive's real link to the CSB1, and the only place in this module that builds one.
 
     It takes only the drive's exact commands (DRIVE_PLAN.commands, approved by the owner on 2026-12-11),
-    opens the port exclusively (flock plus TIOCEXCL: no other program can open it while the drive runs), and
-    copies every command and reply to KITT LINK. Building it opens nothing: SupervisedDrive.run() opens it.
-    Its logger never writes to the terminal, so a stalled terminal cannot hold up a command."""
-    return dcc.SupervisedSerialTransport(port, baud, command_timeout_s, allowed_commands=DRIVE_PLAN.commands,
+    opens the port exclusively (flock plus TIOCEXCL: no other program can open it while the drive runs),
+    checks right after the open that no other program already had it open (SoleOwnerPort), and copies every
+    command and reply to KITT LINK. Building it opens nothing: SupervisedDrive.run() opens it. Its logger
+    never writes to the terminal, so a stalled terminal cannot hold up a command."""
+    holders = pr.port_holders if holders is None else holders
+    link = dcc.SupervisedSerialTransport(port, baud, command_timeout_s, allowed_commands=DRIVE_PLAN.commands,
                                          arm_live=True, exclusive=True, logger=quiet_log,
                                          tap=lt.LinkTap("csb1", program="lap_scheduler supervised --drive"))
+    return SoleOwnerPort(link, port, holders)
 
 
 def cmd_drive(args, *, environ=None, holders: Optional[Callable[[str], List[str]]] = None) -> int:
@@ -1026,7 +1068,7 @@ def cmd_drive(args, *, environ=None, holders: Optional[Callable[[str], List[str]
     if why:
         _err(f"{why}. Nothing was opened.")
         return 2
-    return _drive(args, site)
+    return _drive(args, site, holders)
 
 
 def _banner(plan: DrivePlan, site: Optional[Tuple[str, int, float]]) -> None:
@@ -1059,8 +1101,10 @@ def _open_control(site) -> Optional[km.ControlListener]:
     return control
 
 
-def _drive(args, site: Optional[Tuple[str, int, float]]) -> int:
-    """One drive. ``site`` is (port, baud, timeout) for a live drive, or None for --simulate."""
+def _drive(args, site: Optional[Tuple[str, int, float]],
+           holders: Optional[Callable[[str], List[str]]] = None) -> int:
+    """One drive. ``site`` is (port, baud, timeout) for a live drive, or None for --simulate. ``holders``
+    lists the programs that have the port open; it is checked again right after the port opens."""
     live = site is not None
     plan = DRIVE_PLAN
     note = "" if live else " (Simulated.)"
@@ -1090,7 +1134,7 @@ def _drive(args, site: Optional[Tuple[str, int, float]]) -> int:
             return input(prompt)
 
         if live:
-            transport = live_transport(*site)
+            transport = live_transport(*site, holders=holders)
         else:
             transport = FakeCSB1(plan.commands)    # simulation: in-process, nothing is opened
         fd = sys.stdin.fileno()
