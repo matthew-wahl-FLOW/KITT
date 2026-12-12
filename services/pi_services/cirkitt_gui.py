@@ -231,6 +231,16 @@ def drawing_unavailable() -> str:
     return ""
 
 
+def build_export_allowed(model) -> Tuple[bool, str]:
+    """Build's Export writes wire lists and labels people wire from: never from an unreviewed draft."""
+    if model.wiring is None:
+        return False, "Nothing to build from."
+    if model.editing:
+        return False, ("SHOWING AN UNREVIEWED DRAFT: Export is off while editing. Switch Edit draft off to build "
+                       "from the repository files.")
+    return True, ""
+
+
 def fit_view(scene: Optional[cs.Scene], width: int, height: int) -> Tuple[float, Tuple[float, float]]:
     """(scale, offset) that fits the whole scene in width x height, centred."""
     if scene is None or scene.width <= 0 or scene.height <= 0 or width <= 0 or height <= 0:
@@ -609,7 +619,12 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
         build_note.set_markup((f'<span foreground="#B45309" weight="bold">{" ".join(draft)}</span> ' if draft else "")
                               + " ".join(rest) + f" Cut lengths include {cb.DEFAULT_SLACK:.0%} slack. Export writes "
                               f"{_escape(', '.join(cb.FILES))} ({labels} labels) into a folder you choose.")
-        export_button.set_sensitive(True)
+        allowed, why = build_export_allowed(model)
+        export_button.set_sensitive(allowed)
+        export_button.set_tooltip_text(why or None)
+        if not allowed:
+            build_note.set_markup(f'<span foreground="#C62828" weight="bold">{_escape(why)}</span> '
+                                  + build_note.get_label())
 
     def export(*_args) -> None:
         if model.wiring is None:

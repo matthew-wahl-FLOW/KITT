@@ -25,6 +25,7 @@ Text only: no GUI toolkit, no device. Python 3.11 compatible. Standard library o
 
 from __future__ import annotations
 
+import math
 import pathlib
 import tomllib
 from dataclasses import dataclass
@@ -147,7 +148,8 @@ def _number(raw: dict, key: str, where: str) -> Optional[float]:
     if key not in raw:
         return None
     value = raw[key]
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+    if (isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0
+            or not math.isfinite(value)):
         raise ModelError(f"{where}: {key} must be a number above 0")
     return float(value)
 
