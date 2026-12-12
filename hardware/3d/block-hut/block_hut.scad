@@ -7,23 +7,27 @@
 //   shell  the four walls: door opening, vents, cable notches, corner pins (lifts off for service)
 //   door   removable door panel over the Arduino's USB socket
 //   roof   roof with the tower curb and air opening
-//   tower  the three-fan cooling tower (hardware/3d/fan-tower)
+//   tower_casing, tower_stack, tower_guard
+//          the shared three-fan cooling tower (hardware/3d/common/fan_tower.scad, from the
+//          Central Control Enclosure session): print 1 casing, 3 stacks, 3 guards
 //   assembly / exploded / layout   previews with board stand-ins (not for printing)
 //
 // Units mm. Axes: x along the track (long side), y across, z up.
 // Origin: inside corner of the walls at the top face of the base plate.
 
 include <boards.scad>
-use <../fan-tower/fan_tower.scad>
+use <../common/fan_tower.scad>
 
 /* [Choices] */
-part     = "assembly";   // base | shell | door | roof | tower | assembly | exploded
+part     = "assembly";   // base | shell | door | roof | tower_casing | tower_stack | tower_guard | assembly | exploded | layout
 arduino  = "mega";       // mega | nano_every
 style    = "bungalow";   // bungalow | section_house | block_building  (owner picks, Q7)
 
 /* [Fans: CJY 12 V 0.12 A, 40 x 40 x 10 mm (owner, 2026-12-12)] */
-fan_size = 40;
-fan_thk  = 10;
+fan_size  = 40;
+fan_thk   = 10;
+fan_pitch = 32;    // screw spacing, standard for 40 mm fans: check on the real fan
+fan_hole  = 3.4;
 
 /* [Construction] */
 wall      = 2.4;   // shell wall
@@ -52,8 +56,8 @@ driver_bay_L = 34;
 drv_x = ard_x + ARD[0] + 6;
 
 electronics_L = drv_x + driver_bay_L;
-tower_L = tower_len(fan_size);
-tower_W = tower_wid(fan_size);
+tower_L = ft_len(fan_size);
+tower_W = ft_wid(fan_size) + 18;     // including the casing's bottom flange (9 mm each long side)
 
 inner_L = max(electronics_L, tower_L + 2 * (overhang + 4));
 inner_W = bay_d + MEGA_W + 5;
@@ -238,23 +242,22 @@ module roof_body() {
 }
 
 module roof() {
-    op = tower_opening(fan_size);
     cx = inner_L / 2; cy = inner_W / 2;
     difference() {
         union() {
             roof_body();
             // flat curb the tower bolts to
-            translate([cx - tower_L / 2 - 6, cy - tower_W / 2 - 6, 0]) cube([tower_L + 12, tower_W + 12, curb_h]);
+            translate([cx - tower_L / 2 - 2, cy - tower_W / 2 - 2, 0]) cube([tower_L + 4, tower_W + 4, curb_h]);
             // standing-seam ribs on a pitched metal roof
             if (style == "bungalow") for (x = [0 : 6 : outer_L]) translate([x - wall, -wall - overhang, 0])
                 rotate([90, 0, 90]) linear_extrude(0.8)
                     polygon([[0, eave_t], [outer_W / 2 + overhang, ridge_h], [outer_W + 2 * overhang, eave_t],
                              [outer_W + 2 * overhang, eave_t + 0.5], [outer_W / 2 + overhang, ridge_h + 0.5], [0, eave_t + 0.5]]);
         }
-        // air opening under the tower
-        translate([cx - op[0] / 2, cy - op[1] / 2, -1]) cube([op[0], op[1], curb_h + 2]);
-        // pilot holes for the tower's mounting screws (M2.5 self-tapping)
-        for (p = tower_mount_holes(fan_size)) translate([cx + p[0], cy + p[1], curb_h - 8]) cylinder(h = 8.1, d = 2.1, $fn = 16);
+        // air opening under the tower (the shared module's seat cut-out)
+        translate([cx, cy, -1]) linear_extrude(curb_h + 2) fan_tower_seat_cutout(fan_size);
+        // pilot holes for the tower's 4 x M3 self-tapping screws, at the module's bolt pattern
+        for (p = ft_base_holes(fan_size)) translate([cx + p[0], cy + p[1], curb_h - 8]) cylinder(h = 8.1, d = 2.6, $fn = 16);
         // holes for the shell's corner pins
         for (c = corners()) translate([c[0], c[1], -0.01]) cylinder(h = 3, d = 3.2, $fn = 20);
     }
@@ -269,7 +272,7 @@ module ghosts() {
 
 module tower_placed(z) {
     translate([inner_L / 2, inner_W / 2, z]) {
-        color("lightgray") fan_tower(fan_size, fan_thk);
+        fan_tower(fan_size, fan_thk, fan_pitch, fan_hole);
     }
 }
 
@@ -287,7 +290,9 @@ if (part == "base")      base();
 else if (part == "shell") shell();
 else if (part == "door")  door();
 else if (part == "roof")  roof();
-else if (part == "tower") fan_tower(fan_size, fan_thk);
+else if (part == "tower_casing") fan_tower_part("casing", fan_size, fan_thk, fan_pitch, fan_hole);
+else if (part == "tower_stack")  fan_tower_part("stack", fan_size, fan_thk, fan_pitch, fan_hole);
+else if (part == "tower_guard")  fan_tower_part("guard", fan_size, fan_thk, fan_pitch, fan_hole);
 else if (part == "exploded") assembly(25);
 else if (part == "layout") { color("gray") base(); ghosts(); }
 else assembly(0);

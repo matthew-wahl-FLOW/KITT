@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p stl img
-for part in base shell door roof tower; do
+for part in base shell door roof tower_casing tower_stack tower_guard; do
     echo "== $part"
     openscad -o "stl/block_hut_${part}.stl" -D "part=\"$part\"" "$@" block_hut.scad 2>&1 | grep -E 'ECHO|WARNING|ERROR' || true
 done
