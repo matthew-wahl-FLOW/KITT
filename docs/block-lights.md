@@ -130,8 +130,7 @@ supply −  ───── BD20 terminal 1 (GND) ── Mega GND (already joine
 ### Lights 2 and 3: Mega pins
 
 Each pin → resistor → LED anode, cathode → Mega GND. **The owner has not yet chosen between direct Mega pins
-and a PCA9685 board** (below). If direct, these are the pins agreed with the Pin Map session (light 2 / light 3;
-D30 is being settled with the enclosure fans):
+and a PCA9685 board** (below). If direct, these are the pins agreed with the Pin Map session (light 2 / light 3):
 
 | Block | Light 2 | Light 3 |
 |---|---|---|
@@ -143,8 +142,7 @@ D30 is being settled with the enclosure fans):
 | B6 south bypass | D30 | D49 |
 
 In Arduino numbers (as `kitt_mega`'s READY line lists them): 54–61, 22, 23, 30, 49. They stay off the
-temperature bar (D2–D13), I2C (D20, D21), the last PWM pins D44–D46 (kept for the elevator motor), A13 (offered
-to the turnout stop lights), EPICAC's SPI hold (D50–D53) and every proposed detector, IR, fridge, lift and
+temperature bar (D2–D13), I2C (D20, D21), the last PWM pins D44–D46 (kept for the elevator motor), A13 (the turnout stop lights' OE line), A14 (proposed for the control enclosure's fans), A15, EPICAC's SPI hold (D50–D53) and every proposed detector, IR, fridge, lift and
 elevator pin. Pin Map's warning: direct pins leave only about 6 Mega pins spare for the lift, elevator and
 fridge actuators.
 
@@ -173,5 +171,4 @@ head with three LED holes in a horizontal row, numbered 1 2 3, with the block la
 - `kitt_mega` support and the `mega_feed` hook (Mega Firmware session). Flashing needs the owner's yes in
   the flashing session.
 - The Mega supply's model and voltage (owner), then R1 for light 1.
-- D30 (B6 light 2) is also proposed for the enclosure fans; Pin Map is settling it (direct pins only).
 - LED kit details (Amazon B073QMYKDM): diameter, forward voltage, rated current.
