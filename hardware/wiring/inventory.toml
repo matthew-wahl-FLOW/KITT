@@ -29,6 +29,15 @@
 # "proposed" (this file's suggestion, not wired, not in any sketch).
 # needs: pins still to find, e.g. { uart_rx = 5 }, for devices that do not fit or are not counted yet.
 # draw_ma: worst-case 5 V current, only when known from a datasheet or a measurement.
+#
+# Procurement (owner 2026-12-12; `--shopping` prints the list). Worked out, never typed:
+#   acquired = stage acquired or later; on hold = `on_hold` says why; to buy = planned, with a
+#   part_choice the owner confirmed (choice_confirmed = who and when) and no `confirm` question left;
+#   outstanding = everything else that is planned. NEVER suggest buying a part that is not confirmed.
+# part_choice: the exact part (maker, model, listing). confirm: the questions the owner must answer first.
+# source, price: a candidate source and the price seen (with the date), only for a part that is to buy.
+# i2c: the 7-bit I2C addresses the item uses or holds on the Mega's bus (D20/D21), e.g. ["0x40"]. Two items
+# with the same address is a CONFLICT; the item must also claim D20/D21.
 
 schema_version = 1
 sketch = "firmware/arduino/kitt_mega/kitt_mega.ino"   # the Mega's one sketch (PR 64), checked against `firmware` pins
@@ -65,7 +74,11 @@ board = "mega"
 stage = "confirmed"
 stage_date = "2026-12-11"
 evidence = "kitt_mega 1 flashed by Mom on the owner's yes; it printed its READY line and OCC B1 once a second"
-notes = ["/dev/ttyACM0, powered from the Pi's USB. Owner: ONLY ONE MEGA FOR NOW."]
+notes = [
+    "/dev/ttyACM0. Owner: ONLY ONE MEGA FOR NOW.",
+    "Powered from the Pi's USB today. Owner 2026-12-12 (go-ahead): it gets its own supply, psu_mega: an adapter on the mains power strip that feeds the CSB1.",
+    "Once the swap is done (a hardware step, with the owner's yes) its USB is for data only.",
+]
 
 [[items]]
 id = "sensor_shield"
@@ -80,6 +93,9 @@ notes = [
     "? Which of the BD20 and lamp wires plug into its 3-pin ports is not recorded.",
     "? How many G-V-S ports it has, and for which pins, is not recorded: a photo of the board would settle it.",
 ]
+confirm = [
+    "How many 3-pin (G-V-S) ports does the Sensor Shield v1.3 have, and for which pins? A photo of the board settles it.",
+]
 
 [[items]]
 id = "maestro"
@@ -93,6 +109,11 @@ notes = [
     "12 servo channels. Logic from USB or VIN 5-16 V; servo power on the corner header (memory: mini-maestro-servo-power).",
     "? Who commands it is not decided: USB from the Pi (no Mega pin) or TTL serial from the Mega (TX1, D18).",
 ]
+part_choice = "Pololu Mini Maestro 12-channel USB servo controller"
+confirm = [
+    "Is the Pololu Mini Maestro 12 already bought? (You asked how to power it on 2026-12-10.)",
+    "Should the Maestro take commands over USB from the Pi, or over serial from the Mega's pin 18?",
+]
 
 [[items]]
 id = "motor_shield"
@@ -102,6 +123,10 @@ device = "shield"
 board = "?"
 stage = "planned"
 notes = ["? In the BOM \"for locomotives\". Whether it is bought, and what it is for, is not recorded."]
+part_choice = "DCC-EX EX-MotorShield8874"
+confirm = [
+    "Is the EX-MotorShield8874 in the BOM already bought, and what is it for?",
+]
 
 [[items]]
 id = "pca9685_led1"
@@ -110,6 +135,7 @@ kind = "board"
 device = "pca"
 board = "mega"
 stage = "planned"
+i2c = ["0x40"]
 pins = [
     { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
     { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
@@ -118,6 +144,8 @@ notes = [
     "Drafted in kitt/layouts/oval-4x8/block_signals.toml. kitt_mega keeps D20/D21 free for them.",
     "? Owner 2026-12-10: lights for block status are not included for now. Kept here so their pins stay free.",
 ]
+part_choice = "PCA9685 16-channel PWM board"
+on_hold = "owner 2026-12-10: lights for block status are not included for now"
 
 [[items]]
 id = "pca9685_led2"
@@ -126,6 +154,7 @@ kind = "board"
 device = "pca"
 board = "mega"
 stage = "planned"
+i2c = ["0x41"]
 pins = [
     { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
     { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
@@ -134,6 +163,9 @@ notes = [
     "Drafted in kitt/layouts/oval-4x8/block_signals.toml. kitt_mega keeps D20/D21 free for them.",
     "? Owner 2026-12-10: lights for block status are not included for now. Kept here so their pins stay free.",
 ]
+part_choice = "PCA9685 16-channel PWM board"
+on_hold = "owner 2026-12-10: lights for block status are not included for now"
+
 [[items]]
 id = "esp32_nodes"
 title = "ESP32 subsystem controllers (lift, fridge, elevator)"
@@ -144,6 +176,9 @@ stage = "planned"
 notes = [
     "? firmware/README.md and firmware/{lift,fridge,elevator}_controller describe MicroPython ESP32 nodes.",
     "The owner's rule for now puts all sensor and light work on the Mega, so these are not counted on any board.",
+]
+confirm = [
+    "Are ESP32 nodes still planned for the lift, fridge and elevator, or does all their wiring go on the Mega?",
 ]
 
 # ---- power --------------------------------------------------------------------------------------
@@ -158,6 +193,9 @@ stage = "confirmed"
 stage_date = "2026-12-11"
 evidence = "powers the Pi, which runs every day"
 notes = ["? Model and rating not recorded."]
+confirm = [
+    "What are the Pi power supply's model and rating? (The Pi 5 wants 5.1 V 5 A for full USB power.)",
+]
 
 [[items]]
 id = "psu_csb1"
@@ -169,15 +207,46 @@ stage = "confirmed"
 stage_date = "2026-12-10"
 evidence = "the CSB1 ran supervised laps on it on 2026-12-10"
 notes = ["? Model and current rating not recorded."]
+confirm = [
+    "What are the CSB1 power supply's model and current rating? (If it is under 5 A, the CSB1's trip limit should be lowered to about 90% of it.)",
+]
+
+[[items]]
+id = "psu_mega"
+title = "Mega power supply (its own adapter, on the CSB1's mains strip)"
+kind = "power"
+board = "none"
+stage = "planned"
+notes = [
+    "Owner 2026-12-12 (go-ahead, replacing the earlier hold): the Arduinos have their own power supplies, not the Pi's USB:",
+    "the test-table Mega now and every block Arduino on the full-size layout. USB for data only. Memory: arduino-own-power.",
+    "Its own adapter plugs into the mains power strip the CSB1 uses (not into the CSB1's 12 V DC). The physical swap is a hardware step and needs the owner's yes.",
+    "Mega 2560 inputs (Arduino docs): barrel jack or VIN, 7-12 V recommended, through the on-board regulator; or a",
+    "regulated 5 V into the 5V pin, which bypasses the regulator and the USB/VIN switch-over, so check it with USB connected.",
+    "One per Arduino: add another psu_<board> item when each new board (lift, fridge, ...) is added.",
+]
+confirm = [
+    "Mega power supply: which input, the barrel jack/VIN (7-12 V) or a regulated 5 V into the 5V pin?",
+    "Mega power supply: what rating (volts and amps)? It must cover the Mega plus everything powered from its 5 V.",
+    "Mega power supply: which model?",
+]
 
 [[items]]
 id = "psu_acc"
-title = "Accessory supply (servos, signals)"
+title = "5 V driver and servo supply (LED driver boards, servos)"
 kind = "power"
 board = "none"
 device = "psu_acc"
 stage = "planned"
-notes = ["? Voltage and rating not chosen. The Maestro's servo power would come from it."]
+notes = [
+    "Owner 2026-12-12: LED driver boards (PCA9685s) and servos on their own 5 V supply, not the Arduinos' (memory: arduino-own-power).",
+    "Feeds the PCA9685s' V+ (LED power) and the Maestro's servo header. Its ground joins the Arduino's ground.",
+    "Sized from the loads once they are chosen: about 36 turnout lamps, the signal and EPICAC lights, and the servos' stall current.",
+]
+confirm = [
+    "5 V supply for the LED boards and servos: what current rating? (Servo stall currents set most of it.)",
+    "5 V supply for the LED boards and servos: which model?",
+]
 
 [[items]]
 id = "estop"
@@ -187,6 +256,9 @@ board = "none"
 device = "estop"
 stage = "planned"
 notes = ["? Whether one is fitted is not recorded. docs/SAFETY.md requires a tested e-stop before full-size live runs."]
+confirm = [
+    "Is an emergency stop fitted? Where is it, and what should it cut?",
+]
 
 # ---- track-power lamp (on the Mega) -------------------------------------------------------------
 
@@ -244,6 +316,10 @@ notes = [
     "Earlier, while wired (2026-12-09/10): kitt_mega reported OCC B1 OCCUPIED with no loco on B1, even with fewer wraps.",
     "Uncommissioned in occupancy.toml (PR 75). Open: B5/B6 shorts fixed? Does B1's red rail have its own feed?",
 ]
+confirm = [
+    "Are the B5/B6 shorts fixed?",
+    "Does B1's red (inside) rail have its own bus feed?",
+]
 
 [[items]]
 id = "det_b2"
@@ -254,6 +330,10 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D25", role = "digital-in", item_pin = "OUT", pullup = true, assigned = "proposed" }]
 notes = ["? Detector type not chosen (BD20 like B1?). Owner 2026-12-11: the test track has none for now."]
+confirm = [
+    "Which detector for blocks B2-B6: more NCE BD20s like B1? Do you have any spare?",
+    "Detectors for B2-B6 on the test track now, or only on the full-size layout? (2026-12-11: the test track has none for now.)",
+]
 
 [[items]]
 id = "det_b3"
@@ -264,6 +344,10 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D26", role = "digital-in", item_pin = "OUT", pullup = true, assigned = "proposed" }]
 notes = ["? Detector type not chosen (BD20 like B1?). Owner 2026-12-11: the test track has none for now."]
+confirm = [
+    "Which detector for blocks B2-B6: more NCE BD20s like B1? Do you have any spare?",
+    "Detectors for B2-B6 on the test track now, or only on the full-size layout? (2026-12-11: the test track has none for now.)",
+]
 
 [[items]]
 id = "det_b4"
@@ -274,6 +358,10 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D27", role = "digital-in", item_pin = "OUT", pullup = true, assigned = "proposed" }]
 notes = ["? Detector type not chosen (BD20 like B1?). Owner 2026-12-11: the test track has none for now."]
+confirm = [
+    "Which detector for blocks B2-B6: more NCE BD20s like B1? Do you have any spare?",
+    "Detectors for B2-B6 on the test track now, or only on the full-size layout? (2026-12-11: the test track has none for now.)",
+]
 
 [[items]]
 id = "det_b5"
@@ -284,6 +372,10 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D28", role = "digital-in", item_pin = "OUT", pullup = true, assigned = "proposed" }]
 notes = ["? Detector type not chosen (BD20 like B1?). Owner 2026-12-11: the test track has none for now."]
+confirm = [
+    "Which detector for blocks B2-B6: more NCE BD20s like B1? Do you have any spare?",
+    "Detectors for B2-B6 on the test track now, or only on the full-size layout? (2026-12-11: the test track has none for now.)",
+]
 
 [[items]]
 id = "det_b6"
@@ -294,6 +386,11 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D29", role = "digital-in", item_pin = "OUT", pullup = true, assigned = "proposed" }]
 notes = ["? Detector type not chosen (BD20 like B1?). Owner 2026-12-11: the test track has none for now."]
+confirm = [
+    "Which detector for blocks B2-B6: more NCE BD20s like B1? Do you have any spare?",
+    "Detectors for B2-B6 on the test track now, or only on the full-size layout? (2026-12-11: the test track has none for now.)",
+]
+
 [[items]]
 id = "layout_detectors"
 title = "Full-size layout: block detectors, IR and RFID"
@@ -302,6 +399,9 @@ board = "mega"
 qty = "?"
 stage = "planned"
 notes = ["? The full-size track plan has no block list yet, so these cannot be counted. Each block needs one digital input."]
+confirm = [
+    "How many blocks, IR sensors and RFID readers will the full-size layout have? (Full-Size Layout Design session.)",
+]
 
 # ---- RFID ---------------------------------------------------------------------------------------
 
@@ -320,6 +420,11 @@ notes = [
     "Not connected yet (owner, 2026-12-11). kitt_mega reads it on Serial2 at 9600 baud; D16 (TX2) stays unconnected.",
     "? Reader TX on pin 17 or 19 (PR 62's sketch said 19): rfid_line_probe settles it.",
 ]
+part_choice = "Seeed Grove 125 kHz RFID reader"
+confirm = [
+    "Is the RFID reader's TX on Mega pin 17 or 19? (rfid_line_probe settles it.)",
+    "Keep the Grove 125 kHz reader, or switch to the SparkFun ID-12LA that was recommended?",
+]
 
 [[items]]
 id = "rfid_2"
@@ -330,6 +435,9 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D19", role = "serial-rx", item_pin = "TX", assigned = "proposed" }]
 notes = ["? Model not chosen (recommended: SparkFun ID-12LA with 16 mm 125 kHz button tags).", "occupancy.toml's direction pair DIR-1 (RFID-A, RFID-B) needs two readers on the test track."]
+confirm = [
+    "Which RFID reader model for readers 2-8: the SparkFun ID-12LA (recommended) or more Grove 125 kHz readers?",
+]
 
 [[items]]
 id = "rfid_3"
@@ -340,6 +448,10 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D15", role = "serial-rx", item_pin = "TX", assigned = "proposed" }]
 notes = ["? Model not chosen (recommended: SparkFun ID-12LA with 16 mm 125 kHz button tags).", "occupancy.toml's direction pair DIR-1 (RFID-A, RFID-B) needs two readers on the test track."]
+confirm = [
+    "Which RFID reader model for readers 2-8: the SparkFun ID-12LA (recommended) or more Grove 125 kHz readers?",
+]
+
 [[items]]
 id = "rfid_4_8"
 title = "RFID readers 4-8"
@@ -352,6 +464,10 @@ notes = [
     "Owner 2026-12-09: 6-8 readers throughout the layout. The Mega has three spare hardware UARTs, so readers 4-8 have no pin.",
     "See the capacity section of the report for the options.",
 ]
+confirm = [
+    "Which RFID reader model for readers 2-8: the SparkFun ID-12LA (recommended) or more Grove 125 kHz readers?",
+    "How should RFID readers 4-8 connect: an I2C-to-UART bridge (stays on one Mega), a second Mega, USB to the Pi, or RS-485?",
+]
 
 [[items]]
 id = "rfid_tags"
@@ -361,6 +477,9 @@ board = "?"
 qty = 4
 stage = "planned"
 notes = ["? Tag type not chosen (16 mm 125 kHz button tags recommended)."]
+confirm = [
+    "Which RFID tags: 16 mm 125 kHz button tags? Is there room under the CP 505972 car?",
+]
 
 # ---- IR sensors ---------------------------------------------------------------------------------
 
@@ -373,6 +492,9 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D34", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
 notes = ["Owner requirement: no throw of T1 or route through it without this sensor clear.", "? Sensor model not chosen."]
+confirm = [
+    "Which IR sensor for turnout foul and siding detection: a reflective module or a break-beam pair, and which model?",
+]
 
 [[items]]
 id = "ir_t2"
@@ -383,6 +505,9 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D35", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
 notes = ["Owner requirement: no throw of T2 or route through it without this sensor clear.", "? Sensor model not chosen."]
+confirm = [
+    "Which IR sensor for turnout foul and siding detection: a reflective module or a break-beam pair, and which model?",
+]
 
 [[items]]
 id = "ir_t3"
@@ -393,6 +518,9 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D36", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
 notes = ["Owner requirement: no throw of T3 or route through it without this sensor clear.", "? Sensor model not chosen."]
+confirm = [
+    "Which IR sensor for turnout foul and siding detection: a reflective module or a break-beam pair, and which model?",
+]
 
 [[items]]
 id = "ir_t4"
@@ -403,6 +531,10 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D37", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
 notes = ["Owner requirement: no throw of T4 or route through it without this sensor clear.", "? Sensor model not chosen."]
+confirm = [
+    "Which IR sensor for turnout foul and siding detection: a reflective module or a break-beam pair, and which model?",
+]
+
 [[items]]
 id = "ir_nb_w"
 title = "Bypass siding IR sensor IR-NB-W"
@@ -412,6 +544,9 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D38", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
 notes = ["From occupancy.toml [[siding_ir]].", "? Sensor model not chosen."]
+confirm = [
+    "Which IR sensor for turnout foul and siding detection: a reflective module or a break-beam pair, and which model?",
+]
 
 [[items]]
 id = "ir_nb_e"
@@ -422,6 +557,9 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D39", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
 notes = ["From occupancy.toml [[siding_ir]].", "? Sensor model not chosen."]
+confirm = [
+    "Which IR sensor for turnout foul and siding detection: a reflective module or a break-beam pair, and which model?",
+]
 
 [[items]]
 id = "ir_sb_w"
@@ -432,6 +570,9 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D40", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
 notes = ["From occupancy.toml [[siding_ir]].", "? Sensor model not chosen."]
+confirm = [
+    "Which IR sensor for turnout foul and siding detection: a reflective module or a break-beam pair, and which model?",
+]
 
 [[items]]
 id = "ir_sb_e"
@@ -442,6 +583,10 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D41", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
 notes = ["From occupancy.toml [[siding_ir]].", "? Sensor model not chosen."]
+confirm = [
+    "Which IR sensor for turnout foul and siding detection: a reflective module or a break-beam pair, and which model?",
+]
+
 [[items]]
 id = "spot_loop_exit"
 title = "Spot sensor: loop exit (SENSOR_LOOP_EXIT)"
@@ -450,6 +595,9 @@ board = "csb1"
 stage = "planned"
 pins = [{ board = "csb1", pin = "VPIN40", role = "vpin", item_pin = "OUT", assigned = "proposed" }]
 notes = ["ALIAS in kitt/ex-csb1/myAutomation.ino, never declared with SENSOR().", "? The owner's rule puts all sensors on the Mega: move it to a Mega input, or keep it on the CSB1?"]
+confirm = [
+    "Spot sensors (loop exit, staging exit, delivery exit): which sensor, and on the Mega or on the CSB1 (VPIN 40-42)?",
+]
 
 [[items]]
 id = "spot_staging_exit"
@@ -459,6 +607,9 @@ board = "csb1"
 stage = "planned"
 pins = [{ board = "csb1", pin = "VPIN41", role = "vpin", item_pin = "OUT", assigned = "proposed" }]
 notes = ["ALIAS in kitt/ex-csb1/myAutomation.ino, never declared with SENSOR().", "? The owner's rule puts all sensors on the Mega: move it to a Mega input, or keep it on the CSB1?"]
+confirm = [
+    "Spot sensors (loop exit, staging exit, delivery exit): which sensor, and on the Mega or on the CSB1 (VPIN 40-42)?",
+]
 
 [[items]]
 id = "spot_delivery_exit"
@@ -469,6 +620,9 @@ stage = "planned"
 pins = [{ board = "csb1", pin = "VPIN42", role = "vpin", item_pin = "OUT", assigned = "proposed" }]
 notes = ["ALIAS in kitt/ex-csb1/myAutomation.ino, never declared with SENSOR().", "? The owner's rule puts all sensors on the Mega: move it to a Mega input, or keep it on the CSB1?"]
 # ---- beer: load cell, fridge, lift, elevator ----------------------------------------------------
+confirm = [
+    "Spot sensors (loop exit, staging exit, delivery exit): which sensor, and on the Mega or on the CSB1 (VPIN 40-42)?",
+]
 
 [[items]]
 id = "loadcell"
@@ -482,6 +636,9 @@ pins = [
     { board = "mega", pin = "D43", role = "digital-out", item_pin = "PD_SCK", assigned = "proposed", label = "HX711 SCK" },
 ]
 notes = ["? Amplifier not chosen; the HX711 is the usual one and needs two digital pins."]
+confirm = [
+    "Which load cell (capacity) and amplifier for checking the beer on the car? (The HX711 is the usual amplifier.)",
+]
 
 [[items]]
 id = "fridge_door"
@@ -492,6 +649,9 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D47", role = "digital-in", item_pin = "OUT", pullup = true, assigned = "proposed" }]
 notes = ["From firmware/fridge_controller (ESP32 draft, kDoorSensorPin)."]
+confirm = [
+    "Which fridge door sensor (for example a reed switch or a microswitch)?",
+]
 
 [[items]]
 id = "fridge_dispense"
@@ -501,6 +661,9 @@ device = "fridge"
 board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "D48", role = "digital-in", item_pin = "OUT", pullup = true, assigned = "proposed" }]
+confirm = [
+    "Which sensor confirms a can was dispensed?",
+]
 
 [[items]]
 id = "fridge_stock"
@@ -511,6 +674,9 @@ board = "mega"
 qty = "?"
 stage = "planned"
 notes = ["Owner 2026-12-11: orders check fridge inventory. ? Sensor type and count not chosen."]
+confirm = [
+    "How should the fridge count the cans in stock, and with how many sensors?",
+]
 
 [[items]]
 id = "fridge_temp"
@@ -521,6 +687,9 @@ board = "mega"
 stage = "planned"
 needs = { analog = 1 }
 notes = ["? Type not chosen; the fridge draft only simulates temperature. Counted as one analog input until chosen."]
+confirm = [
+    "Which fridge temperature sensor?",
+]
 
 [[items]]
 id = "lift_limit_up"
@@ -530,6 +699,9 @@ device = "lift"
 board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "A8", role = "digital-in", item_pin = "SW", pullup = true, assigned = "proposed" }]
+confirm = [
+    "Which limit switches for the track lift?",
+]
 
 [[items]]
 id = "lift_limit_down"
@@ -539,6 +711,10 @@ device = "lift"
 board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "A9", role = "digital-in", item_pin = "SW", pullup = true, assigned = "proposed" }]
+confirm = [
+    "Which limit switches for the track lift?",
+]
+
 [[items]]
 id = "elevator_limit_top"
 title = "Elevator limit switch, top"
@@ -548,6 +724,9 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "A10", role = "digital-in", item_pin = "SW", pullup = true, assigned = "proposed" }]
 notes = ["? Switch contact (normally open or closed) not chosen."]
+confirm = [
+    "Which limit switches and e-stop button for the elevator?",
+]
 
 [[items]]
 id = "elevator_limit_bottom"
@@ -558,6 +737,9 @@ board = "mega"
 stage = "planned"
 pins = [{ board = "mega", pin = "A11", role = "digital-in", item_pin = "SW", pullup = true, assigned = "proposed" }]
 notes = ["? Switch contact (normally open or closed) not chosen."]
+confirm = [
+    "Which limit switches and e-stop button for the elevator?",
+]
 
 [[items]]
 id = "elevator_estop_in"
@@ -569,6 +751,9 @@ stage = "planned"
 pins = [{ board = "mega", pin = "A12", role = "digital-in", item_pin = "SW", pullup = true, assigned = "proposed" }]
 notes = ["? Switch contact (normally open or closed) not chosen."]
 # ---- actuators: board not decided (the owner's Mega rule covers sensors and lights) --------------
+confirm = [
+    "Which limit switches and e-stop button for the elevator?",
+]
 
 [[items]]
 id = "turnout_motors"
@@ -583,6 +768,9 @@ notes = [
     "? Type not chosen: DCC accessory, servo or pin (VIRTUAL_TURNOUT placeholders in myAutomation.ino).",
     "If servos: four Maestro channels. Every throw needs its IR foul sensor clear first.",
 ]
+confirm = [
+    "Which turnout motors: servos on the Maestro, DCC accessory decoders, or another kind?",
+]
 
 [[items]]
 id = "fridge_servo"
@@ -593,6 +781,9 @@ board = "?"
 stage = "planned"
 needs = { servo = 1 }
 notes = ["From firmware/fridge_controller (kServoPin). A Maestro channel if the Maestro drives it."]
+confirm = [
+    "Which servo for the fridge dispenser?",
+]
 
 [[items]]
 id = "fridge_relays"
@@ -603,6 +794,9 @@ board = "?"
 qty = 2
 stage = "planned"
 needs = { digital = 2 }
+confirm = [
+    "Which Peltier module, fan and relay board for the fridge?",
+]
 
 [[items]]
 id = "lift_drive"
@@ -614,6 +808,9 @@ qty = 3
 stage = "planned"
 needs = { digital = 3 }
 notes = ["? Motor type and driver not chosen. Needs its own safety review before it is wired (docs/sensor-pins.md)."]
+confirm = [
+    "Which motor, driver and relays for the track lift?",
+]
 
 [[items]]
 id = "elevator_drive"
@@ -625,6 +822,9 @@ qty = 2
 stage = "planned"
 needs = { digital = 1, pwm = 1 }
 notes = ["? Motor and driver not chosen. Counted as one PWM (enable) and one digital (direction)."]
+confirm = [
+    "Which motor and driver for the elevator?",
+]
 
 [[items]]
 id = "signal_heads"
@@ -635,3 +835,4 @@ board = "?"
 qty = 24
 stage = "planned"
 notes = ["Driven by the PCA9685s, so no Mega pins of their own. ? Owner 2026-12-10: not included for now."]
+on_hold = "owner 2026-12-10: lights for block status are not included for now"

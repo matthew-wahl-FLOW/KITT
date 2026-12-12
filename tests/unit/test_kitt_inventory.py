@@ -254,6 +254,88 @@ class RowTests(unittest.TestCase):
         self.assertEqual(uses["rfid_1"], "TX")
 
 
+class ProcurementTests(unittest.TestCase):
+    def test_acquired_follows_the_stage(self):
+        self.assertEqual(build(item(stage="acquired", stage_date="2026-12-11")).items[0].procurement, "acquired")
+
+    def test_planned_without_a_confirmed_choice_is_outstanding(self):
+        it = build(item(part_choice="Some IR sensor")).items[0]
+        self.assertEqual((it.procurement, it.confirmation), ("outstanding", "confirm first"))
+        self.assertTrue(it.questions)          # a default question, never silence
+
+    def test_confirmed_choice_is_to_buy(self):
+        it = build(item(part_choice="Pololu Mini Maestro 12", choice_confirmed="owner, 2026-12-12")).items[0]
+        self.assertEqual((it.procurement, it.confirmation, it.questions), ("to buy", "confirmed", ()))
+
+    def test_an_open_question_blocks_buying(self):
+        it = build(item(part_choice="X", choice_confirmed="owner, 2026-12-12", confirm=["Pin 17 or 19?"])).items[0]
+        self.assertEqual(it.procurement, "outstanding")
+
+    def test_on_hold(self):
+        it = build(item(on_hold="owner: not for now")).items[0]
+        self.assertEqual((it.procurement, it.questions), ("on hold", ()))
+
+    def test_price_on_an_unconfirmed_part_is_warned(self):
+        found = inv.check(build(item(part_choice="X", source="https://example.com", price="CAD 9")))
+        self.assertTrue(any("never suggest buying" in f.text for f in found))
+
+    def test_confirmed_without_a_part_is_an_error(self):
+        self.assertTrue(inv.failed(inv.check(build(item(choice_confirmed="owner")))))
+
+    def test_confirm_must_be_a_list(self):
+        with self.assertRaisesRegex(inv.InventoryError, "confirm"):
+            build(item(confirm="Which one?"))
+
+    def test_questions_are_listed_once_with_their_items(self):
+        data = build(item("a", confirm=["Which IR?"]), item("b", confirm=["Which IR?"]), item("c", on_hold="later"))
+        self.assertEqual(inv.open_questions(data), [("Which IR?", ["a", "b"])])
+
+    def test_real_file_buys_nothing_unconfirmed(self):
+        data = inv.load()
+        for it in data.items:
+            if it.procurement == "to buy":
+                self.assertTrue(it.part_choice and it.choice_confirmed and not it.confirm, it.id)
+            if it.stage == "planned" and it.procurement == "outstanding":
+                self.assertTrue(it.confirm, f"{it.id}: write the question for the owner")
+
+    def test_shopping_text_and_cli(self):
+        text = inv.shopping_text(inv.load())
+        for heading in ("TO BUY", "CONFIRM FIRST", "ON HOLD", "ACQUIRED"):
+            self.assertIn(heading, text)
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(inv.main(["--shopping"]), 0)
+        self.assertIn("never buy", out.getvalue())
+
+    def test_device_rows_carry_procurement(self):
+        row = next(r for r in inv.device_rows(inv.load()) if r["id"] == "rfid_1")
+        self.assertEqual((row["procurement"], row["confirmation"]), ("acquired", "confirm first"))
+
+
+class I2cTests(unittest.TestCase):
+    BUS = [pin("D20", "i2c-sda"), pin("D21", "i2c-scl")]
+
+    def test_same_address_twice_is_a_conflict(self):
+        found = inv.check(build(item("a", i2c=["0x40"], pins=self.BUS), item("b", i2c=["0x40"], pins=self.BUS)))
+        self.assertTrue(any(f.level == inv.CONFLICT and "0x40" in f.text for f in found))
+
+    def test_different_addresses_share_the_bus(self):
+        found = inv.check(build(item("a", i2c=["0x40"], pins=self.BUS), item("b", i2c=["0x58", "0x59"], pins=self.BUS)))
+        self.assertFalse(inv.failed(found), levels(found))
+
+    def test_address_needs_the_bus_pins(self):
+        self.assertTrue(inv.failed(inv.check(build(item(i2c=["0x40"])))))
+
+    def test_bad_address_is_refused(self):
+        for bad in ("0x80", "64", "0x03", 64):
+            with self.subTest(addr=bad), self.assertRaisesRegex(inv.InventoryError, "7-bit"):
+                build(item(i2c=[bad]))
+
+    def test_real_file_addresses(self):
+        data = inv.load()
+        self.assertEqual(data.item("pca9685_led1").i2c, (0x40,))
+        self.assertIn("0x41 pca9685_led2", inv.pin_map_text(data))
+
+
 class ModelTests(unittest.TestCase):
     def test_tables_cover_every_stage(self):
         self.assertEqual(set(inv.STAGE_LABELS), set(inv.STAGES))
