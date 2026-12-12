@@ -193,7 +193,7 @@ class MonitorState:
         """Why what the board says now cannot be seen, or "" while it can: usbmon is watching the
         CSB1's USB adapter, or a tapped program has the port open.
 
-        A program that opens the port itself (a browser's Web Serial throttle, JMRI, a terminal)
+        A program that opens the port itself (DecoderPro while programming, a browser, a terminal)
         talks to the board without passing through KITT's tap. Without usbmon its traffic is not
         seen, so the header must not present the last value seen as current."""
         if self.usb_watching(link):
@@ -281,9 +281,11 @@ def find_port_holders(dev_path: str, proc_root: str = "/proc") -> Tuple[List[Hol
     return holders, unreadable
 
 
-def is_jmri(holder: Holder) -> bool:
+def is_decoderpro(holder: Holder) -> bool:
+    """DecoderPro (used on the Pi only for programming decoders) holds the port. It runs under Java
+    from the JMRI install folder, so match the process name, the folder and the program name."""
     text = f"{holder.comm} {holder.cmdline}".lower()
-    return "java" in holder.comm.lower() or "jmri" in text or "decoderpro" in text or "panelpro" in text
+    return "java" in holder.comm.lower() or "jmri" in text or "decoderpro" in text
 
 
 def describe_holders(link: str, dev_path: str, holders: Sequence[Holder], unreadable: int,
@@ -295,8 +297,8 @@ def describe_holders(link: str, dev_path: str, holders: Sequence[Holder], unread
     parts, style = [], "green"
     for h in holders:
         name = h.comm or "?"
-        if is_jmri(h):
-            parts.append(f"JMRI ({name}) pid {h.pid}: traffic not visible")
+        if is_decoderpro(h):
+            parts.append(f"DecoderPro ({name}) pid {h.pid}: traffic not visible")
             style = "bold yellow"
         elif h.pid in tapped:
             parts.append(f"{tapped[h.pid] or name} pid {h.pid}: tapped")
@@ -982,7 +984,7 @@ def scan_holders(state: MonitorState, ports: Dict[str, str], proc_root: str = "/
     for link, dev in ports.items():
         holders, unreadable = find_port_holders(dev, proc_root)
         state.holders[link] = describe_holders(link, dev, holders, unreadable, state.tapped_pids[link])
-        state.untapped[link] = sorted({"JMRI" if is_jmri(h) else (h.comm or f"pid {h.pid}")
+        state.untapped[link] = sorted({"DecoderPro" if is_decoderpro(h) else (h.comm or f"pid {h.pid}")
                                        for h in holders if h.pid not in state.tapped_pids[link]})
         state.port_free[link] = not holders
         if link == "csb1" and state.usb is not None:

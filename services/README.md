@@ -3,14 +3,14 @@
 ## System Overview
 The `services/` directory holds Raspberry Pi automation services and shared Python
 libraries. These services coordinate the rail controller, sensors, and webapp without
-controlling motors directly. They use MQTT to exchange intent and state between the Pi,
-microcontrollers, and JMRI.
+controlling motors directly. They use MQTT to exchange intent and state between the Pi
+and microcontrollers. DecoderPro on the Pi is used only for programming decoders.
 
 ## Scope Breakdown
 - **Pi**: Runs the Python scaffolds for orchestration, sensor normalization, load cell
-  monitoring, dashboard output, and JMRI bridging.
+  monitoring, dashboard output, the dispatcher and KITT LINK.
 - **EX-CSB1/EX-RAIL**: Receives high-level dispatch intent from the Pi and owns real-time
-  train motion. Services only request actions through MQTT and JMRI.
+  train motion. Services only request actions through MQTT and KITT's dispatcher.
 - **Web app**: Serves orders, staff roster, and leaderboard updates that feed automation.
 - **Python automation**: Orchestrator, sensor gateway, load cell monitor, and dashboard
   simulation live here.
@@ -20,7 +20,8 @@ microcontrollers, and JMRI.
 
 ## Control Flow
 1. Webapp submits an order and publishes the `kitt/order/new` topic.
-2. Train orchestrator receives the order intent and plans a route for EX-RAIL/JMRI.
+2. Train orchestrator receives the order intent and plans a route for EX-RAIL (sending
+   the train command is not built yet; it will go through KITT's dispatcher, dry run by default).
 3. Sensor gateway and load cell monitor publish normalized state topics.
 4. Orchestrator updates order status and emits telemetry as checkpoints complete.
 
@@ -42,7 +43,6 @@ microcontrollers, and JMRI.
 
 ## Entry Points
 - `pi_services/train_orchestrator.py` - Command orchestration scaffold.
-- `pi_services/jmri_bridge.py` - JMRI command bridge scaffold.
 - `pi_services/sensor_gateway.py` - Sensor normalization scaffold.
 - `pi_services/loadcell_monitor.py` - Load cell monitoring scaffold.
 - `pi_services/display_dashboard.py` - Pi display dashboard scaffold.
@@ -52,7 +52,6 @@ Each module can be executed directly:
 
 ```bash
 python services/pi_services/train_orchestrator.py
-python services/pi_services/jmri_bridge.py
 python services/pi_services/sensor_gateway.py
 python services/pi_services/loadcell_monitor.py
 python services/pi_services/display_dashboard.py

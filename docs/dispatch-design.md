@@ -1,11 +1,10 @@
-# Dispatch Design (Pi dispatcher replacing JMRI command dispatch)
+# Dispatch Design (the Pi dispatcher, KITT's command path)
 
-Status: design and code, uncommitted, branch `feature/rfid-reader-jmri`. Dry-run only. No hardware
-was touched, and no live entry point exists yet.
+Status: design and code. Dry-run only. No hardware was touched, and no live entry point exists yet.
 
 ## 1. Decision and scope
 
-- JMRI stays on the Pi for DecoderPro programming only. It is no longer a command path.
+- DecoderPro on the Pi is used only for programming decoders. It is not a command path.
 - A Pi-side dispatcher receives a dispatch request, checks it against a dispatch map and the
   safety rules, and sends EX-RAIL start commands to the EX-CSB1 over USB serial.
 - Live operation on the full-size layout needs a sign-off, two-person approval, and e-stop access
@@ -148,17 +147,17 @@ port and track power".
   (section 12).
 - `SerialTransport` is inert unless armed. Its tests check this without opening a device.
 - Tests use only `DryRunTransport`, a fake clock, and temporary files. None writes to a real port.
-- A service stop is not an e-stop (docs/DEPLOYMENT_READINESS.md:252-254). The hardware e-stop is
+- A service stop is not an e-stop (docs/DEPLOYMENT_READINESS.md:231-233). The hardware e-stop is
   the stop that matters.
 
 ## 8. Verification of the design record
 
 Facts checked against the repo before writing:
 
-- Confirmed: services/README.md:12-13 says services request actions only through MQTT and JMRI.
+- Confirmed: services/README.md says services request actions through MQTT and KITT's dispatcher.
   The repo has no MQTT client for dispatch.
-- Confirmed: train_orchestrator.py:91-98 logs "Publishing JMRI command placeholder" and publishes
-  nothing. Its default siding is `siding-a` (line 136).
+- Confirmed: train_orchestrator.py logs that the train command is not built (it will go through
+  the dispatcher) and publishes nothing. Its default siding is `siding-a` (line 136).
 - Confirmed: api.py `POST /order` (lines 163-187) creates the order and returns the topic. It
   publishes nothing. The user defaults to `unknown` only when `user` is missing or blank (line 167).
   The malformed-JSON path was not read.
@@ -166,16 +165,16 @@ Facts checked against the repo before writing:
   or direction command, and sequence 201 had no DONE. Both are now fixed by the lap test
   (docs/lap-test.md): route 101 is at lines 76-82, sequence 201 at 87-117. No SENSOR() call declares
   aliases 40-42 (lines 18-20). POWEROFF is commented out inside AUTOSTART (line 159).
-- Confirmed: rfid_bridge.py has a termios reader and a JmriSink with `set_memory` and `set_sensor`.
-- Confirmed: DEPLOYMENT_READINESS.md:30 data flow, 146-148 (EX-CSB1 port), 250-251 (sensor
-  uncertainty defaults to STOP), 252-254 (safe stop), 73 (validate e-stop wiring).
+- Confirmed: rfid_bridge.py (open PR 20, not on main) has a termios reader. Its output side wrote to
+  a program KITT no longer uses and needs redoing before it merges.
+- Confirmed: DEPLOYMENT_READINESS.md:30 data flow, 135-137 (EX-CSB1 port), 229-230 (sensor
+  uncertainty defaults to STOP), 231-233 (safe stop), 70 (validate e-stop wiring).
   docs/SAFETY.md:22-23 and CONTRIBUTING.md:17-18 match the design.
 - Confirmed: deploy/udev/99-kitt-devices.rules:11 is commented out. `.gitignore:56` covers
-  `services/data/*.db*`. kitt-jmri.service has `WantedBy=kitt.target` (line 47) and no `Conflicts=`.
+  `services/data/*.db*`.
 - Confirmed: ROW plan names BEER_LOADING, BEER_UNLOADING and RIGHT_OF_WAY
   (kitt/ex-csb1/ROW_Yield_Test_Plan.md:41-43). ALLOWED_STATUSES is at services/orders/models.py:22.
-- Confirmed: jmri/jmri_bridge_config.md:22 maps `T4` to `kitt/turnout/4/state`. No turnout topic
-  exists in services/utils/mqtt_topics.py.
+- Confirmed: no turnout topic exists in services/utils/mqtt_topics.py.
 
 Corrections to the design record:
 
@@ -186,12 +185,11 @@ Corrections to the design record:
    not compile; they now set turnouts with CLOSE/THROW. The sketch was compiled against
    CommandStation-EX 5.6.6 for AVR at the time. It has since been built for the CSB1's ESP32 and
    flashed (lap-test.md, "Flashed build").
-3. Open question 16 says the RFID bridge reads through the JMRI JSON server. That is wrong. The
-   bridge reads the Mega's own USB serial port (`/dev/kitt/rfid0` by default, rfid_bridge.py:217).
-   It writes to JMRI over JSON. If JMRI is stopped, reads continue and JMRI writes fail with a
-   logged JmriError. The CSB1 port is separate.
+3. Open question 16 says the RFID bridge reads through another program's server. That is wrong.
+   The bridge reads the Mega's own USB serial port (`/dev/kitt/rfid0` by default, rfid_bridge.py:217).
+   The CSB1 port is separate.
 4. docs/SAFETY.md:11 is a checklist item (e-stop wiring is present and tested). It does not say the
-   hardware e-stop is the only verified stop. Cite DEPLOYMENT_READINESS.md:73 instead.
+   hardware e-stop is the only verified stop. Cite DEPLOYMENT_READINESS.md:70 instead.
 5. myConfig.h:9-10 says the automation starts with POWEROFF. The sketch does not, because line 112
    is commented out. The two disagree.
 6. README.md:122 says the target is CommandStation-EX v5.x. Recorded 2026-12-09: the board reports
@@ -236,8 +234,7 @@ New in this change:
 - No `ex_manifest.py` module. The manifest parser lives in `dispatch_map.py`.
 - No `ex_transport.py` or `serial_tty.py` module. Their contents are split between `dispatcher.py`
   and `dccex_serial.py`.
-- No changes to JMRI units, DEPLOYMENT_READINESS.md, services/README.md, jmri_bridge_config.md, the
-  webapp, or train_orchestrator.py. These are follow-up PRs, listed in the design record.
+- No changes to DEPLOYMENT_READINESS.md, services/README.md, the webapp, or train_orchestrator.py. These are follow-up PRs, listed in the design record.
 - No orders are changed. Destination names (open question 13) are needed before the orchestrator
   calls `enqueue`.
 
