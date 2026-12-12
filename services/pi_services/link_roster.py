@@ -136,11 +136,11 @@ def table_rows(roster: Dict[int, llo.RosterLoco]) -> List[Tuple[int, str, str, s
     """(id, name, model, road, TYPE, priority) per loco, by priority then id. No history and no
     source: those are in the side panel."""
     rows = []
-    for entry in sorted(roster.values(), key=lambda e: (llo.priority(e), e.id)):
+    for entry in sorted(roster.values(), key=lambda e: (llo.priority(e, on_delivery=True), e.id)):
         kind = llo.type_name(entry.type)
         if entry.type_changed_by:
             kind += " *"
-        rank = llo.priority_text(llo.priority(entry)) + (" *" if entry.loco_priority is not None else "")
+        rank = llo.rank_text(entry) + (" *" if entry.loco_priority is not None else "")
         rows.append((entry.id, entry.name or str(entry.id), entry.model or "not known yet", entry.road or "",
                      kind, rank))
     return rows
@@ -157,7 +157,7 @@ def card_lines(cab: int, entry: Optional[llo.RosterLoco], where: str, speed: str
         return [("ID", str(cab)), ("TYPE", llo.type_name("")), ("Priority", llo.priority_text(None)),
                 ("Model", "not on the roster"), ("Where", where or "unknown"), ("Speed", speed or "not reported")]
     lines = [("ID", str(entry.id)), ("Name", entry.name or "—"), ("TYPE", llo.type_name(entry.type)),
-             ("Priority", llo.priority_text(llo.priority(entry))), ("Model", entry.model or "not known yet"),
+             ("Priority", llo.rank_text(entry)), ("Model", entry.model or "not known yet"),
              ("Road", entry.road or "—"), ("Where", where or "unknown"), ("Speed", speed or "not reported")]
     if admin and entry.history is not None and entry.history.source:
         lines.append(("Source", entry.history.source))

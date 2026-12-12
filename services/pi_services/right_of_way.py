@@ -35,7 +35,8 @@ Rules (owner, 2026-12-10):
   not fitted yet: a missing or unknown reading counts as fouled, so no throw is planned and the
   train that needed it holds, with the reason.
 - **Head-on:** two trains heading towards each other. The lower-priority one (the higher number:
-  beer 1, freight 2, passenger 3, no type lowest) turns into the nearest free bypass between them and
+  beer 1 while on a delivery, freight 2, passenger 3, no type lowest; a beer train off a delivery ranks as
+  freight, owner 2026-12-12) turns into the nearest free bypass between them and
   holds until the other has passed. Equal priority: the one closer to a free passing place gives
   way; if that is equal or cannot be worked out, the lower loco number gives way. No free passing
   place between them: both hold.
@@ -99,9 +100,19 @@ def type_name(kind: Optional[str]) -> str:
 PROCEED, DIVERT, HOLD, WAIT = "proceed", "divert", "hold", "wait"
 
 
-def priority_of(kind: Optional[str]) -> Optional[int]:
-    """The priority of a train type word ("beer", "freight", "passenger"); None for no type."""
-    return TYPE_PRIORITY.get((kind or "").strip().lower())
+# Owner, 2026-12-12: a beer train ranks as beer only while on a delivery; otherwise at the lower of the beer
+# and freight priorities (link_locos.priority does the same with an admin's changes).
+OFF_ASSIGNMENT_TYPE = {"beer": "freight"}
+
+
+def priority_of(kind: Optional[str], on_delivery: bool = False) -> Optional[int]:
+    """The priority of a train type word ("beer", "freight", "passenger"); None for no type. A beer train
+    has beer priority only ``on_delivery``, else the lower of beer's and freight's."""
+    kind = (kind or "").strip().lower()
+    rank = TYPE_PRIORITY.get(kind)
+    if rank is not None and not on_delivery and kind in OFF_ASSIGNMENT_TYPE:
+        rank = max(rank, TYPE_PRIORITY[OFF_ASSIGNMENT_TYPE[kind]])
+    return rank
 
 
 def _rank(priority: Optional[int]) -> int:

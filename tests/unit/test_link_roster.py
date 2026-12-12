@@ -116,7 +116,7 @@ class CardAndTableTests(TempData):
         entry = self.roster()[6313]
         lines = dict(lr.card_lines(6313, entry, "B2 east curve", "22/126 FWD"))
         self.assertEqual(lines["TYPE"], "PRECIOUS CARGO")
-        self.assertEqual(lines["Priority"], "1 (highest)")
+        self.assertEqual(lines["Priority"], "2 (1 on a delivery)")
         self.assertEqual((lines["Model"], lines["Road"]), ("EMD SD40-2", "EMDX"))
         self.assertEqual((lines["Where"], lines["Speed"]), ("B2 east curve", "22/126 FWD"))
         self.assertNotIn("Source", lines)
@@ -207,7 +207,7 @@ class PriorityReassignmentTests(TempData):
         self.assertIn("audit", message)
         self.assertFalse(self.overrides.exists())
         self.assertFalse(llo.set_type_priority("beer", 3, WHO, **self.kw)[0])
-        self.assertEqual(llo.priority(self.roster()[6313]), 1)
+        self.assertEqual(llo.priority(self.roster()[6313], on_delivery=True), 1)
 
     def test_a_damaged_priority_entry_is_a_problem_and_changes_nothing(self) -> None:
         for text in ('{"type_priority": {"beer": {"priority": 7}}}', '{"loco_priority": {"688": 1}}',
@@ -228,7 +228,9 @@ class PrioritiesReachRightOfWayTests(TempData):
 
     def trains(self):
         roster = self.roster()
-        return [rw.Train(6313, llo.row_priority(roster[6313]), "west_curve", "A", kind=roster[6313].type),
+        # 6313 is on a delivery here: PRECIOUS CARGO priority (off a delivery it would rank as freight)
+        return [rw.Train(6313, llo.row_priority(roster[6313], on_delivery=True), "west_curve", "A",
+                         kind=roster[6313].type),
                 rw.Train(688, llo.row_priority(roster[688]), "east_curve", "A", kind=roster[688].type)]
 
     def test_changing_a_priority_mid_meet_keeps_the_meets_yielder(self) -> None:
@@ -258,7 +260,8 @@ class PrioritiesReachRightOfWayTests(TempData):
         now = [100.0]
         session = tg.ThrottleSession(6313, lm.MonitorState(), roster, {},
                                      ta.Gate(check=lambda user, pw: False, user="tester"), None, lambda: now[0])
-        self.assertEqual((session.priority(6313), session.priority(688)), (1, 2))
+        self.assertEqual((session.priority(6313), session.priority(688)), (2, 2))   # 6313 not on a delivery
+        self.assertEqual(session.priority(6313, frozenset({6313})), 1)                # on a delivery
         self.assertFalse(session.reload_roster(roster_path, self.overrides))     # first look: nothing new
         self.assertTrue(llo.set_loco_priority(688, 1, WHO, roster_path=roster_path, **self.kw)[0])
         now[0] += 0.5
@@ -286,3 +289,71 @@ class PlanMarkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BeerPriorityOffAssignmentTests(TempData):
+    """Owner, 2026-12-12: "beer trains when not on assignment should revert back to freight level priority"."""
+
+    def test_beer_train_ranks_as_freight_off_a_delivery(self) -> None:
+        roster = self.roster()
+        self.assertEqual(llo.priority(roster[6313]), llo.priority(roster[645]))     # off a delivery: freight's
+        self.assertEqual(llo.priority(roster[6313], on_delivery=True), 1)
+        self.assertEqual(llo.priority(roster[645], on_delivery=True), 2)          # freight is never raised
+        self.assertEqual(llo.rank_text(roster[6313]), "2 (1 on a delivery)")
+        self.assertEqual(llo.rank_text(roster[645]), "2")
+
+    def test_off_a_delivery_follows_an_admins_freight_priority(self) -> None:
+        self.assertTrue(llo.set_type_priority("freight", 3, WHO, **self.kw)[0])
+        roster = self.roster()
+        self.assertEqual((llo.priority(roster[6313]), llo.priority(roster[6313], on_delivery=True)), (3, 1))
+        self.assertEqual(llo.rank_text(roster[6313]), "3 (lowest) (1 on a delivery)")
+
+    def test_a_locos_own_priority_still_wins(self) -> None:
+        self.assertTrue(llo.set_loco_priority(6313, 3, WHO, **self.kw)[0])
+        roster = self.roster()
+        self.assertEqual((llo.priority(roster[6313]), llo.priority(roster[6313], on_delivery=True)), (3, 3))
+        self.assertEqual(llo.rank_text(roster[6313]), "3 (lowest)")
+
+    def test_the_throttle_reads_the_assigned_trains_once_per_plan(self) -> None:
+        roster = self.roster()
+        session = tg.ThrottleSession(645, lm.MonitorState(), roster, {},
+                                     ta.Gate(check=lambda user, pw: False, user="tester"), None)
+        self.assertEqual(session.priority(3176), 2)                       # no beer queue: freight
+
+        class Queue:
+            reads = 0
+
+            def assigned_trains(self):
+                Queue.reads += 1
+                return frozenset({3176})
+
+        session.beer_queue = Queue()
+        self.assertEqual((session.priority(3176), session.priority(6313)), (1, 2))
+
+        class Broken:
+            def assigned_trains(self):
+                raise ValueError("damaged queue file")
+
+        session.beer_queue = Broken()
+        self.assertEqual(session.priority(3176), 2)                       # unreadable: freight (it yields)
+
+
+class BeerDemotedBelowFreightTests(TempData):
+    """An admin who demotes the beer type below freight demotes idle beer trains too (the lower of the two)."""
+
+    def test_idle_beer_train_takes_the_lower_of_beer_and_freight(self) -> None:
+        self.assertTrue(llo.set_type_priority("beer", 3, WHO, **self.kw)[0])
+        roster = self.roster()
+        self.assertEqual((llo.priority(roster[6313]), llo.priority(roster[6313], on_delivery=True)), (3, 3))
+        self.assertEqual(llo.rank_text(roster[6313]), "3 (lowest)")           # the same on a delivery: shown once
+        self.assertEqual(rw.priority_of("beer"), 2)
+
+    def test_side_panel_and_messages_say_which_rank_applies(self) -> None:
+        roster = self.roster()
+        self.assertTrue(any(line.startswith("Priority: 2 (1 on a delivery)")
+                            for line in llo.history_lines(roster[6313])))
+        ok, message = llo.set_loco_priority(6313, 3, WHO, **self.kw)
+        self.assertTrue(ok)
+        self.assertIn("now has priority 3 (lowest), its own priority (was 2 (1 on a delivery))", message)
+        record = self.records()[-1]
+        self.assertEqual((record["shown_before"], record["shown_after"]), ("2 (1 on a delivery)", "3 (lowest)"))

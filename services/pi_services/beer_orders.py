@@ -55,7 +55,7 @@ import datetime as dt
 import json
 import pathlib
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
 from services.pi_services import kitt_users as ku
 
@@ -187,6 +187,14 @@ class QueueState:
     def active(self) -> Optional[QueuedOrder]:
         """The order a beer train is working on now (at most one)."""
         return next((o for o in self.open_orders() if o.state in WITH_TRAIN), None)
+
+    def assigned_trains(self) -> FrozenSet[int]:
+        """The beer trains on a delivery assignment: working on an open order (WITH_TRAIN). A train sent to
+        the parking siding to wait for a restock, or released mid-order, is not. Only these have beer
+        priority; any other beer train ranks as freight (owner, 2026-12-12; this definition of "on
+        assignment" is to be confirmed by the owner)."""
+        return frozenset(o.train for o in self.open_orders()
+                         if o.state in WITH_TRAIN and isinstance(o.train, int) and not isinstance(o.train, bool))
 
     def outstanding(self) -> int:
         return sum(o.outstanding for o in self.orders.values())
@@ -399,7 +407,7 @@ class BeerQueue:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return QueueState()
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:     # RecursionError: a file nested too deeply
             raise QueueError(f"Cannot read {QUEUE_FILE}: {exc}") from exc
         try:
             fridge = raw.get("fridge") or {}
@@ -412,9 +420,9 @@ class BeerQueue:
                 next_seq=int(raw.get("next_seq", 1)),
                 plan=raw.get("plan") or None,
                 declined={int(k): str(v) for k, v in (raw.get("declined") or {}).items()})
+            state.next_seq = max([state.next_seq] + [o.seq + 1 for o in state.orders.values()])
         except (AttributeError, TypeError, ValueError) as exc:
             raise QueueError(f"{QUEUE_FILE} is damaged: {exc}") from exc
-        state.next_seq = max([state.next_seq] + [o.seq + 1 for o in state.orders.values()])
         return state
 
     def _dump(self, state: QueueState) -> str:
@@ -505,6 +513,10 @@ class BeerQueue:
         return (f"{_plural(state.fridge.stock)} in the fridge, {_plural(state.outstanding())} still to deliver on "
                 f"open orders, {max(free, 0)} free for new orders"
                 + (" (a new order can queue only 1 beer)." if free <= 0 else "."))
+
+    def assigned_trains(self) -> FrozenSet[int]:
+        """The beer trains on a delivery assignment now (QueueState.assigned_trains)."""
+        return self.load().assigned_trains()
 
     def order_for_train(self, train: int) -> Optional[QueuedOrder]:
         """The open order a beer train is working on (for the throttle's release warning)."""

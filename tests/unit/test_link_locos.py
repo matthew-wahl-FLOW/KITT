@@ -126,7 +126,9 @@ class RosterTests(unittest.TestCase):
         roster = self.roster()
         self.assertEqual({i: e.type for i, e in roster.items()},
                          {6313: "beer", 3176: "beer", 645: "freight", 688: "freight"})
-        self.assertEqual([llo.priority(roster[i]) for i in (6313, 3176, 645, 688)], [1, 1, 2, 2])
+        # Owner, 2026-12-12: a beer train ranks as beer only on a delivery, otherwise as freight.
+        self.assertEqual([llo.priority(roster[i]) for i in (6313, 3176, 645, 688)], [2, 2, 2, 2])
+        self.assertEqual([llo.priority(roster[i], on_delivery=True) for i in (6313, 3176, 645, 688)], [1, 1, 2, 2])
         self.assertEqual(llo.priority(llo.RosterLoco(5, type="passenger")), 3)
         self.assertEqual(llo.priority(llo.RosterLoco(5)), llo.NO_TYPE_PRIORITY)
         self.assertEqual(llo.priority(None), llo.NO_TYPE_PRIORITY)
@@ -143,7 +145,7 @@ class RosterTests(unittest.TestCase):
         self.assertEqual(llo.type_name(None), "NO TYPE")
         for name in llo.TYPE_NAMES.values():
             self.assertEqual(name, name.upper())
-        self.assertEqual(llo.type_text(self.roster()[3176]), "PRECIOUS CARGO · priority 1 (highest)")
+        self.assertEqual(llo.type_text(self.roster()[3176]), "PRECIOUS CARGO · priority 2 (1 on a delivery)")
 
     def test_priority_text_and_key(self) -> None:
         self.assertEqual([llo.priority_text(p) for p in llo.PRIORITIES], ["1 (highest)", "2", "3 (lowest)"])

@@ -182,7 +182,15 @@ heading and its train type, what each train may do next. It plans and simulates 
 nothing and throws nothing. The Throttle window uses it for the YIELDING banner.
 
 - **Priority by train type:** by default beer (shown as PRECIOUS CARGO) 1 (highest), freight 2,
-  passenger 3; a loco with no type is lowest. The type comes from the roster. In KITT LINK's admin
+  passenger 3; a loco with no type is lowest. **A beer train has beer priority only while it is on a
+  delivery** (owner, 2026-12-12: "beer trains when not on assignment should revert back to freight level
+  priority"). Off a delivery it ranks at the lower of the beer and freight priorities, with an admin's
+  changes: normally freight's, and if an admin demotes beer below freight, beer's. A loco's own priority
+  set by an admin still wins. "On a delivery" means the train is working on an open
+  beer order (`beer_orders`: in progress, dispensing or cancel pending). A train sent to the parking siding
+  to wait for a restock, or released mid-order, is not on one. This definition is for the owner to confirm.
+  Delivery runs are not built yet, so today no beer train is on a delivery and both rank as freight. If the
+  beer queue cannot be read, beer trains rank as freight (they yield rather than claim right of way). The type comes from the roster. In KITT LINK's admin
   mode (Roster tab) an admin can give a type another priority, or one loco its own priority
   (`services/data/roster_overrides.json`, audited). The Throttle window takes each loco's priority
   from the roster with those changes (`link_locos.row_priority`) and reads them again within 2 s of

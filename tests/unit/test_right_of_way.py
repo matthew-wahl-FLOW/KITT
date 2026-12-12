@@ -94,8 +94,11 @@ class TopologyTests(unittest.TestCase):
         self.assertIsNone(TOPO.leaving_end(None, "west_curve"))
 
     def test_priorities(self) -> None:
-        self.assertEqual([rw.priority_of(k) for k in ("beer", "Freight", "passenger", "", None, "coal")],
+        self.assertEqual([rw.priority_of(k, on_delivery=True) for k in ("beer", "Freight", "passenger", "", None,
+                                                                        "coal")],
                          [1, 2, 3, None, None, None])
+        # Owner, 2026-12-12: a beer train off a delivery ranks as freight.
+        self.assertEqual([rw.priority_of(k) for k in ("beer", " Beer ", "freight", "passenger")], [2, 2, 2, 3])
         self.assertEqual(rw.yield_banner("688 (freight)"),
                          "YIELDING RIGHT OF WAY to 688 (freight): control returns when it has passed")
 

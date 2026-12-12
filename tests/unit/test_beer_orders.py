@@ -499,3 +499,18 @@ class NameAddTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AssignmentTests(Base):
+    """Which beer trains are on a delivery assignment (beer priority; any other beer train ranks as freight)."""
+
+    def test_only_a_train_working_on_an_open_order_is_assigned(self) -> None:
+        state = bo.QueueState()
+        for oid, st, train in ((1, bo.IN_PROGRESS, 6313), (2, bo.QUEUED, None), (3, bo.WAITING_RESTOCK, None),
+                               (4, bo.DELIVERED, None), (5, bo.CANCEL_PENDING, 3176), (6, bo.RELEASED, None)):
+            state.orders[oid] = bo.QueuedOrder(oid, "Pat Example", 1, oid, state=st, train=train)
+        self.assertEqual(state.assigned_trains(), frozenset({6313, 3176}))
+        self.assertEqual(bo.QueueState().assigned_trains(), frozenset())
+
+    def test_the_queue_file_with_no_orders_has_none(self) -> None:
+        self.assertEqual(self.q.assigned_trains(), frozenset())
