@@ -284,9 +284,12 @@ class LampRelayTests(unittest.TestCase):
 
     def test_the_firmware_is_asked_for_when_no_ready_line_came(self) -> None:
         relay = mf.LampRelay(self.tap, hello_wait_s=0.05)
-        relay.port_open(self.mega.fd)
-        self.assertEqual(self.mega.line(), mf.HELLO_QUERY)
-        self.assertIn(("tx", "?", "ask which firmware runs"), self.tap.events)
+        try:
+            relay.port_open(self.mega.fd)
+            self.assertEqual(self.mega.line(), mf.HELLO_QUERY)
+            self.assertIn(("tx", "?", "ask which firmware runs"), self.tap.events)
+        finally:
+            relay.port_closed()
 
     def test_an_old_hello_timer_does_not_fire_into_a_reopened_port(self) -> None:
         """The reopened port gets the same fd number; the first opening's timer must not ask on it."""
@@ -316,9 +319,12 @@ class LampRelayTests(unittest.TestCase):
 
     def test_the_firmware_is_not_asked_for_after_a_ready_line(self) -> None:
         relay = mf.LampRelay(self.tap, hello_wait_s=0.1)
-        relay.port_open(self.mega.fd)
-        relay.mega_line("READY kitt_mega 1")
-        self.assertTrue(self.mega.nothing(0.3))
+        try:
+            relay.port_open(self.mega.fd)
+            relay.mega_line("READY kitt_mega 1")
+            self.assertTrue(self.mega.nothing(0.3))
+        finally:
+            relay.port_closed()
 
 
 class SilentMegaTests(unittest.TestCase):
@@ -390,7 +396,60 @@ class SilentMegaTests(unittest.TestCase):
             self.relay.mega_line(HELLO)
         self.assertEqual(len(self.pulses), mf.RESET_TRIES)
         give_up = [e for e in self.downs() if "did not keep running" in e[2]]
-        self.assertEqual(len(give_up), 1)
+        self.assertEqual(len(give_up), 6 - mf.RESET_TRIES)   # each fresh silence after a READY is said once
+
+    def give_up_after_ready_then_silence(self) -> None:
+        """READY, then silence, RESET_TRIES times (each one reset), then a silence that gives up."""
+        for _ in range(mf.RESET_TRIES):
+            self.clock.now += mf.SILENT_S + 0.5
+            self.relay.tick()
+            self.clock.now += 1.0
+            self.relay.mega_line(HELLO)
+        self.clock.now += mf.SILENT_S + 0.5
+        self.relay.tick()
+        self.assertEqual(len(self.pulses), mf.RESET_TRIES)
+        self.assertTrue(any("did not keep running" in e[2] for e in self.downs()))
+
+    def test_after_giving_up_a_talking_mega_is_still_asked(self) -> None:
+        """A Mega that talks again without a READY after a give-up is asked "?", and the lamp letters are
+        released once it answers."""
+        self.give_up_after_ready_then_silence()
+        for _ in range(int(mf.HELLO_AFTER_RESET_S) + 2):      # OCC flows, but no READY
+            self.clock.now += 1.0
+            self.relay.mega_line("OCC B1 CLEAR")
+            self.relay.tick()
+        self.assertEqual(self.mega.line(), "?")
+        self.relay.mega_line(HELLO)
+        self.relay.letter("G")
+        self.assertEqual(self.mega.line(), "G")
+        self.assertEqual(len(self.pulses), mf.RESET_TRIES)
+
+    def test_after_giving_up_a_new_silence_after_ready_is_said_again(self) -> None:
+        """A manual RESET after a give-up: READY, then silence within STABLE_S gives a new LINK DOWN note,
+        once."""
+        self.give_up_after_ready_then_silence()
+        before = len([e for e in self.downs() if "did not keep running" in e[2]])
+        self.clock.now += 1.0
+        self.relay.mega_line(HELLO)                  # the owner pressed RESET
+        self.clock.now += mf.SILENT_S + 0.5          # and it went quiet again within STABLE_S
+        self.relay.tick()
+        self.relay.tick()
+        after = len([e for e in self.downs() if "did not keep running" in e[2]])
+        self.assertEqual(after, before + 1)
+        self.assertEqual(len(self.pulses), mf.RESET_TRIES)   # still no more resets inside the bound
+
+    def test_letters_are_held_before_the_reset_while_the_mega_is_quiet(self) -> None:
+        """At HOLD_S without a line no lamp letter is sent, so none is in flight when DTR drops."""
+        self.relay.letter("G")
+        self.assertEqual(self.mega.line(), "G")
+        self.clock.now += mf.HOLD_S + 0.1
+        self.relay.tick()
+        self.assertEqual(self.pulses, [])            # not reset yet
+        self.relay.letter("G")
+        self.assertTrue(self.mega.nothing())         # but held
+        self.relay.mega_line("OCC B1 CLEAR")         # it was only slow
+        self.relay.letter("G")
+        self.assertEqual(self.mega.line(), "G")
 
     def test_normal_reporting_after_ready_clears_the_count(self) -> None:
         for _ in range(mf.RESET_TRIES):

@@ -92,17 +92,20 @@ After each port opening `mega_feed` writes nothing until it has read a `READY` l
 waits about a second after a reset, and a byte arriving then can keep it in the bootloader, so the sketch
 never starts. Letters from the lap are kept meanwhile, and the newest one goes out as soon as `READY`
 arrives. If no `READY` line arrives within 3 s (the port opened without resetting the Mega), `mega_feed`
-sends `?` once. The older `mega_io` answers `?` with a bare `ERR`, which `mega_feed` does not pass on.
+sends `?` once; after a reset it asks again at most every 10 s while the Mega talks without a `READY`. Only a
+`READY` ends the hold. The older `mega_io` answers `?` with a bare `ERR`, which `mega_feed` does not pass on and
+which does not end the hold.
 If the lamp socket cannot be served, `mega_feed` keeps reading the sensors and writes nothing.
 
 **A reset while letters flow.** The Mega's bootloader stays stuck if a byte arrives during its wait after a
 reset: on the bench (2026-12-11), three presses of RESET during lamp traffic left it stuck three times. So
-`mega_feed` watches for silence: `kitt_mega` reports `OCC` every second, and after 3 s with no line `mega_feed`
-holds the lamp letters, drops anything queued for the Mega, and resets it with a DTR pulse, with nothing else on
-the line. On the bench this brought `READY` back in about 1.1 s every time. This Pi has HUPCL off, so opening
-or reopening the port does not reset the Mega; the DTR pulse is the reset. `mega_feed` tries at most 3
-times in any 60 s, 10 s apart, then leaves the letters held and says so once in KITT LINK (press the Mega's
-RESET button or replug its USB cable, with no lap running). If the Mega talks again after a reset but its
+`mega_feed` watches for silence: `kitt_mega` reports `OCC` every second. After 2 s with no line `mega_feed` holds
+the lamp letters, so none is in flight at a reset; after 3 s it drops anything queued for the Mega and resets it
+with a DTR pulse, with nothing else on the line. On the bench this brought `READY` back in about 1.1 s every time. This Pi has HUPCL off, so opening
+or reopening the port does not reset the Mega; the DTR pulse is the reset. Each reset follows at least
+3 s of silence (10 s after a reset that brought no `READY`), at most 3 in any 60 s. Then `mega_feed` leaves the
+letters held and says so in KITT LINK, again for each new silence after a `READY` (press the Mega's RESET button
+or replug its USB cable, with no lap running). If the Mega talks again after a reset but its
 `READY` was lost, `mega_feed` asks `?` instead of resetting it again. The count clears after a `READY` and 10 s
 of normal reporting. Meanwhile the lamp shows red flashing, then dark while the Mega restarts, and KITT LINK
 shows the detector as stale.
