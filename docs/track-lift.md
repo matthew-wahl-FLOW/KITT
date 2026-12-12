@@ -463,10 +463,31 @@ style (printed parts plus small machine screws, heat-set inserts).
 | 18 | Buttons: "raise" (hands clear), "reset" (local fault reset), optional "programming" | 2–3 | people at the lift | Q6, Q7, Q8 |
 | 19 | Status LEDs (state, fault) | 2 | at the lift | — |
 | 20 | Motor PSU (12 or 24 V DC), fused | 1 | stepper + solenoids | rating from motor + solenoids |
+| 20b | Lift board logic PSU (its own; USB is data only, owner 2026-12-12) | 1 | powers the lift controller board | input, rating and model: section 11.3 |
 | 21 | Approach-section rail gaps / insulated joiners | 2 | isolate the approach section | where (photos) |
 | 22 | Edge stop (sprung/hinged bumper) | 1 | open-edge protection | shape from photos |
 | 23 | Printed frame, deck, guards; M3/M4 machine screws, heat-set inserts | set | structure | with Central Control Enclosure |
 | 24 | Blue LEDs + resistors (or one PWM row) for the beer-order light row | ? | section 6.3, if the owner approves | count and placement from the photos |
+
+### 11.3 Power for the lift board
+
+Owner decision 2026-12-12: every Arduino gets its own power supply; USB to the Pi is for data only;
+lights, servos and motors are powered from supplies sized for them, never through the board's
+regulator; grounds are common. So the lift board gets its own supply (row 20b), separate from the
+motor PSU (row 20). If Q1 is yes, the inventory gets a `psu_lift` item next to the lift board item
+(kind "power", board "none", stage "planned", like `psu_mega`), added with the Hardware Architecture &
+Pin Map session. Nothing is marked to buy until the owner confirms the exact part.
+
+Questions for the owner, once the board is chosen:
+
+1. Will the lift board's supply feed its barrel jack/VIN (7–12 V) or a regulated 5 V input?
+2. Should the lift board's supply be its own plug-in adapter, or a converter fed from the lift's motor
+   PSU (row 20)?
+3. Which exact supply (make and model) do you want to use? Please send a photo of its label if you
+   already have one.
+4. Should the lift board's supply also run through the e-stop chain, or stay on so the board can still
+   report the e-stop to the Pi? (Recommended: it stays on; only the motor supply and the track relays
+   are cut.)
 
 ### 11.2 Signals on the lift controller
 
