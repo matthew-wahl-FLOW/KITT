@@ -81,6 +81,16 @@ One optocoupler input per hut. It reads the DCC signal on the track bus next to 
   resistor, with a reverse diode (1N4148) across the LED. The output is open-collector, pulled up to
   the Mega's 5 V, into an external-interrupt pin. Exact parts and values come from the Component
   Datasheets session's part files (candidates, not chosen). Nothing is bought.
+- **Values differ between sources** (Component Datasheets, PR 123, all parts CANDIDATE):
+  - Vishay's 6N137 datasheet recommends a 330 Ω–4 kΩ output pull-up, while the DCC circuits linked
+    from NmraDcc use 10 kΩ;
+  - Kuffer/OpenDCC uses a 1.5 kΩ series resistor and a 1N4148;
+  - the ISE ARD-DCCSHIELD uses 1 kΩ, an amber LED and an optional 330 pF.
+
+  The bench (B1/B2) picks the values by looking at the edges on a scope and checking decoding, and
+  the Cirkitt model then carries the chosen values.
+- **NmraDcc on the Mega:** version 2.0.17 doesn't list the Mega 2560 as tested, and its examples use
+  pin 2, the same as the hut map. B2 is where it's proven on the Mega.
 - **Isolation:** the track side and the Mega side share nothing but light. The hut's logic ground is
   never tied to a rail.
 - **Where it connects:** the DCC bus feeders at the hut, on the same district as the turnout it
