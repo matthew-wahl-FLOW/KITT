@@ -201,12 +201,17 @@ notes = [
 [[devices]]
 id = "turnouts"
 title = "Turnout motors T1-T4"
-spec = "type not chosen"
+spec = "servos via a hut Arduino + Maestro; servo model, count ?"
 kind = "output"
 status = "placeholder"
 x = 920
 y = 560
-notes = ["VIRTUAL_TURNOUT placeholders in the sketch. DCC accessory, servo or pin: not chosen yet."]
+notes = [
+    "Owner 2026-12-12: CSB1 DCC accessory commands -> hut Arduino (optocoupler + NmraDcc) -> turnout IR foul check in the hut (fouled or unknown = refuse) -> Maestro -> servo; real position and refusals reported to the Pi. The Pi never moves servos.",
+    "Servos on the 5 V driver and servo supply (psu_acc); the Maestro's VSRV=VIN block off; grounds joined (Pololu 0J40 1.b).",
+    "A hobby servo reports no position (Maestro Get Position is the commanded pulse, 0J40 5.e). Each turnout needs its own position sensor, not chosen yet (owner question); until then its position counts as unknown and routes through it stay refused.",
+    "Today: VIRTUAL_TURNOUT placeholders in the sketch. Servo model and count, the hut Arduino and its wiring are not recorded.",
+]
 
 [[devices]]
 id = "signals"
@@ -561,11 +566,22 @@ label = "channels 0-23 (red/green pairs) ?"
 status = "placeholder"
 
 [[links]]
+from = "psu_acc"
+to = "turnouts"
+kind = "power"
+name = "servo V+"
+label = "5 V servo power: ?"
+status = "placeholder"
+net = "dc"
+volts = 5.0
+via = [[895, 745], [895, 600]]
+
+[[links]]
 from = "csb1"
 to = "turnouts"
 kind = "logic"
-name = "?"
-label = "DCC accessory / servo / pin: ?"
+name = "DCC accessory"
+label = "DCC accessory, decoded in a hut: ?"
 status = "placeholder"
 via = [[850, 590]]
 
