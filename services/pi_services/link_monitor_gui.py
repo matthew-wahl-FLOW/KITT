@@ -3314,9 +3314,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     # part file is broken, the tab says so instead (cgui.safe_page). Without the gate an empty page keeps the
     # notebook's page numbers in step with TABS; it is never shown.
     cirkitt_page, cirkitt = cgui.safe_page(Gtk, Gdk, args.system) if developer_preview else (Gtk.Box(), {})
-    if (args.snapshot is not None and getattr(args, "cirkitt_panel", None) in cgui.PANELS
-            and "panels" in cirkitt):        # TEST ONLY: a --snapshot picture of that panel
-        GLib.idle_add(lambda: cirkitt["panels"].set_current_page(cgui.PANELS.index(args.cirkitt_panel)) and False)
+    if args.snapshot is not None and getattr(args, "cirkitt_panel", None) and "open" in cirkitt:
+        # TEST ONLY: a --snapshot picture of that panel (or "Devices" for Design's Devices & pins)
+        GLib.idle_add(lambda: cirkitt["open"](args.cirkitt_panel) and False)
     notebook.append_page(cirkitt_page, Gtk.Label(label=TAB_TITLES["cirkitt"]))
 
     def reload_roster() -> None:

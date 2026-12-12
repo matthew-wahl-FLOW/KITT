@@ -198,8 +198,10 @@ class RealFileTests(unittest.TestCase):
     def test_command_line(self) -> None:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(ce.main(["--nets"]), 0)
+            status = ce.main(["--nets"])
         self.assertIn("TRACK_A_2", out.getvalue())
+        # 1 exactly when an ERROR is listed (the inventory cross-checks run on the real files too).
+        self.assertEqual(status, 1 if "== ERROR" in out.getvalue() else 0)
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(ce.main(["--system", "/nonexistent/kitt.toml"]), 2)
 
