@@ -66,7 +66,7 @@ KITT LINK (view only) --writes--> services/data/occupancy_report.json (blocks, t
                                          |
                                   block_lights.py (reads it; data file kitt/layouts/oval-4x8/block_lights.toml)
                                          |
-mega_feed (the Mega's one port owner) --"L" + 12 digits--> /dev/ttyACM0 --> kitt_mega --I2C--> PCA9685 0x40 --> 12 LEDs
+mega_feed (the Mega's one port owner) --"L" + 12 digits--> /dev/ttyACM0 --> kitt_mega --I2C--> PCA9685 (address from Pin Map) --> 12 LEDs
 ```
 
 - `services/pi_services/block_lights.py` turns the report into the 12 states. It never writes a file and
@@ -80,7 +80,7 @@ mega_feed (the Mega's one port owner) --"L" + 12 digits--> /dev/ttyACM0 --> kitt
   newline. `kitt_mega` applies it only if all 12 digits and the newline arrive within 50 ms; anything else leaves
   the lights unchanged and prints `BAD lights`. Replies: `OK lights <digits>`, and `WATCHDOG lights` after 5 s
   with no line (every light unknown, also at power-up). `READY` lists the 12 outputs after `lights`, in order:
-  `0x40:0,0x40:1,...,0x40:11` for the PCA9685, or Arduino pin numbers (`54,55,...`) for the fallback.
+  `0xAA:0,0xAA:1,...,0xAA:11` for the PCA9685 (its address), or Arduino pin numbers (`54,55,...`) for the fallback.
   `block_lights.py` only counts them, so either form works. `mega_feed` writes the whole line in one write, at most once a second, right after a
   line from the Mega, never before `READY` or during its DTR recovery. The Mega Firmware session writes the
   `kitt_mega` and `mega_feed` parts.
@@ -137,10 +137,11 @@ lights run from the Mega through PCA9685 boards; "Lift the PCA9685 "not for now"
 boards"; the test table works like a full-size hut ("hut 0"), whose Arduino powers its blocks' lights. Mom is
 asking the owner to confirm the block lights on a PCA9685.
 
-- **One PCA9685 for the block lights, at I2C 0x40** (`pca9685_led1` in `inventory.toml`), on the Mega's
-  reserved I2C pins D20/D21. It is a board of its own: the servo board runs at 50 Hz, and a board has one
-  frequency for all 16 channels; keeping them apart also means a servo fault never touches the lights. The
-  turnout stop lights use 0x48–0x4B. Address to confirm with the Pin Map session.
+- **One PCA9685 for the block lights**, on the Mega's reserved I2C pins D20/D21. It is a board of its own: the
+  servo board runs at 50 Hz, and a board has one frequency for all 16 channels; keeping them apart also means a
+  servo fault never touches the lights. **Its address comes from the Pin Map session's duplicate-address
+  check**: 0x40/0x41 are planned for the signal boards (`pca9685_led1/2`), 0x42 for the servos, 0x44/0x45 for
+  the fridge sensor, 0x48–0x4B for the turnout stop lights and 0x58–0x5B for EPICAC. "0xAA" below stands for it.
 - **Channels** (12 used, 4 spare):
 
 | Block | Light 2 | Light 3 |
@@ -152,10 +153,16 @@ asking the owner to confirm the block lights on a PCA9685.
 | B5 south main | ch 8 | ch 9 |
 | B6 south bypass | ch 10 | ch 11 |
 
-- **Wiring per LED:** LED supply 5 V (+) → LED anode; LED cathode → resistor → channel output. The channel
-  sinks the current (output low = lit), so the LED current comes from the separate 5 V supply for the LED
-  driver boards and servos (owner, 2026-12-12), not from the Mega. The board's logic supply (VCC) comes from
-  the Mega's 5 V; all grounds are joined. A PCA9685 output may sink 25 mA; these use about 4 mA.
+- **Wiring per LED (the channel sources the current):** channel output → resistor → LED anode; LED cathode →
+  GND. Lit = output HIGH. This is chosen so the lights are **dark without any setup**: per the NXP PCA9685
+  datasheet (Rev. 4, 2015, MODE2 and section 7.4), the outputs are LOW at power-on reset (MODE2 defaults
+  INVRT = 0, OUTDRV = 1 totem pole, OUTNE = 00, and every channel starts "full OFF"), and with OE high and
+  OUTNE = 00 every output is LOW too. The other way round (LED from the supply into the channel, which the
+  datasheet shows for direct LEDs) would light every block light at power-up and whenever the Mega is lost,
+  so it is not used. Checked with the Mega Firmware session.
+- **Current:** a totem-pole output sources up to 10 mA at 5 V; these use about 4 mA. The current comes from
+  the board's own supply pin (VDD, "VCC" on most breakouts), which is fed from the separate 5 V supply for
+  the LED driver boards and servos (owner, 2026-12-12; `psu_acc`), not from the Mega. All grounds are joined.
 - **Resistor:** about 470 Ω for a white LED on 5 V (about 3.8 mA; pick on the bench so the three lights look
   alike). Some breakouts (Adafruit's, for one) already have 220 Ω in series on every output: on those, add
   about 270 Ω. Which breakout KITT will buy is not recorded yet: check it before choosing the resistor.
@@ -165,13 +172,17 @@ asking the owner to confirm the block lights on a PCA9685.
   dead Mega lets OE go high and every output turns off. Proposed: share the turnout stop lights' OE line on A13
   (they agree, docs/turnout-signals.md; the Pin Map session has the final say). With five boards on that line,
   the one pull-up must win against every breakout's own OE pull-down (if it has one) in parallel, so its value
-  comes from the chosen breakout's schematic, not "10 kΩ per board".
+  comes from the chosen breakout's schematic, not "10 kΩ per board". The Mega Firmware session's concern: a
+  shared OE blanks the turnout stop lights and the block lights together on one Mega fault. The turnout stop
+  lights session accepts that (their "dark" means "Mega lost"); a separate OE pin for the block lights also
+  works. The Pin Map session decides.
 - **Blinking stays in `kitt_mega`.** It switches channels fully on or off for the steady, fast blink and wink
-  patterns and runs the 5 s watchdog, exactly as with direct pins. The output mode (MODE2: open drain or
-  totem pole, inverted or not, for an LED between the supply and the output) is the Mega Firmware session's,
-  per the NXP PCA9685 datasheet.
+  patterns and runs the 5 s watchdog, exactly as with direct pins. MODE2 stays at its defaults (totem pole,
+  not inverted, OUTNE = 00). The Mega Firmware session's plan: an I2C timeout so a stuck bus never stalls the
+  sketch (which would make `mega_feed` reset the Mega), only changed channels written, and a failed write
+  reported as `FAULT lights 0xAA <reason>` (never `ERR`, which KITT LINK reads as an RFID error).
 - **Mega budget:** only I2C and OE are used, so no Mega output current and no Mega pins beyond those.
-- **Supplies in Cirkitt's model** (Cirkitt PR 98): the LED supply is `psu_acc` ("5 V driver and servo supply");
+- **Supplies in Cirkitt's model** (Cirkitt PR 98): the board's VDD and the LEDs run off `psu_acc` ("5 V driver and servo supply");
   the Mega's own supply is `psu_mega` (planned, input to confirm). Light 1 runs off `psu_mega`. The model keeps
   the Mega on USB power until the swap is recorded as done.
 
