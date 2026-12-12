@@ -1,8 +1,7 @@
 # Permission modes: ADMIN and DEVELOPER (design for review)
 
 Status: **design only, 2026-12-11. Nothing here is built.** The owner answered the nine summary
-questions on 2026-12-11 (next section). Still open: Q7 (release from an order) and Q9
-(commissioning). Code follows only after that, in the small PRs of section 7.
+questions on 2026-12-11 (next section). Still open: Q9 (commissioning). Code follows only after that, in the small PRs of section 7.
 
 The owner's request (2026-12-11): *"figure out how we can split the permission of admin / debug
 into an admin mode and developer mode. admin should be able to change certain things, while
@@ -18,7 +17,7 @@ developer should have full reign and ability to turn off essentially all safe gu
 | 4 | May developer mode widen the allowlists or the drive limits? | "yes but make this its own PR if you think thats better"; asked which "yes" meant: "Yes, in its own PR" | Developer mode may widen them (N6, N7, D8, D11). Built in its own PR, designed and approved on its own (section 7) |
 | 5 | How is developer mode entered? | "dev then password. same as admin." | `dev`, then the Pi password, with the same check as admin (PAM `sudo` + the `sudo` group). No `kitt-dev` group, no required reason (4.2) |
 | 6 | Developer motion switches on the test track only? | "both. only test track exists but allow for full track" | Allowed on both. The full layout keeps its two-person and e-stop checklist (D7, N12) |
-| 7 | Release a beer train from its order: admin? | "elaborate please" | **Open**, explained to the owner (D12) |
+| 7 | Release a beer train from its order: admin? | "elaborate please"; after the explanation: "Developer" | Stays with throttle debug, now developer mode (A7 → X15, D12) |
 | 8 | Full control also needs the `sudo` group? | "yes. that fine regarding the password comment." | A10, D13 decided. The second password at `dev` (reversing "no second password" for debug) is accepted (D9) |
 | 9 | Commissioning recorded in developer mode? | "elaborate on this please" | **Open**, explained to the owner (D15) |
 
@@ -227,7 +226,7 @@ is OFF.
 | A4 | Start the supervised drive from KITT LINK (future Drive button) | Admin | already decided 2026-12-11; within the approved limits only | |
 | A5 | Acknowledge a HALT | Admin | unchanged | |
 | A6 | Put a released order back in the queue, or cancel it | Admin | unchanged | |
-| A7 | **Release a beer train from its order** (CONFIRM) | **Admin** (today: throttle debug) | it is order handling, not a safety bypass: the train is then driven under the normal rules. See D12 | |
+| A7 | ~~Release a beer train from its order~~ | moved to developer (X15) | owner chose developer, 2026-12-11 (Q7). Putting the order back in the queue or cancelling it afterwards stays admin (A6) | decided (Q7) |
 | A8 | Confirm a block clear by eye, place or drop a train (occupancy) | Admin | as already designed (`occupancy.py:1214-1278`); UI not built | |
 | A9 | Resume the dispatcher after its own HALT | Admin | today any caller (gap 8) | |
 | A10 | Full control in the Throttle window | **Pi login password + `sudo` group** | today any user's own password (gap 6). The earlier decision stands; this only adds the group (D13) | |
@@ -258,6 +257,7 @@ full-layout checklist (N12).
 | X12 | Record passive commissioning results: `verified = <date>` on a wire; `commissioned` and its date on a detector in `occupancy.toml` | Developer, logged strict | not built (`docs/commissioning.md` today). Not a bypass, but a commissioned detector is trusted for CLEAR, which lets automation use a block (N11), so it needs the higher level and a record | |
 | X13 | **Enter a block known to be occupied**, for locos driven by hand in this window | Developer, switch ON by default; switching it off asks the Pi password once per developer session | refused in every mode (N9 before 2026-12-11) | decided 2026-12-11 (Q2) |
 | X14 | **Throw a turnout with no IR foul check** (hand throws from this window, the throw button and raw `<T id 0/1>`) | Developer, same as X13 | refused in every mode; no sensors fitted, so every KITT throw is refused (N10 before 2026-12-11) | decided 2026-12-11 (Q3) |
+| X15 | **Release a beer train from its order**, with the warning and typed CONFIRM (the order shows "released mid-order" in red) | Developer | throttle debug + CONFIRM (today) | decided 2026-12-11 (Q7) |
 
 ### 3.4 Nobody: stays on in every mode (recommended; section 5 says why)
 
@@ -419,7 +419,7 @@ recommendation. Mark each **Keep**, **Change** or a note.
 | D9 | **Throttle debug only from admin mode;** one `sudo` covers it, then CONFIRM; "throttle debug needs admin mode, not a second password"; 15 min timeout (2026-12-11) | (this split changes it) | **Change:** debug needs developer mode: `dev`, the Pi password again, `kitt-dev` group, a reason; 10 min idle, 60 min in all. Alternative if a second password is unwanted: `dev` + reason + CONFIRM with no password, and admin's idle re-lock shortened to 5 min while developer mode is on | **Change (Q5, Q8):** `dev` then password, same check as admin |
 | D10 | **Nothing automatic on UNKNOWN; never guess** (2026-12-11) | let developer run automation on unknown blocks | **Keep.** A developer drives UNKNOWN blocks by hand with a warning, as today | |
 | D11 | **Transport allowlists** change only with an owner approval date (pinned tests, 2026-12-09/10/11) | let developer send anything | **Keep.** Developer's raw box has its own tiers (X2, X3, N8); arming that box live is itself a future allowlist change for the owner to approve | **Changed (Q4):** developer may widen it, in its own PR |
-| D12 | **Debug may release a beer train mid-order** with a warning and CONFIRM (2026-12-11) | (this split changes it) | **Change:** move it to admin (A7). It ends KITT's control of an order; it lifts no safety rule. The warning and CONFIRM stay | open (Q7) |
+| D12 | **Debug may release a beer train mid-order** with a warning and CONFIRM (2026-12-11) | (this split changes it) | **Change:** move it to admin (A7). It ends KITT's control of an order; it lifts no safety rule. The warning and CONFIRM stay | **Keep (Q7):** stays in developer mode (X15) |
 | D13 | **Full control password = the Pi's own login password** (2026-12-10); any Pi user today | (A10 adds a group) | **Change:** also require the Pi's `sudo` group, so a non-admin Pi account cannot drive in full control | **Change (Q8)** |
 | D14 | Debug overrides **block reservations and the dispatcher's checks** (2026-12-10) | (the split has to place them) | Raw commands never pass through the dispatcher, so its checks do not apply to the Throttle window at all; the dispatcher's own refusals stay on (nobody). Raw `</ RESERVE>` is blocked (gap 15), so there is no raw reservation to override. The Throttle window's own block protection is N9 | |
 | D15 | Commissioning is a written procedure; an **admin** wizard was planned (`docs/commissioning.md`) | (Cirkitt Designer asks for developer) | **Developer** (X12): a commissioned detector is trusted for CLEAR, which lets automation use its block, so recording it needs the higher bar and a strict audit line. Alternative: admin with a checklist | open (Q9) |
@@ -454,8 +454,8 @@ from KITT (only DecoderPro stays on the Pi, for programming decoders).
    both touch the Console and the banner.
 5. **Throttle window on the new levels.** DEBUG needs `developer`; each debug bypass becomes a switch
    (X4-X8), and the two hard switches X13, X14 with the password once per developer session; the
-   full-layout checklist for motion switches (D7, N12); release from an order moves to admin (A7, if
-   approved);
+   full-layout checklist for motion switches (D7, N12); release from an order needs developer mode
+   (X15);
    full control adds the `sudo` group check (A10). Closes gap 1 (raw `</ START cab n>` of a sequence
    that drives a loco is refused, or goes through block protection), gap 4 (block protection checked
    every tick, not only on speed-up) and gap 9 (assumed turnouts count as UNKNOWN). The test-track
