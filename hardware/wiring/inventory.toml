@@ -908,13 +908,13 @@ kind = "light"
 board = "pca9685"
 stage = "planned"
 pins = [
-    { board = "pca9685", pin = "CH0", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "R", assigned = "proposed" },
-    { board = "pca9685", pin = "CH1", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "Y", assigned = "proposed" },
-    { board = "pca9685", pin = "CH2", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "G", assigned = "proposed" },
+    { board = "pca9685", pin = "CH0", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "R", assigned = "proposed", tag = "L-B3-B4-T1-CW-R-01" },
+    { board = "pca9685", pin = "CH1", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "Y", assigned = "proposed", tag = "L-B3-B4-T1-CW-Y-01" },
+    { board = "pca9685", pin = "CH2", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "G", assigned = "proposed", tag = "L-B3-B4-T1-CW-G-01" },
 ]
 notes = [
     "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
-    "Tags (docs/turnout-signals.md): L-B3-B4-T1-CW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+        "Each lamp's equipment tag is on its pin row (Y and R letters wait for the owner).",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
 ]
 confirm = [
@@ -928,13 +928,13 @@ kind = "light"
 board = "pca9685"
 stage = "planned"
 pins = [
-    { board = "pca9685", pin = "CH3", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "R", assigned = "proposed" },
-    { board = "pca9685", pin = "CH4", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "Y", assigned = "proposed" },
-    { board = "pca9685", pin = "CH5", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "G", assigned = "proposed" },
+    { board = "pca9685", pin = "CH3", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "R", assigned = "proposed", tag = "L-B3-T1-CCW-R-01" },
+    { board = "pca9685", pin = "CH4", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "Y", assigned = "proposed", tag = "L-B3-T1-CCW-Y-01" },
+    { board = "pca9685", pin = "CH5", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "G", assigned = "proposed", tag = "L-B3-T1-CCW-G-01" },
 ]
 notes = [
     "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
-    "Tags (docs/turnout-signals.md): L-B3-T1-CCW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+        "Each lamp's equipment tag is on its pin row (Y and R letters wait for the owner).",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
 ]
 confirm = [
@@ -948,13 +948,13 @@ kind = "light"
 board = "pca9685"
 stage = "planned"
 pins = [
-    { board = "pca9685", pin = "CH6", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "R", assigned = "proposed" },
-    { board = "pca9685", pin = "CH7", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "Y", assigned = "proposed" },
-    { board = "pca9685", pin = "CH8", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "G", assigned = "proposed" },
+    { board = "pca9685", pin = "CH6", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "R", assigned = "proposed", tag = "L-B4-T1-CCW-R-01" },
+    { board = "pca9685", pin = "CH7", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "Y", assigned = "proposed", tag = "L-B4-T1-CCW-Y-01" },
+    { board = "pca9685", pin = "CH8", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "G", assigned = "proposed", tag = "L-B4-T1-CCW-G-01" },
 ]
 notes = [
     "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
-    "Tags (docs/turnout-signals.md): L-B4-T1-CCW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+        "Each lamp's equipment tag is on its pin row (Y and R letters wait for the owner).",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
 ]
 confirm = [
@@ -968,13 +968,13 @@ kind = "light"
 board = "pca9685"
 stage = "planned"
 pins = [
-    { board = "pca9685", pin = "CH0", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "R", assigned = "proposed" },
-    { board = "pca9685", pin = "CH1", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "Y", assigned = "proposed" },
-    { board = "pca9685", pin = "CH2", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "G", assigned = "proposed" },
+    { board = "pca9685", pin = "CH0", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "R", assigned = "proposed", tag = "L-B3-B4-T2-CCW-R-01" },
+    { board = "pca9685", pin = "CH1", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "Y", assigned = "proposed", tag = "L-B3-B4-T2-CCW-Y-01" },
+    { board = "pca9685", pin = "CH2", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "G", assigned = "proposed", tag = "L-B3-B4-T2-CCW-G-01" },
 ]
 notes = [
     "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
-    "Tags (docs/turnout-signals.md): L-B3-B4-T2-CCW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+        "Each lamp's equipment tag is on its pin row (Y and R letters wait for the owner).",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
 ]
 confirm = [
@@ -988,13 +988,13 @@ kind = "light"
 board = "pca9685"
 stage = "planned"
 pins = [
-    { board = "pca9685", pin = "CH3", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "R", assigned = "proposed" },
-    { board = "pca9685", pin = "CH4", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "Y", assigned = "proposed" },
-    { board = "pca9685", pin = "CH5", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "G", assigned = "proposed" },
+    { board = "pca9685", pin = "CH3", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "R", assigned = "proposed", tag = "L-B3-T2-CW-R-01" },
+    { board = "pca9685", pin = "CH4", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "Y", assigned = "proposed", tag = "L-B3-T2-CW-Y-01" },
+    { board = "pca9685", pin = "CH5", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "G", assigned = "proposed", tag = "L-B3-T2-CW-G-01" },
 ]
 notes = [
     "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
-    "Tags (docs/turnout-signals.md): L-B3-T2-CW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+        "Each lamp's equipment tag is on its pin row (Y and R letters wait for the owner).",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
 ]
 confirm = [
@@ -1008,13 +1008,13 @@ kind = "light"
 board = "pca9685"
 stage = "planned"
 pins = [
-    { board = "pca9685", pin = "CH6", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "R", assigned = "proposed" },
-    { board = "pca9685", pin = "CH7", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "Y", assigned = "proposed" },
-    { board = "pca9685", pin = "CH8", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "G", assigned = "proposed" },
+    { board = "pca9685", pin = "CH6", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "R", assigned = "proposed", tag = "L-B4-T2-CW-R-01" },
+    { board = "pca9685", pin = "CH7", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "Y", assigned = "proposed", tag = "L-B4-T2-CW-Y-01" },
+    { board = "pca9685", pin = "CH8", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "G", assigned = "proposed", tag = "L-B4-T2-CW-G-01" },
 ]
 notes = [
     "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
-    "Tags (docs/turnout-signals.md): L-B4-T2-CW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+        "Each lamp's equipment tag is on its pin row (Y and R letters wait for the owner).",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
 ]
 confirm = [
@@ -1028,13 +1028,13 @@ kind = "light"
 board = "pca9685"
 stage = "planned"
 pins = [
-    { board = "pca9685", pin = "CH0", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "R", assigned = "proposed" },
-    { board = "pca9685", pin = "CH1", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "Y", assigned = "proposed" },
-    { board = "pca9685", pin = "CH2", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "G", assigned = "proposed" },
+    { board = "pca9685", pin = "CH0", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "R", assigned = "proposed", tag = "L-B5-B6-T3-CW-R-01" },
+    { board = "pca9685", pin = "CH1", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "Y", assigned = "proposed", tag = "L-B5-B6-T3-CW-Y-01" },
+    { board = "pca9685", pin = "CH2", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "G", assigned = "proposed", tag = "L-B5-B6-T3-CW-G-01" },
 ]
 notes = [
     "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
-    "Tags (docs/turnout-signals.md): L-B5-B6-T3-CW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+        "Each lamp's equipment tag is on its pin row (Y and R letters wait for the owner).",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
 ]
 confirm = [
@@ -1048,13 +1048,13 @@ kind = "light"
 board = "pca9685"
 stage = "planned"
 pins = [
-    { board = "pca9685", pin = "CH3", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "R", assigned = "proposed" },
-    { board = "pca9685", pin = "CH4", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "Y", assigned = "proposed" },
-    { board = "pca9685", pin = "CH5", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "G", assigned = "proposed" },
+    { board = "pca9685", pin = "CH3", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "R", assigned = "proposed", tag = "L-B5-T3-CCW-R-01" },
+    { board = "pca9685", pin = "CH4", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "Y", assigned = "proposed", tag = "L-B5-T3-CCW-Y-01" },
+    { board = "pca9685", pin = "CH5", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "G", assigned = "proposed", tag = "L-B5-T3-CCW-G-01" },
 ]
 notes = [
     "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
-    "Tags (docs/turnout-signals.md): L-B5-T3-CCW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+        "Each lamp's equipment tag is on its pin row (Y and R letters wait for the owner).",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
 ]
 confirm = [
@@ -1068,13 +1068,13 @@ kind = "light"
 board = "pca9685"
 stage = "planned"
 pins = [
-    { board = "pca9685", pin = "CH6", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "R", assigned = "proposed" },
-    { board = "pca9685", pin = "CH7", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "Y", assigned = "proposed" },
-    { board = "pca9685", pin = "CH8", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "G", assigned = "proposed" },
+    { board = "pca9685", pin = "CH6", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "R", assigned = "proposed", tag = "L-B6-T3-CCW-R-01" },
+    { board = "pca9685", pin = "CH7", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "Y", assigned = "proposed", tag = "L-B6-T3-CCW-Y-01" },
+    { board = "pca9685", pin = "CH8", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "G", assigned = "proposed", tag = "L-B6-T3-CCW-G-01" },
 ]
 notes = [
     "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
-    "Tags (docs/turnout-signals.md): L-B6-T3-CCW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+        "Each lamp's equipment tag is on its pin row (Y and R letters wait for the owner).",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
 ]
 confirm = [
@@ -1088,13 +1088,13 @@ kind = "light"
 board = "pca9685"
 stage = "planned"
 pins = [
-    { board = "pca9685", pin = "CH0", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "R", assigned = "proposed" },
-    { board = "pca9685", pin = "CH1", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "Y", assigned = "proposed" },
-    { board = "pca9685", pin = "CH2", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "G", assigned = "proposed" },
+    { board = "pca9685", pin = "CH0", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "R", assigned = "proposed", tag = "L-B5-B6-T4-CCW-R-01" },
+    { board = "pca9685", pin = "CH1", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "Y", assigned = "proposed", tag = "L-B5-B6-T4-CCW-Y-01" },
+    { board = "pca9685", pin = "CH2", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "G", assigned = "proposed", tag = "L-B5-B6-T4-CCW-G-01" },
 ]
 notes = [
     "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
-    "Tags (docs/turnout-signals.md): L-B5-B6-T4-CCW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+        "Each lamp's equipment tag is on its pin row (Y and R letters wait for the owner).",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
 ]
 confirm = [
@@ -1108,13 +1108,13 @@ kind = "light"
 board = "pca9685"
 stage = "planned"
 pins = [
-    { board = "pca9685", pin = "CH3", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "R", assigned = "proposed" },
-    { board = "pca9685", pin = "CH4", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "Y", assigned = "proposed" },
-    { board = "pca9685", pin = "CH5", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "G", assigned = "proposed" },
+    { board = "pca9685", pin = "CH3", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "R", assigned = "proposed", tag = "L-B5-T4-CW-R-01" },
+    { board = "pca9685", pin = "CH4", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "Y", assigned = "proposed", tag = "L-B5-T4-CW-Y-01" },
+    { board = "pca9685", pin = "CH5", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "G", assigned = "proposed", tag = "L-B5-T4-CW-G-01" },
 ]
 notes = [
     "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
-    "Tags (docs/turnout-signals.md): L-B5-T4-CW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+        "Each lamp's equipment tag is on its pin row (Y and R letters wait for the owner).",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
 ]
 confirm = [
@@ -1128,13 +1128,13 @@ kind = "light"
 board = "pca9685"
 stage = "planned"
 pins = [
-    { board = "pca9685", pin = "CH6", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "R", assigned = "proposed" },
-    { board = "pca9685", pin = "CH7", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "Y", assigned = "proposed" },
-    { board = "pca9685", pin = "CH8", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "G", assigned = "proposed" },
+    { board = "pca9685", pin = "CH6", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "R", assigned = "proposed", tag = "L-B6-T4-CW-R-01" },
+    { board = "pca9685", pin = "CH7", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "Y", assigned = "proposed", tag = "L-B6-T4-CW-Y-01" },
+    { board = "pca9685", pin = "CH8", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "G", assigned = "proposed", tag = "L-B6-T4-CW-G-01" },
 ]
 notes = [
     "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
-    "Tags (docs/turnout-signals.md): L-B6-T4-CW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+        "Each lamp's equipment tag is on its pin row (Y and R letters wait for the owner).",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
 ]
 confirm = [
