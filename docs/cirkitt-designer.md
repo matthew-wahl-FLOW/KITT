@@ -20,8 +20,8 @@ It has five panels:
 | **LIVE** | The design coloured by real readings from the track and boards | Reads only, exactly as KITT LINK does today |
 
 How developer mode is entered, and what it may do, is being designed in a separate session
-(*Design admin mode vs developer mode for KITT*, `docs/permission-modes.md`, not written yet).
-This document does not redesign the permission model. Section 7 says only what each panel needs.
+(*Design admin mode vs developer mode for KITT*, `docs/permission-modes.md`, PR 55). This document
+does not redesign the permission model. Section 7 maps each panel to that design's rows X10–X12.
 
 Contents:
 1. [What the owner asked for](#1-what-the-owner-asked-for)
@@ -705,9 +705,19 @@ What never changes, in any mode:
 - Only Test's passive steps can mark something `verified` or `commissioned`, and only after a person
   has done the step and KITT has seen the expected result.
 
-For the permission-model session, Cirkitt needs three things to be decidable per mode: *see the
-tab*; *edit the wiring model*; *record test results* (verified/commissioned). It needs no hardware
-permission at all.
+Cirkitt needs three permissions, and no hardware permission at all. They are rows in
+`docs/permission-modes.md` (PR 55), all at developer level, and the tab checks them through that
+design's `kitt_modes.py` levels (its build step 3) rather than any check of its own:
+
+| Row | Permission | Level | Cirkitt panels |
+|---|---|---|---|
+| X10 | See the Cirkitt Designer tab | Developer | All five |
+| X11 | Edit the wiring model (`hardware/wiring/*.toml`, `hardware/parts/*.toml`), saved as a draft for a PR | Developer | Design (editing), Build (progress ticks), Simulate (saved scenarios) |
+| X12 | Record passive commissioning results (`verified` on a wire; `commissioned` and date in `occupancy.toml`) | Developer, with a strict audit line: if the line cannot be written, the result is not recorded | Test |
+
+Whether X12 sits at developer or admin level is that design's owner question **D15** (developer
+recommended, because a commissioned detector is trusted to say CLEAR, which lets automation use the
+block). Cirkitt follows whichever the owner picks; nothing else in this design changes.
 
 ---
 
@@ -750,7 +760,8 @@ exports) are not KITT LINK releases on their own.
 ## 9. Decisions for the owner
 
 Each question has a recommendation. Only 9.1 to 9.3 matter before PR 3; PR 1 needs only approval
-of this design.
+of this design. Where commissioning results are recorded (developer or admin) is asked once, as
+D15 in `docs/permission-modes.md`, and not repeated here.
 
 **9.1 Where do Design's edits go?**
 KITT LINK runs from a clean worktree of merged code (`run-main`, or a versioned `run-vX.Y`, 8.1),
@@ -773,7 +784,7 @@ wrong type, firmware must match) become Cirkitt checks.
 **normal mode**, the existing Wiring tab gains read-only gauge, colour and length columns and a
 count of Simulate warnings, because it costs nothing and helps anyone troubleshooting. LIVE could
 move to admin or normal mode later, once it has proved itself. (How developer mode is entered is
-the permission-modes session's call.)
+set in `docs/permission-modes.md`, PR 55.)
 
 **9.4 Units.**
 *Recommendation:* store metres; **show feet and inches first, metres in brackets**, since
