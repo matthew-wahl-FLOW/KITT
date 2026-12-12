@@ -42,7 +42,7 @@ kind = "controller"
 device = "pi"
 board = "pi"
 stage = "confirmed"
-stage_date = "2026-12-12"
+stage_date = "2026-12-11"
 evidence = "runs KITT LINK and the KITT services every day; this inventory was written on it"
 
 [[items]]
@@ -63,7 +63,7 @@ kind = "controller"
 device = "mega"                       # becomes place = "mega" once Cirkitt's wiring places the Mega (after PR 64)
 board = "mega"
 stage = "confirmed"
-stage_date = "2026-12-12"
+stage_date = "2026-12-11"
 evidence = "kitt_mega 1 flashed by Mom on the owner's yes; it printed its READY line and OCC B1 once a second"
 notes = ["/dev/ttyACM0, powered from the Pi's USB. Owner: ONLY ONE MEGA FOR NOW."]
 
@@ -74,8 +74,8 @@ kind = "board"
 device = "mega"
 board = "mega"
 stage = "installed"
-stage_date = "2026-12-12"
-evidence = "named in the owner's hardware list (Mom's brief, 2026-12-12)"
+stage_date = "2026-12-11"
+evidence = "named in the owner's hardware list (Mom's brief, 2026-12-11)"
 notes = [
     "? Which of the BD20 and lamp wires plug into its 3-pin ports is not recorded.",
     "? How many G-V-S ports it has, and for which pins, is not recorded: a photo of the board would settle it.",
@@ -155,7 +155,7 @@ kind = "power"
 board = "none"
 device = "psu_pi"
 stage = "confirmed"
-stage_date = "2026-12-12"
+stage_date = "2026-12-11"
 evidence = "powers the Pi, which runs every day"
 notes = ["? Model and rating not recorded."]
 
@@ -197,8 +197,8 @@ kind = "light"
 device = "power_leds"
 board = "mega"
 stage = "confirmed"
-stage_date = "2026-12-12"
-evidence = "owner by eye, 2026-12-12, with kitt_mega 1"
+stage_date = "2026-12-11"
+evidence = "owner by eye, 2026-12-11, with kitt_mega 1"
 pins = [{ board = "mega", pin = "D33", role = "digital-out", item_pin = "A", assigned = "firmware", firmware = "kGreenPin" }]
 notes = [
     "The Mega pin drives a 220 ohm resistor in series with the LED (anode A).",
@@ -212,8 +212,8 @@ kind = "light"
 device = "power_leds"
 board = "mega"
 stage = "confirmed"
-stage_date = "2026-12-12"
-evidence = "owner by eye, 2026-12-12, with kitt_mega 1"
+stage_date = "2026-12-11"
+evidence = "owner by eye, 2026-12-11, with kitt_mega 1"
 pins = [{ board = "mega", pin = "D32", role = "digital-out", item_pin = "A", assigned = "firmware", firmware = "kRedPin" }]
 
 [[items]]
@@ -223,8 +223,8 @@ kind = "light"
 device = "power_leds"
 board = "mega"
 stage = "confirmed"
-stage_date = "2026-12-12"
-evidence = "owner by eye, 2026-12-12, with kitt_mega 1"
+stage_date = "2026-12-11"
+evidence = "owner by eye, 2026-12-11, with kitt_mega 1"
 pins = [{ board = "mega", pin = "D31", role = "digital-out", item_pin = "A", assigned = "firmware", firmware = "kYellowPin" }]
 
 # ---- block detectors ----------------------------------------------------------------------------
@@ -236,8 +236,8 @@ kind = "sensor"
 place = "bd20"
 board = "mega"
 stage = "acquired"
-stage_date = "2026-12-12"
-evidence = "owner, 2026-12-12 (passed on by Mom): the BD20 for B1 is not wired right now"
+stage_date = "2026-12-11"
+evidence = "owner, 2026-12-11 (passed on by Mom): the BD20 for B1 is not wired right now"
 pins = [{ board = "mega", pin = "D24", role = "digital-in", item_pin = "LOGIC", pullup = true, assigned = "firmware", firmware = "detectors:B1" }]
 notes = [
     "Not wired now, so back to acquired. kitt_mega still reads D24 for B1; with nothing on it the pull-up reads CLEAR.",
@@ -317,7 +317,7 @@ stage_date = "2026-12-09"
 evidence = "the owner's current reader (2026-12-09)"
 pins = [{ board = "mega", pin = "D17", role = "serial-rx", item_pin = "TX", assigned = "firmware", firmware = "kRfidRxPin" }]
 notes = [
-    "Not connected yet (owner, 2026-12-12). kitt_mega reads it on Serial2 at 9600 baud; D16 (TX2) stays unconnected.",
+    "Not connected yet (owner, 2026-12-11). kitt_mega reads it on Serial2 at 9600 baud; D16 (TX2) stays unconnected.",
     "? Reader TX on pin 17 or 19 (PR 62's sketch said 19): rfid_line_probe settles it.",
 ]
 
