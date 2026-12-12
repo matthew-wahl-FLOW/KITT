@@ -24,8 +24,6 @@ class TestMqttTopics(unittest.TestCase):
         self.assertIn("{sensor_id}", mqtt_topics.SENSOR_STATE)
         # Confirm the sensor reading template has a sensor placeholder.
         self.assertIn("{sensor_id}", mqtt_topics.SENSOR_READING)
-        # Confirm the JMRI command template has a command placeholder.
-        self.assertIn("{command}", mqtt_topics.JMRI_COMMAND)
 
     # Confirm helper functions format topics correctly.
     def test_format_helpers(self) -> None:
@@ -68,8 +66,8 @@ class TestMqttTopics(unittest.TestCase):
         templates = mqtt_topics.topic_templates()
         # Confirm the new order topic template is present.
         self.assertEqual(templates["ORDER_NEW"], mqtt_topics.ORDER_NEW)
-        # Confirm the JMRI event template is included.
-        self.assertIn("JMRI_EVENT", templates)
+        # Confirm the sensor state template is included.
+        self.assertIn("SENSOR_STATE", templates)
         # Confirm the sensor reading template is included.
         self.assertIn("SENSOR_READING", templates)
 

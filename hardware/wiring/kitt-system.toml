@@ -125,14 +125,16 @@ notes = ["Listed in the BOM \"for locomotives\". Whether and how it is connected
 [[devices]]
 id = "mega"
 title = "Arduino Mega 2560"
-spec = "sensor shield, mega_io"
+spec = "sensor shield, kitt_mega"
 kind = "controller"
 status = "known"
 live = "mega"
 x = 920
 y = 90
 notes = [
-    "Sketch firmware/arduino/mega_io. USB serial /dev/ttyACM0, 115200 baud.",
+    "Sketch firmware/arduino/kitt_mega: BD20 detector, RFID reader and track-power lamp in one. USB serial /dev/ttyACM0, 115200 baud.",
+    "Pins: 17 RFID (RX2), 24 BD20 B1, 31 yellow, 32 red, 33 green. Kept free: 18, 19 (Serial1), 20, 21 (I2C).",
+    "Only mega_feed opens its port; the lap's lamp letters go through mega_feed.",
     "Powered from the Pi's USB port. Nothing on it connects to a rail or the CSB1.",
 ]
 
@@ -216,14 +218,17 @@ notes = ["Reads the tag on a passing train. Placed in the block named by diagram
 [[devices]]
 id = "power_leds"
 title = "Track-power lights"
-spec = "green 22, red 23"
+spec = "green 33, red 32, yellow 31"
 kind = "output"
 status = "known"
 x = 1140
 y = 112
 w = 200
 h = 44
-notes = ["Driven by mega_io: G green steady, R red steady, F red flashing, O dark."]
+notes = [
+    "Driven by kitt_mega: G green, B green blinking, R red, F red flashing (unknown, the power-up state), Y yellow, O dark.",
+    "No letter for 3 s while lit: red flashing. Yellow (short) has no source on the Pi yet.",
+]
 
 [[devices]]
 id = "ir"
@@ -520,8 +525,8 @@ live = "rfid"
 from = "mega"
 to = "power_leds"
 kind = "logic"
-name = "22, 23"
-label = "pins 22 / 23 -> 220 ohm -> LED"
+name = "31, 32, 33"
+label = "pins 33 green / 32 red / 31 yellow -> 220 ohm -> LED"
 status = "known"
 volts = 5.0                            # a Mega output pin, high
 resistor_ohm = 220.0                   # from the label above

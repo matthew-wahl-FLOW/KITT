@@ -11,8 +11,8 @@ anything. It is not a procedure to follow today.
   `VIEWER_MODULES`). A pin change made in KITT LINK only edits the Pi's pin table and prepares the
   next firmware. The board is changed by reflashing it, outside KITT LINK.
 - **The firmware is the source of the pin map.** What a board does with a pin is what its sketch
-  says: the CSB1's `myAutomation.ino` and `myConfig.h`, and the Mega sketches (`mega_io`,
-  `bd20_occupancy`). A pin table on the Pi that disagrees with the flashed firmware is wrong,
+  says: the CSB1's `myAutomation.ino` and `myConfig.h`, and the Mega's sketch (`kitt_mega`; its pin map
+  is in `firmware/arduino/kitt_mega/README.md`). A pin table on the Pi that disagrees with the flashed firmware is wrong,
   not the firmware.
 - **No runtime pin definitions.** DCC-EX can define sensors, turnouts and outputs over the serial
   link (`<S id vpin pullup>`, `<T id ...>`, `<Z id vpin iflag>`), but those definitions live in the
@@ -33,7 +33,7 @@ row per pin:
 | `sensor` | the sensor id as on the Sensors tab (`occ:B1`, `turnout:T1`, `device:ir`) |
 | `kind` | `digital-in`, `digital-out`, `analog-in`, `serial-rx`, `serial-tx`, `pwm`, `i2c` |
 | `pullup` | true or false, for inputs |
-| `firmware` | the sketch and constant that must match (`mega_io BD20_B1_PIN`) |
+| `firmware` | the sketch and constant that must match (`kitt_mega detectors[] B1`) |
 | `commissioned` | the date the commissioning test last passed for this sensor, or empty |
 
 `kitt-system.toml` (the drawings) and the sketches would be checked against this table, so the

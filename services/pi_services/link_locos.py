@@ -61,7 +61,6 @@ ACTIVE_S = 30 * 60          # a loco reported within this long is listed as acti
 AUTOMATION_MARGIN_S = 20.0  # an EX-RAIL lap is taken as running this long past its own length
 _THROTTLE_RE = re.compile(r"^<t (?:-?\d{1,5} )?(\d{1,5}) (-?\d{1,3}) ([01])>$")
 _START_RE = re.compile(r"^</ ?START (\d{1,5})>$")
-_BROWSERS = ("chromium", "chrome", "firefox")
 
 # Control levels shown in the table.
 AUTOMATION, MANUAL, UNKNOWN_CONTROL = "automation", "manual", "unknown"
@@ -625,9 +624,8 @@ def control(seen: LocoSeen, now: float, holders: Sequence[str] = ()) -> Tuple[st
         return AUTOMATION, f"automation (EX-RAIL route {auto.route})"
     who = seen.commanded_by
     if who == "usbmon":                 # a program that opened the port itself
-        names = [h for h in holders]
-        browser = [h for h in names if h.lower().startswith(_BROWSERS)]
-        who = "WebThrottle (browser)" if browser else (", ".join(names) or "another program")
+        names = ", ".join(holders)
+        who = f"another program ({names})" if names else "another program"
     if who:
         return MANUAL, f"manual: {who}"
     return UNKNOWN_CONTROL, "unknown (not commanded since KITT LINK started)"
@@ -721,6 +719,36 @@ def paths(layout: lay.LayoutState, location: Location) -> Dict[str, List[Tuple[s
                 return {leaving: path_ahead(layout, location.block, leaving)}
     return {end: path_ahead(layout, location.block, end) for end in sig.BLOCK_ENDS
             if sig.Port(location.block, end) in track.peers}
+
+
+def reported_turnouts(layout: lay.LayoutState) -> Dict[str, Optional[str]]:
+    """Turnout positions as reported by the CSB1; one only assumed (no servos yet) counts as unknown."""
+    return {name: None if seen is None or seen.assumed else sig.DIVERGING if seen.thrown else sig.STRAIGHT
+            for name, seen in layout.turnouts.items()}
+
+
+def next_block(layout: lay.LayoutState, location: Location) -> Optional[str]:
+    """The block a train enters next, for the plan's "next block ahead" colour, but only when nothing is
+    guessed: the train was placed by its RFID tag, the block it came from (its direction of travel) is
+    known, and the way into the next block does not depend on a turnout that is unknown or only assumed.
+    None otherwise, and when the next block is already occupied (it is drawn as occupied)."""
+    track = layout.diagram.signals
+    if (track is None or location.block is None or location.how != "RFID tag"
+            or location.heading_from is None):
+        return None
+    turnouts = reported_turnouts(layout)
+    leaving = None
+    for end in sig.BLOCK_ENDS:
+        if location.heading_from in _reached(track, location.block, end, turnouts)[0]:
+            leaving = "B" if end == "A" else "A"
+            break
+    if leaving is None:
+        return None
+    found, blocked = _reached(track, location.block, leaving, turnouts)
+    if blocked or len(found) != 1:
+        return None
+    nxt = found.pop()
+    return None if nxt == location.block or layout.block_state(nxt) == lay.OCCUPIED else nxt
 
 
 RIGHT, LEFT = "right", "left"

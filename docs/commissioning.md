@@ -89,7 +89,7 @@ or `turnout`, and set `placeholder = false`. Then fill in the table below and co
 
 | # | Sensor | Kind | Assigned to | Checked (Do / Expect) | Date | By | Second person (full layout) |
 |---|---|---|---|---|---|---|---|
-| 1 | mega:B1 | detector | west_curve | yes: accepted by the owner | 2026-12-11 | owner | n/a (test track) |
+| 1 | mega:B1 | detector | west_curve | UNCOMMISSIONED 2026-12-12 (owner): BD20 unwired. Was accepted 2026-12-11. Redo the loco on/off test after rewiring | | | n/a (test track) |
 | 2 | RFID-A | RFID reader | PLACEHOLDER: not placed | | | | |
 | 3 | RFID-B | RFID reader | PLACEHOLDER: not placed | | | | |
 | 4 | DIR-1 | direction pair | PLACEHOLDER: not placed | | | | |

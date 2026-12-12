@@ -364,7 +364,7 @@ class DecodeTableTests(unittest.TestCase):
         ("csb1", "close", "/dev/ttyUSB0", "port closed", ld.LINK, False),
         ("csb1", "linkdown", "<0>", "LINK DOWN while sending <0>", ld.LINK, False),
         ("rfid", "rx", "TAG 0a1b2c3d4e", "tag 0A1B2C3D4E read", ld.TAG, False),
-        ("rfid", "rx", "READY rfid_reader_mega", "reader started/restarted", ld.RESTART, False),
+        ("rfid", "rx", "READY rfid_reader_mega", "Mega started/restarted", ld.RESTART, False),
         ("rfid", "rx", "ERR checksum", "failed its checksum", ld.ERROR, False),
         ("rfid", "rx", "ERR something_new", "reader error: something_new", ld.ERROR, False),
         ("rfid", "rx", "hello", "", ld.OTHER, False),
@@ -392,7 +392,7 @@ class DecodeTableTests(unittest.TestCase):
                 self.assertEqual(meaning.noise, noise)
 
     def test_power_burst_reads_as_one_word(self) -> None:
-        """What the CSB1 sent when the WebThrottle switched power (captured over usbmon)."""
+        """What the CSB1 sent when a program switched power (captured over usbmon)."""
         cases = (
             (["<p1 A>", "<p1 B>", "<p1>", "<p1 MAIN>", "<p1 PROG>"], "ON"),
             (["<p0 A>", "<p0 B>", "<p0>"], "OFF"),
@@ -435,14 +435,16 @@ VIEWER_MODULES = ("link_monitor.py", "link_decode.py", "link_tap.py", "link_layo
                   "link_schedule.py", "link_stats.py", "link_locos.py", "link_routes.py", "link_debug.py",
                   "kitt_mute.py", "kitt_admin.py", "throttle_auth.py", "kitt_users.py", "kitt_backup.py",
                   "link_admin.py", "link_xref.py", "admin_token.py", "link_roster.py", "link_roster_view.py",
-                  "beer_orders.py", "link_occupancy.py", "occupancy.py", "dispatch_map.py")
+                  "beer_orders.py", "link_occupancy.py", "occupancy.py", "dispatch_map.py", "link_firmware.py")
 # The one device the viewer may open: a usbmon node, read-only, in this one function.
 USBMON_OPEN = ("link_usbmon.py", "_open_readonly")
 FORBIDDEN_IMPORTS = {"serial", "pty", "services.pi_services.lap_scheduler", "services.pi_services.supervised_lap",
-                     "services.pi_services.dispatcher", "services.pi_services.rfid_bridge",
-                     "services.pi_services.jmri_bridge", "services.pi_services.train_orchestrator", "fcntl"}
+                     "services.pi_services.dispatcher", "services.pi_services.mega_feed",
+                     "services.pi_services.train_orchestrator", "fcntl", "services.pi_services.power_lamp"}
+# The Mega's write path (lamp letters through mega_feed) is as forbidden to the viewer as the CSB1's.
 FORBIDDEN_NAMES = {"send_command", "SerialTransport", "SupervisedSerialTransport", "open_serial_lines",
-                   "DryRunTransport", "Dispatcher", "_write_all", "openpty"}
+                   "DryRunTransport", "Dispatcher", "_write_all", "openpty",
+                   "FeedLamp", "connect_feed", "LampRelay", "LampServer"}
 
 
 class StaticSafetyTests(unittest.TestCase):
@@ -571,7 +573,7 @@ class ViewerTests(unittest.TestCase):
 
     def test_malformed_datagrams_are_ignored(self) -> None:
         self.assertIsNone(lm.Event.from_dict({"link": "csb1", "dir": "write", "ts": 1, "line": "x"}))
-        self.assertIsNone(lm.Event.from_dict({"link": "jmri", "dir": "rx", "ts": 1, "line": "x"}))
+        self.assertIsNone(lm.Event.from_dict({"link": "nolink", "dir": "rx", "ts": 1, "line": "x"}))
         self.assertIsNone(lm.Event.from_dict({"link": "csb1", "dir": "rx", "ts": "soon"}))
         self.assertIsNone(lm.Event.from_dict(["csb1"]))
 
@@ -666,7 +668,7 @@ class ViewerTests(unittest.TestCase):
             os.symlink(target, proc / str(pid) / "fd" / "3")
 
         make(100, "python3", "python3 -m services.pi_services.lap_scheduler supervised", dev)
-        make(200, "java", "java -jar jmri.jar", "/nonexistent/other")
+        make(200, "java", "java apps.gui3.dp3.DecoderPro3", "/nonexistent/other")
         (proc / "self").mkdir()
         holders, _ = lm.find_port_holders(dev, str(proc))
         self.assertEqual([h.pid for h in holders], [100])
@@ -676,14 +678,35 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(style, "green")
         text, _ = lm.describe_holders("csb1", dev, holders, 0, {})
         self.assertIn("not tapped, traffic not visible", text)
-        jmri, _ = lm.find_port_holders("/nonexistent/other", str(proc))
-        text, style = lm.describe_holders("csb1", "/nonexistent/other", jmri, 0, {})
-        self.assertIn("JMRI (java) pid 200: traffic not visible", text)
+        dp, _ = lm.find_port_holders("/nonexistent/other", str(proc))
+        text, style = lm.describe_holders("csb1", "/nonexistent/other", dp, 0, {})
+        self.assertIn("DecoderPro (java) pid 200: traffic not visible", text)
         text, _ = lm.describe_holders("csb1", dev, [], 3, {})
         self.assertIn("no program has it open", text)
 
+    def test_mega_feed_waiting_for_a_line_is_not_told_to_start_mega_feed(self) -> None:
+        """mega_feed counts as tapped only once a line arrives, and the RFID sketch is silent between
+        tags: before that, its holder line must not tell the owner to start mega_feed."""
+        feed = lm.Holder(300, "python3", "python3 -m services.pi_services.mega_feed --port /dev/ttyACM0")
+        text, style = lm.describe_holders("rfid", "/dev/ttyACM0", [feed], 0, {})
+        self.assertIn("mega_feed pid 300: no line received since KITT LINK started", text)
+        self.assertNotIn("read the Mega with mega_feed", text)
+        self.assertNotIn("not tapped", text)
+        self.assertEqual(style, "green")
+        text, _ = lm.describe_holders("rfid", "/dev/ttyACM0", [feed], 0, {300: "mega_feed"})
+        self.assertIn("mega_feed pid 300: tapped", text)
+
+    def test_other_mega_holder_is_told_to_use_mega_feed(self) -> None:
+        """Another program on the Mega's port (a serial monitor, arduino-cli) is not seen."""
+        other = lm.Holder(301, "screen", "screen /dev/ttyACM0 115200")
+        text, style = lm.describe_holders("rfid", "/dev/ttyACM0", [other], 0, {})
+        self.assertIn("screen pid 301: not tapped, traffic not visible (read the Mega with mega_feed instead)", text)
+        self.assertEqual(style, "bold yellow")
+        text, _ = lm.describe_holders("csb1", "/dev/ttyUSB0", [other], 0, {})
+        self.assertNotIn("mega_feed", text)                # the hint is for the Mega's port only
+
     def test_power_is_not_visible_unless_a_tapped_program_has_the_port(self) -> None:
-        """A browser Web Serial throttle (or JMRI) talks to the CSB1 without the tap: the header must
+        """Another program (DecoderPro, a browser) talks to the CSB1 without the tap: the header must
         not show the old power state as current."""
         no_device_open_guard(self)
         from services.pi_services import link_monitor_gui as gui
