@@ -16,11 +16,11 @@ KITT_MEGA = "READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31"
 FLASHED = "<iDCC-EX V-5.6.6 / ESP32 / EXCSB1 G-master-202609231425Z>"
 
 
-def book(*lines):
-    """A FirmwareBook fed (link, direction, line, ts) tuples."""
+def book(*lines, history=False):
+    """A FirmwareBook fed (link, direction, line, ts) tuples, live unless ``history`` (reloaded from the log)."""
     b = lfw.FirmwareBook(SKETCH_ROUTES)
     for link, direction, line, ts in lines:
-        b.update(link, direction, line, ts)
+        b.update(link, direction, line, ts, history)
     return b
 
 
@@ -66,7 +66,7 @@ class MegaTests(unittest.TestCase):
             self.assertIn("expects kitt_mega 1", check.text)
             self.assertIn("may be wrong", check.text)
 
-    def test_no_ready_line_waits_a_little_then_says_it_is_not_known(self) -> None:
+    def test_no_ready_after_a_live_open_waits_a_little_then_says_so(self) -> None:
         self.assertFalse(book().mega(100.0).attention)            # nothing heard: the link row says so
         b = book(("rfid", "open", "/dev/ttyACM0", 1.0), ("rfid", "rx", "OCC B1 CLEAR", 2.0))
         self.assertEqual(b.mega(5.0).status, lfw.WAITING)
@@ -75,12 +75,48 @@ class MegaTests(unittest.TestCase):
         self.assertEqual(late.status, lfw.UNKNOWN)
         self.assertTrue(late.attention)
 
-    def test_a_port_open_resets_the_mega_so_an_older_ready_no_longer_counts(self) -> None:
-        b = book(("rfid", "rx", KITT_MEGA, 1.0), ("rfid", "open", "/dev/ttyACM0", 50.0),
-                 ("rfid", "rx", "OCC B1 CLEAR", 51.0))
-        self.assertEqual(b.mega(52.0).status, lfw.WAITING)
-        b.update("rfid", "rx", "READY mega_io B1 pin 24 power 33 32 31", 53.0)
-        self.assertEqual(b.mega(54.0).status, lfw.DIFFERENT)
+    def test_kitt_link_opened_while_mega_feed_runs_is_never_amber(self) -> None:
+        # The normal case: the reloaded log holds only OCC lines (the READY came long before), then
+        # live OCC lines every second, and no port open. Not known, but nothing to warn about.
+        b = lfw.FirmwareBook(SKETCH_ROUTES)
+        for i in range(200):
+            b.update("rfid", "rx", "OCC B1 CLEAR", 1000.0 + i, history=True)
+        for i in range(60):
+            b.update("rfid", "rx", "OCC B1 CLEAR", 1300.0 + i)
+        check = b.mega(1360.0)
+        self.assertEqual(check.status, lfw.UNKNOWN)
+        self.assertFalse(check.attention)
+        self.assertIn("started after the Mega", check.text)
+        self.assertIn("never asks", check.text)
+        self.assertEqual(lfw.top_bar_text(b.attention(1360.0)), "")
+
+    def test_a_ready_reloaded_from_the_log_is_what_it_last_said_not_confirmed(self) -> None:
+        b = book(("rfid", "rx", KITT_MEGA, 100.0), ("rfid", "rx", "OCC B1 CLEAR", 101.0), history=True)
+        check = b.mega(400.0)
+        self.assertEqual(check.status, lfw.UNKNOWN)              # never "as expected" from the log
+        self.assertFalse(check.attention)
+        self.assertIn("last said kitt_mega 1 5 min ago, before KITT LINK started", check.text)
+        old = book(("rfid", "rx", "READY mega_io B1 pin 24 power 33 32 31", 100.0), history=True).mega(200.0)
+        self.assertEqual((old.status, old.attention), (lfw.UNKNOWN, False))
+        self.assertIn("last said mega_io", old.text)
+
+    def test_a_port_open_or_link_down_means_an_earlier_ready_no_longer_counts(self) -> None:
+        for event in ("open", "linkdown"):
+            b = book(("rfid", "rx", KITT_MEGA, 1.0), ("rfid", event, "/dev/ttyACM0", 50.0),
+                     ("rfid", "rx", "OCC B1 CLEAR", 51.0))
+            self.assertEqual(b.mega(52.0).status, lfw.WAITING, event)
+            self.assertIn("no longer counts", b.mega(52.0).text)
+            self.assertTrue(b.mega(50.0 + lfw.MEGA_READY_WAIT_S + 1).attention, event)   # a reset brought no READY
+            b.update("rfid", "rx", "READY mega_io B1 pin 24 power 33 32 31", 53.0)
+            self.assertEqual(b.mega(54.0).status, lfw.DIFFERENT)
+        # A close alone (mega_feed stopped) marks it stale but starts no timer: nothing will ask.
+        b = book(("rfid", "rx", KITT_MEGA, 1.0), ("rfid", "close", "/dev/ttyACM0", 5.0))
+        self.assertEqual((b.mega(100.0).status, b.mega(100.0).attention), (lfw.UNKNOWN, False))
+
+    def test_a_live_ready_without_an_open_still_counts(self) -> None:
+        # The Mega reset by itself (power blip), or mega_feed's ? answered: the live line is what it runs.
+        b = book(("rfid", "rx", "OCC B1 CLEAR", 1.0), ("rfid", "rx", KITT_MEGA, 2.0))
+        self.assertEqual(b.mega(100.0).status, lfw.MATCH)
 
 
 class Csb1Tests(unittest.TestCase):
@@ -123,6 +159,13 @@ class KittLinkTests(unittest.TestCase):
         state = self.state(("csb1", "rx", "<jA 1 2 3 101 10 20 30>", 1.0))
         self.assertEqual(state.firmware.csb1_sketch(2.0).status, lfw.MATCH)
 
+    def test_monitor_state_passes_history_on(self) -> None:
+        state = lm.MonitorState()
+        event = lm.Event(ts=1.0, link="rfid", dir="rx", line=KITT_MEGA)
+        event.history = True
+        state.ingest(event)
+        self.assertEqual(state.firmware.mega(2.0).status, lfw.UNKNOWN)
+
     def test_sensors_rows_sit_in_board_links_and_system_turns_amber(self) -> None:
         state = self.state(("rfid", "rx", "READY mega_io B1 pin 24 power 33 32 31", 1.0))
         rows = {r.key: r for r in lsn.sensor_rows(state, 2.0, lm.fmt_age)}
@@ -136,8 +179,10 @@ class KittLinkTests(unittest.TestCase):
         self.assertTrue(any("Mega firmware" in fact for fact in health["mega"].facts))
 
     def test_the_demo_shows_the_expected_firmware(self) -> None:
+        # The demo ends with the Mega's link going down and starts again (port open, READY).
+        script = list(lm.DEMO_SCRIPT) + list(lm.DEMO_SCRIPT[:2])
         state = self.state(*[(link, direction, line, float(i)) for i, (_, link, direction, line, _note)
-                             in enumerate(lm.DEMO_SCRIPT)])
+                             in enumerate(script)])
         self.assertEqual(state.firmware.mega(1000.0).status, lfw.MATCH)
         self.assertEqual(state.firmware.csb1(1000.0).status, lfw.MATCH)
 

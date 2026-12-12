@@ -6,9 +6,14 @@ VIEW ONLY. Everything here comes from lines KITT LINK already sees on the tapped
 sent to ask a board: a board that has not said what it runs is "not known yet", never guessed.
 
 - **Mega.** The Mega prints ``READY <firmware> <version> ...`` when it starts (kitt_mega also answers
-  mega_feed's ``?`` with it). Opening its port resets it, so a READY line from before the last port
-  open no longer counts. The older sketches say ``READY mega_io ...`` or ``READY rfid_reader_mega``
-  (no version number). Expected: MEGA_FIRMWARE, MEGA_VERSION.
+  mega_feed's ``?``, which mega_feed sends 3 s after opening the port if no READY came). After
+  mega_feed (re)opens the port, or the link goes down, an earlier READY no longer counts: the Mega
+  says it again when it resets, or when mega_feed asks. The older sketches say ``READY mega_io ...``
+  or ``READY rfid_reader_mega`` (no version number). Expected: MEGA_FIRMWARE, MEGA_VERSION.
+  KITT LINK usually starts after the Mega, and its log rarely still holds the READY line, so "not
+  known yet" alone is never shown along the top. Only a READY that differs, or no READY within
+  MEGA_READY_WAIT_S of a live port open or link-down seen this session, is. A READY reloaded from
+  the log is shown as what the Mega last said, never as confirmed.
 - **CSB1, build.** ``<iDCC-EX V-5.6.6 / ESP32 / EXCSB1 G-...>``, printed when it starts and in reply to
   ``<s>`` from whichever program owns the port. It names the DCC-EX build, not the EX-RAIL sketch.
   Expected: CSB1_BUILD, the build recorded in docs/lap-test.md ("Flashed build").
@@ -33,7 +38,7 @@ MEGA_VERSION = 1
 CSB1_BUILD = "DCC-EX V-5.6.6 / ESP32 / EXCSB1 G-master-202609231425Z"
 SKETCH_FILE = "kitt/ex-csb1/myAutomation.ino"
 
-MEGA_READY_WAIT_S = 10.0     # after the port opens (or KITT LINK starts watching): kitt_mega says READY in ~2 s
+MEGA_READY_WAIT_S = 10.0     # after a live port open or link-down: READY comes within ~3 s (a reset, or mega_feed's ?)
 OLD_MEGA_SKETCHES = {
     "mega_io": "the older sketch for the BD20 detector and the power lamp",
     "rfid_reader_mega": "the older sketch for the RFID reader only",
@@ -74,6 +79,15 @@ def expected_mega() -> str:
     return f"{MEGA_FIRMWARE} {MEGA_VERSION}"
 
 
+def _ago(seconds: float) -> str:
+    seconds = max(0.0, seconds)
+    if seconds < 120:
+        return f"{seconds:.0f} s ago"
+    if seconds < 7200:
+        return f"{seconds / 60:.0f} min ago"
+    return f"{seconds / 3600:.0f} h ago"
+
+
 def _ids(ids: Iterable[int]) -> str:
     return " ".join(str(i) for i in ids) or "none"
 
@@ -89,7 +103,7 @@ class Check:
     expected: str
     text: str             # one plain sentence: what it is, what was expected, what it means
     ts: Optional[float] = None
-    attention: bool = False    # shown along the top: a different firmware, or a Mega that has not said
+    attention: bool = False    # shown along the top: a different firmware, or no READY after a live open
 
     @property
     def short(self) -> str:
@@ -102,26 +116,34 @@ class Check:
 
 
 class FirmwareBook:
-    """What each board last said about its firmware. Fed every event by MonitorState.ingest."""
+    """What each board last said about its firmware. Fed every event by MonitorState.ingest; ``history``
+    is True for lines reloaded from the log when KITT LINK starts."""
 
     def __init__(self, sketch_routes: Iterable[int] = ()) -> None:
         self.sketch_routes = tuple(sorted(set(sketch_routes)))
-        self.ready: Optional[Tuple[str, float]] = None          # the Mega's READY line, and when
-        self.mega_since: Optional[float] = None                 # port opened, or first line heard
-        self.mega_heard = False
+        self.ready: Optional[Tuple[str, float]] = None          # a live READY since the last open / link-down
+        self.said: Optional[Tuple[str, float, str]] = None      # an earlier READY that no longer counts, and why
+        self.mega_since: Optional[float] = None                 # a live open or link-down this session
+        self.mega_heard = False                                 # any live line from the Mega this session
         self.banner: Optional[Tuple[str, float]] = None         # the CSB1's build line, and when
         self.routes: Optional[Tuple[Tuple[int, ...], float]] = None
 
-    def update(self, link: str, direction: str, line: str, ts: float) -> None:
+    def update(self, link: str, direction: str, line: str, ts: float, history: bool = False) -> None:
         if link == "rfid":
-            if direction == "open":                 # opening the port resets the Mega: it will say again
-                self.ready, self.mega_since = None, ts
+            if direction in ("open", "close", "linkdown"):
+                if self.ready is not None:          # what it said before no longer counts
+                    self.said = (self.ready[0], self.ready[1], "before its link was last closed or went down")
+                    self.ready = None
+                if direction in ("open", "linkdown") and not history:
+                    self.mega_since = ts            # a reset or a "?" from mega_feed follows: READY is due
             elif direction == "rx":
-                if self.mega_since is None:
-                    self.mega_since = ts
-                self.mega_heard = True
+                if not history:
+                    self.mega_heard = True
                 if parse_ready(line) is not None:
-                    self.ready = (line.strip(), ts)
+                    if history:
+                        self.said = (line.strip(), ts, "before KITT LINK started")
+                    else:
+                        self.ready, self.said = (line.strip(), ts), None
         elif link == "csb1" and direction == "rx":
             banner = parse_banner(line)
             if banner is not None:
@@ -149,17 +171,29 @@ class FirmwareBook:
                 text = (f"The Mega runs {firmware}" + (f" ({about})" if about else "") +
                         f", but this KITT LINK expects {want}. Its readings may be wrong or missing.")
             return Check(key, name, DIFFERENT, seen, want, text, ts, attention=True)
+        last = ""
+        if self.said is not None:
+            said_line, said_ts, when = self.said
+            firmware, version = parse_ready(said_line)
+            last = (f" It last said {firmware}{f' {version}' if version is not None else ''} "
+                    f"{_ago(now - said_ts)}, {when}; that no longer counts.")
+        if self.mega_since is not None:              # a live open or link-down this session: READY is due
+            if now - self.mega_since < MEGA_READY_WAIT_S:
+                return Check(key, name, WAITING, "", want,
+                             "Waiting for the Mega to say which firmware it runs (it does after a reset, or "
+                             "when mega_feed asks)." + last)
+            return Check(key, name, UNKNOWN, "", want,
+                         f"The Mega has not said which firmware it runs since its port was opened or its link went "
+                         f"down {_ago(now - self.mega_since)}. This KITT LINK expects {want}; until the Mega says "
+                         f"so, its readings may be wrong." + last, attention=True)
         if not self.mega_heard:
             return Check(key, name, UNKNOWN, "", want,
                          f"Nothing heard from the Mega yet, so its firmware is not known. This KITT LINK "
-                         f"expects {want}.")
-        if self.mega_since is not None and now - self.mega_since < MEGA_READY_WAIT_S:
-            return Check(key, name, WAITING, "", want,
-                         "Waiting for the Mega to say which firmware it runs (it does when it starts).")
+                         f"expects {want}." + last)
         return Check(key, name, UNKNOWN, "", want,
-                     f"The Mega has not said which firmware it runs (no READY line since its port was opened "
-                     f"or KITT LINK started watching). This KITT LINK expects {want}; until the Mega says so, "
-                     f"its readings may be wrong.", attention=True)
+                     f"Not known yet: KITT LINK started after the Mega, which says its firmware only when it "
+                     f"resets or when mega_feed asks after opening its port. KITT LINK never asks. This KITT LINK "
+                     f"expects {want}." + last)
 
     def csb1(self, now: float) -> Check:
         key, name = "firmware:csb1", "CSB1 firmware"
@@ -205,7 +239,8 @@ class FirmwareBook:
         return [self.mega(now), self.csb1(now), self.csb1_sketch(now)]
 
     def attention(self, now: float) -> List[Check]:
-        """The checks to show along the top: a different firmware, or a Mega that has not said."""
+        """The checks to show along the top: a different firmware, or a Mega that has not said within
+        MEGA_READY_WAIT_S of a live port open or link-down."""
         return [c for c in self.checks(now) if c.attention]
 
 
