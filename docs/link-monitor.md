@@ -74,7 +74,7 @@ python3 -m services.pi_services.link_system --write
   notes sit in that title line too, one line each (point at them for the full text), so nothing
   covers the plan. At its right side, a tiny **LOCOS** strip lists each active loco as its number (in
   its control colour) and speed; point at a row for the rest (model, TYPE, who controls it, where it
-  is, route, history). The bar with the vertical word LOCOS folds the strip away and brings it back.
+  is, route, history). The strip is always shown (no fold-away bar).
   Click, double-click and Esc work as before (see "Locomotives, and the path ahead").
 - **On the plan:** after each block's name, where its occupancy comes from: `[S]` sensor, `[L]` logic,
   `[S+L]` both, `[?]` UNKNOWN (amber hatching); the Key button explains them, and "Occupancy unknown
@@ -82,6 +82,9 @@ python3 -m services.pi_services.link_system --write
   for its info card, with **View entire roster** (see "Locomotives, and the path ahead").
 - **HALT banner:** when the occupancy engine halts KITT, a red banner under the header gives the
   reason. Its **Acknowledge halt** button is shown only in admin mode. See "Occupancy and the HALT
+  banner".
+- **Checked by eye… (admin mode):** under BLOCKS & TURNOUTS, records a block you saw empty, a loco
+  you saw in a block, or an unidentified train that is not on the track. See "Occupancy and the HALT
   banner".
 - **Top right:** BLOCKS & TURNOUTS (each block's state and age, the PROG track, the turnouts, whether
   the CSB1's replies are live), and **SENSORS**: every sensor with its status and reading. **Click** a
@@ -301,8 +304,8 @@ is its own program and owns the CSB1 port; KITT LINK never writes to the CSB1.
   terminal. The lap then kills its tasks, e-stops, turns track power off and says whether the CSB1
   confirmed it. Only processes whose command line is `lap_scheduler supervised` are signalled. If
   one can't be signalled (another user's lap), the tab says **COULD NOT STOP** and which process.
-- The start button is off while a lap is already running, while another program (the WebThrottle,
-  JMRI, a throttle) holds the CSB1 port, and in `--demo` or `--replay`.
+- The start button is off while a lap is already running, while another program (DecoderPro, a
+  throttle, anything else) holds the CSB1 port, and in `--demo` or `--replay`.
 - Closing KITT LINK while a lap runs on the tab asks first. "Stop the lap and close" sends it
   Ctrl-C, then keeps the window open on the lap's last lines (power off confirmed or not). Close it
   again once you've read them. If the lap hasn't ended after 30 s, KITT LINK closes anyway, and the
@@ -329,7 +332,7 @@ and the next press brings it back. Nothing else changes: route, speed, direction
 and EX-RAIL tasks carry on.
 
 - **Which locos:** those with `mute = <function>` in `kitt/locos/roster.toml`, set only once it has
-  been read from the decoder or its JMRI roster entry (6313: F8), and only where a program sends it.
+  been read from the decoder or its DecoderPro roster entry (6313: F8), and only where a program sends it.
   Today that's the supervised lap, for 6313 only. Beside the button KITT LINK names every other
   loco: **not reached yet** (its mute function is checked, but nothing sends it yet) or
   **skipped** (no checked mute function, including any loco the CSB1 reports that isn't in the
@@ -348,6 +351,46 @@ and EX-RAIL tasks carry on.
   Presses are ignored once the stop sequence has begun.
 - Not covered yet: when the Throttle window (or later the dispatch service) owns the port, it
   should apply the same saved setting. That comes with those programs.
+
+### Firmware check
+
+The Stable and Dev KITT LINK icons share the one Mega and the one CSB1, so a board flashed for one
+may not be what the other expects. KITT LINK checks the firmware from lines it already sees (owner,
+2026-12-11). **It never sends anything to ask**: a board that has not said what it runs is "not known
+yet", never guessed. `services/pi_services/link_firmware.py` does the check.
+
+| Check | What KITT LINK compares | Expected |
+|---|---|---|
+| **Mega firmware** | the Mega's `READY <firmware> <version> ...` line, printed when it starts or resets (kitt_mega also answers mega_feed's `?`, sent 3 s after mega_feed opens the port if no READY came; not sent with `--no-lamp`). After the port is opened or closed, or the link goes down, an earlier READY no longer counts. A READY reloaded from the log is shown as what the Mega last said, never as confirmed | `kitt_mega 1` (`MEGA_FIRMWARE`, `MEGA_VERSION`), as in firmware/arduino/kitt_mega's READY line (PR 64) |
+| **CSB1 firmware** | the CSB1's `<iDCC-EX ...>` line, printed when it starts or when the program that owns its port sends `<s>`. It names the DCC-EX build, not the EX-RAIL sketch | `DCC-EX V-5.6.6 / ESP32 / EXCSB1 G-master-202609231425Z` (`CSB1_BUILD`), the build in [lap-test.md](lap-test.md) "Flashed build" |
+| **CSB1 sketch (routes)** | the CSB1's `<jA ...>` route list, its reply when a program sends `<JA>`. A list seen before the CSB1's last restart no longer counts | the ROUTE and AUTOMATION ids in the flashed sketch file `kitt/ex-csb1/myAutomation.ino` (today 1 2 3 101 10 20 30) |
+
+Where it shows:
+- **Sensors tab, Board links** (and the Monitor tab's SENSORS list): one row per check. Green OK when it
+  matches; amber when it differs, or when the Mega has not said in time (below); grey "not known yet"
+  otherwise. Select a row for the full sentence: what the board said, what was expected, and what it means.
+  KITT LINK usually opens while mega_feed already runs, after the Mega said READY, and its log rarely
+  still holds that line: the row then says "not known yet: KITT LINK started after the Mega", in grey.
+- **System tab:** the CSB1 and Mega boxes list the checks in their facts, and turn amber (not red)
+  when a check differs.
+- **Top bar,** in amber, only when something needs attention: a different Mega sketch or version; a
+  Mega that has not said which firmware it runs 10 s after a READY became due, while its link is alive
+  (sending lines); or a CSB1 build or route list that differs. A READY is due only after something
+  KITT LINK sees live that makes the Mega speak: mega_feed asking `?` (the old `mega_io` and
+  `rfid_reader_mega` sketches don't answer it, so they show here), or mega_feed resetting a silent Mega
+  with DTR. A port opening alone makes none due, so with `mega_feed --no-lamp` (which never asks) the
+  row stays grey "not known yet". While the Mega link is closed, down or silent, the Mega link row
+  shows that and the firmware check stays quiet; a normal mega_feed stop leaves "last said …" in grey.
+  A CSB1 that has not been seen saying its build is not shown there: KITT LINK cannot ask it.
+
+What it means: the readings from that board may be wrong or missing (a different sketch may use
+other pins or other line formats). It is not an alarm, and it changes nothing on the boards.
+
+Keep the expectations in step: after flashing the Mega with a new READY line, change `MEGA_FIRMWARE` /
+`MEGA_VERSION`; after reflashing the CSB1 with a new DCC-EX build, record its `<iDCC-EX ...>` line in
+lap-test.md "Flashed build" and change `CSB1_BUILD` (a test checks the two agree). The routes come from
+the sketch file itself. A reflash that only changes a route's contents (a lap time, say) does not
+change the route list, so the check cannot see it.
 
 ### Where the Schedule and Statistics figures come from
 
@@ -613,7 +656,7 @@ kernel copy of the CSB1's USB traffic, which needs no change to any program that
   you are, with *↓ N newer line(s) below* in the corner; scroll back to the bottom to follow again.
   Long lines wrap, indented under the line text.
 - **Who holds each port**, under each pane title. Found by reading the `/proc/<pid>/fd` symlinks; the
-  device itself is never opened. If JMRI (java) holds the port the pane says *traffic not visible*.
+  device itself is never opened. If DecoderPro (java) holds the port the pane says *traffic not visible*.
   A holder that is not sending tap events is shown as *not tapped, traffic not visible*.
 - **Keys**: `p` pause (the panes freeze, the header keeps updating), `f` filter (all → no noise →
   important only), `q` quit. There are no other keys.
@@ -627,15 +670,18 @@ Decoded lines include `<p0>`/`<p1 MAIN>` (power), `<0>`/`<1 MAIN>` (power comman
 
 The Pi only sees the Mega's USB port, so the right pane can show:
 
-- **Pi → Mega**: anything the bridge writes (it writes nothing today), plus port open/close.
-- **Mega → Pi**: `READY`, `TAG <id>` and `ERR <reason>` from `rfid_reader_mega.ino`.
+- **Pi → Mega**: the track-power lamp's letters during a supervised lap (each change once; the
+  once-a-second repeats are sent but not shown), `?` if the Mega's start-up line was missed, plus port
+  open/close. Nothing else is ever sent to the Mega.
+- **Mega → Pi**: `READY`, `TAG <id>`, `ERR <reason>`, `OCC` and the lamp's `OK <colour>` /
+  `WATCHDOG flash` lines from `firmware/arduino/kitt_mega` (see its README).
 - **Reader → Mega**: only what the Mega forwards. The reader talks to the Mega on its own serial
   line (Serial1/Serial2), which the Pi cannot see. A Mega sketch that prints each burst of reader
   bytes as `BYTES: 02 30 41 ... 03` (the format of `rfid_raw_dump.ino`) has them shown in purple
   and decoded: *reader → Mega: tag frame 0A1B2C3D4E, checksum ok* (or *checksum BAD*, or *no
   complete tag frame*). The reader never receives anything from the Mega.
 
-Nothing reaches the pane until `rfid_bridge.py` has the tap hook ([below](#rfid-bridge-hook-to-add-on-pr-20)),
+Nothing reaches the pane unless `mega_feed` holds the Mega's port ([below](#rfid-reader-mega)),
 and the reader bytes also need the Mega sketch to forward them. The empty pane says so.
 
 ## Track diagram
@@ -658,14 +704,25 @@ What it shows, from what the boards said (never from what the Pi sent):
 
 | Seen | Graphical window | Terminal window |
 |---|---|---|
-| `<Q n>` from the CSB1, `n` = a block's `occupancy_sensor` | block **occupied**: thick red, name red | heavy red line (`━`) |
-| `<q n>` | block **free**: as drawn | normal line |
-| no reply since start or since a CSB1 restart | **unknown**: faded | dim dashed line (`┄`) |
-| block has no `occupancy_sensor` in `map.toml` | **no detector**: as drawn, listed as *no detector* | dim dashed line |
-| turnout closed | leg to the main blue, other leg pale grey, name blue | other leg dim |
-| turnout thrown | leg to the bypass amber, other leg pale grey, name amber | other leg dim |
+| `<Q n>` from the CSB1, `n` = a block's `occupancy_sensor` | block **occupied**: thick solid Flow blue `#0000DD`, name in that blue | heavy red line (`━`) |
+| `<q n>` | block **free**: washed blue `#C4C4F4` | normal line |
+| no reply since start or since a CSB1 restart | **unknown**: faded, with amber hatching from the occupancy engine | dim dashed line (`┄`) |
+| block has no `occupancy_sensor` in `map.toml` | **no detector**: washed blue, listed as *no detector* | dim dashed line |
+| a train's next block (see below) | **next block ahead**: mid blue `#7070EA` | not shown |
+| turnout closed or thrown | the leg it is set for: as its block; the other leg thin, dashed grey; name in plain text | other leg dim |
+| insulated gap between blocks | short black bar across the track | `|` |
 | `TAG <hex>` from the reader | train name beside the reader block's label | name in the block list |
 | (computed) | each **signal lamp** red, yellow or green | not shown |
+
+**Colours (owner, 2026-12-11).** Every block is one washed-out Flow Engineering blue; colour is kept
+for meaning. An occupied block is solid Flow blue (`#0000DD`, from flowengineering.ca); the block a
+train will enter next is mid blue. The next block is shown only when nothing is guessed
+(`link_locos.next_block`): the train was placed by its RFID tag, the block it came from is known (so
+its direction of travel is), and the way in does not depend on a turnout that is unknown or only
+assumed closed. On today's test track (no turnout servos, one detector) it therefore rarely shows.
+KITT never guesses where a train is: a block it does not know about stays faded and hatched, never
+drawn occupied. The picked-loco colours (magenta block, green clear path, amber dashed stop) are
+unchanged.
 
 The colour key opens from the Key button above the plan. In the quarter to the right, BLOCKS & TURNOUTS lists every block's
 state and age, every turnout's state and where the reader is.
@@ -705,6 +762,27 @@ audit line cannot be written, the halt stays). The blocks behind it stay occupie
 until their detectors read clear. Throttle debug may override a halt for the locos it drives, with
 CONFIRM. Lines reloaded from the log when KITT LINK starts never halt.
 
+**Checked by eye (admin mode).** At the bottom of the Monitor tab's BLOCKS & TURNOUTS panel, admin
+mode shows a **Checked by eye…** button. It opens a dialog to record one thing you have just looked
+at on the layout:
+
+| Choice | What KITT does | Refused when |
+|---|---|---|
+| **This block is empty** (a block) | the block may be CLEAR (logic) from now on, until a train can have reached it or its detector reads occupied | a train KITT tracks may be in it, or its detector reads occupied |
+| **This loco is in this block** (a loco, a block, CW / CCW / direction not known) | KITT tracks that loco in that block, heading that way (both ways if not known). An unidentified train tracked there (only one) is taken to be this loco | a commissioned detector in that block reads clear |
+| **This unidentified train is not on the track** (`?1`, `?2` …) | KITT stops tracking it (a false detection, or a car lifted off) | a detector in a block it may be in still reads occupied; greyed when KITT tracks none |
+
+The loco list is the roster plus any loco the CSB1 reported lately. A placed loco stays in its block
+only while the CSB1 has reported it at speed 0: until then KITT counts it as possibly moving, and
+every block it could reach stays occupied (the result line says so). A refusal keeps the dialog open
+with the reason. Each choice is written to the admin audit log first
+(`occupancy_block_confirmed_clear`, `occupancy_train_placed`, `occupancy_unidentified_train_removed`,
+with who, the block, the loco and the direction); if that line cannot be written, nothing changes. If
+admin mode re-locked while the dialog was open, nothing changes. A refusal, for either reason, is
+logged as `admin_action_refused` with the reason. What you record is kept only until
+KITT LINK closes (like everything the engine tracks, apart from the HALT latch): after a restart,
+check again. Nothing here sends anything to a board.
+
 The latch is kept in `services/data/occupancy_halt.json`, so restarting KITT LINK does not forget it,
 and the newest report in `services/data/occupancy_report.json` for the Throttle window. Neither file
 is written in `--demo`, `--replay` or a `--snapshot`.
@@ -724,8 +802,8 @@ last 30 minutes, with:
 - speed and direction, from the CSB1's `<l …>` reports;
 - the automated route driving it: a `</ START n>` of a route that sends that loco out, in the flashed
   sketch. It ends at `</ KILL ALL>`, an e-stop, power off, a CSB1 restart or the lap's length plus 20 s;
-- who controls it: automation, manual with the program that last sent it `<t …>` (WebThrottle when
-  a browser has the port), or unknown;
+- who controls it: automation, manual with the program that last sent it `<t …>` (*another program (name)*
+  when a program KITT does not tap has the port), or unknown;
 - where it is.
 
 **Where a loco is.** The block an RFID tag last labelled with it, using `tag` in the roster or
@@ -802,7 +880,7 @@ loco is on it, from what the CSB1 says to any program (with usbmon, whichever ha
 
 | Seen | Shown |
 |---|---|
-| `<r 6313>`, the reply to an address read `<R>` (for example `R` typed in the WebThrottle's Direct Command box, or a DecoderPro read) | **6313 on it** (red, thick) |
+| `<r 6313>`, the reply to an address read `<R>` (for example a DecoderPro read) | **6313 on it** (red, thick) |
 | `<r -1>`: nothing answered the address read | empty |
 | `<* TRACK B NORMAL (after ...) 41mA *>` after power-on, at least `min_ma` (10) | **loco on it** (red; the number is kept if it was read before) |
 | the same, below `min_ma` | empty |
@@ -818,14 +896,14 @@ manager replies (`<= B PROG>`). The monitor itself never sends anything.
 Nobody has to type `R`: `services/pi_services/prog_reader.py` asks the CSB1 (`<R>`) by itself, but
 only when that is possible and useful:
 
-- once each time the CSB1 port becomes free (no WebThrottle, JMRI or KITT lap has it open),
+- once each time the CSB1 port becomes free (no program has it open: not DecoderPro, not a KITT lap, not anything else),
   including at start-up;
 - again as soon as the port is free after the CSB1 reported current on the programming track at
-  power-on (seen over usbmon while, say, the WebThrottle had the port): something may be new on it.
+  power-on (seen over usbmon while, say, DecoderPro had the port): something may be new on it.
 
 It never reads on a timer: a decoder answers a read by pulsing its motor, so the loco would jolt
-every time. A read holds the port for about a second, in exclusive mode, so a WebThrottle that
-connects in that second gets "port busy" (connect again) instead of silently losing its replies. It
+every time. A read holds the port for about a second, in exclusive mode, so another program that
+opens the port in that second gets "port busy" (try again) instead of silently losing its replies. It
 never reads while `lap_scheduler`, `supervised_lap`, the dispatcher or the orchestrator runs, and
 after finding the port busy it waits 30 s. `<R>` is the only command it sends; it was added to
 `ALLOWED_PATTERNS` on 2026-12-09 at the owner's request (exactly `<R>`; `<R cv ...>` stays refused).
@@ -871,7 +949,7 @@ Nothing in the code changes. In the layout folder:
    through the rfid link (see *Mega block detector* below).
 2. **RFID.** In `diagram.toml`, set `[rfid] block` to the block the reader sits in and list each
    tag under `[rfid.tags]` (`"0A1B2C3D4E" = "6313"`). An unlisted tag is shown by its number. The
-   reader's lines reach the monitor once the PR 20 tap hook (below) is in `rfid_bridge.py`.
+   reader's lines reach the monitor while `mega_feed` runs (see *RFID reader (Mega)* below).
 3. **Turnouts.** `[turnouts]` IDs must match the sketch. Then set `turnouts_reported = true`
    (above).
 
@@ -881,8 +959,8 @@ names tag `0A1B2C3D4E` as 6313, so the demo shows a train going round. The title
 
 ## Seeing the CSB1 whoever has the port (usbmon)
 
-The monitor never opens the CSB1's serial port, and a program that opens it itself (the DCC-EX
-WebThrottle in Chromium over Web Serial, JMRI, a terminal) bypasses KITT's tap. To see that
+The monitor never opens the CSB1's serial port, and a program that opens it itself (DecoderPro while
+programming, a browser, a terminal) bypasses KITT's tap. To see that
 traffic anyway, the monitor reads the kernel's USB monitor: `services/pi_services/link_usbmon.py`
 opens `/dev/usbmonN` (N = the CSB1 adapter's bus) **read-only**, keeps only the CH340 adapter's
 (`1a86:7523`) bulk transfers, and splits them into `<...>` lines: data the CSB1 sent is `←`, data
@@ -906,7 +984,7 @@ off in the monitor.
 
 ## Mega block detector (B1 on the oval)
 
-A BD20 on an Arduino Mega reports through `firmware/arduino/bd20_occupancy` (pin 24): `OCC B1 OCCUPIED`
+A BD20 on an Arduino Mega reports through `firmware/arduino/kitt_mega` (pin 24): `OCC B1 OCCUPIED`
 or `OCC B1 CLEAR` on each change, and once a second. The monitor takes these from the rfid link, so a
 program has to hold the Mega's port and tap its lines:
 
@@ -914,22 +992,27 @@ program has to hold the Mega's port and tap its lines:
 python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
 ```
 
-`mega_feed` sends every line the Mega prints (`TAG` and `OCC`) to the monitor and sends nothing back.
-It holds the port exclusively, so the lamp controller (`block_signals run`) cannot read the same port
-while it runs. The block's channel is the `mega` occupancy of `west_curve` in `block_signals.toml`.
+`mega_feed` sends every line the Mega prints (`TAG` and `OCC`) to the monitor. It also writes to the
+Mega: the track-power lamp's letters during a supervised lap, and `?` once if the Mega's start-up line
+was missed (see [RFID reader (Mega)](#rfid-reader-mega)). It writes nothing until the Mega's `READY`
+line has been read after each port opening, so a byte never lands during the bootloader's wait after a
+reset. If the Mega falls silent for 3 s (it was reset during lamp traffic and is stuck in its bootloader),
+`mega_feed` holds the letters and resets it with a DTR pulse; the RFID pane shows this as LINK DOWN with
+the reason. It holds the port exclusively: it is the Mega's one owner. On KITT's Pi HUPCL is off, so opening the port
+does not reset the Mega; `mega_feed`'s DTR pulse is the only reset it makes. The block's channel is the `mega` occupancy of `west_curve` in `block_signals.toml`.
 A cleared block drops its train label, as a CSB1 report does. The monitor shows the block as occupied,
 and a train name only when a tag or an occupied neighbour gives one.
 
 ## What it cannot show
 
-- **JMRI traffic, or a browser throttle's, without usbmon.** When JMRI (DecoderPro) or the DCC-EX
-  WebThrottle in Chromium (Web Serial) holds a port, its traffic does not pass through KITT's
+- **Another program's traffic, without usbmon.** When another program (DecoderPro, a browser, a
+  terminal) holds a port, its traffic does not pass through KITT's
   code. With usbmon set up (above) the CSB1's traffic is still seen; without it the header says
   NOT VISIBLE and names the program. The RFID Mega is not watched over USB.
 - **Power the CSB1 has not reported.** usbmon shows what crosses the cable. If power was switched
   before the monitor started and nothing has been said since, it reads NOT REPORTED YET. Only a
   sense circuit on the rails shows the rails themselves.
-- **The Arduino/RFID link, until PR 20 gets the tap hook** (below). `mega_feed` taps the Mega's lines
+- **The Arduino/RFID link while `mega_feed` is not running.** `mega_feed` taps the Mega's lines
   while it runs; without it running, nothing from the Mega is seen.
 - **The reader's own serial line**, unless the Mega forwards its bytes (see
   [RFID pane](#rfid-pane-pi--mega--reader)).
@@ -1011,8 +1094,8 @@ The window uses `rich`, which is installed on the Pi from Debian (`python3-rich`
 
 The Pi desktop is Wayland/labwc. `deploy/link-monitor/kitt-link-monitor.desktop` opens the
 graphical window (`--gui`) once at login. **Closing it (or `q`) keeps it closed**: nothing reopens it
-on top of the window you are using (it used to be restarted by `lwrespawn`, which covered the
-DCC-EX WebThrottle). Reopen it from the menu (Accessories / Utilities: *KITT Link Monitor*), or it
+on top of the window you are using (it used to be restarted by `lwrespawn`, which covered
+other windows). Reopen it from the menu (Accessories / Utilities: *KITT Link Monitor*), or it
 opens again at the next login. Starting it while it is already open does nothing. Install it, or
 update it after a change, with:
 
@@ -1035,40 +1118,37 @@ It runs `deploy/link-monitor/run-link-monitor.sh`. The `.desktop` file names the
 
 Do not create `~/.config/labwc/autostart` for this; the XDG autostart entry is enough.
 
-## RFID bridge hook (to add on PR 20)
+### Desktop icon
 
-`services/pi_services/rfid_bridge.py` lives on the unmerged branch `feature/rfid-reader-jmri`.
-When it lands, add the tap to `open_serial_lines` (about 15 lines):
+KITT-LINK's icon is a Sasquatch walking in front of snowy peaks and pines, an original drawing in
+the spirit of a West Kootenay beer label (not the brewery's artwork). The source is
+`deploy/link-monitor/kitt-link-icon.svg`, with 48, 64 and 128 px PNGs in `deploy/link-monitor/icon/`.
+It is installed under the icon name `kitt-link`:
 
-```python
-from services.pi_services import link_tap as lt
-
-def open_serial_lines(path: str, baud: int, tap=lt.NULL_TAP) -> Iterator[str]:
-    ...
-    fd = os.open(path, os.O_RDONLY | os.O_NOCTTY)
-    lt.safe_emit(tap, "open", path, f"{baud} baud")
-    try:
-        ...
-            if not chunk:
-                lt.safe_emit(tap, "linkdown", "", f"{path} closed (EOF)")
-                raise EOFError(f"{path} closed")
-            ...
-                line = raw.decode("ascii", errors="replace").rstrip("\r")
-                lt.safe_emit(tap, "rx", line)
-                yield line
-    except OSError as exc:
-        lt.safe_emit(tap, "linkdown", "", str(exc))
-        raise
-    finally:
-        os.close(fd)
-        lt.safe_emit(tap, "close", path)
+```bash
+deploy/link-monitor/install-kitt-link-icon.sh
 ```
 
-and in `main()`: `open_serial_lines(args.port, args.baud, tap=lt.LinkTap("rfid", program="rfid_bridge"))`.
+That copies it to `~/.local/share/icons/hicolor/scalable/apps/kitt-link.svg` (and
+`hicolor/<n>x<n>/apps/kitt-link.png`) and refreshes the icon cache. Every KITT-LINK `.desktop` file,
+including each version icon on the desktop (`~/Desktop/kitt-link-vX.Y.desktop`), uses
+`Icon=kitt-link`.
 
-Also note: `open_serial_lines` opens the Mega port **without `flock`**, unlike the CSB1 transports.
-Two programs could open the reader at once and each would see only part of the byte stream. Adding
-`fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)` after the open would match `SerialTransport`.
+## RFID reader (Mega)
+
+The RFID reader is a Seeed Grove 125 kHz reader on an Arduino Mega running
+`firmware/arduino/kitt_mega` (pin map, protocol and flashing are in its README). It prints
+`TAG <id>` once per tag read. `mega_feed` reads the Mega's port, with an exclusive lock, and passes
+every line to the monitor; no separate RFID program is needed:
+
+```bash
+python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
+```
+
+`kitt_mega` runs the BD20 detector, the RFID reader and the track-power lamp at once. `mega_feed` is
+the Mega's only owner: the supervised lap's `--lamp` sends its letters to `mega_feed`'s lamp socket
+instead of opening the port. `mega_feed --no-lamp` reads only and writes nothing; if the lamp socket
+cannot be served (another `mega_feed` holds it, or the path is taken), it carries on the same way.
 
 ## Tests
 
