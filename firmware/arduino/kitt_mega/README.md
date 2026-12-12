@@ -87,7 +87,16 @@ CSB1 <p1 MAIN> → lap (LampTap, PowerBelief) → FeedLamp → lamp socket → m
 - If `mega_feed` reads `READY` from a sketch without a lamp (`rfid_reader_mega`, `bd20_occupancy`), it sends no
   letters and KITT LINK shows them as refused.
 
-`mega_feed` sends `?` once if no `READY` line arrives within 3 s of opening the port.
+After each port opening `mega_feed` writes nothing until it has read a `READY` line: the Mega's bootloader
+waits about a second after a reset, and a byte arriving then can keep it in the bootloader, so the sketch
+never starts. Letters from the lap are kept meanwhile, and the newest one goes out as soon as `READY`
+arrives. If no `READY` line arrives within 3 s (the port opened without resetting the Mega), `mega_feed`
+sends `?` once. The older `mega_io` answers `?` with a bare `ERR`, which `mega_feed` does not pass on.
+If the lamp socket cannot be served, `mega_feed` keeps reading the sensors and writes nothing.
+
+Not covered: a Mega that resets on its own (a brownout) while the port stays open. The lap's next letter can
+then land in the bootloader's wait; if that holds the bootloader, the lamp goes dark and the `OCC` lines
+stop until the port is reopened (KITT LINK shows the detector as stale after 5 s).
 
 **Started at login.** The systemd user service `kitt-mega-feed.service` (`deploy/systemd/user/`) starts
 `mega_feed` when the owner logs in, restarts it if it fails, and never starts a second one. Enabling it, and

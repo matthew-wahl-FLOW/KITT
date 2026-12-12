@@ -644,7 +644,6 @@ class SupervisedLap:
         Sets stop_ok and power_off_confirmed. Never raises."""
         self._stopping = True
         self._live = False
-        self._report_running(False)
         ok = True
         power_off_sent = False
         saved = {}
@@ -660,6 +659,7 @@ class SupervisedLap:
                 except BaseException:
                     self.power_off_confirmed = False
         finally:
+            self._report_running(False)   # the lamp is told only after the stop commands went out
             for sig, handler in saved.items():
                 signal.signal(sig, handler)
         self.stop_ok = ok

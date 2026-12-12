@@ -82,6 +82,9 @@ python3 -m services.pi_services.link_system --write
 - **HALT banner:** when the occupancy engine halts KITT, a red banner under the header gives the
   reason. Its **Acknowledge halt** button is shown only in admin mode. See "Occupancy and the HALT
   banner".
+- **Checked by eye… (admin mode):** under BLOCKS & TURNOUTS, records a block you saw empty, a loco
+  you saw in a block, or an unidentified train that is not on the track. See "Occupancy and the HALT
+  banner".
 - **Top right:** BLOCKS & TURNOUTS (each block's state and age, the PROG track, the turnouts, whether
   the CSB1's replies are live), and **SENSORS**: every sensor with its status and reading. **Click** a
   sensor for a small popover: what it is, the board and pin it is wired to, the block or turnout it
@@ -692,6 +695,27 @@ audit line cannot be written, the halt stays). The blocks behind it stay occupie
 until their detectors read clear. Throttle debug may override a halt for the locos it drives, with
 CONFIRM. Lines reloaded from the log when KITT LINK starts never halt.
 
+**Checked by eye (admin mode).** At the bottom of the Monitor tab's BLOCKS & TURNOUTS panel, admin
+mode shows a **Checked by eye…** button. It opens a dialog to record one thing you have just looked
+at on the layout:
+
+| Choice | What KITT does | Refused when |
+|---|---|---|
+| **This block is empty** (a block) | the block may be CLEAR (logic) from now on, until a train can have reached it or its detector reads occupied | a train KITT tracks may be in it, or its detector reads occupied |
+| **This loco is in this block** (a loco, a block, CW / CCW / direction not known) | KITT tracks that loco in that block, heading that way (both ways if not known). An unidentified train tracked there (only one) is taken to be this loco | a commissioned detector in that block reads clear |
+| **This unidentified train is not on the track** (`?1`, `?2` …) | KITT stops tracking it (a false detection, or a car lifted off) | a detector in a block it may be in still reads occupied; greyed when KITT tracks none |
+
+The loco list is the roster plus any loco the CSB1 reported lately. A placed loco stays in its block
+only while the CSB1 has reported it at speed 0: until then KITT counts it as possibly moving, and
+every block it could reach stays occupied (the result line says so). A refusal keeps the dialog open
+with the reason. Each choice is written to the admin audit log first
+(`occupancy_block_confirmed_clear`, `occupancy_train_placed`, `occupancy_unidentified_train_removed`,
+with who, the block, the loco and the direction); if that line cannot be written, nothing changes. If
+admin mode re-locked while the dialog was open, nothing changes. A refusal, for either reason, is
+logged as `admin_action_refused` with the reason. What you record is kept only until
+KITT LINK closes (like everything the engine tracks, apart from the HALT latch): after a restart,
+check again. Nothing here sends anything to a board.
+
 The latch is kept in `services/data/occupancy_halt.json`, so restarting KITT LINK does not forget it,
 and the newest report in `services/data/occupancy_report.json` for the Throttle window. Neither file
 is written in `--demo`, `--replay` or a `--snapshot`.
@@ -904,9 +928,11 @@ is stopped:
 python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
 ```
 
-`mega_feed` sends every line the Mega prints (`TAG` and `OCC`) to the monitor. The only thing it sends
-back is the track-power lamp's letters (see [RFID reader (Mega)](#rfid-reader-mega)). It holds the port
-exclusively: it is the Mega's one owner, and opening the port resets the Mega. The block's channel is the `mega` occupancy of `west_curve` in `block_signals.toml`.
+`mega_feed` sends every line the Mega prints (`TAG` and `OCC`) to the monitor. It also writes to the
+Mega: the track-power lamp's letters during a supervised lap, and `?` once if the Mega's start-up line
+was missed (see [RFID reader (Mega)](#rfid-reader-mega)). It writes nothing until the Mega's `READY`
+line has been read after each port opening, so a byte never lands during the bootloader's wait after a
+reset. It holds the port exclusively: it is the Mega's one owner, and opening the port resets the Mega. The block's channel is the `mega` occupancy of `west_curve` in `block_signals.toml`.
 A cleared block drops its train label, as a CSB1 report does. The monitor shows the block as occupied,
 and a train name only when a tag or an occupied neighbour gives one.
 
@@ -1026,6 +1052,22 @@ It runs `deploy/link-monitor/run-link-monitor.sh`. The `.desktop` file names the
 
 Do not create `~/.config/labwc/autostart` for this; the XDG autostart entry is enough.
 
+### Desktop icon
+
+KITT-LINK's icon is a Sasquatch walking in front of snowy peaks and pines, an original drawing in
+the spirit of a West Kootenay beer label (not the brewery's artwork). The source is
+`deploy/link-monitor/kitt-link-icon.svg`, with 48, 64 and 128 px PNGs in `deploy/link-monitor/icon/`.
+It is installed under the icon name `kitt-link`:
+
+```bash
+deploy/link-monitor/install-kitt-link-icon.sh
+```
+
+That copies it to `~/.local/share/icons/hicolor/scalable/apps/kitt-link.svg` (and
+`hicolor/<n>x<n>/apps/kitt-link.png`) and refreshes the icon cache. Every KITT-LINK `.desktop` file,
+including each version icon on the desktop (`~/Desktop/kitt-link-vX.Y.desktop`), uses
+`Icon=kitt-link`.
+
 ## RFID reader (Mega)
 
 The RFID reader is a Seeed Grove 125 kHz reader on an Arduino Mega running
@@ -1040,7 +1082,8 @@ python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
 
 `kitt_mega` runs the BD20 detector, the RFID reader and the track-power lamp at once. `mega_feed` is
 the Mega's only owner: the supervised lap's `--lamp` sends its letters to `mega_feed`'s lamp socket
-instead of opening the port. `mega_feed --no-lamp` reads only and writes nothing.
+instead of opening the port. `mega_feed --no-lamp` reads only and writes nothing; if the lamp socket
+cannot be served (another `mega_feed` holds it, or the path is taken), it carries on the same way.
 
 ## Starting mega_feed automatically
 

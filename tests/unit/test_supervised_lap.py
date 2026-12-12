@@ -128,6 +128,16 @@ class RunningReportTests(unittest.TestCase):
         self.assertEqual(r.run(), "completed")
         self.assertEqual(reports, [True, False])
 
+    def test_the_stop_report_comes_after_the_stop_commands(self) -> None:
+        clock = FakeClock(100.0)
+        transport = FakeTransport(clock)
+        seen = []
+        r = runner(transport, clock, "ON", "GO", on_running=lambda running: seen.append((running, list(transport.sent))))
+        self.assertEqual(r.run(), "completed")
+        stopped_with = seen[-1][1]
+        self.assertFalse(seen[-1][0])
+        self.assertEqual(stopped_with[-len(STOP):], STOP)   # every stop command was already sent
+
     def test_a_failing_report_does_not_stop_the_lap(self) -> None:
         clock = FakeClock(100.0)
 

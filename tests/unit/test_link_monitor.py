@@ -440,9 +440,11 @@ VIEWER_MODULES = ("link_monitor.py", "link_decode.py", "link_tap.py", "link_layo
 USBMON_OPEN = ("link_usbmon.py", "_open_readonly")
 FORBIDDEN_IMPORTS = {"serial", "pty", "services.pi_services.lap_scheduler", "services.pi_services.supervised_lap",
                      "services.pi_services.dispatcher", "services.pi_services.mega_feed",
-                     "services.pi_services.train_orchestrator", "fcntl"}
+                     "services.pi_services.train_orchestrator", "fcntl", "services.pi_services.power_lamp"}
+# The Mega's write path (lamp letters through mega_feed) is as forbidden to the viewer as the CSB1's.
 FORBIDDEN_NAMES = {"send_command", "SerialTransport", "SupervisedSerialTransport", "open_serial_lines",
-                   "DryRunTransport", "Dispatcher", "_write_all", "openpty"}
+                   "DryRunTransport", "Dispatcher", "_write_all", "openpty",
+                   "FeedLamp", "connect_feed", "LampRelay", "LampServer"}
 
 
 class StaticSafetyTests(unittest.TestCase):
