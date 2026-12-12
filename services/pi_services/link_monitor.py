@@ -288,6 +288,21 @@ def is_decoderpro(holder: Holder) -> bool:
     return "java" in holder.comm.lower() or "jmri" in text or "decoderpro" in text
 
 
+DRIVE_GUARDIAN_MODULE = "services.pi_services.drive_guardian"
+
+
+def is_drive_guardian(holder: Holder) -> bool:
+    """The supervised drive's guardian (drive_guardian.py). It shares the drive's open CSB1 port and neither reads
+    nor writes it while the drive runs, so it hides no traffic. If it takes over, its commands and replies come
+    through the tap. It taps one event when it starts, which a KITT LINK started later never sees, so it is
+    recognised from its command line."""
+    return DRIVE_GUARDIAN_MODULE in holder.cmdline
+
+
+def counts_as_tapped(link: str, holder: Holder, tapped: Dict[int, str]) -> bool:
+    return holder.pid in tapped or (link == "csb1" and is_drive_guardian(holder))
+
+
 def describe_holders(link: str, dev_path: str, holders: Sequence[Holder], unreadable: int,
                      tapped: Dict[int, str]) -> Tuple[str, str]:
     """(text, style) for the line under each pane title."""
@@ -302,6 +317,9 @@ def describe_holders(link: str, dev_path: str, holders: Sequence[Holder], unread
             style = "bold yellow"
         elif h.pid in tapped:
             parts.append(f"{tapped[h.pid] or name} pid {h.pid}: tapped")
+        elif link == "csb1" and is_drive_guardian(h):
+            parts.append(f"drive guardian pid {h.pid}: tapped (waits; sends only if the drive ends without a "
+                         "confirmed stop)")
         elif link == "rfid" and "mega_feed" in h.cmdline:
             # mega_feed taps every line, but a holder counts as tapped only once a line arrives, and
             # the RFID sketch is silent between tags. Not an alarm: its next line will be seen.
@@ -989,7 +1007,8 @@ def scan_holders(state: MonitorState, ports: Dict[str, str], proc_root: str = "/
         holders, unreadable = find_port_holders(dev, proc_root)
         state.holders[link] = describe_holders(link, dev, holders, unreadable, state.tapped_pids[link])
         state.untapped[link] = sorted({"DecoderPro" if is_decoderpro(h) else (h.comm or f"pid {h.pid}")
-                                       for h in holders if h.pid not in state.tapped_pids[link]})
+                                       for h in holders
+                                       if not counts_as_tapped(link, h, state.tapped_pids[link])})
         state.port_free[link] = not holders
         if link == "csb1" and state.usb is not None:
             text, style = state.holders[link]

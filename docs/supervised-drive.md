@@ -3,10 +3,10 @@
 The supervised drive lets you set a loco's speed from the Pi's keyboard while you stand at the test
 track and watch it. It is a separate mode of the supervised lap: `lap_scheduler supervised --drive`.
 
-> **No guardian yet.** If the Pi or the drive program dies, the loco keeps going at its last speed, up to
-> step 60 for 645, until track power is cut. Keep a hand on the track power. A guardian process that stops
-> the loco when the program dies is the next piece of work. The owner chose on 2026-12-11 to raise the cap
-> for 645 before it exists.
+> **The guardian covers the program, not the Pi.** A live drive starts a guardian process that sends the
+> stop sequence if the drive program is killed or crashes (see "The drive guardian" below). If the Pi itself
+> loses power or hangs, or the USB cable is pulled, the loco keeps going at its last speed, up to step 60 for
+> 645, until track power is cut. Keep a hand on the track power.
 
 The owner approved it on 2026-12-11 with these limits, which are fixed in the code (`DRIVE_LIMITS` in
 `supervised_drive.py`):
@@ -74,9 +74,11 @@ drive as a running lap, refuses to start a second one, and its **■ STOP LAP** 
 ### What you see and type
 
 1. A banner: the loco, forward only, its top speed step, no route, no turnouts, the port,
-   "Ctrl-C at any time: emergency stop and track power off", and the no-guardian warning with the loco's
-   cap ("NO GUARDIAN YET: if this Pi or this program dies, loco 645 keeps going at up to step 60 until
-   track power is cut. Keep a hand on the track power.").
+   "Ctrl-C at any time: emergency stop and track power off", and the guardian line with the loco's cap
+   ("DRIVE GUARDIAN: if this program is killed or crashes, a separate guardian process sends the stop
+   sequence. It cannot help if the Pi loses power or hangs, the USB cable is pulled, both programs are
+   killed, or this program is frozen (SIGSTOP): then loco 645 keeps going at up to step 60 until track power
+   is cut. Keep a hand on the track power."), then "Nothing on the CSB1 stops the train if this Pi stops."
 2. Your name (from `--name`, else `KITT_OPERATOR`, else your login) and, for 6313 only, the mute question.
    Type `Y` or `N`. The answer is saved for KITT LINK's **MUTE** button, and MUTE presses during the drive
    reach it. For 645 the drive says "No mute function known for loco 645": no question, no mute command,
@@ -92,7 +94,8 @@ drive as a running lap, refuses to start a second one, and its **■ STOP LAP** 
    5. You can see the whole oval from this keyboard.
    6. You can reach the track power cut. If you pull track power by hand, press Ctrl-C before you restore
       it: the CSB1 keeps the last speed.
-4. The port opens and is checked again for other programs. Leftover tasks and speeds are cleared with track power off (`</ KILL ALL>`, `<!>`,
+4. The port opens and is checked again for other programs. The drive guardian starts and reports ready
+   before anything is sent; if it does not start within 10 s, the port is closed again and nothing is sent. Leftover tasks and speeds are cleared with track power off (`</ KILL ALL>`, `<!>`,
    momentum reset, `</ FREE 1>`), the same clear step as the supervised lap. A CSB1 restart is waited out.
 5. Type `ON`. Track power comes on and is checked for faults. Then the mute answer is sent.
 6. `<m LOCO 120 56>` (`<m 6313 120 56>` or `<m 645 120 56>`) sets the lap's own momentum, so speed changes are gentle. If the CSB1 refuses it
@@ -148,20 +151,59 @@ Timers:
 Output to the terminal never holds up the drive: if the terminal stops reading, lines are dropped, not
 waited for.
 
+## The drive guardian
+
+Code: `services/pi_services/drive_guardian.py`. Tests: `tests/unit/test_drive_guardian.py`.
+
+A live drive starts one guardian process right after the port opens, before it sends anything (a
+simulation has none). The guardian never opens the port. It gets the drive's own open port, so the drive's
+lock and exclusive mode stay held while either program has it, no other program can take the port, and the
+CSB1 cannot be reset by a new open.
+
+- At start the guardian sends KITT LINK one event ("drive guardian waiting: sends nothing unless the drive
+  ends without a confirmed stop"), so KITT LINK counts it as a tapped holder of the port and keeps showing
+  the CSB1 as live. A KITT LINK started later, which never saw that event, recognises the guardian from its
+  command line instead. After that, while the drive runs, it only waits. It does not read the port, so it cannot
+  take the CSB1's replies away from the drive.
+- When the drive's own stop sequence has run and the CSB1 confirmed power off, the drive releases the
+  guardian, which exits without sending anything.
+- If the drive ends any other way (killed with SIGKILL, killed by the out-of-memory killer, crashed, or
+  finished with the stop not confirmed), the guardian sends the same stop sequence for that loco, exactly:
+  `</ KILL ALL>`, `<!>`, a pause, `<0>`, `</ FREE 1>`, the momentum reset, then bell, lights and horn off.
+  It throws away any CSB1 replies the drive never read, waits 1 s for `<p0`, and closes the port. Then it
+  writes a `mode=guardian` line to the drive log and prints a line on the terminal if it can within 2 s:
+  either "the CSB1 confirmed track power is off" or "NOT confirmed: pull track power by hand and check the
+  train". In KITT LINK the takeover, its commands and the CSB1's replies show under `drive_guardian`.
+- When the drive closes the port without a confirmed stop and the guardian is still running, it closes
+  without unlocking, so the guardian keeps the port's lock (and its exclusive mode) for the stop sequence.
+- The guardian ignores Ctrl-C, Ctrl-Z, closing the terminal window, SIGTERM and SIGQUIT, and runs in its
+  own session, so the keys and signals that stop the drive leave it running to check the stop.
+- The drive checks that the guardian is still running, and not stopped (SIGSTOP, read from /proc), on every
+  tick and before every command it sends except the stop sequence. So once ON is typed, power is not
+  switched on if the guardian has gone. If it has, the drive runs its own stop sequence.
+- The drive asks the out-of-memory killer to pick the drive before the guardian.
+- When the drive closes the port, a guardian that was released or found stopped is killed if it has not
+  exited within 1 s, so it cannot keep the CSB1 port in exclusive mode.
+
 ## The gap when the Pi stops (accepted for the test track only)
 
 Nothing on the CSB1 stops a speed set with `<t>`. The test lap stops itself on the CSB1 after 45 s; the
-drive does not. If the Pi loses power, the kernel hangs, the USB cable is pulled, the CSB1 freezes, or the
-drive program is killed (SIGKILL, out of memory), the loco most likely keeps running at its last speed, at
-most step 24 for 6313 or step 60 for 645, until you cut track power. Your hand on the track power cut is the
-stop. There is no guardian process yet.
+drive does not. The guardian covers the drive program dying. It cannot help when:
 
-The owner accepted this on 2026-12-11 for supervised drives on the test track only, at step 24 or below,
-with a person within reach of track power. It is an exception to "EX-RAIL must stay safe with the Pi
-offline" and to docs/SAFETY.md ("loss of communication must result in a safe state"). A guardian process
-that covers the program being killed was planned before the cap was raised or any other loco allowed. Later
-on 2026-12-11 the owner allowed 645 up to step 60 before the guardian exists. It is the next piece of work.
-Until then, step 60 is a faster train with the same gap: keep a hand on the track power.
+- the Pi loses power or the kernel hangs;
+- the USB cable is pulled, or the CSB1 freezes;
+- both the drive and the guardian are killed at once;
+- the drive is frozen but still alive (another program sends it SIGSTOP). The drive's own watchdog covers a
+  stalled drive loop, not a stopped process. (A stopped guardian is caught: the drive stops the train.)
+
+In those cases the loco most likely keeps running at its last speed, at most step 24 for 6313 or step 60
+for 645, until you cut track power. Your hand on the track power cut is the stop.
+
+The owner accepted this gap on 2026-12-11 for supervised drives on the test track only, with a person
+within reach of track power. It is an exception to "EX-RAIL must stay safe with the Pi offline" and to
+docs/SAFETY.md ("loss of communication must result in a safe state"). The guardian was planned before the
+cap was raised or another loco allowed. The owner allowed 645 up to step 60 first, and the guardian
+followed in the next PR.
 
 ## Power-cut drill
 
@@ -220,7 +262,8 @@ Not done yet. Only after the bench test above passes.
 - [ ] SPACE stop from 24. Time the stop (expected about 1.3 to 1.6 s; unmeasured).
 - [ ] Ctrl-C at 24: an instant stop and power off confirmed.
 - [ ] The power-cut drill: cut power, press Ctrl-C, then restore. The train stays stopped.
-- [ ] Optional, with your hand on track power: `kill -9` the drive at notch 4 and see what the CSB1 keeps.
+- [ ] With your hand on track power: `kill -9` the drive at notch 4. The guardian should stop the train and
+      print "the CSB1 confirmed track power is off"; the drive log gets a `mode=guardian` line.
 - [ ] What the CSB1 does when the USB cable is pulled while 6313 moves (expected: it keeps the last speed).
 
 Record:
@@ -231,8 +274,8 @@ Record:
 
 ## Not covered
 
-- Pi power loss, a kernel hang, a pulled USB cable, a frozen CSB1, or the program being killed: see the
-  gap above.
+- Pi power loss, a kernel hang, a pulled USB cable, a frozen CSB1, both programs killed at once, or a
+  stopped (SIGSTOP) drive: see the gap above.
 - A CSB1 that hangs with the USB link still up is not noticed between key presses. Liveness is checked
   only on each speed change and by link errors.
 - Reverse, locos other than 6313 and 645, a speed above step 24 (6313) or 60 (645), the full-size layout,

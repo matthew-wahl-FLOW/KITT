@@ -5,8 +5,9 @@
 
 Approved by the owner on 2026-12-11, on the test track only, forward only: loco 6313 up to step 24, and
 (later the same day: "645 is on the track not 6313. allow for changing speed up to 60") loco 645 up to step 60.
-Each loco's limits are fixed in DRIVE_LIMITS. There is no guardian process yet: if the Pi or this program dies,
-the loco keeps going at up to its cap until track power is cut.
+Each loco's limits are fixed in DRIVE_LIMITS. A live drive starts a guardian process (drive_guardian.py) that
+sends the stop sequence if this program dies without a confirmed stop. If the Pi itself dies, the loco keeps going
+at up to its cap until track power is cut.
 How to run it, the limits and the power-cut drill: docs/supervised-drive.md.
 
 --simulate runs everything against an in-process stand-in for the CSB1 (FakeCSB1) and never opens a port or
@@ -54,8 +55,10 @@ The session is capped at 10 min, with no speed-ups in its last 30 s.
 Limits: a terminal cannot see a key being released, so there is no hold-to-run. Nothing on the CSB1 stops a
 speed set with <t> if the Pi stops (power loss, crash, pulled USB cable): your hand on track power is the
 stop. If you pull track power by hand, press Ctrl-C before you restore it, because the CSB1 keeps the speed.
-No guardian process exists yet (one that would stop the loco if this program is killed): the owner chose on
-2026-12-11 to raise 645's cap to 60 before it is built.
+The guardian (drive_guardian.py, started through GuardedPort right after the port opens, before anything is
+sent) shares the open port and sends the stop sequence if this program ends without a confirmed stop: killed
+(SIGKILL, out of memory), crashed, or finished unconfirmed. If the guardian stops, the drive runs its own stop
+sequence on the next tick.
 
 Output never blocks the drive: lines go through a bounded queue to a writer thread, and are dropped when the
 queue is full. A watchdog thread sends SIGINT to the main thread if the drive loop has not ticked for 2 s.
@@ -82,6 +85,8 @@ import re
 import select
 import shutil
 import signal
+import socket
+import subprocess
 import sys
 import threading
 import time
@@ -89,6 +94,7 @@ from dataclasses import dataclass
 from typing import Callable, Deque, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
 from services.pi_services import dccex_serial as dcc
+from services.pi_services import drive_guardian as dg
 from services.pi_services import kitt_mute as km
 from services.pi_services import link_decode as ld
 from services.pi_services import link_tap as lt
@@ -142,6 +148,8 @@ FINISH_SETTLE_S = 1.0     # q: after step 0 is reported, wait this long before t
 FINISH_WAIT_S = 3.0       # q: if step 0 is never reported, run the stop sequence this long after <t LOCO 0 1>
 STALL_LIMIT_S = 2.0       # the watchdog interrupts the main thread when the loop has not ticked for this long
 OUTPUT_QUEUE_MAX = 256    # lines waiting for the terminal; more are dropped
+GUARDIAN_READY_S = 10.0   # a live drive waits this long for its guardian's READY before it sends anything
+OOM_SCORE_ADJ = "500"     # a live drive asks the out-of-memory killer to pick it before its guardian
 
 log = logging.getLogger("kitt.supervised_drive")
 
@@ -644,8 +652,12 @@ class FakeCSB1:
     def open(self) -> None:
         self.opened = True
 
-    def close(self) -> None:
+    def close(self, unlock: bool = True) -> None:
         self.closed = True
+        self.unlocked = unlock
+
+    def fileno(self) -> Optional[int]:
+        return None          # no port: nothing for a guardian to share
 
     def inject(self, line: str) -> None:
         self.queue.append(line)
@@ -908,7 +920,34 @@ class SupervisedDrive(sl.SupervisedLap):
         self.commanded = new
         self._pending = _Pending(command, new, lo, hi, now + CONFIRM_S)
 
+    def _check_guardian(self) -> None:
+        """A live drive: raise GuardianLost if the guardian has stopped. A simulation has none."""
+        check = getattr(self._t, "check", None)
+        if check is not None:
+            check()
+
+    def stop(self) -> bool:
+        """The lap's stop sequence. Once the CSB1 confirmed power off, the guardian is told it can exit without
+        sending anything; otherwise it sends the stop sequence again when the port closes."""
+        ok = super().stop()
+        if ok and self.power_off_confirmed:
+            release = getattr(self._t, "release", None)
+            if release is not None:
+                try:
+                    release()
+                except BaseException:
+                    pass
+        return ok
+
+    def _send(self, command: str) -> None:
+        """Every command but the stop sequence's: first check the guardian (so after ON is typed, power is not
+        switched on without it)."""
+        if not self._stopping:
+            self._check_guardian()
+        super()._send(command)
+
     def _run_open(self) -> str:
+        self._check_guardian()
         self._power_on(on_prompt(self._dplan.loco), "")
         self._set_momentum()
         if self._ask(go_prompt(self._dplan.loco), "").strip() != "GO":
@@ -949,6 +988,7 @@ class SupervisedDrive(sl.SupervisedLap):
             self._raise_if_signalled()
             if self._watchdog is not None:
                 self._watchdog.beat()
+            self._check_guardian()
             lines = self._read_for(TICK_S)
             for line in lines:
                 self._check_line(line)
@@ -1087,8 +1127,11 @@ class SoleOwnerPort:
             raise dcc.TransportError(f"{self._port} is also held by {', '.join(sorted(set(names)))}, so the "
                                      "drive closed it again: close that program first")
 
-    def close(self) -> None:
-        self.inner.close()
+    def close(self, unlock: bool = True) -> None:
+        self.inner.close(unlock=unlock)
+
+    def fileno(self):
+        return self.inner.fileno()
 
     def send_command(self, command: str) -> None:
         self.inner.send_command(command)
@@ -1097,17 +1140,177 @@ class SoleOwnerPort:
         return self.inner.read_line(timeout)
 
 
+class GuardianLost(sl.Aborted):
+    """The drive's guardian is not running: the drive stops."""
+
+
+def spawn_guardian(port_fd: int, control_fd: int, loco: int, log_path) -> subprocess.Popen:
+    """Start drive_guardian with the drive's open port and its end of the control socket (pass_fds: nothing is
+    opened). Its own session, so Ctrl-C and closing the terminal window do not reach it; stdin closed; stderr
+    is the drive's terminal, for its takeover message."""
+    command = [sys.executable, "-m", "services.pi_services.drive_guardian", "--port-fd", str(port_fd),
+               "--control-fd", str(control_fd), "--loco", str(loco)]
+    if log_path is not None:
+        command += ["--log", str(log_path)]
+    return subprocess.Popen(command, cwd=str(REPO), pass_fds=(port_fd, control_fd), close_fds=True,
+                            start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+
+
+class GuardedPort:
+    """Wraps the drive's live link (SoleOwnerPort) with its guardian (drive_guardian.py).
+
+    open(): opens the port and checks for other holders (SoleOwnerPort), then starts the guardian with the open
+    port and waits for its READY. If the guardian does not start, the port is closed again and nothing is sent.
+    check(): raises GuardianLost if the guardian has stopped. release(): tells the guardian the drive's own stop
+    was confirmed, so it exits without sending anything. close(): closes the port and the control socket. If
+    release() was not called, or the drive dies at any point after open(), the guardian sends the stop
+    sequence."""
+
+    def __init__(self, inner, loco: int, log_path=None, *,
+                 launcher: Optional[Callable[[int, int, int, object], object]] = None,
+                 ready_s: float = GUARDIAN_READY_S, proc_root: str = "/proc") -> None:
+        self.inner = inner
+        self._proc_root = proc_root
+        self._loco = loco
+        self._log_path = log_path
+        self._launcher = launcher if launcher is not None else spawn_guardian
+        self._ready_s = ready_s
+        self._control: Optional[socket.socket] = None
+        self.proc = None
+        self.released = False
+        self.stopped = False      # check() found the guardian stopped (SIGSTOP): it can do nothing useful
+
+    def open(self) -> None:
+        self.inner.open()
+        try:
+            self._start_guardian()
+        except BaseException:
+            self._kill_guardian()
+            self.inner.close()
+            raise
+
+    def _start_guardian(self) -> None:
+        port_fd = self.inner.fileno()
+        mine, theirs = socket.socketpair()
+        self._control = mine
+        try:
+            self.proc = self._launcher(port_fd, theirs.fileno(), self._loco, self._log_path)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise dcc.TransportError(f"the drive guardian could not start ({exc}), so the drive closed the port "
+                                     "again") from exc
+        finally:
+            theirs.close()
+        ready, _, _ = select.select([mine], [], [], self._ready_s)
+        data = mine.recv(16) if ready else b""
+        if dg.READY not in data:
+            raise dcc.TransportError(f"the drive guardian did not report ready within {self._ready_s:.0f} s, so "
+                                     "the drive closed the port again")
+        _raise_own_oom_score()
+
+    def _kill_guardian(self) -> None:
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            try:
+                proc.kill()
+                proc.wait(timeout=2.0)
+            except BaseException:
+                pass
+        if self._control is not None:
+            try:
+                self._control.close()
+            except OSError:
+                pass
+            self._control = None
+
+    def guardian_running(self) -> bool:
+        proc = self.proc
+        return proc is not None and proc.poll() is None
+
+    def check(self) -> None:
+        """Raise GuardianLost if the guardian has exited, or is stopped (SIGSTOP, state T or t in /proc)."""
+        proc = self.proc
+        if proc is None:
+            return
+        if proc.poll() is not None:
+            raise GuardianLost(f"the drive guardian stopped (exit {proc.returncode})")
+        try:
+            stat = pathlib.Path(self._proc_root, str(proc.pid), "stat").read_text(encoding="ascii", errors="replace")
+            state = stat[stat.rindex(")") + 1:].split()[0]
+        except (OSError, ValueError, IndexError):
+            return              # it may have just exited: the next poll() sees that
+        if state in ("T", "t"):
+            self.stopped = True
+            raise GuardianLost("the drive guardian is stopped (SIGSTOP), so it could not stop the train")
+
+    def release(self) -> None:
+        """The drive's own stop sequence ran and power off was confirmed. Never raises."""
+        try:
+            if self._control is not None:
+                self._control.sendall(dg.RELEASE)
+                self.released = True
+        except OSError:
+            pass
+
+    def close(self) -> None:
+        # Not released and the guardian still running: it is about to send the stop sequence on this same open
+        # port, so leave the flock in place for it (TIOCEXCL also stays until its last close).
+        unlock = self.released or self.stopped or not self.guardian_running()
+        try:
+            self.inner.close(unlock=unlock)
+        finally:
+            control, self._control = self._control, None
+            if control is not None:
+                try:
+                    control.close()   # without RELEASE first, the guardian sends the stop sequence now
+                except OSError:
+                    pass
+            proc = self.proc
+            if proc is not None and (self.released or self.stopped):
+                # Released, it exits at once. Stopped, it never would, and would keep the CSB1 in exclusive
+                # mode. Either way it can do nothing useful: kill it if it has not exited within 1 s.
+                try:
+                    proc.wait(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=1.0)
+                    except BaseException:
+                        pass
+                except BaseException:
+                    pass
+
+    def fileno(self):
+        return self.inner.fileno()
+
+    def send_command(self, command: str) -> None:
+        self.inner.send_command(command)
+
+    def read_line(self, timeout: float) -> Optional[str]:
+        return self.inner.read_line(timeout)
+
+
+def _raise_own_oom_score(path: str = "/proc/self/oom_score_adj") -> None:
+    """Best effort: if memory runs out, the kernel kills the drive (its guardian then stops the train) rather
+    than the guardian. Raising one's own score needs no privilege."""
+    try:
+        with open(path, "w", encoding="ascii") as fh:
+            fh.write(OOM_SCORE_ADJ)
+    except OSError:
+        pass
+
+
 def live_transport(port: str, baud: int, command_timeout_s: float,
                    holders: Optional[Callable[[str], List[str]]] = None,
-                   plan: Optional[DrivePlan] = None) -> SoleOwnerPort:
+                   plan: Optional[DrivePlan] = None, log_path=None) -> GuardedPort:
     """The drive's real link to the CSB1, and the only place in this module that builds one.
 
     It takes only the drive's exact commands for its loco (plan.commands, default 6313's DRIVE_PLAN; approved
     by the owner on 2026-12-11),
     opens the port exclusively (flock plus TIOCEXCL: no other program can open it while the drive runs),
     checks right after the open that no other program already had it open (SoleOwnerPort), and copies every
-    command and reply to KITT LINK. Building it opens nothing: SupervisedDrive.run() opens it. Its logger
-    never writes to the terminal, so a stalled terminal cannot hold up a command."""
+    command and reply to KITT LINK. After the open it starts the drive guardian (GuardedPort), which stops
+    the loco if this program dies without a confirmed stop. Building it opens nothing: SupervisedDrive.run()
+    opens it. Its logger never writes to the terminal, so a stalled terminal cannot hold up a command."""
     holders = pr.port_holders if holders is None else holders
     plan = DRIVE_PLAN if plan is None else plan
     if DRIVE_PLANS.get(plan.loco) != plan:
@@ -1115,7 +1318,7 @@ def live_transport(port: str, baud: int, command_timeout_s: float,
     link = dcc.SupervisedSerialTransport(port, baud, command_timeout_s, allowed_commands=plan.commands,
                                          arm_live=True, exclusive=True, logger=quiet_log,
                                          tap=lt.LinkTap("csb1", program="lap_scheduler supervised --drive"))
-    return SoleOwnerPort(link, port, holders)
+    return GuardedPort(SoleOwnerPort(link, port, holders), plan.loco, log_path)
 
 
 def cmd_drive(args, *, environ=None, holders: Optional[Callable[[str], List[str]]] = None) -> int:
@@ -1136,8 +1339,10 @@ def cmd_drive(args, *, environ=None, holders: Optional[Callable[[str], List[str]
     return _drive(args, site, holders)
 
 
-def no_guardian_warning(plan: DrivePlan) -> str:
-    return (f"NO GUARDIAN YET: if this Pi or this program dies, loco {plan.loco} keeps going at up to step "
+def guardian_warning(plan: DrivePlan) -> str:
+    return (f"DRIVE GUARDIAN: if this program is killed or crashes, a separate guardian process sends the stop "
+            f"sequence. It cannot help if the Pi loses power or hangs, the USB cable is pulled, both programs are "
+            f"killed, or this program is frozen (SIGSTOP): then loco {plan.loco} keeps going at up to step "
             f"{plan.cap} until track power is cut. Keep a hand on the track power.")
 
 
@@ -1154,9 +1359,9 @@ def _banner(plan: DrivePlan, site: Optional[Tuple[str, int, float]]) -> None:
           f"{plan.cap} in notches of {plan.notch}. No route, no turnouts. Test track only.")
     print(f"CSB1 port: {port} at {baud} baud, opened by this program alone.")
     print("Ctrl-C at any time: emergency stop and track power off.")
-    print(no_guardian_warning(plan))
-    print("Nothing on the CSB1 stops the train if this Pi or this program stops. If you cut power by hand, press "
-          "Ctrl-C before you restore it.")
+    print(guardian_warning(plan))
+    print("Nothing on the CSB1 stops the train if this Pi stops. If you cut power by hand, press Ctrl-C before you "
+          "restore it.")
 
 
 def _open_control(site, plan: Optional[DrivePlan] = None) -> Optional[km.ControlListener]:
@@ -1208,7 +1413,8 @@ def _drive(args, site: Optional[Tuple[str, int, float]],
             return input(prompt)
 
         if live:
-            transport = live_transport(*site, holders=holders, plan=plan)
+            transport = live_transport(*site, holders=holders, plan=plan,
+                                       log_path=getattr(args, "drive_log", DEFAULT_LOG))
         else:
             transport = FakeCSB1(plan.commands, loco=plan.loco)    # simulation: in-process, nothing is opened
         fd = sys.stdin.fileno()

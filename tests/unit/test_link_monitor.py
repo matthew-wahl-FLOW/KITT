@@ -735,6 +735,41 @@ class ViewerTests(unittest.TestCase):
         lm.scan_holders(state, {"csb1": dev, "rfid": "/nonexistent/b"}, str(proc))
         self.assertEqual(state.blind_reason("csb1"), "no program has the port open")
 
+    def test_kitt_link_started_mid_drive_counts_the_guardian_as_tapped(self) -> None:
+        """The drive guardian taps one event when it starts. A KITT LINK started (or restarted) after that only
+        has it from history, which does not count a pid as tapped: the guardian is recognised from its command
+        line, so the CSB1 view stays live for the rest of the drive."""
+        no_device_open_guard(self)
+        proc = pathlib.Path(short_tmpdir(self))
+        dev = "/nonexistent/ttyKITT7"
+
+        def make(pid, comm, cmdline):
+            (proc / str(pid) / "fd").mkdir(parents=True)
+            (proc / str(pid) / "comm").write_text(comm + "\n")
+            (proc / str(pid) / "cmdline").write_bytes(cmdline.replace(" ", "\0").encode())
+            os.symlink(dev, proc / str(pid) / "fd" / "3")
+
+        make(100, "python3", "python3 -m services.pi_services.lap_scheduler supervised --drive --loco 645")
+        make(101, "python3", "python3 -m services.pi_services.drive_guardian --port-fd 3 --control-fd 4 --loco 645")
+        state = lm.MonitorState()
+        # From the log (history): the drive's open and the guardian's one event, before KITT LINK started.
+        state.ingest(lm.Event(ts=1.0, link="csb1", dir="open", line=dev, pid=100, prog="lap_scheduler", history=True))
+        state.ingest(lm.Event(ts=1.5, link="csb1", dir="open", line=dev, pid=101, prog="drive_guardian",
+                              history=True))
+        state.ingest(lm.Event(ts=5.0, link="csb1", dir="rx", line="<l 645 0 133 0>", pid=100))   # live
+        self.assertNotIn(101, state.tapped_pids["csb1"])
+        lm.scan_holders(state, {"csb1": dev, "rfid": "/nonexistent/b"}, str(proc))
+        self.assertEqual(state.untapped["csb1"], [])
+        self.assertEqual(state.blind_reason("csb1"), "")
+        text, style = state.holders["csb1"]
+        self.assertIn("drive guardian pid 101: tapped", text)
+        self.assertNotIn("not tapped", text)
+        self.assertEqual(style, "green")
+        # Only on the CSB1's port: the same command line on another port is not trusted.
+        guardian = lm.Holder(101, "python3", "python3 -m services.pi_services.drive_guardian --loco 645")
+        text, style = lm.describe_holders("rfid", "/dev/ttyACM0", [guardian], 0, {})
+        self.assertIn("not tapped", text)
+
     def test_track_power_colours(self) -> None:
         """Track power in the GUI header: ON green, OFF red, unknown yellow."""
         no_device_open_guard(self)

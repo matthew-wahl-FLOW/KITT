@@ -332,6 +332,28 @@ class FakeWatchdog:
         self.stopped += 1
 
 
+class FakeGuardianProc:
+    """Stands in for the drive_guardian process in the command-line tests: nothing is started."""
+
+    def __init__(self) -> None:
+        self.returncode = None
+        self.killed = False
+        self.pid = -1          # no /proc entry: the stopped-state check finds nothing
+        self.hangs = False     # wait() times out until killed (a stopped or stuck guardian)
+
+    def poll(self):
+        return self.returncode
+
+    def kill(self):
+        self.killed = True
+        self.returncode = -9
+
+    def wait(self, timeout=None):
+        if self.returncode is None and self.hangs:
+            raise sd.subprocess.TimeoutExpired("drive_guardian", timeout)
+        return self.returncode
+
+
 class CommandLineTests(unittest.TestCase):
     def setUp(self) -> None:
         patcher = mock.patch.dict(os.environ)
@@ -353,6 +375,32 @@ class CommandLineTests(unittest.TestCase):
         self.opened_paths = []
         self.holders_called = []
         self.remote_parent = None     # what the /proc parent-process check finds (patched: no /proc read)
+        self.guardians = []           # (port_fd, loco, log_path, FakeGuardianProc, our copy of its control end)
+        self.addCleanup(self._close_guardian_fds)
+
+    def _close_guardian_fds(self) -> None:
+        for *_, fd in self.guardians:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def guardian_heard(self, index=0) -> bytes:
+        """What the drive sent its (fake) guardian before closing the control socket."""
+        fd = self.guardians[index][-1]
+        data = b""
+        while True:
+            chunk = os.read(fd, 64)
+            if not chunk:
+                return data
+            data += chunk
+
+    def fake_spawn_guardian(self, port_fd, control_fd, loco, log_path):
+        mine = os.dup(control_fd)
+        os.write(mine, sd.dg.READY)
+        proc = FakeGuardianProc()
+        self.guardians.append((port_fd, loco, log_path, proc, mine))
+        return proc
 
     def run_cli(self, replies=(), extra=(), stdin=None, stdout=None, keys=(), holders=(), live_fake=None):
         """live_fake: for a live drive, a class like FakeCSB1 built in place of SupervisedSerialTransport (the
@@ -408,6 +456,7 @@ class CommandLineTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(sd.pr, "port_holders", fake_holders))
             stack.enter_context(mock.patch.object(sd, "remote_ancestor", lambda: remote_parent))
             stack.enter_context(mock.patch.object(sd, "FakeCSB1", make_csb1))
+            stack.enter_context(mock.patch.object(sd, "spawn_guardian", self.fake_spawn_guardian))
             stack.enter_context(mock.patch.object(sd, "TerminalMode", lambda fd: contextlib.nullcontext()))
             stack.enter_context(mock.patch.object(sd, "TerminalKeys", lambda fd: FakeKeys(self.clock, keys)))
             stack.enter_context(mock.patch.object(sd, "StallWatchdog", FakeWatchdog))
@@ -488,6 +537,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("STOP NOT CONFIRMED: pull track power by hand and check the train.", out)
         self.assertIn("stop not confirmed", self.drive_log.read_text())
         self.assertIn("power_off_confirmed=no", self.drive_log.read_text())
+        self.assertEqual(self.guardian_heard(), b"")    # never released: the guardian sends the stop again
 
     def test_live_drive_saves_the_mute_answer_and_the_simulation_does_not(self) -> None:
         self.run_cli(["Y", "y", "y", "y", "y", "y", "y", "ON", "GO"], extra=("--drive", "--simulate"),
@@ -642,7 +692,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(len(self.prompts), len(answers))
         self.assertFalse(any("Mute" in prompt for prompt in self.prompts))
 
-    def test_live_drive_with_645_uses_its_own_allowlist_and_warns_no_guardian(self) -> None:
+    def test_live_drive_with_645_uses_its_own_allowlist_and_its_guardian(self) -> None:
         answers = ["y", "y", "y", "y", "y", "y", "ON", "GO"]
         code, out, err = self.run_cli(answers, extra=("--drive", "--port", "/dev/ttyUSB0", "--loco", "645"),
                                       live_fake=functools.partial(sd.FakeCSB1, loco=645),
@@ -651,15 +701,22 @@ class CommandLineTests(unittest.TestCase):
         _, kw = self.built[0]
         self.assertEqual(kw["allowed_commands"], APPROVED_645_DRIVE_COMMANDS)
         self.assertIn("Loco 645, forward only, top speed step 60 in notches of 4", out)
-        self.assertIn("NO GUARDIAN YET: if this Pi or this program dies, loco 645 keeps going at up to step 60 "
-                      "until track power is cut. Keep a hand on the track power.", out)
+        self.assertIn("DRIVE GUARDIAN: if this program is killed or crashes, a separate guardian process sends "
+                      "the stop sequence. It cannot help if the Pi loses power or hangs, the USB cable is pulled, "
+                      "both programs are killed, or this program is frozen (SIGSTOP): then loco 645 keeps going at "
+                      "up to step 60 until track power is cut.", out)
+        self.assertIn("Nothing on the CSB1 stops the train if this Pi stops.", out)
+        self.assertNotIn("this Pi or this program stops", out)
+        self.assertEqual([(g[1], str(g[2])) for g in self.guardians], [(645, str(self.drive_log))])
+        self.assertEqual(self.guardian_heard(), sd.dg.RELEASE)     # released only after the confirmed stop
         self.assertIn("mode=live operators=Pat Example loco=645 cap=60 top_step=4", self.drive_log.read_text())
 
-    def test_live_banner_for_6313_warns_no_guardian_at_24(self) -> None:
+    def test_live_banner_for_6313_names_the_guardian_and_step_24(self) -> None:
         code, out, _ = self.run_cli(["N", "n"], extra=("--drive", "--port", "/dev/ttyUSB0"), live_fake=sd.FakeCSB1)
         self.assertEqual(code, 1)
         self.assertEqual(self.fakes, [])
-        self.assertIn("NO GUARDIAN YET: if this Pi or this program dies, loco 6313 keeps going at up to step 24", out)
+        self.assertIn("then loco 6313 keeps going at up to step 24 until track power is cut", out)
+        self.assertEqual(self.guardians, [])            # cancelled at the checklist: no port, no guardian
 
     def test_simulated_drive_cancelled_at_the_checklist_sends_nothing(self) -> None:
         code, out, _ = self.run_cli(["N", "y", "n"], extra=("--drive", "--simulate"))
@@ -759,7 +816,10 @@ class CommandLineTests(unittest.TestCase):
 
     def test_live_transport_holds_the_approved_allowlist(self) -> None:
         # Built for real with a path that does not exist: building opens nothing.
-        w = sd.live_transport("/nonexistent/ttyKITT", 115200, 2.0)
+        g = sd.live_transport("/nonexistent/ttyKITT", 115200, 2.0)
+        self.assertIsInstance(g, sd.GuardedPort)
+        self.assertIsNone(g.proc)                       # building starts no guardian
+        w = g.inner
         self.assertIsInstance(w, sd.SoleOwnerPort)
         self.assertIs(w._holders, sd.pr.port_holders)
         t = w.inner
@@ -885,6 +945,224 @@ class SoleOwnerPortTests(unittest.TestCase):
         with self.assertRaises(dcc.TransportError):
             port.open()
         self.assertEqual(seen, [])
+
+
+class GuardedPortTests(unittest.TestCase):
+    """The drive's side of the guardian, with a fake launcher: no process is started, no device opened."""
+
+    def setUp(self) -> None:
+        self.launched = []
+        self.fds = []
+        self.addCleanup(self._close)
+
+    def _close(self):
+        for fd in self.fds:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def launcher(self, say_ready=True, fail=None):
+        def launch(port_fd, control_fd, loco, log_path):
+            if fail is not None:
+                raise fail
+            mine = os.dup(control_fd)
+            self.fds.append(mine)
+            if say_ready:
+                os.write(mine, sd.dg.READY)
+            proc = FakeGuardianProc()
+            self.launched.append((port_fd, loco, log_path, proc, mine))
+            return proc
+        return launch
+
+    def heard(self, fd):
+        data = b""
+        while True:
+            chunk = os.read(fd, 64)
+            if not chunk:
+                return data
+            data += chunk
+
+    def test_open_starts_the_guardian_after_the_port_and_waits_for_ready(self) -> None:
+        inner = sd.FakeCSB1(PLAN_645.commands, loco=645)
+        g = sd.GuardedPort(inner, 645, "/tmp/x.log", launcher=self.launcher())
+        with mock.patch.object(sd, "_raise_own_oom_score") as oom:
+            g.open()
+        self.assertTrue(inner.opened)
+        self.assertEqual([(l[1], l[2]) for l in self.launched], [(645, "/tmp/x.log")])
+        oom.assert_called_once()
+        g.check()                                        # running: no error
+        g.release()
+        g.close()
+        self.assertTrue(inner.closed)
+        self.assertEqual(self.heard(self.launched[0][-1]), sd.dg.RELEASE)
+
+    def test_close_without_release_leaves_the_stop_and_the_lock_to_the_guardian(self) -> None:
+        inner = sd.FakeCSB1(PLAN.commands)
+        g = sd.GuardedPort(inner, 6313, None, launcher=self.launcher())
+        with mock.patch.object(sd, "_raise_own_oom_score"):
+            g.open()
+        g.close()
+        self.assertEqual(self.heard(self.launched[0][-1]), b"")   # EOF with no RELEASE: the guardian takes over
+        self.assertIs(inner.unlocked, False)                       # the shared flock stays for the guardian
+
+    def test_close_unlocks_when_released_or_the_guardian_is_gone(self) -> None:
+        for released in (True, False):
+            with self.subTest(released=released):
+                inner = sd.FakeCSB1(PLAN.commands)
+                g = sd.GuardedPort(inner, 6313, None, launcher=self.launcher())
+                with mock.patch.object(sd, "_raise_own_oom_score"):
+                    g.open()
+                if released:
+                    g.release()
+                else:
+                    self.launched[-1][3].returncode = 1
+                g.close()
+                self.assertIs(inner.unlocked, True)
+
+    def test_serial_close_without_unlock_keeps_the_flock(self) -> None:
+        t = dcc.SupervisedSerialTransport("/nonexistent", allowed_commands={"<0>"}, arm_live=True)
+        for unlock, calls in ((True, 1), (False, 0)):
+            with self.subTest(unlock=unlock):
+                t._fd = 99
+                with mock.patch.object(dcc.fcntl, "flock") as flock, mock.patch.object(dcc.os, "close") as close:
+                    t.close(unlock=unlock)
+                self.assertEqual(flock.call_count, calls)
+                close.assert_called_once_with(99)
+
+    def test_a_stopped_guardian_counts_as_lost(self) -> None:
+        with tempfile.TemporaryDirectory() as proc_root:
+            g = sd.GuardedPort(sd.FakeCSB1(PLAN.commands), 6313, None, launcher=self.launcher(), proc_root=proc_root)
+            with mock.patch.object(sd, "_raise_own_oom_score"):
+                g.open()
+            proc = self.launched[0][3]
+            proc.pid = 4321
+            stat = pathlib.Path(proc_root, "4321")
+            stat.mkdir()
+            for state, lost in (("S", False), ("R", False), ("T", True), ("t", True)):
+                with self.subTest(state=state):
+                    (stat / "stat").write_text(f"4321 (python3 (x)) {state} 1 4321 4321 0 -1")
+                    if lost:
+                        with self.assertRaisesRegex(sd.GuardianLost, "SIGSTOP"):
+                            g.check()
+                    else:
+                        g.check()
+            proc.hangs = True              # SIGSTOPped: it would never exit by itself
+            inner = g.inner
+            g.close()
+            self.assertTrue(proc.killed)   # killed, so it no longer holds the CSB1 in exclusive mode
+            self.assertIs(inner.unlocked, True)
+
+    def test_a_released_guardian_that_does_not_exit_is_killed(self) -> None:
+        g = sd.GuardedPort(sd.FakeCSB1(PLAN.commands), 6313, None, launcher=self.launcher())
+        with mock.patch.object(sd, "_raise_own_oom_score"):
+            g.open()
+        proc = self.launched[0][3]
+        g.release()
+        proc.hangs = True
+        g.close()
+        self.assertTrue(proc.killed)
+
+    def test_an_unreleased_running_guardian_is_left_to_stop_the_train(self) -> None:
+        g = sd.GuardedPort(sd.FakeCSB1(PLAN.commands), 6313, None, launcher=self.launcher())
+        with mock.patch.object(sd, "_raise_own_oom_score"):
+            g.open()
+        proc = self.launched[0][3]
+        proc.hangs = True
+        g.close()
+        self.assertFalse(proc.killed)
+
+    def test_no_ready_closes_the_port_and_sends_nothing(self) -> None:
+        inner = sd.FakeCSB1(PLAN.commands)
+        g = sd.GuardedPort(inner, 6313, None, launcher=self.launcher(say_ready=False), ready_s=0.05)
+        with self.assertRaisesRegex(dcc.TransportError, "did not report ready"):
+            g.open()
+        self.assertTrue(inner.closed)
+        self.assertEqual(inner.sent, [])
+        self.assertTrue(self.launched[0][3].killed)
+
+    def test_launch_failure_closes_the_port_and_sends_nothing(self) -> None:
+        inner = sd.FakeCSB1(PLAN.commands)
+        g = sd.GuardedPort(inner, 6313, None, launcher=self.launcher(fail=OSError("no python")))
+        with self.assertRaisesRegex(dcc.TransportError, "could not start"):
+            g.open()
+        self.assertTrue(inner.closed)
+        self.assertEqual(inner.sent, [])
+
+    def test_check_raises_when_the_guardian_stopped(self) -> None:
+        g = sd.GuardedPort(sd.FakeCSB1(PLAN.commands), 6313, None, launcher=self.launcher())
+        with mock.patch.object(sd, "_raise_own_oom_score"):
+            g.open()
+        self.launched[0][3].returncode = 1
+        with self.assertRaisesRegex(sd.GuardianLost, "guardian stopped"):
+            g.check()
+        g.close()
+
+    def test_spawn_guardian_passes_only_the_two_fds_in_a_new_session(self) -> None:
+        with mock.patch.object(sd.subprocess, "Popen") as popen:
+            sd.spawn_guardian(7, 9, 645, "/tmp/d.log")
+        args, kw = popen.call_args
+        self.assertEqual(args[0][1:], ["-m", "services.pi_services.drive_guardian", "--port-fd", "7",
+                                       "--control-fd", "9", "--loco", "645", "--log", "/tmp/d.log"])
+        self.assertEqual(kw["pass_fds"], (7, 9))
+        self.assertIs(kw["start_new_session"], True)
+        self.assertIs(kw["close_fds"], True)
+        self.assertEqual(kw["stdin"], sd.subprocess.DEVNULL)
+
+    def test_oom_score_written_best_effort(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "oom"
+            sd._raise_own_oom_score(str(path))
+            self.assertEqual(path.read_text(), sd.OOM_SCORE_ADJ)
+            sd._raise_own_oom_score(str(pathlib.Path(tmp) / "missing" / "oom"))   # no error
+
+
+class GuardianDuringDriveTests(DriveCase):
+    def test_guardian_lost_mid_drive_runs_the_stop_sequence(self) -> None:
+        launched = []
+
+        def launch(port_fd, control_fd, loco, log_path):
+            os.write(control_fd, sd.dg.READY)
+            proc = FakeGuardianProc()
+            launched.append(proc)
+            return proc
+
+        t = sd.FakeCSB1(PLAN.commands, wait=self.clock.advance)
+        g = sd.GuardedPort(t, 6313, None, launcher=launch)
+        it = iter(("ON", "GO"))
+        d = sd.SupervisedDrive(g, ask=lambda p, default="": next(it), say=self.said.append,
+                               keys=FakeKeys(self.clock, [(0.0, sd.KEY_UP),
+                                                          (2.0, lambda: setattr(launched[0], "returncode", 1))]),
+                               clock=self.clock, sleep=lambda s: None, logger=QUIET, mute=False)
+        with mock.patch.object(sd, "_raise_own_oom_score"):
+            with self.assertRaisesRegex(sd.GuardianLost, "guardian stopped"):
+                d.run()
+        self.assert_stop_ran(t, d)
+        self.assertTrue(d.power_off_confirmed)
+        self.assertFalse(g.released)         # the guardian is gone: there is nothing to release, and no error
+
+    def test_guardian_checked_after_on_is_typed_before_power_on(self) -> None:
+        launched = []
+
+        def launch(port_fd, control_fd, loco, log_path):
+            os.write(control_fd, sd.dg.READY)
+            launched.append(FakeGuardianProc())
+            return launched[-1]
+
+        t = sd.FakeCSB1(PLAN.commands, wait=self.clock.advance)
+        g = sd.GuardedPort(t, 6313, None, launcher=launch)
+
+        def ask(prompt, default=""):
+            launched[0].returncode = 1          # the guardian dies while ON is being typed
+            return "ON"
+
+        d = sd.SupervisedDrive(g, ask=ask, say=self.said.append, clock=self.clock, sleep=lambda s: None,
+                               logger=QUIET, mute=False)
+        with mock.patch.object(sd, "_raise_own_oom_score"):
+            with self.assertRaises(sd.GuardianLost):
+                d.run()
+        self.assertNotIn(sl.POWER_ON, t.sent)  # power never came on
+        self.assert_stop_ran(t, d)             # and the stop sequence still ran (not blocked by the check)
 
 
 class PreflightTests(unittest.TestCase):
