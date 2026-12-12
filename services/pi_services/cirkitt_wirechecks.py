@@ -6,12 +6,15 @@ Per wire:
 
 - **current**: the wire's own ``current_a`` if recorded, else the current of the system link it
   details (cirkitt_checks.link_current: recorded, or worked out from the loads). Never guessed.
-- **gauge vs current**: against the AWG table's 60 degC and 75 degC ratings (as for links).
-- **voltage drop on this conductor**: I x R(gauge) x length, one way. A circuit has two conductors
+- **gauge vs current**: against the AWG table's 60 degC and 75 degC ratings, derated for the bundle
+  its link records (as for links).
+- **voltage drop on this conductor**: I x R(gauge) x length, one way, with copper's resistance at
+  20 degC (as for links). A conductor running at its 60 degC rating has about 16% more resistance, so
+  a drop close to a threshold deserves a margin. A circuit has two conductors
   (out and back), so each gets half of the link's allowance: WARN above 1.5% and FAIL above 2.5% of
   the voltage on DC; on DCC at the booster's trip current, WARN above 0.25 V, FAIL above 0.5 V.
-- **terminal gauge**: a part whose terminals take only some gauges (the EX-CSB1: 16 to 28 AWG) gets a
-  WARN for a wire outside that range.
+- **terminal gauge**: a part whose terminals take only some gauges (the EX-CSB1's track terminals: 16
+  to 28 AWG, ``ratings.terminal_pins``) gets a WARN for a wire outside that range on those pins.
 - **colour convention**: hardware/wiring/README.md says red/black for track power; a DCC wire in
   another colour is noted (INFO), never refused (decision 9.5).
 
@@ -69,6 +72,8 @@ def check_wire(wiring: cm.Wiring, wire: cm.Wire) -> List[cc.Result]:
     if wire.awg is not None:
         for ref in (wire.a, wire.b):
             part = wiring.part_of(ref[0])
+            if part.terminal_pins and ref[1] not in part.terminal_pins:
+                continue                      # the gauge range is for its screw terminals only
             if part.wire_awg is not None and not part.wire_awg[0] <= wire.awg <= part.wire_awg[1]:
                 place = wiring.places[ref[0]]
                 out.append(cc.Result(name, "terminal gauge", cc.WARN,
@@ -83,8 +88,10 @@ def check_wire(wiring: cm.Wiring, wire: cm.Wire) -> List[cc.Result]:
     if missing:
         out.append(cc.Result(name, "wire current", cc.CANNOT, "Needs the gauge and the current.", missing))
     else:
-        low, high = cw.ampacity(wire.awg)
-        text = f"{cc._amps(amps)} on {wire.awg} AWG (rated {low:.2f} A at 60 degC, {high:.2f} A at 75 degC)"
+        bundle = link.elec.bundle if link is not None else None
+        low, high = cw.ampacity(wire.awg, bundle)
+        text = f"{cc._amps(amps)} on {wire.awg} AWG (rated {low:.2f} A at 60 degC, {high:.2f} A at 75 degC"
+        text += f", {bundle} in a bundle as its link records)" if bundle and bundle > 1 else ")"
         if amps <= low:
             out.append(cc.Result(name, "wire current", cc.OK, text))
         elif amps <= high:

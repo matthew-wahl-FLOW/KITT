@@ -231,8 +231,27 @@ class Draft:
         return target
 
     def export_patch(self, path: pathlib.Path) -> pathlib.Path:
-        _write(pathlib.Path(path), self.diff())
-        return pathlib.Path(path)
+        """Write the patch. Refused (nothing written) for a path inside the repository, so an export can
+        never land on a tracked file, and for a name that does not end in .patch or .diff."""
+        target = check_patch_path(path)
+        _write(target, self.diff())
+        return target
+
+
+PATCH_SUFFIXES = (".patch", ".diff")
+
+
+def check_patch_path(path: pathlib.Path, repo: pathlib.Path = ls.REPO) -> pathlib.Path:
+    """The resolved path to write a patch to, or EditError: never inside the repository (``repo``),
+    and only a .patch or .diff file."""
+    target = pathlib.Path(path).expanduser().resolve()
+    if target.suffix.lower() not in PATCH_SUFFIXES:
+        raise EditError(f"a patch must be saved as a .patch or .diff file, not {target.name!r}")
+    root = pathlib.Path(repo).resolve()
+    if target == root or root in target.parents:
+        raise EditError(f"{target} is inside the repository ({root}): save the patch somewhere else, "
+                        "for example in the draft folder")
+    return target
 
 
 def _rel(path: pathlib.Path) -> str:
@@ -285,6 +304,10 @@ def resume(folder: pathlib.Path, system_path: pathlib.Path = ls.DEFAULT_SYSTEM,
         meta = json.loads(meta_path.read_text())
     except (OSError, ValueError) as exc:
         return None, [f"the saved draft cannot be read ({exc}); starting from the repository files"]
+    if (not isinstance(meta, dict) or not isinstance(meta.get("files", {}), dict)
+            or not isinstance(meta.get("log", []), list)):
+        return None, ["the saved draft's draft.json is not in the expected shape; starting from the repository "
+                      "files (Discard draft clears it)"]
     draft = start(system_path, parts_dir)
     warnings = []
     for s in draft.sources:

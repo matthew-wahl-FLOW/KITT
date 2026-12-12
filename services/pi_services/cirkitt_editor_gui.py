@@ -14,6 +14,7 @@ GTK 3 through the caller's gi modules.
 
 from __future__ import annotations
 
+import math
 import pathlib
 from typing import Callable, List, Optional, Sequence, Tuple
 
@@ -36,6 +37,8 @@ def parse_length(text: str) -> Optional[float]:
     if not words:
         return None
     number = float(words[0])
+    if not math.isfinite(number):
+        raise ValueError("a length must be a finite number")
     unit = words[1] if len(words) > 1 else "m"
     if unit in ("m", "metre", "metres", "meter", "meters"):
         metres = number
@@ -58,6 +61,8 @@ def parse_current(text: str) -> Optional[float]:
     if not words:
         return None
     number = float(words[0])
+    if not math.isfinite(number):
+        raise ValueError("a current must be a finite number")
     unit = words[1] if len(words) > 1 else "a"
     if unit not in ("a", "ma"):
         raise ValueError(f"unknown unit {unit!r} (use A or mA)")
@@ -356,14 +361,18 @@ class EditorBar:
             return
         try:
             folder = self.model.draft.save(self.model.draft_dir)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:      # ValueError: a value the TOML writer cannot write
             self.update(f"Save failed: {exc}", error=True)
             return
         self.update(f"Draft saved in {folder}.")
 
     def _export(self, *_args) -> None:
         Gtk = self.Gtk
-        diff = self.model.draft.diff()
+        try:
+            diff = self.model.draft.diff()
+        except ValueError as exc:
+            self.update(f"Export failed: {exc}", error=True)
+            return
         if not diff:
             self.update("Nothing to export: the draft has no changes.", error=True)
             return
@@ -371,6 +380,9 @@ class EditorBar:
                                        action=Gtk.FileChooserAction.SAVE)
         dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Export", Gtk.ResponseType.OK)
         dialog.set_current_name("cirkitt-draft.patch")
+        if self.model.draft_dir is not None:                  # never the repository by default
+            self.model.draft_dir.mkdir(parents=True, exist_ok=True)
+            dialog.set_current_folder(str(self.model.draft_dir))
         dialog.set_do_overwrite_confirmation(True)
         try:
             if dialog.run() != Gtk.ResponseType.OK or not dialog.get_filename():
@@ -380,7 +392,10 @@ class EditorBar:
             dialog.destroy()
         try:
             self.model.draft.export_patch(path)
-        except OSError as exc:
+        except ed.EditError as exc:
+            self.update(f"Refused: {exc}", error=True)
+            return
+        except (OSError, ValueError) as exc:
             self.update(f"Export failed: {exc}", error=True)
             return
         self.update(f"Patch written to {path}. Apply it in a worktree (git apply) and open a pull request.")

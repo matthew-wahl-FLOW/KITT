@@ -99,7 +99,8 @@ tabs. Its `include` lists wiring files in this folder that go down to pins and w
   `ref` is a stable reference designator (U2, TB1), never reused. `pullups` lists pins with a
   pull-up.
 - `[[wires]]`: `from = "csb1:TRACK_A_1"`, `to = "track_main:RAIL_1"`, plus `net`, `colour`, `awg`,
-  `length_m`, `status` and `link = "csb1 -> track_main"` when the wire details a system link.
+  `length_m`, `current_a` (when known or measured), `status` and `link = "csb1 -> track_main"` when
+  the wire details a system link.
 
 Which board pin each device uses (and the sketch constant behind it) and how far each device has got
 (planned, acquired, installed, tested, confirmed) are kept once, in the device inventory

@@ -10,8 +10,8 @@ holds:
   ``pullups`` lists the part's pins that have a pull-up (the sketch's ``INPUT_PULLUP``, or a fitted
   resistor).
 - ``[[wires]]``: one wire from ``place:PIN`` to ``place:PIN``, with ``net``, ``colour``, ``awg``,
-  ``length_m``, ``status`` and, optionally, ``link = "<from> -> <to>"``: the system link this wire
-  details.
+  ``length_m``, ``current_a`` (when known or measured), ``status`` and, optionally,
+  ``link = "<from> -> <to>"``: the system link this wire details.
 
 Which board pin each device uses, the sketch constant behind it, and how far each device has got
 (planned ... confirmed working) are the device inventory's (``hardware/wiring/inventory.toml``,
@@ -25,6 +25,7 @@ Text only: no GUI toolkit, no device. Python 3.11 compatible. Standard library o
 
 from __future__ import annotations
 
+import math
 import pathlib
 import tomllib
 from dataclasses import dataclass
@@ -64,6 +65,7 @@ class Part:
     datasheet: str = ""
     notes: Tuple[str, ...] = ()
     wire_awg: Optional[Tuple[int, int]] = None     # [ratings] wire_awg: the gauges its terminals take (thick, thin)
+    terminal_pins: Tuple[str, ...] = ()           # [ratings] terminal_pins: the pins wire_awg applies to; () = all
 
     def pin(self, name: str) -> Optional[Pin]:
         for pin in self.pins:
@@ -149,7 +151,8 @@ def _number(raw: dict, key: str, where: str) -> Optional[float]:
     if key not in raw:
         return None
     value = raw[key]
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+    if (isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0
+            or not math.isfinite(value)):
         raise ModelError(f"{where}: {key} must be a number above 0")
     return float(value)
 
@@ -207,8 +210,12 @@ def parse_part(data: dict, where: str) -> Part:
                 or not all(isinstance(g, int) and not isinstance(g, bool) for g in wire_awg)):
             raise ModelError(f"{where}: ratings.wire_awg must be [thickest, thinnest] gauges, e.g. [16, 28]")
         wire_awg = (min(wire_awg), max(wire_awg))
+    terminal_pins = _texts(ratings, "terminal_pins", f"{where} ratings")
+    unknown = [p for p in terminal_pins if p not in seen]
+    if unknown:
+        raise ModelError(f"{where}: ratings.terminal_pins names pins the part does not have: {', '.join(unknown)}")
     return Part(ident, _text(data, "title", where), tuple(pins), tuple(bridges),
-                _text(data, "datasheet", where, ""), _texts(data, "notes", where), wire_awg)
+                _text(data, "datasheet", where, ""), _texts(data, "notes", where), wire_awg, terminal_pins)
 
 
 def load_parts(folder: pathlib.Path = PARTS_DIR) -> Dict[str, Part]:
