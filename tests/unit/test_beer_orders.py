@@ -175,6 +175,34 @@ class QueueTests(Base):
         self.assertIn("nothing was changed", str(ctx.exception))
         self.assertEqual((self.data / bo.QUEUE_FILE).read_bytes(), before)
 
+    def test_a_change_with_two_log_lines_leaves_neither_when_the_log_write_fails(self) -> None:
+        self.q.set_fridge(True, 6, "test")
+        big = self.order("Pat Example", 10)
+        self.q.step()
+        self.order("Sam Sample", 1)
+        self.assertIsNotNone(self.q.prompt())
+        queue_before = (self.data / bo.QUEUE_FILE).read_bytes()
+        log_before = (self.data / bo.LOG_FILE).read_bytes()
+        real_write, calls = ku.os.write, []
+
+        def failing_write(fd, data):               # the first part goes out, then the disk is full
+            calls.append(len(data))
+            if len(calls) == 1:
+                return real_write(fd, bytes(data[: len(data) // 2]))
+            raise OSError(28, "No space left on device")
+
+        ku.os.write = failing_write
+        try:
+            with self.assertRaises(bo.QueueError) as ctx:
+                self.q.answer_big_order(big, True, "Sam Sample")       # two events: the answer and the pause
+        finally:
+            ku.os.write = real_write
+        self.assertIn("nothing was changed", str(ctx.exception))
+        self.assertEqual((self.data / bo.QUEUE_FILE).read_bytes(), queue_before)
+        self.assertEqual((self.data / bo.LOG_FILE).read_bytes(), log_before)   # no line of the undone change
+        self.q.answer_big_order(big, True, "Sam Sample")
+        self.assertEqual([e["event"] for e in self.log()[-2:]], ["big_order_answer", "paused"])
+
     def test_queue_file_is_written_whole_and_keyed_by_order_id(self) -> None:
         a = self.order("Pat Example", 2)
         raw = json.loads((self.data / bo.QUEUE_FILE).read_text())
@@ -289,6 +317,29 @@ class CancelReleaseTests(Base):
         self.assertEqual(self.queued(a).state, bo.DELIVERED)
         with self.assertRaises(bo.QueueError):
             self.q.release_mid_order(a, "x", confirmed=True)
+
+
+    def test_releasing_a_train_whose_order_is_being_cancelled_finishes_the_cancel(self) -> None:
+        a = self.order("Pat Example", 3)
+        self.q.step()
+        self.q.step()                                  # dispensing
+        self.q.cancel(a, "Sam Sample")                 # cancel pending
+        self.assertEqual(self.q.order_for_train(6313).id, a)
+        message = self.q.release_mid_order(a, "throttle debug (pi)", confirmed=True)
+        self.assertIn("now cancelled", message)
+        self.assertIn("Check for beer on the train and in the elevator", message)
+        order = self.queued(a)
+        self.assertEqual((order.state, order.train, order.dispensing), (bo.CANCELLED, None, 0))
+        self.assertEqual(order.outstanding, 0)         # the fridge's free count is not held back by it
+        self.assertEqual(order.attention, bo.RELEASE_NOTE)
+        self.assertIn("cancel asked by Sam Sample", order.note)
+        with self.assertRaises(bo.QueueError):
+            self.q.requeue(a, "admin")                 # a cancelled order is never served again
+        self.assertEqual(self.log()[-1]["event"], "released_mid_order")
+        self.assertTrue(self.log()[-1]["cancel_finished"])
+        self.assertEqual(self.db_status(a), ("cancelled", 0))
+        self.q.run()
+        self.assertEqual(self.queued(a).state, bo.CANCELLED)
 
 
 class BigOrderTests(Base):

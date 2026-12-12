@@ -21,6 +21,7 @@ States (one order at a time is served: there is one fridge and one elevator):
                     \\-> partially delivered (paused so the orders behind it are served first)
     any open state -> cancelled (at once), or cancel pending while a beer is being dispensed
     in progress / dispensing -> released mid-order (throttle debug, typed CONFIRM): needs attention
+    cancel pending -> cancelled when throttle debug releases its train (the cancel is never lost)
 
 Fridge rules (the owner's, 2026-12-11):
 
@@ -424,14 +425,14 @@ class BeerQueue:
         return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
     def _commit(self, before: QueueState, state: QueueState, events: List[dict]) -> None:
-        """Save, log every event, then mirror changed orders into orders.db."""
+        """Save, log every event, then mirror changed orders into orders.db. The events of one change go
+        into the log in one write: a failure leaves none of them (and the change is undone)."""
         if not events:
             return
         old = ku.file_snapshot(self.path)
         ku.atomic_write_text(self.path, self._dump(state))
         try:
-            for event in events:
-                ku.append_jsonl(self.log_path, event)
+            ku.append_jsonl_all(self.log_path, events)
         except OSError as exc:
             raise QueueError(str(ku.audit_failed(exc, lambda: ku.put_back(self.path, old)))
                              .replace("audit log", "beer queue log")) from exc
@@ -668,6 +669,15 @@ class BeerQueue:
         if order.state not in WITH_TRAIN:
             raise QueueError(f"Order {order.id} has no train working on it ({order.state}).")
         was, train = order.state, order.train
+        if was == CANCEL_PENDING:           # someone cancelled it: releasing the train finishes the cancel
+            asked = order.note
+            self._finish_cancel(state, order, by)
+            order.attention = RELEASE_NOTE
+            order.note = f"{asked}; cancelled when train {train} was released by {by}"
+            self._commit(before, state, [self._event(order, "released_mid_order", by, was, released_train=train,
+                                                     warning=RELEASE_NOTE, cancel_finished=True)])
+            return (f"Train {train} released from order {order.id} ({order.name}). The order was being cancelled: "
+                    "it is now cancelled. Check for beer on the train and in the elevator.")
         order.state, order.train, order.dispensing = RELEASED, None, 0
         order.attention = RELEASE_NOTE
         order.note = f"train {train} released by {by}"

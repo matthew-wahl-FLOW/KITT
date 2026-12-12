@@ -110,7 +110,7 @@ class HeadOnTests(SafetyChecks, unittest.TestCase):
         self.assertEqual((y.action, y.next_block, y.bypass, y.yields_to), (rw.DIVERT, "north_bypass", "north_bypass", 6313))
         self.assertEqual(p.throws, (("T2", rw.DIVERGING, 688),))
         self.assertEqual((w.action, w.next_block, w.yields_to), (rw.PROCEED, "north_main", None))
-        self.assertIn("6313 (beer)", y.reason)
+        self.assertIn("6313 (PRECIOUS CARGO)", y.reason)
 
     def test_the_other_way_round(self) -> None:
         trains = [freight(6313, "west_curve", "A"), beer(688, "east_curve", "A")]
@@ -579,6 +579,16 @@ class MeetKeepsItsDecisionTests(SafetyChecks, unittest.TestCase):
     def test_the_simulator_carries_meets(self) -> None:
         snaps = self.run_sim([beer(6313, "south_main", "A"), freight(688, "east_curve", "A")], steps=3)
         self.assertEqual([s.plan.meets[0].yielder for s in snaps], [688, 688, 688])
+
+
+class TypeNameTests(unittest.TestCase):
+    def test_types_show_as_kitt_link_shows_them(self) -> None:
+        from services.pi_services import link_locos as llo
+
+        for kind in ("beer", "freight", "passenger"):
+            self.assertEqual(rw.type_name(kind), llo.type_name(kind))
+        self.assertEqual(beer(6313, "west_curve", "A").label, "6313 (PRECIOUS CARGO)")
+        self.assertEqual(freight(688, "east_curve", "A").label, "688 (FREIGHT)")
 
 
 class PlannerIsPureTests(unittest.TestCase):

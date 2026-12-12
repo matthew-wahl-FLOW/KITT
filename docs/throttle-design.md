@@ -65,7 +65,9 @@ python3 -m services.pi_services.throttle_gui --loco 6313
   train is on an order. Releasing it ends KITT's control of the order: there may be beer on the train
   or in the elevator." with a CONFIRM box and **Release train from its order**. With CONFIRM typed the
   order becomes "released mid-order" (shown in red on KITT LINK's Orders tab, "check for beer on the
-  train / in the elevator") and the train is free to drive. The release is logged in the beer queue's
+  train / in the elevator") and the train is free to drive. An order someone has cancelled during a
+  dispense (cancel pending) becomes cancelled instead, with the same warning: it is never put back
+  in the queue. The release is logged in the beer queue's
   log and in `throttle_audit.jsonl`. In admin mode the Orders tab can then put the order back in the
   queue or cancel it. The window reads the queue (`services/data/beer_queue.json`) at most every 2 s;
   it changes only that one order. Outside throttle debug the button is not shown.
@@ -101,6 +103,9 @@ three modes. This page says how, and what stays protected in every mode.
 - **Changed 2026-12-11: UNKNOWN occupancy.** A block whose occupancy is UNKNOWN may be entered by
   hand (semi-auto, full control, throttle debug) with a clear warning. Anything automatic
   (scheduled runs, right-of-way diverts, beer runs) needs known occupancy for every block it uses.
+  A block counts as known occupied when KITT LINK's occupancy report says so OR this window's own
+  newest detector reading says OCCUPIED: an old or incomplete report (every block UNKNOWN) never
+  lets a train into a block a detector shows occupied.
 - **New 2026-12-11: a detection no train accounts for halts everything** (see HALT above). The
   would-be action is "stop every loco" (`<!>`); track power stays on.
 - **New 2026-12-10: every turnout throw needs the turnout's IR foul sensor to say it is clear**, in
@@ -158,7 +163,7 @@ KITT LINK (view only)  --click a loco-->  starts the Throttle window (its own pr
 | Right-of-way rules (give way, no overtaking) | on | on | on; may be switched off |
 | Signals (stop before a red) | on | on | off |
 | Raw DCC-EX commands | no | no | three tiers, logged (below); speed, turnout and route-start commands still checked |
-| Times out | when you hand back | 10 min idle | 15 min, then back to full control; at once when admin mode ends in KITT LINK |
+| Times out | when you hand back | 10 min idle | 15 min, then back to full control if the Pi login password unlocked it in this window, else no mode; the same at once when admin mode ends in KITT LINK |
 | E-stop button, deadman, stop on fault | **always** | **always** | **always** |
 
 **Always on, in every mode:**
@@ -255,9 +260,13 @@ is in admin mode, without any password being passed (`services/pi_services/admin
   names this user, has not expired, the KITT LINK process that wrote it still runs, and the hash
   matches. A tampered, missing or old token is refused.
 - **When admin mode ends** while the window is in throttle debug: it logs speed 0 for every loco
-  driven there (a would-be command in dry run), drops to full control (no mode if the loco is on an
-  automated route) and says why: "Throttle debug ended: admin mode is not on in KITT LINK. Every loco
-  driven here was stopped (speed 0); back to full control." The audit log gets `debug ended`.
+  driven there (a would-be command in dry run), and says why: "Throttle debug ended: admin mode is
+  not on in KITT LINK. Every loco driven here was stopped (speed 0); ...". It drops to full control
+  only if the Pi login password unlocked full control in this window (and it has not been handed
+  back or timed out since); otherwise to no mode, "the controls are locked. Full control needs the
+  Pi login password." (Debug itself asks no password, so leaving it must not hand anyone full
+  control.) A HALT override made in debug ends with it: the next debug session needs its own
+  CONFIRM. The audit log gets `debug ended`.
 - **No valid token** (opened from a terminal, from KITT LINK outside admin mode, or after admin mode
   ended): the DEBUG button is greyed with "Throttle debug opens only from KITT LINK in admin mode".
 - Admin mode's 15 min idle timer counts activity in KITT LINK only. Driving in the Throttle window
@@ -341,8 +350,9 @@ when the result matches.
      refuses; switch the interlock off (password again) once real turnouts are fitted.
    - **Debug:** opened from a terminal, DEBUG is greyed; opened from KITT LINK in admin mode it needs
      only CONFIRM; a blocked command is refused; a confirmed one needs CONFIRM; the 15 min timeout
-     returns to full control; leaving admin mode in KITT LINK (Leave button) stops the locos driven
-     in debug and returns to full control within 2 s.
+     returns to full control (only if full control was unlocked with the password in this window
+     first; otherwise no mode); leaving admin mode in KITT LINK (Leave button) stops the locos driven
+     in debug within 2 s, with the same fall-back.
 3. **In every mode, before it counts as working:**
    - the e-stop button stops the loco and turns track power off;
    - closing (or killing) the Throttle window stops the loco within 2 s (the deadman);

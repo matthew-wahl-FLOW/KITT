@@ -50,7 +50,7 @@ import pathlib
 import sqlite3
 import sys
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 DATA_DIR = REPO / "services" / "data"
@@ -148,6 +148,31 @@ def append_jsonl(path: pathlib.Path, record: dict) -> None:
         fh.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
         fh.flush()
         os.fsync(fh.fileno())
+
+
+def append_jsonl_all(path: pathlib.Path, records: Sequence[dict]) -> None:
+    """Append several JSON lines in one write and fsync them. On an error the file is cut back to the
+    length it had, so it holds all of the lines or none of them. Raises OSError."""
+    path = pathlib.Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = "".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in records).encode("utf-8")
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        start = os.fstat(fd).st_size
+        try:
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+            os.fsync(fd)
+        except OSError:
+            try:
+                os.ftruncate(fd, start)
+                os.fsync(fd)
+            except OSError:
+                pass
+            raise
+    finally:
+        os.close(fd)
 
 
 def read_jsonl(path: pathlib.Path) -> Tuple[List[dict], int]:

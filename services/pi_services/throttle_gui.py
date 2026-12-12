@@ -181,6 +181,10 @@ class ThrottleSession:
         self.sent: List[Tuple[float, str, str]] = []   # (ts, command, what)
         self.last_action = clock()
         self.password_ok = ta.available()
+        # True once the Pi login password unlocked full control in this window (until it is handed back or
+        # times out). Only then may the end of throttle debug fall back to full control: debug itself needs
+        # no password (admin mode covers it), and full control always does.
+        self.full_unlocked = False
         self.row_rules_on = True                   # right-of-way rules: only debug may switch them off
         # Each turnout's IR foul sensor: True only when it confirms the turnout clear. None are fitted
         # yet, so this stays empty and every throw is refused (unknown counts as fouled).
@@ -235,12 +239,23 @@ class ThrottleSession:
             forward = self.wanted.get(cab, (0, True))[1]
             self.wanted[cab] = (0, forward)
             self._send(tm.cmd_speed(cab, 0, forward), f"{cab} stop: throttle debug ended")
-        self.mode = tm.FULL if any(o.mode == tm.FULL and o.available for o in self.options()) else None
-        self.extra, self.interlock_on, self.row_rules_on, self.halt_override = [], True, True, ()
+        self.mode = tm.FULL if self._full_fallback() else None
+        self.extra, self.interlock_on, self.row_rules_on = [], True, True
+        self.halt_override, self.occ_override = (), None     # a HALT override ends with the debug session
         self.last_action = self.clock()
         self._audit("debug ended", reason=why)
         return (f"Throttle debug ended: {why}. Every loco driven here was stopped (speed 0)"
-                + ("; back to full control." if self.mode == tm.FULL else "; no mode: the controls are locked."))
+                + ("; back to full control." if self.mode == tm.FULL else "; " + self._locked_text()))
+
+    def _full_fallback(self) -> bool:
+        """Whether leaving throttle debug may fall back to full control: only when the Pi login password
+        unlocked full control in this window (and full control is available)."""
+        return self.full_unlocked and any(o.mode == tm.FULL and o.available for o in self.options())
+
+    def _locked_text(self) -> str:
+        if self.password_ok and self.automation(self.cab) is None:
+            return "no mode: the controls are locked. Full control needs the Pi login password."
+        return "no mode: the controls are locked."
 
     # beer orders (beer_orders.py): throttle debug may take a beer train off its order
     def beer_order(self, force: bool = False) -> Optional[bo.QueuedOrder]:
@@ -431,6 +446,9 @@ class ThrottleSession:
         halt: Optional[str] = None
         if self.occupancy is not None:              # the engine's states and its HALT latch (the one source)
             occupancy = self.occupancy.signal_states()
+            for name in layout.diagram.blocks:      # this window's own OCCUPIED reading always counts too
+                if layout.block_state(name) == lay.OCCUPIED:
+                    occupancy[name] = sig.OCCUPIED
             latched = self._occ_halt()
             halt = "" if latched is None or (overridden and self._occ_overridden()) else latched.text
         else:
@@ -502,7 +520,7 @@ class ThrottleSession:
         if to is None:
             return ""
         kind = self.kind(to)
-        return rw.yield_banner(f"{to} ({kind})" if kind else str(to))
+        return rw.yield_banner(f"{to} ({llo.type_name(kind)})" if kind else str(to))
 
     def row_refusal(self, cab: int, speed: int, forward: bool) -> str:
         """Why the right-of-way plan does not let ``cab`` speed up (or start) in that direction, or "".
@@ -521,7 +539,7 @@ class ThrottleSession:
         banner = ""
         if tp.yields_to is not None:
             kind = self.kind(tp.yields_to)
-            banner = rw.yield_banner(f"{tp.yields_to} ({kind})" if kind else str(tp.yields_to)) + ". "
+            banner = rw.yield_banner(f"{tp.yields_to} ({llo.type_name(kind)})" if kind else str(tp.yields_to)) + ". "
         if not tp.speed_allowed:
             return banner + tp.reason
         current = self._turnout_positions()
@@ -557,8 +575,10 @@ class ThrottleSession:
             path = found[end] if end in found else llo.path_ahead(layout, where.block, end)
             block, clear = _first_block(path)
             engine = self._block_occupancy(block)       # the occupancy engine, when KITT LINK shares it
-            if engine == oc.OCCUPIED:
-                return tm.Driven(cab, speed, where.block, block, False)    # known occupied: never, in any mode
+            # Known occupied, by the engine or by this window's own newest detector reading (the engine's
+            # report may be old or miss the block): never, in any mode.
+            if engine == oc.OCCUPIED or (block is not None and layout.block_state(block) == lay.OCCUPIED):
+                return tm.Driven(cab, speed, where.block, block, False)
             if engine == oc.UNKNOWN:
                 unknown = unknown or block
                 continue
@@ -603,12 +623,16 @@ class ThrottleSession:
             if not ok:
                 self._audit("unlock refused", mode=mode)
                 return False, message
+        if mode == tm.FULL:
+            self.full_unlocked = bool(option.password)
+        elif mode != tm.DEBUG:
+            self.full_unlocked = False
         self.mode = mode
         self.interlock_on = True
+        self.halt_override, self.occ_override = (), None     # a HALT override needs its own CONFIRM each time
         if mode != tm.DEBUG:
             self.extra = []
             self.row_rules_on = True
-            self.halt_override, self.occ_override = (), None
         if mode == tm.SEMI:                       # semi-auto keeps the loco's direction
             seen = self.seen(self.cab)
             if seen.state is not None:
@@ -622,6 +646,7 @@ class ThrottleSession:
         self._audit("hand back", mode=self.mode or "")
         self.mode, self.extra, self.interlock_on, self.row_rules_on = None, [], True, True
         self.halt_override, self.occ_override = (), None
+        self.full_unlocked = False
         return "Handed back." if self.automation(self.cab) else "No mode: the controls are locked."
 
     def tick(self) -> str:
@@ -634,10 +659,11 @@ class ThrottleSession:
         if limit is None or self.clock() - self.last_action < limit:
             return ""
         old = self.mode
-        if old == tm.DEBUG and any(o.mode == tm.FULL and o.available for o in self.options()):
+        if old == tm.DEBUG and self._full_fallback():
             self.mode, self.extra, self.interlock_on = tm.FULL, [], True
         else:
             self.mode, self.extra, self.interlock_on = None, [], True
+            self.full_unlocked = False
         self.row_rules_on = True
         self.halt_override, self.occ_override = (), None
         self._audit("timed out", mode=old or "")

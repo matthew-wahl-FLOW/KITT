@@ -87,6 +87,14 @@ STRAIGHT, DIVERGING = sig.STRAIGHT, sig.DIVERGING
 # Train types and their priority: the lower number goes first.
 TYPE_PRIORITY = {"beer": 1, "freight": 2, "passenger": 3}
 LOWEST = 99                      # a train with no type
+# How a type is shown (as link_locos.TYPE_NAMES): in capitals, the beer type as PRECIOUS CARGO.
+TYPE_NAMES = {"beer": "PRECIOUS CARGO"}
+
+
+def type_name(kind: Optional[str]) -> str:
+    """The type as shown: "PRECIOUS CARGO" for "beer", the others in capitals."""
+    kind = (kind or "").strip()
+    return TYPE_NAMES.get(kind.lower(), kind.upper())
 
 PROCEED, DIVERT, HOLD, WAIT = "proceed", "divert", "hold", "wait"
 
@@ -121,7 +129,7 @@ class Train:
 
     @property
     def label(self) -> str:
-        return f"{self.cab} ({self.kind})" if self.kind else str(self.cab)
+        return f"{self.cab} ({type_name(self.kind)})" if self.kind else str(self.cab)
 
 
 @dataclass(frozen=True)

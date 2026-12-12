@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from services.pi_services import link_layout as lay
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
+from services.pi_services import link_occupancy as lo
 from services.pi_services import occupancy as oc
 from services.pi_services import throttle_auth as ta
 from services.pi_services import throttle_gui as tg
@@ -328,10 +329,10 @@ class SessionTests(unittest.TestCase):
         self.session.ir_clear = {t: True for t in ("T1", "T2", "T3", "T4")}
         self.assertTrue(self.session.choose(tm.SEMI)[0])
         banner = self.session.yielding(6313)
-        self.assertEqual(banner, "YIELDING RIGHT OF WAY to 688 (beer): control returns when it has passed")
+        self.assertEqual(banner, "YIELDING RIGHT OF WAY to 688 (PRECIOUS CARGO): control returns when it has passed")
         ok, text = self.session.set_speed(6313, 20, True)
         self.assertFalse(ok)
-        self.assertIn("YIELDING RIGHT OF WAY to 688 (beer)", text)
+        self.assertIn("YIELDING RIGHT OF WAY to 688 (PRECIOUS CARGO)", text)
         self.assertTrue(self.session.stop(6313)[0])                       # stop still works
         self.assertIn("6313 yields right of way to 688", self.session.warnings())
         self.assertEqual(self.session.yielding(688), "")
@@ -424,7 +425,7 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(self.session.choose(tm.SEMI)[0])
         ok, text = self.session.set_speed(6313, 20)                       # T1 is not set for the bypass yet
         self.assertFalse(ok)
-        self.assertIn("YIELDING RIGHT OF WAY to 688 (beer)", text)
+        self.assertIn("YIELDING RIGHT OF WAY to 688 (PRECIOUS CARGO)", text)
         self.assertIn("T1 diverging", text)
         self.state.layout.update("csb1", "rx", "<H 1 1>", self.clock.t)   # T1 now set for the bypass
         self.assertTrue(self.session.yielding(6313))                     # the banner stays
@@ -469,11 +470,35 @@ class SessionTests(unittest.TestCase):
         self.assertIn("fouled", self.session.turnout("T2", False)[1])
 
     def test_idle_timeouts(self) -> None:
-        self.session.choose(tm.DEBUG, GOOD, "CONFIRM")
+        self.assertTrue(self.session.choose(tm.FULL, GOOD)[0])           # full control unlocked here
+        self.session.choose(tm.DEBUG, "", "CONFIRM")
         self.clock.t += tm.IDLE_TIMEOUT_S[tm.DEBUG] + 1
         self.assertIn("timed out", self.session.tick())
         self.assertEqual(self.session.mode, tm.FULL)
         self.clock.t += tm.IDLE_TIMEOUT_S[tm.FULL] + 1
+        self.session.tick()
+        self.assertIsNone(self.session.mode)
+
+    def test_debug_never_falls_back_to_full_control_without_the_password_here(self) -> None:
+        self.assertTrue(self.session.choose(tm.DEBUG, "", "CONFIRM")[0])  # admin mode only: no password
+        self.clock.t += tm.IDLE_TIMEOUT_S[tm.DEBUG] + 1
+        note = self.session.tick()
+        self.assertIn("timed out", note)
+        self.assertIsNone(self.session.mode)
+        self.assertTrue(self.session.choose(tm.DEBUG, "", "CONFIRM")[0])
+        self.admin_on = False                                             # the admin pressed Leave
+        self.clock.t += tg.at.CHECK_S
+        note = self.session.tick()
+        self.assertIn("Full control needs the Pi login password", note)
+        self.assertIsNone(self.session.mode)
+        self.assertFalse(self.session.set_speed(6313, 10)[0])            # the controls are locked
+        # Full control unlocked, then handed back: the unlock does not carry over to a later debug session.
+        self.admin_on = True
+        self.assertTrue(self.session.choose(tm.FULL, GOOD)[0])
+        self.session.leave()
+        self.assertTrue(self.session.choose(tm.DEBUG, "", "CONFIRM")[0])
+        self.admin_on = False
+        self.clock.t += tg.at.CHECK_S
         self.session.tick()
         self.assertIsNone(self.session.mode)
 
@@ -625,6 +650,50 @@ class SessionTests(unittest.TestCase):
         self.assertIn("UNKNOWN", text)
         self.assertTrue(any("Occupancy unknown in 1 block" in w for w in self.session.warnings()))
 
+    def test_this_windows_own_occupied_reading_is_refused_when_the_engine_says_unknown(self) -> None:
+        self.feed("<l 6313 0 128 0>")
+        self.place(c6313=("west_curve", "south_main"))
+        self.state.layout.update("csb1", "rx", "<Q 103>", self.clock.t)    # north_main: its detector reads occupied
+        stale = lo.blind(self.occ_report(), "KITT LINK's occupancy report is 30 s old")
+        missing = oc.Report({b: r for b, r in self.occ_report().blocks.items() if b != "north_main"}, {}, (), None,
+                            self.clock.t)
+        for mode, password in ((tm.FULL, GOOD), (tm.DEBUG, "")):
+            self.assertTrue(self.session.choose(mode, password, "CONFIRM")[0], mode)
+            for report in (stale, missing):
+                self.session.set_occupancy(report)
+                ok, text = self.session.set_speed(6313, 20, True)
+                self.assertFalse(ok, (mode, text))
+                self.assertIn("north_main", text)
+                plan = self.session.row_plan((6313, 20, True))
+                self.assertNotEqual(plan.trains[6313].next_block if plan.trains[6313].speed_allowed else None,
+                                    "north_main")
+        self.state.layout.update("csb1", "rx", "<q 103>", self.clock.t)    # it reads clear: UNKNOWN by hand is allowed
+        self.session.set_occupancy(stale)
+        ok, text = self.session.set_speed(6313, 20, True)
+        self.assertTrue(ok, text)
+        self.assertIn("UNKNOWN", text)
+
+    def test_a_halt_override_does_not_come_back_with_a_new_debug_session(self) -> None:
+        self.feed("<l 6313 0 128 0>")
+        self.place(c6313=("west_curve", "south_main"))
+        halt = oc.Halt(1, ("east_curve reports a train, and no train KITT tracks can be there",), ("east_curve",),
+                       self.clock.t)
+        self.session.set_occupancy(self.occ_report(halt=halt))
+        self.assertTrue(self.session.choose(tm.DEBUG, "", "CONFIRM")[0])
+        self.assertTrue(self.session.override_halt("CONFIRM")[0])
+        self.assertTrue(self.session.set_speed(6313, 20, True)[0])
+        self.admin_on = False                                              # admin mode ends: debug drops
+        self.clock.t += tg.at.CHECK_S
+        self.assertIn("Throttle debug ended", self.session.tick())
+        self.assertIsNone(self.session.occ_override)
+        self.admin_on = True                                               # back in admin mode, debug again
+        self.clock.t += tg.at.CHECK_S
+        self.assertTrue(self.session.choose(tm.DEBUG, "", "CONFIRM")[0])
+        self.assertFalse(self.session.halt().endswith(tg.HALT_OVERRIDDEN))
+        ok, text = self.session.set_speed(6313, 20, True)
+        self.assertFalse(ok)
+        self.assertIn("HALT", text)                                        # needs its own CONFIRM again
+
     def test_no_report_is_said_and_the_plan_check_stands_in(self) -> None:
         self.session.set_occupancy(None, "KITT LINK has not written an occupancy report (is it running?)")
         self.assertTrue(any(w.startswith("Occupancy: KITT LINK") for w in self.session.warnings()))
@@ -664,6 +733,7 @@ class SessionTests(unittest.TestCase):
     def test_debug_drops_to_full_control_when_admin_mode_ends(self) -> None:
         self.feed("<l 6313 0 128 0>")
         self.place(c6313=("west_curve", "south_main"), c645=("east_curve", "north_main"))
+        self.assertTrue(self.session.choose(tm.FULL, GOOD)[0])           # the Pi login password, in this window
         self.assertTrue(self.session.choose(tm.DEBUG, "", "CONFIRM")[0])
         self.assertTrue(self.session.add_loco(645)[0])
         self.session.wanted[6313] = (20, True)
