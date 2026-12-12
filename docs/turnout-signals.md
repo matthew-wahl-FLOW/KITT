@@ -16,12 +16,25 @@ Each turnout gets one signal with two 3-light heads back to back:
 
 On the test table (block names from `kitt/layouts/oval-4x8/block_signals.toml`):
 
-| Turnout | Trunk side (head P faces it) | Legs (head L faces them) |
+| Turnout | Trunk side | Legs | Head P serves | Head L serves |
+|---|---|---|---|---|
+| T1 north-west | west_curve (B1) | north_main (B3) / north_bypass (B4) | CW, B1 into B3/B4 | CCW, B3/B4 into B1 |
+| T2 north-east | east_curve (B2) | north_main (B3) / north_bypass (B4) | CCW, B2 into B3/B4 | CW, B3/B4 into B2 |
+| T3 south-east | east_curve (B2) | south_main (B5) / south_bypass (B6) | CW, B2 into B5/B6 | CCW, B5/B6 into B2 |
+| T4 south-west | west_curve (B1) | south_main (B5) / south_bypass (B6) | CCW, B1 into B5/B6 | CW, B5/B6 into B1 |
+
+CW/CCW as in `occupancy.toml` (seen from above, north up): CW runs T1, north, T2, east curve, T3, south, T4, west curve.
+
+### Equipment tags
+
+Each LED gets a tag in the owner's pattern `L-<blocks>-<?>-<turnout>-<CW|CCW>-<colour>-<nn>` (example
+`L-B3-B4-4-T2-CCW-G-01`). Two fields are still open with the owner through Equipment Tags: what the `4` means,
+and which blocks a head L tag lists. Until then the tags stay blank (TBC):
+
+| Head | LED | Tag |
 |---|---|---|
-| T1 north-west | west_curve (B1) | north_main / north_bypass |
-| T2 north-east | east_curve (B2) | north_main / north_bypass |
-| T3 south-east | east_curve (B2) | south_main / south_bypass |
-| T4 south-west | west_curve (B1) | south_main / south_bypass |
+| T2 P (CCW, into B3/B4) | green / yellow / red | `L-B3-B4-?-T2-CCW-G-01` / `...-Y-01` / `...-R-01` (TBC) |
+| every other head | all | TBC |
 
 ## 2. Proposed aspects
 
@@ -74,7 +87,7 @@ it.
 D49, A0-A7, A13-A15), and D50-D53 are on hold for EPICAC. 24 LEDs would take every free pin and still not fit.
 
 **Proposal: two PCA9685 16-channel LED drivers on the Mega's I2C bus** (D20 SDA, D21 SCL; already kept free for the
-block-signal drivers), plus one Mega pin for output enable. These are on the Mega's own bus, so this keeps the owner's
+block-signal drivers), plus one Mega pin for output enable (A13). These are on the Mega's own bus, so this keeps the owner's
 "one Mega for all sensors and lights" rule.
 
 | Board | I2C address | Channels |
@@ -92,7 +105,7 @@ Channel order inside each turnout: P red, P yellow, P green, L red, L yellow, L 
 - **Resistors:** one per LED, from the owner's kit, value **not known yet**; at least 220 ohm. Some PCA9685 boards
   already have series resistors on every output; which board KITT uses is not known yet.
 - **Fail-dark:** the PCA9685s hold their last outputs if the Mega dies, which could leave a stale green. So both
-  boards' OE (output enable) pins go to one Mega pin (proposed **D22**) with a pull-up. The firmware drives it low only
+  boards' OE (output enable) pins go to one Mega pin (**A13**, agreed with Pin Map; D22/D23 went to the block occupancy lights) with a pull-up. The firmware drives it low only
   while it is running; a reset leaves the pin floating, the pull-up turns all outputs off, and every head goes dark.
   The pull-up's value depends on the board's own OE pull-down: to check against the board's datasheet.
 - **Load:** at most one LED lit per head, so at most 8 lit at once. At 220 ohm that is about 8 x 13 mA = about 105 mA
@@ -101,14 +114,13 @@ Channel order inside each turnout: P red, P yellow, P green, L red, L yellow, L 
 - **Full-size layout:** each block's own Arduino drives its turnouts' signals; the 6-channel-per-turnout order and the
   signal's 8-pin plug stay the same.
 
-Pin and address claims are proposed to the Hardware Architecture & Pin Map session for `hardware/wiring/inventory.toml`,
-and to Cirkitt Designer for the wiring model. They are not in either file until those sessions agree.
+Pin Map agreed 0x48, 0x49 and A13 on 2026-12-12; they are in `hardware/wiring/inventory.toml` as proposed (pca9685_sig1/2, turnout_signal_t1..t4). The Cirkitt wiring file follows once the owner approves.
 
 ## 5. Firmware and Pi side (later, after the owner approves the meanings)
 
 - Pi: the aspect logic above, fed by KITT's turnout, IR and occupancy states; it sends aspects to the Mega through
   `mega_feed` (the only program that opens the Mega's port).
-- Mega (`kitt_mega`): drives the PCA9685s over I2C, does the flashing, drives D22, and falls back to all-flashing-red
+- Mega (`kitt_mega`): drives the PCA9685s over I2C, does the flashing, drives A13, and falls back to all-flashing-red
   after 5 s without a fresh aspect message.
 
 ## Open questions for the owner

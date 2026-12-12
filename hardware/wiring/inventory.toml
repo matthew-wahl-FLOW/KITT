@@ -135,6 +135,40 @@ notes = [
     "? Owner 2026-12-10: lights for block status are not included for now. Kept here so their pins stay free.",
 ]
 [[items]]
+id = "pca9685_sig1"
+title = "PCA9685 turnout-signal LED driver sig1 (0x48): T1, T2"
+kind = "board"
+board = "mega"
+stage = "planned"
+pins = [
+    { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
+    { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
+    { board = "mega", pin = "A13", role = "digital-out", item_pin = "OE", assigned = "proposed", label = "OE, shared by sig1 and sig2" },
+]
+notes = [
+    "Turnout stop lights, docs/turnout-signals.md. Channels 0-5 T1, 6-11 T2, 12-15 spare.",
+    "A13 drives OE on both sig boards, with a pull-up, so the lights go dark if the Mega resets (fail-dark).",
+    "? Board not chosen: its own OE pull-down and output resistors decide the pull-up value.",
+    "? Owner has not approved the turnout lights' meanings yet.",
+]
+
+[[items]]
+id = "pca9685_sig2"
+title = "PCA9685 turnout-signal LED driver sig2 (0x49): T3, T4"
+kind = "board"
+board = "mega"
+stage = "planned"
+pins = [
+    { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
+    { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
+]
+notes = [
+    "Turnout stop lights, docs/turnout-signals.md. Channels 0-5 T3, 6-11 T4, 12-15 spare.",
+    "OE comes from A13 (listed on pca9685_sig1), shared by both sig boards.",
+    "? Board not chosen. ? Owner has not approved the turnout lights' meanings yet.",
+]
+
+[[items]]
 id = "esp32_nodes"
 title = "ESP32 subsystem controllers (lift, fridge, elevator)"
 kind = "controller"
@@ -635,3 +669,51 @@ board = "?"
 qty = 24
 stage = "planned"
 notes = ["Driven by the PCA9685s, so no Mega pins of their own. ? Owner 2026-12-10: not included for now."]
+
+[[items]]
+id = "turnout_signal_t1"
+title = "Turnout stop light T1 (two 3-light heads, 6 LEDs, common anode)"
+kind = "light"
+board = "none"
+stage = "planned"
+notes = [
+    "Printed signal: hardware/3d/turnout-signal. Plugs into a 2x4 header in its footing (pin 1 common +5 V, 2-7 LEDs).",
+    "Driven by pca9685_sig1 channels 0-5, in the order P red, P yellow, P green, L red, L yellow, L green; no Mega pins of its own.",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM). ? Aspect meanings not approved yet.",
+]
+
+[[items]]
+id = "turnout_signal_t2"
+title = "Turnout stop light T2 (two 3-light heads, 6 LEDs, common anode)"
+kind = "light"
+board = "none"
+stage = "planned"
+notes = [
+    "Printed signal: hardware/3d/turnout-signal. Plugs into a 2x4 header in its footing (pin 1 common +5 V, 2-7 LEDs).",
+    "Driven by pca9685_sig1 channels 6-11, in the order P red, P yellow, P green, L red, L yellow, L green; no Mega pins of its own.",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM). ? Aspect meanings not approved yet.",
+]
+
+[[items]]
+id = "turnout_signal_t3"
+title = "Turnout stop light T3 (two 3-light heads, 6 LEDs, common anode)"
+kind = "light"
+board = "none"
+stage = "planned"
+notes = [
+    "Printed signal: hardware/3d/turnout-signal. Plugs into a 2x4 header in its footing (pin 1 common +5 V, 2-7 LEDs).",
+    "Driven by pca9685_sig2 channels 0-5, in the order P red, P yellow, P green, L red, L yellow, L green; no Mega pins of its own.",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM). ? Aspect meanings not approved yet.",
+]
+
+[[items]]
+id = "turnout_signal_t4"
+title = "Turnout stop light T4 (two 3-light heads, 6 LEDs, common anode)"
+kind = "light"
+board = "none"
+stage = "planned"
+notes = [
+    "Printed signal: hardware/3d/turnout-signal. Plugs into a 2x4 header in its footing (pin 1 common +5 V, 2-7 LEDs).",
+    "Driven by pca9685_sig2 channels 6-11, in the order P red, P yellow, P green, L red, L yellow, L green; no Mega pins of its own.",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM). ? Aspect meanings not approved yet.",
+]
