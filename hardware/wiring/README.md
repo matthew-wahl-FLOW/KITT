@@ -55,6 +55,40 @@ python3 -m services.pi_services.link_system --write
 
 A unit test fails if the SVGs are out of date with the TOML.
 
+## Gauge and load checks (Cirkitt Designer, first step)
+
+`kitt-system.toml` can also carry electrical facts. Cirkitt Designer's checks use them to say
+whether a wire's gauge, a voltage drop, a fuse, a supply or a resistor-and-LED pair is suitable:
+
+```bash
+python3 -m services.pi_services.cirkitt_checks
+```
+
+Each result is OK, WARN, FAIL, CANNOT CHECK (with the facts it still needs) or NOT CHECKED (mains
+wiring). A fact that is not in the file is reported as missing; it is never guessed. The thresholds
+are the ones recommended in `docs/cirkitt-designer.md` (decision 9.5), not yet decided by the owner.
+The checks are advice only and touch no hardware.
+
+Fill in a fact once it is known. All are optional; numbers must be above 0. Lengths are one way, in
+metres (the report also shows feet and inches).
+
+| On | Field | Meaning |
+|---|---|---|
+| device | `supply_v`, `supply_a` | a supply's output voltage and current rating |
+| device | `draw_a` | worst-case current the device draws; on a track, the trains on it |
+| link | `net` | `dc`, `ac` (mains: not checked), `dcc` (track power) or `logic` |
+| link | `volts` | voltage on the link, when there is no supply upstream with `supply_v` |
+| link | `awg` | wire gauge, 10 to 30 |
+| link | `colour` | insulation colour(s) as bought, e.g. `"red/black"` |
+| link | `length_m` | one-way length in metres |
+| link | `bundle` | current-carrying wires sharing the bundle or cable (derates the gauge) |
+| link | `current_a` | running current, when known or measured (otherwise worked out from `draw_a`) |
+| link | `fuse_a` | fuse rating on this link |
+| link | `trip_a` | the booster output's short-circuit trip current (DCC links) |
+| link | `resistor_ohm`, `resistor_w` | a series resistor and its power rating |
+| link | `led_vf`, `led_if_a` | the LED's forward voltage and current rating |
+| link | `pin_limit_a` | the driving pin's recommended current limit |
+
 ## Sections
 - Track power bus routes and feeder drops.
 - Accessory power bus for switches, signals, and lights.
