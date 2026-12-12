@@ -1,0 +1,16 @@
+id = "track-section"
+title = "Track section (two rails)"
+notes = ["Rail resistance is measured on the layout (Test panel, later); not assumed here."]
+
+[[pins]]
+name = "RAIL_1"
+number = "1"
+type = "passive"
+
+[[pins]]
+name = "RAIL_2"
+number = "2"
+type = "passive"
+
+[footprint]
+kicad = ""

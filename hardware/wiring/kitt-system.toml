@@ -23,6 +23,8 @@ schema_version = 1
 title = "KITT system (draft)"
 width = 1360
 height = 790
+# Pin-level wiring files (Cirkitt Designer, services/pi_services/cirkitt_model.py).
+include = ["test-track.toml"]
 
 # ---- power sources -------------------------------------------------------------------------
 
