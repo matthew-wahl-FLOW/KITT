@@ -113,18 +113,23 @@ def link_current(system: ls.System, link: ls.Link, _seen: Optional[Set[int]] = N
         if dst.elec.draw_a is not None:
             return dst.elec.draw_a, []
         return None, [f"{dst.title}: worst-case draw of the trains on it (draw_a), or current_a on the link"]
+    if _is_supply(dst):
+        # A supply fed by DC (a buck converter, say) draws on its input what its loads need at its own
+        # voltage, divided by its efficiency. That is not worked out here, so it is never counted as 0 A.
+        return None, [f"{describe(system, link)}: current into {dst.title}, a supply "
+                      "(current_a on this link; its input current is not worked out from its loads)"]
     total, missing = 0.0, []
     if dst.elec.draw_a is not None:
         total += dst.elec.draw_a
     elif not _outgoing_power(system, dst.id) or dst.kind != "power":
+        # A power device that only passes current on (an e-stop, a fuse block) draws nothing itself.
         missing.append(f"{dst.title}: its own worst-case draw (draw_a)")
-    if not _is_supply(dst):
-        for out in _outgoing_power(system, dst.id):
-            amps, lack = link_current(system, out, seen)
-            if amps is None:
-                missing += lack
-            else:
-                total += amps
+    for out in _outgoing_power(system, dst.id):
+        amps, lack = link_current(system, out, seen)
+        if amps is None:
+            missing += lack
+        else:
+            total += amps
     return (None, missing) if missing else (total, [])
 
 
@@ -352,8 +357,10 @@ def check_led(system: ls.System, link: ls.Link) -> Optional[Result]:
 
 
 def check_supply(system: ls.System, device: ls.Device) -> Optional[Result]:
-    if device.kind != "power" or not _outgoing_power(system, device.id) or _incoming_power(system, device.id):
-        return None    # only the start of a DC chain is a supply (an e-stop passes current through)
+    if device.kind != "power" or not _outgoing_power(system, device.id):
+        return None
+    if _incoming_power(system, device.id) and not _is_supply(device):
+        return None    # fed by DC and no supply facts: it passes current on (an e-stop), it is not a supply
     subject = device.title + (" [placeholder]" if device.status == ls.PLACEHOLDER else "")
     missing = [] if device.elec.supply_a is not None else [f"{device.title}: current rating (supply_a)"]
     total = 0.0
