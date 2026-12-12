@@ -52,6 +52,21 @@ def parse_length(text: str) -> Optional[float]:
     return round(metres, 4)
 
 
+def parse_current(text: str) -> Optional[float]:
+    """'1.5' or '1.5 A' or '300 mA' -> amps; '' -> None. ValueError if unreadable or not above 0."""
+    words = text.strip().lower().split()
+    if not words:
+        return None
+    number = float(words[0])
+    unit = words[1] if len(words) > 1 else "a"
+    if unit not in ("a", "ma"):
+        raise ValueError(f"unknown unit {unit!r} (use A or mA)")
+    amps = number / 1000 if unit == "ma" else number
+    if amps <= 0:
+        raise ValueError("a current must be above 0")
+    return amps
+
+
 class EditorBar:
     def __init__(self, Gtk, model, changed: Callable[[bool], None], selection: Callable[[], Optional[Tuple[str, str]]],
                  parent: Callable[[], object]) -> None:
@@ -222,12 +237,15 @@ class EditorBar:
         widgets["awg"] = self._combo([("", "not recorded")] + [(str(g), f"{g} AWG") for g in cw.GAUGES],
                                      str(wire.awg) if wire and wire.awg else "")
         widgets["length"] = self._entry(f"{wire.length_m:g}" if wire and wire.length_m else "", "one way: 1.8, 1.8 m, 6 ft, 30 in")
+        widgets["current"] = self._entry(f"{wire.current_a:g}" if wire and wire.current_a else "",
+                                         "amps, when known or measured; else from the link")
         widgets["status"] = self._combo([(s, s) for s in STATUSES], wire.status if wire else ls.PLACEHOLDER)
         links = [("", "none")] + [(f"{l.src} -> {l.dst}", f"{l.src} -> {l.dst} ({l.name})") for l in draft.system.links]
         widgets["link"] = self._combo(links, f"{wire.link[0]} -> {wire.link[1]}" if wire and wire.link else "")
         rows = ([("File", widgets["file"])] if "file" in widgets else []) + [
             ("From", self._pair(widgets["from"])), ("To", self._pair(widgets["to"])), ("Net", widgets["net"]),
             ("Colour", widgets["colour"]), ("Gauge", widgets["awg"]), ("Length", widgets["length"]),
+            ("Current", widgets["current"]),
             ("Status", widgets["status"]), ("Details link", widgets["link"])]
         return self._dialog(title, rows, ok), widgets
 
@@ -243,6 +261,7 @@ class EditorBar:
                 "to": f"{widgets['to'][0].get_active_id()}:{widgets['to'][1].get_active_id()}",
                 "net": widgets["net"].get_text().strip(), "colour": widgets["colour"].get_text().strip(),
                 "awg": int(awg) if awg else None, "length_m": parse_length(widgets["length"].get_text()),
+                "current_a": parse_current(widgets["current"].get_text()),
                 "status": widgets["status"].get_active_id(), "link": widgets["link"].get_active_id() or None}
 
     def _wire(self, *_args) -> None:

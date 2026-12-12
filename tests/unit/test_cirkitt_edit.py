@@ -144,6 +144,14 @@ class EditorTextTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ceg.parse_length(bad)
 
+    def test_currents(self) -> None:
+        self.assertEqual(ceg.parse_current("1.5"), 1.5)
+        self.assertEqual(ceg.parse_current("300 mA"), 0.3)
+        self.assertIsNone(ceg.parse_current(" "))
+        for bad in ("x", "2 V", "0", "-1"):
+            with self.assertRaises(ValueError):
+                ceg.parse_current(bad)
+
     def test_ref_prefixes(self) -> None:
         self.assertEqual(ceg.ref_prefix("resistor"), "R")
         self.assertEqual(ceg.ref_prefix("nce-bd20"), "U")
