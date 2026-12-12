@@ -59,7 +59,7 @@ class LocoBookTests(unittest.TestCase):
         state = lm.MonitorState()
         feed(state, 1.0, "<t 1 6313 20 1>", "tx", "usbmon")
         seen = state.locos.locos[6313]
-        self.assertEqual(llo.control(seen, 2.0, ["chromium"]), (llo.MANUAL, "manual: WebThrottle (browser)"))
+        self.assertEqual(llo.control(seen, 2.0, ["chromium"]), (llo.MANUAL, "manual: another program (chromium)"))
         feed(state, 3.0, "<t 6313 0 1>", "tx", "supervised_lap")
         self.assertEqual(llo.control(seen, 4.0), (llo.MANUAL, "manual: supervised_lap"))
         self.assertEqual(llo.control(llo.LocoSeen(1), 4.0)[0], llo.UNKNOWN_CONTROL)

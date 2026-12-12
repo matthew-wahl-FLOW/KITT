@@ -392,7 +392,7 @@ class DecodeTableTests(unittest.TestCase):
                 self.assertEqual(meaning.noise, noise)
 
     def test_power_burst_reads_as_one_word(self) -> None:
-        """What the CSB1 sent when the WebThrottle switched power (captured over usbmon)."""
+        """What the CSB1 sent when a program switched power (captured over usbmon)."""
         cases = (
             (["<p1 A>", "<p1 B>", "<p1>", "<p1 MAIN>", "<p1 PROG>"], "ON"),
             (["<p0 A>", "<p0 B>", "<p0>"], "OFF"),
@@ -440,7 +440,7 @@ VIEWER_MODULES = ("link_monitor.py", "link_decode.py", "link_tap.py", "link_layo
 USBMON_OPEN = ("link_usbmon.py", "_open_readonly")
 FORBIDDEN_IMPORTS = {"serial", "pty", "services.pi_services.lap_scheduler", "services.pi_services.supervised_lap",
                      "services.pi_services.dispatcher", "services.pi_services.rfid_bridge",
-                     "services.pi_services.jmri_bridge", "services.pi_services.train_orchestrator", "fcntl"}
+                     "services.pi_services.train_orchestrator", "fcntl"}
 FORBIDDEN_NAMES = {"send_command", "SerialTransport", "SupervisedSerialTransport", "open_serial_lines",
                    "DryRunTransport", "Dispatcher", "_write_all", "openpty"}
 
@@ -571,7 +571,7 @@ class ViewerTests(unittest.TestCase):
 
     def test_malformed_datagrams_are_ignored(self) -> None:
         self.assertIsNone(lm.Event.from_dict({"link": "csb1", "dir": "write", "ts": 1, "line": "x"}))
-        self.assertIsNone(lm.Event.from_dict({"link": "jmri", "dir": "rx", "ts": 1, "line": "x"}))
+        self.assertIsNone(lm.Event.from_dict({"link": "nolink", "dir": "rx", "ts": 1, "line": "x"}))
         self.assertIsNone(lm.Event.from_dict({"link": "csb1", "dir": "rx", "ts": "soon"}))
         self.assertIsNone(lm.Event.from_dict(["csb1"]))
 
@@ -666,7 +666,7 @@ class ViewerTests(unittest.TestCase):
             os.symlink(target, proc / str(pid) / "fd" / "3")
 
         make(100, "python3", "python3 -m services.pi_services.lap_scheduler supervised", dev)
-        make(200, "java", "java -jar jmri.jar", "/nonexistent/other")
+        make(200, "java", "java apps.gui3.dp3.DecoderPro3", "/nonexistent/other")
         (proc / "self").mkdir()
         holders, _ = lm.find_port_holders(dev, str(proc))
         self.assertEqual([h.pid for h in holders], [100])
@@ -676,14 +676,14 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(style, "green")
         text, _ = lm.describe_holders("csb1", dev, holders, 0, {})
         self.assertIn("not tapped, traffic not visible", text)
-        jmri, _ = lm.find_port_holders("/nonexistent/other", str(proc))
-        text, style = lm.describe_holders("csb1", "/nonexistent/other", jmri, 0, {})
-        self.assertIn("JMRI (java) pid 200: traffic not visible", text)
+        dp, _ = lm.find_port_holders("/nonexistent/other", str(proc))
+        text, style = lm.describe_holders("csb1", "/nonexistent/other", dp, 0, {})
+        self.assertIn("DecoderPro (java) pid 200: traffic not visible", text)
         text, _ = lm.describe_holders("csb1", dev, [], 3, {})
         self.assertIn("no program has it open", text)
 
     def test_power_is_not_visible_unless_a_tapped_program_has_the_port(self) -> None:
-        """A browser Web Serial throttle (or JMRI) talks to the CSB1 without the tap: the header must
+        """Another program (DecoderPro, a browser) talks to the CSB1 without the tap: the header must
         not show the old power state as current."""
         no_device_open_guard(self)
         from services.pi_services import link_monitor_gui as gui
