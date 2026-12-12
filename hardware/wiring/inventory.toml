@@ -235,13 +235,14 @@ title = "NCE BD20 block detector, B1 west curve"
 kind = "sensor"
 place = "bd20"
 board = "mega"
-stage = "tested"
+stage = "acquired"
 stage_date = "2026-12-12"
-evidence = "kitt_mega OCC B1 lines: OCCUPIED with no loco on B1 (2026-12-09/10, even with fewer wraps), CLEAR with track power off (2026-12-12)"
+evidence = "owner, 2026-12-12 (passed on by Mom): the BD20 for B1 is not wired right now"
 pins = [{ board = "mega", pin = "D24", role = "digital-in", item_pin = "LOGIC", pullup = true, assigned = "firmware", firmware = "detectors:B1" }]
 notes = [
-    "Not confirmed working: it reports a train that is not there. Open: B5/B6 shorts fixed? Does B1's red rail have its own feed?",
-    "occupancy.toml has it commissioned (owner accepted, 2026-12-11) at west_curve.",
+    "Not wired now, so back to acquired. kitt_mega still reads D24 for B1; with nothing on it the pull-up reads CLEAR.",
+    "Earlier, while wired (2026-12-09/10): kitt_mega reported OCC B1 OCCUPIED with no loco on B1, even with fewer wraps.",
+    "Being uncommissioned in occupancy.toml by the Detectors and RFID session. Open: B5/B6 shorts fixed? Does B1's red rail have its own feed?",
 ]
 
 [[items]]
