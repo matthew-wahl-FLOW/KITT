@@ -68,7 +68,8 @@ to red flashing. The Pi repeats its letter every second.
 
 ## Who talks to the Mega
 
-Opening the Mega's port resets it, so the port has **one owner: `mega_feed`**
+Opening the Mega's port can reset it (on a Pi with HUPCL on; on KITT's Pi HUPCL is off, so it does not), and two
+writers would interleave, so the port has **one owner: `mega_feed`**
 (`services/pi_services/mega_feed.py`). It holds an exclusive lock, passes every line to KITT LINK, and is the
 only program that writes to the Mega. It writes only the six lamp letters and `?`.
 
@@ -95,13 +96,16 @@ sends `?` once. The older `mega_io` answers `?` with a bare `ERR`, which `mega_f
 If the lamp socket cannot be served, `mega_feed` keeps reading the sensors and writes nothing.
 
 **A reset while letters flow.** The Mega's bootloader stays stuck if a byte arrives during its wait after a
-reset: on the bench (2026-12-12), three presses of RESET during lamp traffic left it stuck three times. So
+reset: on the bench (2026-12-11), three presses of RESET during lamp traffic left it stuck three times. So
 `mega_feed` watches for silence: `kitt_mega` reports `OCC` every second, and after 3 s with no line `mega_feed`
 holds the lamp letters, drops anything queued for the Mega, and resets it with a DTR pulse, with nothing else on
 the line. On the bench this brought `READY` back in about 1.1 s every time. This Pi has HUPCL off, so opening
 or reopening the port does not reset the Mega; the DTR pulse is the reset. `mega_feed` tries at most 3
-times, 10 s apart, then leaves the letters held and says so in KITT LINK. Meanwhile the lamp shows red flashing,
-then dark while the Mega restarts, and KITT LINK shows the detector as stale.
+times in any 60 s, 10 s apart, then leaves the letters held and says so once in KITT LINK (press the Mega's
+RESET button or replug its USB cable, with no lap running). If the Mega talks again after a reset but its
+`READY` was lost, `mega_feed` asks `?` instead of resetting it again. The count clears after a `READY` and 10 s
+of normal reporting. Meanwhile the lamp shows red flashing, then dark while the Mega restarts, and KITT LINK
+shows the detector as stale.
 
 ## Build and flash
 
@@ -123,7 +127,7 @@ arduino-cli upload -p /dev/ttyACM0 --fqbn arduino:avr:mega:cpu=atmega2560 firmwa
    followed by Enter. Check each LED and the reply. After `G`, wait 3 s with nothing sent:
    `WATCHDOG flash`, and the lamp flashes red.
 3. **Detector:** put a loco (or a resistor wheelset) on B1: `OCC B1 OCCUPIED`. Lift it off: `OCC B1 CLEAR`.
-4. **RFID** (only once the reader is connected; as of 2026-12-12 it is not): first check whether the yellow wire is
+4. **RFID** (only once the reader is connected; as of 2026-12-11 it is not): first check whether the yellow wire is
    on pin 17 or 19 (see above). Hold a tag at the reader: one `TAG <10 hex digits>` line. Hold it there: no second
    line. With no reader plugged in there should be no `TAG` or `ERR` lines at all.
 5. **Through the Pi:** with `mega_feed` running, run a supervised lap from KITT LINK (Test & routes). The
