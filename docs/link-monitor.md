@@ -502,6 +502,14 @@ python3 -m services.pi_services.link_monitor --gui --cirkitt-preview --tab cirki
   end), `bom.csv` and `netlist.txt` into a folder you choose. The same from a terminal:
   `python3 -m services.pi_services.cirkitt_build --out DIR`. While wires are placeholders the lists
   say DRAFT: do not wire from them.
+- **Edit draft** (Design → Wiring) edits the wiring as a draft: **Place part…** (from
+  `hardware/parts/`), **Add wire…** (from place and pin, to place and pin, net, colour, gauge, length
+  in m, cm, ft or in, status, the system link it details), **Edit selected…**, **Delete selected**,
+  **Undo** and **Redo**. Every change is checked against the whole model first; a refused change
+  says why and changes nothing, and Simulate updates at once. The repository's wiring files are
+  never written: **Save draft** keeps the draft on the Pi (`services/data/cirkitt/draft/`, not in
+  git; Edit draft resumes it after a restart), **Export patch…** writes a `.patch` to apply in a
+  worktree for a pull request, **Discard draft** deletes the saved draft.
 - **Reload files** re-reads the files after an edit.
 
 ### Roster tab

@@ -69,5 +69,21 @@ class StartTests(unittest.TestCase):
             self.run_link(system, folder, "--cirkitt-preview", "--tab", "cirkitt")  # with it: the tab says why
 
 
+    def test_starts_in_the_editor_with_a_saved_draft(self) -> None:
+        """The draft editor switched on (TEST ONLY --cirkitt-panel Edit) over a saved draft, in a copy."""
+        from services.pi_services import cirkitt_edit as ed
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            wiring = folder / "wiring"
+            shutil.copytree(ls.DEFAULT_SYSTEM.parent, wiring)
+            system = wiring / ls.DEFAULT_SYSTEM.name
+            draft = ed.start(system)
+            draft.place_part("test-track.toml", "psu_csb1", "psu-dc", "PS1")
+            draft.add_wire("test-track.toml", "psu_csb1:V_POS", "csb1:PWR_IN_POS", colour="red", awg=16)
+            draft.save(folder / "data" / "cirkitt")
+            self.run_link(system, folder, "--cirkitt-preview", "--tab", "cirkitt", "--cirkitt-panel", "Edit",
+                          "--data-dir", str(folder / "data"))
+
+
 if __name__ == "__main__":
     unittest.main()

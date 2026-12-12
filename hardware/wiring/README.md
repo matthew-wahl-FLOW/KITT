@@ -107,7 +107,9 @@ Which board pin each device uses (and the sketch constant behind it) and how far
 `python3 -m services.pi_services.cirkitt_erc` also checks the two against each other
 (`cirkitt_inventory.py`).
 
-Nets are worked out from the wires and never typed twice. Check everything with:
+Nets are worked out from the wires and never typed twice. KITT LINK's Cirkitt Designer tab can edit
+these files as a draft (Edit draft) and export the change as a patch for a pull request; it never
+writes them itself. Check everything with:
 
 ```bash
 python3 -m services.pi_services.cirkitt_erc --nets

@@ -3313,7 +3313,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     # Built only behind the developer gate, and it can never stop KITT LINK from starting: if a wiring or
     # part file is broken, the tab says so instead (cgui.safe_page). Without the gate an empty page keeps the
     # notebook's page numbers in step with TABS; it is never shown.
-    cirkitt_page, cirkitt = cgui.safe_page(Gtk, Gdk, args.system) if developer_preview else (Gtk.Box(), {})
+    cirkitt_page, cirkitt = (cgui.safe_page(Gtk, Gdk, args.system, pathlib.Path(args.data_dir) / "cirkitt") if developer_preview
+                             else (Gtk.Box(), {}))
     if args.snapshot is not None and getattr(args, "cirkitt_panel", None) and "open" in cirkitt:
         # TEST ONLY: a --snapshot picture of that panel (or "Devices" for Design's Devices & pins)
         GLib.idle_add(lambda: cirkitt["open"](args.cirkitt_panel) and False)

@@ -1,0 +1,153 @@
+"""Tests for Cirkitt's draft editor: the TOML writer (cirkitt_toml.py), the draft model with undo
+(cirkitt_edit.py) and the editor bar's text helpers (cirkitt_editor_gui.py). The repository's wiring
+files are never written: every test works on copies in a temporary folder. No GTK, no hardware."""
+
+import json
+import pathlib
+import shutil
+import tempfile
+import tomllib
+import unittest
+
+from services.pi_services import cirkitt_edit as ed
+from services.pi_services import cirkitt_editor_gui as ceg
+from services.pi_services import cirkitt_model as cm
+from services.pi_services import cirkitt_toml as ct
+from services.pi_services import link_system as ls
+
+WIRING = ls.DEFAULT_SYSTEM.parent
+
+
+class TomlWriterTests(unittest.TestCase):
+    def test_round_trip_of_the_real_test_track_is_byte_identical(self) -> None:
+        text = (WIRING / "test-track.toml").read_text()
+        out = ct.dumps(tomllib.loads(text), ct.leading_comments(text), ct.section_comments(text))
+        self.assertEqual(out, text)
+
+    def test_values(self) -> None:
+        data = {"schema_version": 1, "name": 'a "quoted"\\ line\nnext', "on": True, "x": 1.5, "y": 2.0,
+                "list": ["a", 1], "wires": [{"id": "W1", "pins": [{"board": "mega", "pin": "D2"}]}]}
+        self.assertEqual(tomllib.loads(ct.dumps(data)), data)
+        self.assertIn("y = 2.0", ct.dumps(data))
+        with self.assertRaises(ct.TomlWriteError):
+            ct.dumps({"x": float("nan")})
+        with self.assertRaises(ct.TomlWriteError):
+            ct.dumps({"table": {"a": 1}})
+
+
+class DraftTests(unittest.TestCase):
+    """Each test works on a copy of hardware/wiring in a temporary folder."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        self.wiring_dir = self.root / "wiring"
+        shutil.copytree(WIRING, self.wiring_dir)
+        self.system = self.wiring_dir / ls.DEFAULT_SYSTEM.name
+        self.repo_text = (self.wiring_dir / "test-track.toml").read_text()
+        self.draft = ed.start(self.system)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_edits_undo_redo(self) -> None:
+        d = self.draft
+        self.assertFalse(d.dirty)
+        d.place_part("test-track.toml", "psu_csb1", "psu-dc", "PS1")
+        wire = d.add_wire("test-track.toml", "psu_csb1:V_POS", "csb1:PWR_IN_POS", net="12V", colour="red", awg=16,
+                          length_m=0.6)
+        self.assertEqual(wire, "W007")
+        d.update_wire(wire, colour="red/white", awg=None)          # None: back to not recorded
+        w = next(x for x in d.wiring().wires if x.id == wire)
+        self.assertEqual((w.colour, w.awg), ("red/white", None))
+        self.assertTrue(d.dirty)
+        self.assertEqual(d.undo(), f"changed wire {wire}: awg, colour")
+        self.assertEqual(next(x for x in d.wiring().wires if x.id == wire).awg, 16)
+        d.redo()
+        self.assertIsNone(next(x for x in d.wiring().wires if x.id == wire).awg)
+        d.undo(), d.undo(), d.undo()
+        self.assertFalse(d.dirty)
+        with self.assertRaises(ed.EditError):
+            d.undo()
+
+    def test_bad_changes_are_refused_and_change_nothing(self) -> None:
+        d = self.draft
+        before = json.dumps(d.data, sort_keys=True)
+        for action in (lambda: d.add_wire("test-track.toml", "csb1:NOPE", "bd20:GND"),
+                       lambda: d.add_wire("test-track.toml", "csb1:USB", "nowhere:X"),
+                       lambda: d.add_wire("test-track.toml", "csb1:USB", "bd20:GND", ident="W001"),
+                       lambda: d.add_wire("test-track.toml", "csb1:USB", "bd20:GND", awg=23),
+                       lambda: d.add_wire("test-track.toml", "csb1:USB", "bd20:GND", link="csb1 -> nowhere"),
+                       lambda: d.add_wire("test-track.toml", "csb1:USB", "bd20:GND", wattage=3),
+                       lambda: d.place_part("test-track.toml", "csb1", "ex-csb1", "U9"),          # placed twice
+                       lambda: d.place_part("test-track.toml", "new_thing", "ex-csb1", "U2"),     # ref taken
+                       lambda: d.place_part("test-track.toml", "new_thing", "no-such-part"),
+                       lambda: d.place_part("other.toml", "x", "resistor"),
+                       lambda: d.remove_place("bd20"),                                           # still wired
+                       lambda: d.remove_wire("W999"),
+                       lambda: d.update_place("bd20", ref="U9")):
+            with self.assertRaises(ed.EditError):
+                action()
+        self.assertEqual(json.dumps(d.data, sort_keys=True), before)
+        self.assertEqual(d.undo_stack, [])
+
+    def test_save_resume_and_the_repository_file_is_untouched(self) -> None:
+        d = self.draft
+        d.update_wire("W001", colour="red", awg=14, length_m=1.2, status="known")
+        folder = d.save(self.root / "data" / "cirkitt")
+        self.assertEqual((self.wiring_dir / "test-track.toml").read_text(), self.repo_text)
+        self.assertTrue((folder / "test-track.toml").is_file())
+        again, warnings = ed.resume(self.root / "data" / "cirkitt", self.system)
+        self.assertEqual(warnings, [])
+        self.assertEqual(next(w for w in again.wiring().wires if w.id == "W001").awg, 14)
+        self.assertIn("changed wire W001", again.log[-1])
+        # The repository file changes meanwhile: resuming says so.
+        (self.wiring_dir / "test-track.toml").write_text(self.repo_text + "\n# edited elsewhere\n")
+        _, warnings = ed.resume(self.root / "data" / "cirkitt", self.system)
+        self.assertTrue(any("changed in the repository" in w for w in warnings))
+        ed.discard(self.root / "data" / "cirkitt")
+        self.assertEqual(ed.resume(self.root / "data" / "cirkitt", self.system), (None, []))
+
+    def test_patch_is_minimal_and_applies(self) -> None:
+        d = self.draft
+        d.add_wire("test-track.toml", "csb1:TRACK_A_1", "track_main:RAIL_1", net="TRACK_A_1")
+        patch = d.diff()
+        self.assertIn("+[[wires]]", patch)
+        self.assertIn('+id = "W007"', patch)
+        removed = [l for l in patch.splitlines() if l.startswith("-") and not l.startswith("---")]
+        self.assertEqual(removed, [])                                        # only additions: nothing reformatted
+        path = d.export_patch(self.root / "draft.patch")
+        self.assertEqual(path.read_text(), patch)
+        self.assertEqual(ed.start(self.system).diff(), "")                   # nothing changed: empty patch
+
+    def test_next_ids(self) -> None:
+        self.assertEqual(self.draft.next_wire_id(), "W007")
+        self.assertEqual(self.draft.next_ref("U"), "U6")
+        self.assertEqual(self.draft.next_ref("R"), "R1")
+
+    def test_a_broken_repository_file_cannot_start_a_draft(self) -> None:
+        (self.wiring_dir / "test-track.toml").write_text('schema_version = 1\n[wires]\nid = "W1"\n')
+        with self.assertRaises(cm.ModelError):
+            ed.start(self.system)
+
+
+class EditorTextTests(unittest.TestCase):
+    def test_lengths(self) -> None:
+        self.assertEqual(ceg.parse_length("1.8"), 1.8)
+        self.assertEqual(ceg.parse_length("1.8 m"), 1.8)
+        self.assertEqual(ceg.parse_length("6 ft"), 1.8288)
+        self.assertEqual(ceg.parse_length("6'"), 1.8288)
+        self.assertEqual(ceg.parse_length("30 in"), 0.762)
+        self.assertEqual(ceg.parse_length("50 cm"), 0.5)
+        self.assertIsNone(ceg.parse_length(""))
+        for bad in ("abc", "3 furlongs", "-1", "0"):
+            with self.assertRaises(ValueError):
+                ceg.parse_length(bad)
+
+    def test_ref_prefixes(self) -> None:
+        self.assertEqual(ceg.ref_prefix("resistor"), "R")
+        self.assertEqual(ceg.ref_prefix("nce-bd20"), "U")
+
+
+if __name__ == "__main__":
+    unittest.main()
