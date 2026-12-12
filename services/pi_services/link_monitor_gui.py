@@ -45,8 +45,9 @@ after 15 min idle):
 Along the top, on every tab: the MUTE button (kitt_mute.py), one remembered on/off for the sound of
 every loco with a checked mute function; and, while KITT is halted, a red HALT banner from the
 occupancy engine (occupancy.py through link_occupancy.py) with the reason. In admin mode only, the
-banner has an Acknowledge halt button (audited). The plan marks where each block's occupancy comes
-from ([S], [L], [S+L], [?] with amber hatching).
+banner has an Acknowledge halt button (audited), and the Monitor tab's BLOCKS & TURNOUTS panel a
+Checked by eye… button (a block empty, a loco placed, an unidentified train gone; audited first). The
+plan marks where each block's occupancy comes from ([S], [L], [S+L], [?] with amber hatching).
 
 The plan is the layout's own SVG drawing (for example kitt/layouts/oval-4x8/track-plan.svg),
 recoloured live by services/pi_services/link_plan.py from the same tapped lines the panes show.
@@ -80,7 +81,7 @@ import signal
 import sys
 import threading
 import time
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from services.pi_services import admin_token as at
 from services.pi_services import beer_orders as bo
@@ -1238,6 +1239,100 @@ def build_halt_banner(Gtk, Pango):
     return box, label, button, note
 
 
+EYE_CLEAR, EYE_PLACE, EYE_DROP = "clear", "place", "drop"
+
+
+def checked_by_eye_dialog(Gtk, window, blocks: Sequence[Tuple[str, str]], locos: Sequence[Tuple[int, str]],
+                          unidentified: Sequence[Tuple[str, Sequence[str]]],
+                          apply: Callable[[tuple], Tuple[bool, str]]) -> Tuple[bool, str]:
+    """Monitor tab, admin mode: record what an admin has checked by eye on the layout, for the occupancy
+    engine. One of: a block is empty (EYE_CLEAR, block), a loco is in a block (EYE_PLACE, cab, block,
+    direction or ""), an unidentified train is not on the track (EYE_DROP, key). ``blocks``: (name, title);
+    ``locos``: (cab, label); ``unidentified``: (key, blocks). ``apply`` records the choice and returns
+    (ok, message); a refusal keeps the dialog open with the reason. Returns (ok, message)."""
+    dialog = Gtk.Dialog(title="Checked by eye", transient_for=window, modal=True)
+    dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Record", Gtk.ResponseType.OK)
+    box = dialog.get_content_area()
+    box.set_spacing(6)
+    box.set_border_width(10)
+    intro = Gtk.Label(xalign=0)
+    intro.set_line_wrap(True)
+    intro.set_max_width_chars(60)
+    intro.set_markup(_span("Record only what you have just looked at on the layout. KITT never guesses: what "
+                           "you record here is written to the admin audit log with your name.", DIM))
+    box.pack_start(intro, False, False, 0)
+
+    def combo(rows):
+        widget = Gtk.ComboBoxText()
+        for ident, text in rows:
+            widget.append(str(ident), text)
+        if rows:
+            widget.set_active(0)
+        return widget
+
+    clear_radio = Gtk.RadioButton.new_with_label(None, "This block is empty:")
+    clear_block = combo(blocks)
+    place_radio = Gtk.RadioButton.new_with_label_from_widget(clear_radio, "This loco is in this block:")
+    place_loco = combo(locos)
+    place_block = combo(blocks)
+    place_dir = combo([("", "direction not known"), ("CW", "heading CW (clockwise on the plan)"),
+                       ("CCW", "heading CCW (anticlockwise on the plan)")])
+    drop_radio = Gtk.RadioButton.new_with_label_from_widget(clear_radio,
+                                                             "This unidentified train is not on the track:")
+    drop_train = combo([(key, f"{key} (may be in {', '.join(where) or 'no block'})") for key, where in unidentified])
+    if not unidentified:
+        drop_radio.set_sensitive(False)
+        drop_radio.set_tooltip_text("KITT tracks no unidentified train now.")
+    grid = Gtk.Grid(column_spacing=8, row_spacing=6)
+    grid.attach(clear_radio, 0, 0, 1, 1)
+    grid.attach(clear_block, 1, 0, 2, 1)
+    grid.attach(place_radio, 0, 1, 1, 1)
+    grid.attach(place_loco, 1, 1, 1, 1)
+    grid.attach(place_block, 2, 1, 1, 1)
+    grid.attach(place_dir, 1, 2, 2, 1)
+    grid.attach(drop_radio, 0, 3, 1, 1)
+    grid.attach(drop_train, 1, 3, 2, 1)
+    box.pack_start(grid, False, False, 0)
+
+    def sensitive(*_args) -> None:
+        clear_block.set_sensitive(clear_radio.get_active())
+        for widget in (place_loco, place_block, place_dir):
+            widget.set_sensitive(place_radio.get_active())
+        drop_train.set_sensitive(drop_radio.get_active() and bool(unidentified))
+
+    for radio in (clear_radio, place_radio, drop_radio):
+        radio.connect("toggled", sensitive)
+    sensitive()
+    note = Gtk.Label(xalign=0)
+    note.set_line_wrap(True)
+    note.set_max_width_chars(60)
+    box.pack_start(note, False, False, 0)
+    dialog.show_all()
+    try:
+        while True:
+            if dialog.run() != Gtk.ResponseType.OK:
+                return False, ""
+            if clear_radio.get_active():
+                choice = (EYE_CLEAR, clear_block.get_active_id())
+            elif place_radio.get_active():
+                loco = place_loco.get_active_id()
+                choice = (EYE_PLACE, int(loco) if loco else None, place_block.get_active_id(),
+                          place_dir.get_active_id() or "")
+            else:
+                choice = (EYE_DROP, drop_train.get_active_id())
+            if any(part is None for part in choice):
+                note.set_markup(_span("Choose a block, a loco or a train first.", BAD_RED, True))
+                continue
+            ok, message = apply(choice)
+            if ok:
+                return True, message
+            note.set_markup(_span(message, BAD_RED, True))
+            if message.startswith("Admin mode is off"):
+                return False, message
+    finally:
+        dialog.destroy()
+
+
 def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     snapshot_admin = bool(getattr(args, "snapshot_admin", False))
     refused = lad.check_tab_arg(args.tab, args.snapshot is not None, snapshot_admin)
@@ -1682,6 +1777,17 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     watch_label.set_margin_start(6)
     watch_label.set_margin_bottom(4)
     blocks_box.pack_start(watch_label, False, False, 0)
+    # Admin mode only: record what an admin has checked by eye (a block empty, a loco placed, an
+    # unidentified train gone), for the occupancy engine. Behind a button and a dialog, audited.
+    eye_button = Gtk.Button(label="Checked by eye…")
+    eye_button.set_tooltip_text("Admin mode only. Tell KITT what you have just checked on the layout: a block is "
+                                "empty, a loco is in a block, or an unidentified train is not on the track. "
+                                "Written to the audit log; forgotten when KITT LINK closes.")
+    eye_button.set_halign(Gtk.Align.START)
+    eye_button.set_margin_start(6)
+    eye_button.set_margin_bottom(4)
+    eye_button.set_no_show_all(True)
+    blocks_box.pack_start(eye_button, False, False, 0)
     blocks_frame.add(blocks_box)
     right.pack_start(blocks_frame, False, False, 0)
     monitor_sensors_frame = Gtk.Frame()
@@ -3365,6 +3471,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             halt_label.set_markup(halt_markup(text))
             halt_note.set_markup(_span(occ_ui["note"], "#FFFFFF") if occ_ui["note"] else "")
         halt_ack.set_visible(bool(text) and admin_view())
+        eye_button.set_visible(occ is not None and admin_view())
         lines = []
         if occ is None:
             lines.append(_span(occ_problem, "#B45309", True))
@@ -3395,6 +3502,44 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         refresh(clock(), force=True)
 
     halt_ack.connect("clicked", halt_ack_clicked)
+
+    def eye_apply(choice) -> Tuple[bool, str]:
+        """Record one check by eye: the audit line first (strict), then the change; else nothing changes."""
+        if occ is None:
+            return False, occ_problem or "Occupancy is not tracked."
+        if not session.is_admin():          # admin mode re-locked while the dialog was open
+            return False, "Admin mode is off: nothing was changed. Type sudo on the Console tab."
+        session.touch()
+        kind, now = choice[0], clock()
+        if kind == EYE_CLEAR:
+            return occ.confirm_clear(choice[1], True, session.user, now, log=lambda rec: session.audit(
+                "occupancy_block_confirmed_clear", strict=True, block=rec.get("block")))[:2]
+        if kind == EYE_PLACE:
+            return occ.place_train(choice[1], choice[2], choice[3] or None, True, session.user, now,
+                                   log=lambda rec: session.audit("occupancy_train_placed", strict=True,
+                                                                 loco=rec.get("loco"), block=rec.get("block"),
+                                                                 direction=rec.get("direction")))[:2]
+        return occ.drop_train(choice[1], True, session.user, now, log=lambda rec: session.audit(
+            "occupancy_unidentified_train_removed", strict=True, train=rec.get("train"), blocks=rec.get("blocks")))[:2]
+
+    def eye_clicked(_button) -> None:
+        if occ is None:
+            return
+        if not session.is_admin():
+            console_write(["Admin mode is off: type sudo on the Console tab."], "admin")
+            refresh_occupancy()
+            return
+        session.touch()
+        diagram = state.layout.diagram if state.layout is not None else None
+        blocks = [(name, info.title) for name, info in diagram.blocks.items()] if diagram is not None else []
+        cabs = sorted(set(roster) | {seen.cab for seen in state.locos.active(clock())})
+        locos = [(cab, f"{cab} {getattr(roster.get(cab), 'name', '') or ''}".strip()) for cab in cabs]
+        ok, message = checked_by_eye_dialog(Gtk, window, blocks, locos, occ.unidentified(), eye_apply)
+        if message:
+            console_write([message], "admin")
+        refresh(clock(), force=True)
+
+    eye_button.connect("clicked", eye_clicked)
 
     def leave_clicked(_button) -> None:
         if session.leave(reason="Leave button"):
