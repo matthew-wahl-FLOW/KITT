@@ -129,33 +129,32 @@ reads it on its own board.
 
 ## 4. Turnouts and servos
 
-**Test table:** four turnouts, T1-T4, still `VIRTUAL_TURNOUT` placeholders in the candidate sketch,
-and one Pololu Mini Maestro 12. The IR foul sensors aren't built (placeholders in `occupancy.toml`).
+**Decided by the owner, 2026-12-12** (no-maestro-pca9685-hut0 memory): "Drop the Mini Maestro from
+the design entirely — test table and full-size layout ... the test table should work exactly like a
+full-size hut ("hut 0")."
 
-**Full size:**
-
-- **Safety rule that shapes this:** "the EX-CSB1 is the only authority for track power and motion.
-  Pi services authorize actions and never actuate motors or servos directly. EX-RAIL must stay safe
-  with the Pi offline." So a full-size turnout must be thrown on the CSB1's command, not by the Pi
-  writing to a servo board. **Options (OWNER, after ASK Block Controller Hut):**
-  - (a) Each turnout's block board decodes **DCC accessory commands** straight off the track signal,
-    so EX-RAIL uses `TURNOUT` and no Pi is involved. This works with the Pi offline and needs no
-    long data wire.
-  - (b) EX-RAIL drives servos through I/O expanders on the CSB1. This needs I2C or similar run out to
-    each turnout, which is short-range and doesn't suit 170 ft.
-  - (c) A Maestro per turnout area, commanded by the block board. Then the open question is who
-    commands the block board while the Pi is offline.
-- **Servo count and power:** one servo per turnout, plus frog-polarity switching for powered frogs.
-  Each turnout area needs a local servo supply sized for all its servos starting at once. The Mini
-  Maestro power notes (servo power on the corner header; VSRV=VIN block) carry over.
-- **IR foul check (required):** one IR foul sensor per turnout. **No throw, and no route through a
-  turnout, unless its sensor reports clear. Unknown counts as fouled.** At full size this is a real
-  sensor per turnout, read by that turnout's block board.
-- **Position feedback (OWNER):** a microswitch or similar per turnout, so KITT knows the points
-  actually moved instead of assuming success. This is recommended: "the orchestrator never assumes
-  success without confirmation".
-- **ASK Block Controller Hut / Servos & turnouts:** which of (a), (b) and (c), and the pin plan per
-  turnout board (servo, frog relay, IR foul sensor, position switch).
+- **Command path (decided):** the CSB1 throws turnouts with **DCC accessory commands**. Each hut
+  decodes them off the track signal through an optocoupler, checks its own IR foul sensor, then moves
+  the servo. This keeps the EX-CSB1 as the only authority and works with the Pi offline.
+- **Servos (decided):** driven from the hut's Mega through a PCA9685 at 50 Hz (ServoEasing for slow
+  motion). The Mini Maestro 12 is a spare and bench tool only. Nothing is designed around it.
+- **Test table = hut 0:** the oval's T1-T4 (still `VIRTUAL_TURNOUT` placeholders in the candidate
+  sketch) are thrown exactly as a full-size hut's would be, on the test table's one Mega. So
+  everything proved on the oval transfers.
+- **IR foul check (required):** one IR foul sensor per turnout, read by that hut's Mega. **No throw,
+  and no route through a turnout, unless its sensor reports clear. Unknown counts as fouled.** The hut
+  refuses a fouled throw itself.
+- **Refused throw (ASK Block Controller Hut):** when a hut refuses a throw, EX-RAIL still believes the
+  turnout moved. KITT must trust only the reported throwbar position, never the commanded one. It
+  also needs a way for EX-RAIL to know while the Pi is offline.
+- **Position feedback:** the Block Hut proposes throwbar switches on every turnout. KITT should trust
+  the reported position, not the command ("the orchestrator never assumes success without
+  confirmation").
+- **Servo power:** each hut needs a local servo supply sized for all its servos starting at once,
+  plus frog-polarity switching for powered frogs. Which PCA9685 breakout is used is not recorded yet.
+- **ASK Block Controller Hut / Hardware Architecture & Pin Map:** the per-hut pin plan (DCC input,
+  PCA9685 on I2C D20/D21, IR foul sensors, throwbar switches, frog relays). DCC on D2 and RS-485 on
+  Serial1 are proposed and pending with Pin Map.
 
 ## 5. Signals and occupancy lights
 
@@ -173,8 +172,9 @@ placeholders.
   same meanings as the test table's lamp. Or keep one lamp at the enclosure.
 - **ASK Block Occupancy Lights and Turnout Stop Lights:** whether their test-table designs assume one
   Mega. At full size each block's lights come from that block's board.
-- **ASK Block Controller Hut:** LED driver per hut (PCA9685, shift registers or direct pins) and the
-  lamp supply.
+- **LED drivers (decided 2026-12-12):** lights go on their own PCA9685 boards on the hut's Mega,
+  separate from the servo PCA9685. **ASK Block Controller Hut:** the lamp supply, once the LED specs
+  are known.
 
 ## 6. Pi to many Arduinos
 
@@ -207,7 +207,7 @@ port open can reset a board.
   hang on one board.
 - **Block Controller Hut's proposal (2026-12-12, not decided by the owner):** full text in
   `docs/full-layout-block-control.md` on its branch.
-  - **Board and bus:** a Mega 2560 per hut, on an RS-485 daisy chain over Cat5e. The Pi is the only
+  - **Board and bus:** a Mega 2560 per hut (the board is decided by the owner; the bus is not), on an RS-485 daisy chain over Cat5e. The Pi is the only
     master and polls each hut through an isolated USB–RS-485 adapter, about 4 ms per hut.
   - **Addressing:** a 5-bit DIP switch, plus the hut's serial number, so a duplicate address shows up
     at start-up.
@@ -216,8 +216,8 @@ port open can reset a board.
     After a reset, a hut stays UNKNOWN until it has read every detector twice.
   - **Bootloader gap:** the bus runs on Serial1, so its traffic can't wedge the bootloader (which
     listens only on USB).
-  - **Turnouts:** it recommends option (a) in section 4. Throwbar switches give each turnout's
-    position.
+  - **Turnouts:** DCC accessory decode in each hut, now decided (section 4). Throwbar switches give
+    each turnout's position.
   - **Runner-up bus:** CAN.
 - **ASK Block Controller Hut:** the report message format, once the owner picks the bus.
 - **ASK Hardware Architecture & Pin Map:** how `inventory.toml` scales from one Mega to many boards
@@ -264,8 +264,8 @@ These aren't built on the test table. At full size their positions come from the
 
 ## 9. EPICAC
 
-EPICAC (PR 87) reads the Pi's USB traffic, read only, and blinks lights per link: CSB1, Mega, Maestro,
-fridge, lift, elevator.
+EPICAC (PR 87) reads the Pi's USB traffic, read only, and blinks lights per link: CSB1, Mega, fridge,
+lift, elevator. The Maestro was dropped on 2026-12-12.
 
 **Full size:** with a block bus, all block-board traffic crosses one USB adapter, so USB monitoring sees
 it as one group. To show traffic per board or per hut, EPICAC would read activity from the bus owner
@@ -351,8 +351,8 @@ Each goes to the owner for decision. Nothing here is wired, flashed or powered.
 | 1 | Booster scheme: separate boosters, one booster with breakers, or a mix | 1 |
 | 2 | Block lengths, from the longest train that must stop in a block | 2 |
 | 3 | Which blocks get RFID readers and direction pairs, and the reader and tag model | 3 |
-| 4 | How turnouts are commanded while keeping the CSB1 as the authority (DCC accessory decode recommended for a look) | 4 |
-| 5 | Turnout position feedback switches | 4 |
+| 4 | ~~Turnout command path~~ Decided 2026-12-12: CSB1 DCC accessory commands, Mega + PCA9685 in each hut, no Maestro | 4 |
+| 5 | Turnout position feedback switches (Block Hut proposes throwbar switches) | 4 |
 | 6 | Track-power lamps per district or one at the enclosure | 5 |
 | 7 | Board bus: RS-485 or CAN | 6 |
 | 8 | Supplies per hut or central DC distribution; fridge circuit; UPS for the Pi | 7 |
@@ -365,12 +365,12 @@ Each goes to the owner for decision. Nothing here is wired, flashed or powered.
 
 | Session | Question | Section |
 |---|---|---|
-| Block Controller Hut | Board model, bus, addressing, report format; silent or unplugged = UNKNOWN; two RFID inputs; turnout options a/b/c; LED drivers | 2-6 |
+| Block Controller Hut | Bus, addressing, report format; silent or unplugged = UNKNOWN; two RFID inputs; lamp supply | 2-6 |
 | Hardware Architecture & Pin Map | `inventory.toml` with many boards; per-hut pin template | 6 |
 | Cirkitt Designer | District-level model; full-layout wiring file next to `test-track.toml` | 1, 11 |
 | Train Detection | BD20 or a self-reporting detector at 20-plus blocks | 2 |
 | Equipment Tags | Tag numbers held in the roster | 3 |
-| Servos & turnouts | Turnout command path and pin plan | 4 |
+| Block Controller Hut, Pin Map | Per-hut turnout pin plan; how a refused throw reaches EX-RAIL | 4 |
 | Block Occupancy Lights, Turnout Stop Lights | One-Mega assumptions in their designs | 5 |
 | Track Lift, Fridge | Controllers, power and surge, link to the Pi | 8 |
 | EPICAC | Per-board activity at full size | 9 |
