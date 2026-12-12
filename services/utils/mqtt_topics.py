@@ -43,11 +43,6 @@ SENSOR_HEALTH = f"{BASE}/sensor/{{sensor_id}}/health"
 # Define the topic template for raw sensor reading values.
 SENSOR_READING = f"{BASE}/sensor/{{sensor_id}}/reading"
 
-# Define the topic template for commands sent toward JMRI.
-JMRI_COMMAND = f"{BASE}/jmri/command/{{command}}"
-# Define the topic template for events published from JMRI.
-JMRI_EVENT = f"{BASE}/jmri/event/{{event}}"
-
 # Collect all static topic templates for validation and inspection.
 ALL_TOPICS = (
     # Include the new order topic in the known list.
@@ -66,10 +61,6 @@ ALL_TOPICS = (
     SENSOR_HEALTH,
     # Include the sensor reading template in the known list.
     SENSOR_READING,
-    # Include the JMRI command template in the known list.
-    JMRI_COMMAND,
-    # Include the JMRI event template in the known list.
-    JMRI_EVENT,
     # Close the tuple of known topics.
 )
 
@@ -138,22 +129,6 @@ def sensor_reading_topic(sensor_id: str) -> str:
     return format_topic(SENSOR_READING, sensor_id=sensor_id)
 
 
-# Build the topic for JMRI command requests using a command name.
-def jmri_command_topic(command: str) -> str:
-    # Describe the JMRI command topic behavior.
-    """Return the topic for JMRI commands."""
-    # Fill in the command placeholder for the JMRI command topic.
-    return format_topic(JMRI_COMMAND, command=command)
-
-
-# Build the topic for JMRI event updates using an event name.
-def jmri_event_topic(event: str) -> str:
-    # Describe the JMRI event topic behavior.
-    """Return the topic for JMRI event updates."""
-    # Fill in the event placeholder for the JMRI event topic.
-    return format_topic(JMRI_EVENT, event=event)
-
-
 # Provide a dictionary of topic templates keyed by logical name.
 def topic_templates() -> Dict[str, str]:
     # Describe the topic template mapping behavior.
@@ -176,10 +151,6 @@ def topic_templates() -> Dict[str, str]:
         "SENSOR_HEALTH": SENSOR_HEALTH,
         # Expose the sensor reading template.
         "SENSOR_READING": SENSOR_READING,
-        # Expose the JMRI command template.
-        "JMRI_COMMAND": JMRI_COMMAND,
-        # Expose the JMRI event template.
-        "JMRI_EVENT": JMRI_EVENT,
         # Close the topic template mapping literal.
     }
 
@@ -204,10 +175,6 @@ __all__ = [
     "SENSOR_HEALTH",
     # Publish the sensor reading template constant.
     "SENSOR_READING",
-    # Publish the JMRI command template constant.
-    "JMRI_COMMAND",
-    # Publish the JMRI event template constant.
-    "JMRI_EVENT",
     # Publish the tuple of all topic templates.
     "ALL_TOPICS",
     # Publish the generic topic formatter helper.
@@ -226,10 +193,6 @@ __all__ = [
     "sensor_health_topic",
     # Publish the helper for sensor reading topics.
     "sensor_reading_topic",
-    # Publish the helper for JMRI command topics.
-    "jmri_command_topic",
-    # Publish the helper for JMRI event topics.
-    "jmri_event_topic",
     # Publish the helper that returns all templates.
     "topic_templates",
     # Close the __all__ export list.

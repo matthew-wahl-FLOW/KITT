@@ -15,7 +15,7 @@
 # tag      the RFID tag id on this loco, 10 hex digits (optional). KITT LINK uses it to put the
 #          loco on the block where the reader saw it.
 # colour   body colour for its icon on the layout map, "#RRGGBB" (optional; grey when not given)
-# mute     the function number that mutes all its sound, read from the decoder or its JMRI roster entry
+# mute     the function number that mutes all its sound, read from the decoder or its DecoderPro roster entry
 #          (optional). Only set it once it has been checked: KITT LINK's MUTE button skips, and names,
 #          every loco without it. Never assume F8.
 #
@@ -38,7 +38,7 @@ road = "EMDX"
 picture = "sd40-2-emdx-6313.svg"
 picture_note = "Drawn in EMDX-style dark blue with white EMDX 6313 lettering. Not confirmed: the owner has not confirmed the model's actual livery."
 colour = "#1E2F6B"       # EMDX-style dark blue (the model's livery is not confirmed)
-mute = 8                 # checked 2026-12-09 on the decoder and in the JMRI roster ("Mute" on F8)
+mute = 8                 # checked 2026-12-09 on the decoder and in the DecoderPro roster ("Mute" on F8)
 # Tsunami2 decoder: F0 lights, F1 bell, F2 horn, F8 mute (docs/lap-test.md, "Loco 6313 decoder").
 
 # Source: https://www.rrpicturearchives.net/locomotives/emdx-6313/45012 (roster page, read 2026-12-11)

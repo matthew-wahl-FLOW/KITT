@@ -9,8 +9,9 @@ real-time motion control (command station + microcontrollers) from higher-level 
 services running on a Raspberry Pi, while the webapp provides user-facing ordering and status.
 
 ## Components
-- **Raspberry Pi services**: Orchestrator, sensor gateway, load cell monitor, and JMRI bridge.
-- **JMRI**: DCC control software connected to the command station.
+- **Raspberry Pi services**: Orchestrator, sensor gateway, load cell monitor, the dispatcher (dry run by default) and KITT LINK.
+- **Command station (EX-CSB1)**: runs EX-RAIL; KITT's own transport talks to it over USB serial.
+  DecoderPro on the Pi is used only for programming decoders.
 - **Microcontrollers**: Local safety and actuator control for lift, gate, and sensor modules.
 - **Webapp**: Simple HTTP API + UI for submitting orders and monitoring status.
 - **MQTT broker**: Message bus between all components.
@@ -18,8 +19,9 @@ services running on a Raspberry Pi, while the webapp provides user-facing orderi
 ## Data Flow (Order)
 1. User submits an order in the webapp.
 2. Web API publishes `kitt/order/new`.
-3. Train orchestrator reserves a route and emits a JMRI command intent.
-4. JMRI bridge translates and delivers DCC commands to the layout.
+3. Train orchestrator reserves a route. Sending the train command is not built yet: it will go
+   through KITT's dispatcher, which is a dry run by default.
+4. The command station (EX-RAIL) moves the train and keeps it safe on the layout.
 5. Sensors report occupancy and load cell status back to MQTT.
 
 ## Deployment Notes
