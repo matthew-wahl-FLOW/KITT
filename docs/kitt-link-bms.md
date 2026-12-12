@@ -108,23 +108,27 @@ system = "delivery"             # track-control, delivery, sensors, lights, powe
 area = "COLD-01"                # B1..B6, T1..T4, COLD-01, LIFT-01, ELEV-01, BOS-01, ENC-01, HUT-01, or a train tag
 ```
 
-How the view joins them (through a small lookup function from the inventory / tags module, never by
-parsing the tag text or the TOML layout):
+How the view joins them, through Equipment Tags' read-only lookup `services/pi_services/kitt_tags.py`
+(`tag_rows()`: one dict per tag with tag, item, title, kind, system, area, place, device, parent, retired;
+`areas()`: area id → title; `check()`), never by parsing the tag text or the TOML layout:
 - a **Cirkitt place** → the inventory item whose `place` is that id → its tag, system and area;
 - a **kitt-system device** → every inventory item with that `device` (one device can be several units:
   `power_leds` is three lights). At the Devices level the device box is in **every** system and area its
   units are in. Focused on one area, it is drawn with "1 of 5 units here (det_b3)";
 - a **train** → its `kind = "train"` item (Equipment Tags: BEER-01 = 6313, BEER-02 = CEFX 3176);
-- a **cable** → a cable tag on the Cirkitt `[[wires]]` entry (proposed by Equipment Tags).
+- a **cable** → the `cable` field on Cirkitt's `[[wires]]` (`cable = "CBL-001"`, shared by every conductor
+  in one cable).
 - a **place with no inventory item** (a resistor, a connector) → its `of` device's item; a **wire** has no
   area of its own and is in the areas of its two ends' items (Cirkitt Designer, 2026-12-12). It uses the
   same place → item join as `cirkitt_inventory.stage_by_place`. Two items naming one place is a Cirkitt
   ERROR, so the join takes one item per place.
 
 Chips use those values: **Systems** = Track control · Delivery & ordering · Sensors · Lights · Power ·
-Controllers · Unassigned; **Focus** areas show the registry's title with the id ("Fridge (COLD-01)").
+Controllers · Unassigned; **Focus** areas show the registry's `[[areas]]` title with the id ("Fridge (COLD-01)",
+"Beer Ordering Station (BOS-01)": the manual RFID scanner people order with, not a loco reader).
 Today 20 of kitt-system.toml's 23 devices have inventory items; `mains`, `track_main` and `track_prog`
-have none, so they are **Unassigned** (their own chip, never hidden) until items are added. The
+have none, so they are **Unassigned** (their own chip, never hidden) until items are added. Equipment Tags
+proposes items for them (mains AC-01, track_prog PROG-01, track_main by block B1 … B6), owner to approve. The
 inventory's `kind` gives the Kind chips.
 
 ### 3.1 The read-only pieces it uses (from Cirkitt Designer, 2026-12-12)
@@ -154,8 +158,9 @@ scene layout is used only at the Every wire level.
 ## 5. Build plan (small PRs, view only)
 
 1. **This design** (doc + mock-up). No code.
-2. **Grouping data**: comes from Equipment Tags' registry PR (tag, system, area on inventory items). This
-   view's PR adds only the join (device / place / train / cable → items) on its lookup function, with tests.
+2. **Grouping data**: comes from Equipment Tags' registry PR (tag, system, area on inventory items; after
+   the tag standard, PR 103). This view's PR adds only the join (device / place / train / cable → items) on
+   `kitt_tags.tag_rows()` and `areas()`, with tests.
 3. **`link_bms.py`**: the filters, focus (one step out), hidden-neighbour stubs, the selection's detail
    lines and the filtered wire schedule, as pure functions over the model (3.1), rendered to SVG by
    extending `link_system.render_svg`. No GTK; tested without a window.
@@ -178,8 +183,8 @@ For the owner:
    place?
 
 For other sessions (asked 2026-12-12, answers to be folded in):
-4. ~~Equipment Tags~~: answered 2026-12-12. Tag, system and area go on inventory items, read through a
-   lookup function (section 3). Not on main yet; the prefixes wait for the owner.
+4. ~~Equipment Tags~~: answered 2026-12-12. Tag, system and area go on inventory items, read through
+   `kitt_tags` (section 3). The registry PR waits for the owner's approval of the tag standard (draft PR 103).
 5. ~~Cirkitt Designer~~: answered 2026-12-12: the read-only pieces (3.1); reuse `cirkitt_live.snapshot` for
    the wiring level. (The `systems` / `area` fields on `[[devices]]` first agreed with Cirkitt are dropped:
    the inventory holds them.)
