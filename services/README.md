@@ -49,6 +49,7 @@ and microcontrollers. DecoderPro on the Pi is used only for programming decoders
 - `pi_services/mega_feed.py` - The Arduino Mega's one port owner. Reads it (RFID reader, block
   detector) and passes its lines to KITT LINK; relays the supervised lap's track-power lamp letters to it
   (nothing else is sent). Sketch: `firmware/arduino/kitt_mega`.
+- `pi_services/pi_temp_bar.py` - Pi temperature LED bar: temperature to bar level and Mega letter (never opens a port; see docs/pi-temp-bar.md).
 
 ## Running Locally
 Each module can be executed directly:
