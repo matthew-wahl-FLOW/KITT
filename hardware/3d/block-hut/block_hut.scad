@@ -1,4 +1,5 @@
-// KITT block hut: a trackside building for one block's Arduino and Maestro.
+// KITT block hut: a trackside building for one block's Arduino and its PCA9685 servo/light boards.
+// No Maestro (owner, 2026-12-12). The test table is "hut 0" and uses the same electronics.
 // Study and decisions: docs/full-layout-block-control.md. Print plan: README.md in this folder.
 //
 // Parts (choose with -D 'part="..."'):
@@ -18,10 +19,9 @@ use <../fan-tower/fan_tower.scad>
 /* [Choices] */
 part     = "assembly";   // base | shell | door | roof | tower | assembly | exploded
 arduino  = "mega";       // mega | nano_every
-maestro  = "maestro12";  // maestro12 | maestro6 | none
 style    = "bungalow";   // bungalow | section_house | block_building  (owner picks, Q7)
 
-/* [Fans: PLACEHOLDERS until the CJY fan is measured (Q6)] */
+/* [Fans: CJY 12 V 0.12 A, 40 x 40 x 10 mm (owner, 2026-12-12)] */
 fan_size = 40;
 fan_thk  = 10;
 
@@ -44,14 +44,14 @@ rim_h     = 3;
 
 // ---- layout --------------------------------------------------------------------------------
 ARD = board(arduino);
-MAE = maestro == "none" ? undef : board(maestro);
 
 ard_x = 8;                                   // leaves the Mega's 6.34 mm USB overhang clear of the wall
 ard_y = bay_d;
-mae_x = ard_x + ARD[0] + 6;
-mae_y = ard_y + (MEGA_W - (MAE == undef ? 0 : MAE[1])) / 2;
+// Driver bay beside the Arduino: room for the PCA9685 boards until their model is known (Q8).
+driver_bay_L = 34;
+drv_x = ard_x + ARD[0] + 6;
 
-electronics_L = mae_x + (MAE == undef ? 0 : MAE[0]) + 6;
+electronics_L = drv_x + driver_bay_L;
 tower_L = tower_len(fan_size);
 tower_W = tower_wid(fan_size);
 
@@ -108,10 +108,9 @@ module base() {
                 translate([s[0], s[1], 0]) cube([s[2], s[3], rim_h]);
             // board standoffs
             standoffs(ARD, ard_x, ard_y, arduino == "mega" ? 6 : 3.6);
-            if (MAE != undef) standoffs(MAE, mae_x, mae_y, 4.5);
-            // zip-tie anchors along the interface bay and beside the Maestro
+            // zip-tie anchors along the interface bay and in the driver bay
             for (x = [inner_L * 0.62, inner_L * 0.78, inner_L * 0.92]) translate([x, bay_d * 0.68, 0]) tie_anchor();
-            if (MAE != undef) translate([mae_x + MAE[0] / 2, ard_y - 3, 0]) tie_anchor();
+            for (y = [ard_y + 12, ard_y + MEGA_W - 12]) translate([drv_x + driver_bay_L / 2, y, 0]) tie_anchor();
         }
         // cable slot through the floor, for wiring from under the layout
         translate([corner + 8, 7, -floor_t - 1]) hull() {
@@ -264,7 +263,8 @@ module roof() {
 // ---- previews ------------------------------------------------------------------------------
 module ghosts() {
     translate([ard_x, ard_y, standoff]) board_ghost(arduino);
-    if (MAE != undef) translate([mae_x, mae_y, standoff]) board_ghost(maestro);
+    // driver bay outline (PCA9685 boards, model to be confirmed)
+    color("orange", 0.35) translate([drv_x, ard_y, 0.2]) cube([driver_bay_L - 2, MEGA_W, 1]);
 }
 
 module tower_placed(z) {

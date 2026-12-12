@@ -6,15 +6,14 @@
 // This is a standalone module so the Central Control Enclosure, the block huts and any later
 // structure can share it. Include it, set the fan parameters, call fan_tower().
 //
-// FAN SIZE IS NOT KNOWN YET. The owner's fan is a CJY brushless DC 12 V 0.12 A; its frame size and
-// thickness have not been measured. FAN_SIZE / FAN_THK below are placeholders so the model renders.
-// Don't print until they are measured (block-hut README, question Q6).
+// The owner's fan: CJY brushless DC 12 V 0.12 A, 40 x 40 x 10 mm (owner, 2026-12-12).
+// The screw spacing (32 mm for a 40 mm fan) is the industry standard; check it on the real fan.
 //
 // Axes: x along the row of fans, y across, z up. Origin: the centre of the tower's footprint,
 // on the bottom face. Units: mm.
 
-FAN_SIZE = 40;      // PLACEHOLDER: frame width of one fan (square), to be measured
-FAN_THK  = 10;      // PLACEHOLDER: frame thickness, to be measured
+FAN_SIZE = 40;      // owner 2026-12-12: CJY 12 V 0.12 A fan is 40 x 40 x 10 mm
+FAN_THK  = 10;
 FAN_N    = 3;       // the owner's three fans
 
 // Screw spacing for common square fan sizes (industry-standard patterns; check against the real fan).
