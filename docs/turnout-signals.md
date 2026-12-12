@@ -102,13 +102,15 @@ so this keeps the owner's "one Mega for all sensors and lights" rule.
 |---|---|---|---|
 | sig1 | 0x48 | T1 | 0-8, 9-15 spare |
 | sig2 | 0x49 | T2 | 0-8, 9-15 spare |
-| sig3 | 0x4A (asked Pin Map) | T3 | 0-8, 9-15 spare |
-| sig4 | 0x4B (asked Pin Map) | T4 | 0-8, 9-15 spare |
+| sig3 | 0x4A | T3 | 0-8, 9-15 spare |
+| sig4 | 0x4B | T4 | 0-8, 9-15 spare |
 
 Channel order on each board: P red, P yellow, P green, M red, M yellow, M green, S red, S yellow, S green (the same
 order as header pins 2-10 on the signal). One board per turnout means each turnout's cable goes to one board and no
 turnout is split across boards. The 28 spare channels could also carry the 12 block-signal LEDs if the owner moves
-them off direct Mega pins. 0x40/0x41 stay with the block-signal draft; 0x58-0x5B are EPICAC's.
+them off direct Mega pins. 0x40/0x41 stay with the block-signal draft, 0x44/0x45 are held for a fridge sensor, and
+0x58-0x5B are EPICAC's. Every PCA9685 also answers the All Call address 0x70; the firmware turns that off if anything
+at 0x70 (for example a TCA9548A I2C multiplexer) is ever added.
 
 - **Wiring:** each signal's common (header pin 1) to +5 V; each cathode through its own resistor to a PCA9685 output,
   which sinks the current (output low = LED on; the firmware sets the PCA9685's INVRT and OUTDRV to match). The
@@ -130,9 +132,10 @@ them off direct Mega pins. 0x40/0x41 stay with the block-signal draft; 0x58-0x5B
 - **Full-size layout:** each block's own Arduino drives its turnouts' signals; the 9-channel-per-turnout order and the
   signal's 10-pin plug stay the same.
 
-Pin Map agreed 0x48, 0x49 and A13 on 2026-12-12. They are in `hardware/wiring/inventory.toml` as proposed
-(pca9685_sig1-4, turnout_signal_t1..t4), with 0x4A/0x4B waiting for Pin Map's OK. The Cirkitt wiring file follows
-once the owner approves.
+Pin Map agreed 0x48-0x4B and A13 on 2026-12-12. They are in `hardware/wiring/inventory.toml` as proposed:
+`pca9685_sig1`-`sig4`, and one item per head (`turnout_signal_t1_p`, `_m`, `_s` ... `t4_s`) with its three
+`pwm-channel` rows, so a channel used twice is caught. That needs Pin Map's PR 110 (stacked on PR 104). The Cirkitt
+wiring file follows once the owner approves.
 
 ## 4. Firmware and Pi side (later, after the owner approves the meanings)
 
