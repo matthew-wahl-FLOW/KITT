@@ -634,3 +634,118 @@ board = "?"
 qty = 24
 stage = "planned"
 notes = ["Driven by the PCA9685s, so no Mega pins of their own. ? Owner 2026-12-10: not included for now."]
+
+# ---- Pi temperature bar (on the Mega) ------------------------------------------------------------
+# Owner 2026-12-11: one line of LEDs on the Mega, 2 blue, 2 green, 3 yellow, 3 red; LED 1 = coolest blue,
+# LED 10 = top red, which blinks when very hot. 12 pins reserved (10 LEDs wired, 2 spare positions).
+# Each LED: Mega pin -> 470 ohm -> LED anode, cathode to GND (calculated, not measured: all 10 lit about 56 mA).
+# Firmware: kitt_mega 2 (not written yet); its READY line will list these pins after "bar".
+# Design: the Pi temp LED bar session (branch feature/pi-temp-bar).
+
+[[items]]
+id = "pi_temp_led_1"
+title = "Pi temperature bar LED 1 (blue, coolest: lit whenever the bar runs)"
+kind = "light"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D2", role = "digital-out", item_pin = "A", assigned = "proposed", label = "bar 1" }]
+notes = ["470 ohm, about 4.0 mA (calculated)."]
+
+[[items]]
+id = "pi_temp_led_2"
+title = "Pi temperature bar LED 2 (blue)"
+kind = "light"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D3", role = "digital-out", item_pin = "A", assigned = "proposed", label = "bar 2" }]
+notes = ["470 ohm, about 4.0 mA (calculated)."]
+
+[[items]]
+id = "pi_temp_led_3"
+title = "Pi temperature bar LED 3 (green)"
+kind = "light"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D4", role = "digital-out", item_pin = "A", assigned = "proposed", label = "bar 3" }]
+notes = ["470 ohm, about 4-6 mA (calculated)."]
+
+[[items]]
+id = "pi_temp_led_4"
+title = "Pi temperature bar LED 4 (green)"
+kind = "light"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D5", role = "digital-out", item_pin = "A", assigned = "proposed", label = "bar 4" }]
+notes = ["470 ohm, about 4-6 mA (calculated)."]
+
+[[items]]
+id = "pi_temp_led_5"
+title = "Pi temperature bar LED 5 (yellow)"
+kind = "light"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D6", role = "digital-out", item_pin = "A", assigned = "proposed", label = "bar 5" }]
+notes = ["470 ohm, about 6.2 mA (calculated)."]
+
+[[items]]
+id = "pi_temp_led_6"
+title = "Pi temperature bar LED 6 (yellow)"
+kind = "light"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D7", role = "digital-out", item_pin = "A", assigned = "proposed", label = "bar 6" }]
+notes = ["470 ohm, about 6.2 mA (calculated)."]
+
+[[items]]
+id = "pi_temp_led_7"
+title = "Pi temperature bar LED 7 (yellow)"
+kind = "light"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D8", role = "digital-out", item_pin = "A", assigned = "proposed", label = "bar 7" }]
+notes = ["470 ohm, about 6.2 mA (calculated)."]
+
+[[items]]
+id = "pi_temp_led_8"
+title = "Pi temperature bar LED 8 (red)"
+kind = "light"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D9", role = "digital-out", item_pin = "A", assigned = "proposed", label = "bar 8" }]
+notes = ["470 ohm, about 6.4 mA (calculated)."]
+
+[[items]]
+id = "pi_temp_led_9"
+title = "Pi temperature bar LED 9 (red)"
+kind = "light"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D10", role = "digital-out", item_pin = "A", assigned = "proposed", label = "bar 9" }]
+notes = ["470 ohm, about 6.4 mA (calculated)."]
+
+[[items]]
+id = "pi_temp_led_10"
+title = "Pi temperature bar LED 10 (red, top: blinks when very hot)"
+kind = "light"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D11", role = "digital-out", item_pin = "A", assigned = "proposed", label = "bar 10" }]
+notes = ["470 ohm, about 6.4 mA (calculated)."]
+
+[[items]]
+id = "pi_temp_led_11"
+title = "Pi temperature bar position 11 (spare)"
+kind = "light"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D12", role = "digital-out", item_pin = "A", assigned = "proposed", label = "bar 11 spare" }]
+notes = ["? Reserved by the owner's design (12 positions, 10 LEDs). Not fitted; no colour chosen."]
+
+[[items]]
+id = "pi_temp_led_12"
+title = "Pi temperature bar position 12 (spare)"
+kind = "light"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D13", role = "digital-out", item_pin = "A", assigned = "proposed", label = "bar 12 spare" }]
+notes = ["? Reserved by the owner's design (12 positions, 10 LEDs). Not fitted; no colour chosen.", "D13 also lights the board's L LED, so an LED here shares it."]
