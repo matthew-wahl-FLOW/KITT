@@ -72,6 +72,14 @@ shared memory current.
   checkout. After merging a KITT LINK PR, update it (`git fetch`, then
   `git checkout --detach origin/main`) and restart KITT LINK there. Never point the launcher at a
   feature worktree.
+- **After a major KITT LINK change** (a new tab or feature, anything that can send commands, or a
+  layout change the owner will notice), make a **new desktop icon with the version number in its
+  name**, once the PR is merged into GitHub `main`. Tag that commit `kitt-link-vX.Y` (the next free
+  number) and push the tag. Then create a worktree `.claude/worktrees/run-vX.Y` detached at the tag,
+  and `~/Desktop/kitt-link-vX.Y.desktop` with `Name=KITT-LINK vX.Y` running that worktree's
+  `deploy/link-monitor/run-link-monitor.sh --gui`. Leave older version icons in place.
+- JMRI and the EX-WebThrottle are being removed from KITT. Only the DecoderPro install on the Pi
+  stays, for programming decoders. Don't add anything new that uses JMRI or the WebThrottle.
 - Owner decisions (roster, priorities, right of way, mute, admin mode, orders) are in the shared
   memory folder `~/.claude/projects/-home-flowtrain-KITT/memory/`. A running session that needs the
   latest should re-read `MEMORY.md` there.
