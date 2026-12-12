@@ -1,11 +1,16 @@
 """Supervised drive: you set loco 6313's speed from the keyboard, beside the test track, while you watch it.
 
     python3 -m services.pi_services.lap_scheduler supervised --drive --simulate   # practise: nothing moves
+    python3 -m services.pi_services.lap_scheduler supervised --drive --port PORT  # the real train
 
 Approved by the owner on 2026-12-11, for loco 6313 on the test track only, forward only, top speed step 24.
-In this version only the dry run (--simulate) works. It runs everything against an in-process stand-in for
-the CSB1 (FakeCSB1) and never opens a port or device. --drive without --simulate is refused with "live drive
-is not enabled yet", before anything is opened.
+How to run it, the limits and the power-cut drill: docs/supervised-drive.md.
+
+--simulate runs everything against an in-process stand-in for the CSB1 (FakeCSB1) and never opens a port or
+device. A live drive opens the CSB1 port through live_transport(), the only place in this module that builds
+a real link: exact commands only (DRIVE_PLAN.commands), the port held exclusively (flock plus TIOCEXCL), and
+every command and reply copied to KITT LINK. A live drive also listens for KITT LINK's MUTE button, as the
+supervised lap does.
 
 What a run does, in order:
 
@@ -79,12 +84,12 @@ from typing import Callable, Deque, Dict, FrozenSet, Iterable, List, Optional, S
 from services.pi_services import dccex_serial as dcc
 from services.pi_services import kitt_mute as km
 from services.pi_services import link_decode as ld
+from services.pi_services import link_tap as lt
 from services.pi_services import prog_reader as pr
 from services.pi_services import supervised_lap as sl
 
 REPO = sl.REPO
 DEFAULT_LOG = REPO / "services" / "data" / "supervised_drives.log"
-PROGRAM = "lap_scheduler supervised --drive"   # the name KITT LINK shows for this program's CSB1 traffic
 
 APPROVED = "2026-12-11"   # the owner approved the drive's commands, loco and limits on this date
 DRIVE_LOCO = 6313
@@ -985,11 +990,25 @@ def _err(msg: str) -> None:
     print(f"error: {msg}", file=sys.stderr)
 
 
-def _map_port(args) -> str:
-    if getattr(args, "port", None):
-        return args.port
+def _site(args) -> Tuple[str, int, float]:
+    """(port, baud, command timeout) from --port and --baud, else from the dispatch map. Opens nothing."""
     from services.pi_services import dispatch_map as dm
-    return dm.load_map(args.map, dm.load_sketch_manifest()).site.csb1_port
+    dmap = dm.load_map(args.map, dm.load_sketch_manifest())
+    port = getattr(args, "port", None) or dmap.site.csb1_port
+    baud = getattr(args, "baud", None) or dmap.site.csb1_baud
+    return port, baud, dmap.site.command_timeout_s
+
+
+def live_transport(port: str, baud: int, command_timeout_s: float):
+    """The drive's real link to the CSB1, and the only place in this module that builds one.
+
+    It takes only the drive's exact commands (DRIVE_PLAN.commands, approved by the owner on 2026-12-11),
+    opens the port exclusively (flock plus TIOCEXCL: no other program can open it while the drive runs), and
+    copies every command and reply to KITT LINK. Building it opens nothing: SupervisedDrive.run() opens it.
+    Its logger never writes to the terminal, so a stalled terminal cannot hold up a command."""
+    return dcc.SupervisedSerialTransport(port, baud, command_timeout_s, allowed_commands=DRIVE_PLAN.commands,
+                                         arm_live=True, exclusive=True, logger=quiet_log,
+                                         tap=lt.LinkTap("csb1", program="lap_scheduler supervised --drive"))
 
 
 def cmd_drive(args, *, environ=None, holders: Optional[Callable[[str], List[str]]] = None) -> int:
@@ -1000,90 +1019,135 @@ def cmd_drive(args, *, environ=None, holders: Optional[Callable[[str], List[str]
     if why:
         _err(f"{why}. Nothing was opened.")
         return 2
-    if not getattr(args, "simulate", False):
-        why = port_refusal(_map_port(args), holders)
-        if why:
-            _err(f"{why}. Nothing was opened.")
-            return 2
-        _err("live drive is not enabled yet: use --drive --simulate to practise. Nothing was opened.")
+    if getattr(args, "simulate", False):
+        return _drive(args, None)
+    site = _site(args)
+    why = port_refusal(site[0], holders)
+    if why:
+        _err(f"{why}. Nothing was opened.")
         return 2
-    return _simulate(args)
+    return _drive(args, site)
 
 
-def _simulate(args) -> int:
-    plan = DRIVE_PLAN
-    print(f"SUPERVISED DRIVE: loco {plan.loco}, forward only, top speed step {plan.cap} in notches of {plan.notch}. "
-          "No route, no turnouts.")
+def _banner(plan: DrivePlan, site: Optional[Tuple[str, int, float]]) -> None:
+    if site is None:
+        print(f"SUPERVISED DRIVE: loco {plan.loco}, forward only, top speed step {plan.cap} in notches of "
+              f"{plan.notch}. No route, no turnouts.")
+        print("Ctrl-C at any time: emergency stop and track power off.")
+        print("SIMULATION: a stand-in for the CSB1 inside this program. No port or device is opened and no "
+              "train moves.")
+        return
+    port, baud, _ = site
+    print(f"SUPERVISED DRIVE: this drives the real train. Loco {plan.loco}, forward only, top speed step "
+          f"{plan.cap} in notches of {plan.notch}. No route, no turnouts. Test track only.")
+    print(f"CSB1 port: {port} at {baud} baud, opened by this program alone.")
     print("Ctrl-C at any time: emergency stop and track power off.")
-    print("SIMULATION: a stand-in for the CSB1 inside this program. No port or device is opened and no train "
-          "moves.")
+    print("Nothing on the CSB1 stops the train if this Pi or this program stops. Keep the track power cut "
+          "within reach. If you cut power by hand, press Ctrl-C before you restore it.")
+
+
+def _open_control(site) -> Optional[km.ControlListener]:
+    """Live only: listen for KITT LINK's MUTE button, as the supervised lap does. None if it cannot."""
+    if site is None:
+        return None          # a simulation never answers the MUTE button
+    control = km.ControlListener()
+    try:
+        control.open()
+    except (km.ControlError, OSError) as exc:
+        print(f"Note: KITT LINK's MUTE button cannot reach this drive ({exc}). The Mute answer below still works.")
+        return None
+    return control
+
+
+def _drive(args, site: Optional[Tuple[str, int, float]]) -> int:
+    """One drive. ``site`` is (port, baud, timeout) for a live drive, or None for --simulate."""
+    live = site is not None
+    plan = DRIVE_PLAN
+    note = "" if live else " (Simulated.)"
+    _banner(plan, site)
     saved, problem = km.read_state(getattr(args, "mute_state", km.STATE_FILE))
     mute_saved = None if problem else saved.muted
+    control = _open_control(site)
     try:
-        names, mute = drive_preflight(lambda prompt, default="": input(prompt), print, name=args.name,
-                                      mute_saved=mute_saved)
-    except (sl.Aborted, KeyboardInterrupt, EOFError) as exc:
-        print(f"\nCancelled before the drive started: {exc or 'Ctrl-C'}. Nothing was sent.")
-        return 1
+        try:
+            names, mute = drive_preflight(lambda prompt, default="": input(prompt), print, name=args.name,
+                                          mute_saved=mute_saved)
+        except (sl.Aborted, KeyboardInterrupt, EOFError) as exc:
+            print(f"\nCancelled before the drive started: {exc or 'Ctrl-C'}. Nothing was opened or sent.")
+            return 1
+        if control is not None:
+            control.poll()          # the typed answer replaces any MUTE press made before it
+            try:
+                km.write_state(mute, f"supervised drive ({names[0]})", args.mute_state)
+            except OSError as exc:
+                print(f"Note: the MUTE setting was not saved ({exc}).")
 
-    out = OutputQueue(sys.stdout)
-    out.start()
+        out = OutputQueue(sys.stdout)
+        out.start()
 
-    def ask(prompt: str, default: str = "") -> str:
-        out.wait_written(2.0)            # show what came before the question first
-        return input(prompt)
+        def ask(prompt: str, default: str = "") -> str:
+            out.wait_written(2.0)            # show what came before the question first
+            return input(prompt)
 
-    transport = FakeCSB1(plan.commands)    # simulation: in-process, nothing is opened
-    fd = sys.stdin.fileno()
-    terminal = TerminalMode(fd)
-    watchdog = StallWatchdog()
-    drive = SupervisedDrive(transport, ask=ask, say=out.say, status=out.status, keys=TerminalKeys(fd),
-                            terminal=terminal, watchdog=watchdog, mute=mute, plan=plan)
-    result, code = "error", 2
-    began = time.monotonic()
-    try:
-        result = drive.run()
-        code = 0 if result.startswith("completed") else 2
-    except sl.Aborted as exc:
-        result, code = f"stopped: {exc}", 1
-        out.say(f"Drive stopped: {exc}.")
-    except (KeyboardInterrupt, EOFError, sl.Hangup) as exc:
-        if watchdog.fired:
-            result, code = f"stopped: the drive loop stalled for {STALL_LIMIT_S:.0f} s", 2
-            out.say(f"\nStopped: the drive loop stalled for {STALL_LIMIT_S:.0f} s.")
+        if live:
+            transport = live_transport(*site)
         else:
-            result, code = f"stopped by operator ({type(exc).__name__}{': ' + str(exc) if str(exc) else ''})", 1
-            out.say("\nStopped by the operator.")
-    except (dcc.TransportError, OSError) as exc:
-        result, code = f"error: {exc}", 2
-        out.say(f"Link error: {exc}.")
-    finally:
-        watchdog.stop()
+            transport = FakeCSB1(plan.commands)    # simulation: in-process, nothing is opened
+        fd = sys.stdin.fileno()
+        terminal = TerminalMode(fd)
+        watchdog = StallWatchdog()
+        drive = SupervisedDrive(transport, ask=ask, say=out.say, status=out.status, keys=TerminalKeys(fd),
+                                terminal=terminal, watchdog=watchdog, mute=mute, control=control, plan=plan)
+        result, code = "error", 2
+        began = time.monotonic()
         try:
-            terminal.restore()
-        except BaseException:
-            pass
-        # The drive log first, then the terminal: a closed window (EIO) or a stalled terminal must not cost
-        # the record of how the drive ended. The last lines go through the queue, which never blocks.
-        final = ""
-        if drive.opened:
-            if drive.stop_ok and drive.power_off_confirmed:
-                final = "The CSB1 confirmed track power is off. (Simulated.)"
+            result = drive.run()
+            code = 0 if result.startswith("completed") else 2
+        except sl.Aborted as exc:
+            result, code = f"stopped: {exc}", 1
+            out.say(f"Drive stopped: {exc}.")
+        except (KeyboardInterrupt, EOFError, sl.Hangup) as exc:
+            if watchdog.fired:
+                result, code = f"stopped: the drive loop stalled for {STALL_LIMIT_S:.0f} s", 2
+                out.say(f"\nStopped: the drive loop stalled for {STALL_LIMIT_S:.0f} s.")
             else:
-                result += "; stop not confirmed"
+                result, code = f"stopped by operator ({type(exc).__name__}{': ' + str(exc) if str(exc) else ''})", 1
+                out.say("\nStopped by the operator.")
+        except (dcc.TransportError, OSError) as exc:
+            result, code = f"error: {exc}", 2
+            out.say(f"Link error: {exc}.")
+        finally:
+            watchdog.stop()
+            try:
+                terminal.restore()
+            except BaseException:
+                pass
+            # The drive log first, then the terminal: a closed window (EIO) or a stalled terminal must not cost
+            # the record of how the drive ended. The last lines go through the queue, which never blocks.
+            final = ""
+            if drive.opened:
+                if drive.stop_ok and drive.power_off_confirmed:
+                    final = f"The CSB1 confirmed track power is off.{note}"
+                else:
+                    result += "; stop not confirmed"
+                    code = max(code, 2)
+                    final = f"STOP NOT CONFIRMED: pull track power by hand and check the train.{note}"
+            else:
+                final = "The port was not opened; nothing was sent." if live else ""
+            log_path = getattr(args, "drive_log", DEFAULT_LOG)
+            try:
+                append_drive_log(log_path, mode="live" if live else "simulate", names=names, result=result,
+                                 top_step=drive.top_step, duration_s=time.monotonic() - began,
+                                 power_off_confirmed=drive.power_off_confirmed if drive.opened else None)
+            except OSError as exc:
+                out.say(f"Could not write the drive log {log_path}: {exc}.")
                 code = max(code, 2)
-                final = "STOP NOT CONFIRMED: pull track power by hand and check the train. (Simulated.)"
-        log_path = getattr(args, "drive_log", DEFAULT_LOG)
-        try:
-            append_drive_log(log_path, mode="simulate", names=names, result=result, top_step=drive.top_step,
-                             duration_s=time.monotonic() - began,
-                             power_off_confirmed=drive.power_off_confirmed if drive.opened else None)
-        except OSError as exc:
-            out.say(f"Could not write the drive log {log_path}: {exc}.")
-            code = max(code, 2)
-        if final:
-            out.say(final)
-        if out.dropped:
-            out.say(f"Note: {out.dropped} output line(s) were dropped because the terminal was not keeping up.")
-        out.close(1.0)
-    return code
+            if final:
+                out.say(final)
+            if out.dropped:
+                out.say(f"Note: {out.dropped} output line(s) were dropped because the terminal was not keeping up.")
+            out.close(1.0)
+        return code
+    finally:
+        if control is not None:
+            control.close()
