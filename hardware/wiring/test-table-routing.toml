@@ -40,7 +40,7 @@ notes = [
     "Owner 2026-12-12: the central control occupies the inside of the test table on the west curve.",
     "Central Control Enclosure's draft (2026-12-12): 494 x 287 mm with the annex, long side east-west, east edge where",
     "T1/T4 start, centred north-south on the curve centre, front (sign, status lights) facing south. Not confirmed by the owner.",
-    "Inside: Pi 5, 2 USB hubs, Mega + sensor shield, Mini Maestro 12, EX-CSB1, PSUs and power bar. EPICAC, the Pi temp",
+    "Inside: Pi 5, 2 USB hubs, Mega + sensor shield, PCA9685 servo board (Mega I2C), DCC input board (optocoupler), EX-CSB1, PSUs and power bar. EPICAC, the Pi temp",
     "bar and the track-power lamp are on its tower front: no table wiring for them.",
 ]
 
@@ -105,7 +105,7 @@ clip = "LOGIC (blue clip)"
 
 [[groups]]
 id = "servo"
-title = "Servo leads (Mini Maestro)"
+title = "Servo leads (PCA9685 on the Mega)"
 draw = "#D68910"
 net = "dc"
 clip = "SERVO (orange clip)"
@@ -300,7 +300,7 @@ notes = ["Crosses DCC-S at a right angle."]
 id = "S-SPINE"
 group = "servo"
 title = "Servo spine"
-from = "enclosure rear downspout X-REAR-360 (Mini Maestro)"
+from = "enclosure rear downspout X-REAR-360 (PCA9685 servo board)"
 to = "east turnouts"
 path = [[21.72, 16.68], [21.72, 14], [67, 14]]
 status = "placeholder"
@@ -390,12 +390,6 @@ title = "Pi to Arduino Mega (/dev/ttyACM0): power and data today, data only afte
 status = "placeholder"
 
 [[inside]]
-id = "U-MAESTRO"
-group = "usb"
-title = "Pi to Mini Maestro 12 (optional once its startup script runs)"
-status = "placeholder"
-
-[[inside]]
 id = "F-FAN"
 group = "lvdc"
 title = "12 V enclosure fan"
@@ -413,10 +407,10 @@ notes = ["Owner go-ahead 2026-12-12: every Arduino gets its own supply, on the s
 [[inside]]
 id = "P-5V"
 group = "lvdc"
-title = "5 V supply for the servos (Maestro's corner servo header) and the LED driver boards"
+title = "5 V supply for the PCA9685 servo and LED driver boards (their V+ terminal)"
 status = "placeholder"
 notes = ["Owner 2026-12-12: the LED driver boards and the servos get their own 5 V supply, not the Mega's regulator.",
-         "Supply rating and gauge not known yet. Grounds common with the Mega and the Maestro."]
+         "Supply rating and gauge not known yet. Grounds common with the Mega."]
 
 [[inside]]
 id = "D-STRIP"

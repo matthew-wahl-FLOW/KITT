@@ -22,7 +22,7 @@ inside the test table on the west curve.
 | B1's BD20 is not wired right now | owner, 2026-12-11 | known |
 | B5 shorts with T3/T4 closed, B6 with T3/T4 thrown | owner, reported 2026-12-10/11 | not confirmed fixed |
 | One Mega 2560 holds every sensor and light | owner rule | known |
-| Mini Maestro 12 drives the turnout servos | owner | known; location, servo model and supply not known |
+| Turnout servos run from a PCA9685 on the Mega's I2C (Mini Maestro dropped) | owner, 2026-12-12 | known; breakout model, servo model and supply not known |
 | Control enclosure inside the west curve | owner, 2026-12-12 | known; size and position not known |
 | HO, 22" radius curves | owner, 2026-12-09 | known |
 | Table size 4' x 8', 16 gaps, prog track at table centre | the plan only | **not known** |
@@ -66,8 +66,8 @@ Groups, each in its own labelled clip or channel: **DCC** (red), **logic** (blue
 8. **Board power** (owner go-ahead, 2026-12-12). Every Arduino gets its own supply, on the same power bar as
    the CSB1's: the Mega's feeds its barrel/VIN or 5 V input (`P-MEGA`; the owner confirms which and the
    supply before buying). USB to the Mega becomes data only once the swap is done; until then it is still
-   power and data. The swap is a hardware step that needs the owner's yes. The servos (at the Maestro's
-   servo header) and the LED driver boards share their own 5 V supply (`P-5V`), never the Mega's regulator.
+   power and data. The swap is a hardware step that needs the owner's yes. The PCA9685 servo and LED
+   driver boards share their own 5 V supply on their V+ terminal (`P-5V`), never the Mega's regulator.
    These runs stay inside the enclosure, with the other low-voltage power, apart from DCC.
 
 The checks use Cirkitt's own gauge table and thresholds (`cirkitt_wire`, `cirkitt_wirechecks`). Where a
@@ -93,7 +93,7 @@ References, not choices:
    and where the power outlet is (which side power enters).
 3. **Turnout make and model** (live/power-routing frog or insulated frog).
 4. **Wire on hand**: a photo of the spools or labels (gauge, colour).
-5. **Servo model and the Maestro's servo supply voltage**, if the Turnout Servos session doesn't have them.
+5. **Servo model and which PCA9685 breakout**, if the Turnout Servos session doesn't have them.
 6. Is the 1 ft programming track on this table?
 7. **BD20s and a DCC strip in the enclosure's spare bay:** yes or no. If yes, the BD20's size (a photo
    with a ruler) so the enclosure can fit six.
