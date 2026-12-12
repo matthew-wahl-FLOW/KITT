@@ -163,6 +163,99 @@ part_choice = "PCA9685 16-channel PWM board"
 on_hold = "owner 2026-12-10: lights for block status are not included for now"
 
 [[items]]
+id = "pca9685_sig1"
+title = "PCA9685 turnout-signal LED driver sig1 (0x48): T1"
+kind = "board"
+board = "mega"
+stage = "planned"
+i2c = ["0x48"]
+pins = [
+    { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
+    { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
+    { board = "mega", pin = "A13", role = "digital-out", item_pin = "OE", assigned = "proposed", label = "OE, shared by sig1-sig4" },
+]
+notes = [
+    "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T1, 9-15 spare.",
+    "A13 drives OE on all four sig boards, with a pull-up, so the lights go dark if the Mega resets (fail-dark).",
+    "? Board not chosen: its own OE pull-down and output resistors decide the pull-up value.",
+    "Firmware: turn All Call (0x70) off if a TCA9548A or anything else at 0x70 is ever added.",
+]
+part_choice = "PCA9685 16-channel PWM board"
+confirm = [
+    "Turnout stop lights: does KITT have PCA9685 boards (four needed), and which board?",
+    "Turnout stop lights: are the light meanings in docs/turnout-signals.md section 2 OK?",
+]
+
+[[items]]
+id = "pca9685_sig2"
+title = "PCA9685 turnout-signal LED driver sig2 (0x49): T2"
+kind = "board"
+board = "mega"
+stage = "planned"
+i2c = ["0x49"]
+pins = [
+    { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
+    { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
+]
+notes = [
+    "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T2, 9-15 spare.",
+    "OE comes from A13 (listed on pca9685_sig1), shared by all four sig boards.",
+    "? Board not chosen: its own OE pull-down and output resistors decide the pull-up value.",
+    "Firmware: turn All Call (0x70) off if a TCA9548A or anything else at 0x70 is ever added.",
+]
+part_choice = "PCA9685 16-channel PWM board"
+confirm = [
+    "Turnout stop lights: does KITT have PCA9685 boards (four needed), and which board?",
+    "Turnout stop lights: are the light meanings in docs/turnout-signals.md section 2 OK?",
+]
+
+[[items]]
+id = "pca9685_sig3"
+title = "PCA9685 turnout-signal LED driver sig3 (0x4A): T3"
+kind = "board"
+board = "mega"
+stage = "planned"
+i2c = ["0x4A"]
+pins = [
+    { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
+    { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
+]
+notes = [
+    "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T3, 9-15 spare.",
+    "OE comes from A13 (listed on pca9685_sig1), shared by all four sig boards.",
+    "? Board not chosen: its own OE pull-down and output resistors decide the pull-up value.",
+    "Firmware: turn All Call (0x70) off if a TCA9548A or anything else at 0x70 is ever added.",
+]
+part_choice = "PCA9685 16-channel PWM board"
+confirm = [
+    "Turnout stop lights: does KITT have PCA9685 boards (four needed), and which board?",
+    "Turnout stop lights: are the light meanings in docs/turnout-signals.md section 2 OK?",
+]
+
+[[items]]
+id = "pca9685_sig4"
+title = "PCA9685 turnout-signal LED driver sig4 (0x4B): T4"
+kind = "board"
+board = "mega"
+stage = "planned"
+i2c = ["0x4B"]
+pins = [
+    { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
+    { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
+]
+notes = [
+    "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T4, 9-15 spare.",
+    "OE comes from A13 (listed on pca9685_sig1), shared by all four sig boards.",
+    "? Board not chosen: its own OE pull-down and output resistors decide the pull-up value.",
+    "Firmware: turn All Call (0x70) off if a TCA9548A or anything else at 0x70 is ever added.",
+]
+part_choice = "PCA9685 16-channel PWM board"
+confirm = [
+    "Turnout stop lights: does KITT have PCA9685 boards (four needed), and which board?",
+    "Turnout stop lights: are the light meanings in docs/turnout-signals.md section 2 OK?",
+]
+
+[[items]]
 id = "esp32_nodes"
 title = "ESP32 subsystem controllers (lift, fridge, elevator)"
 kind = "controller"
@@ -807,3 +900,244 @@ qty = 24
 stage = "planned"
 notes = ["Driven by the PCA9685s, so no Mega pins of their own. ? Owner 2026-12-10: not included for now."]
 on_hold = "owner 2026-12-10: lights for block status are not included for now"
+
+[[items]]
+id = "turnout_signal_t1_p"
+title = "Turnout stop light T1, points head, CW into B3/B4 (R/Y/G, common anode)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [
+    { board = "pca9685", pin = "CH0", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "R", assigned = "proposed" },
+    { board = "pca9685", pin = "CH1", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "Y", assigned = "proposed" },
+    { board = "pca9685", pin = "CH2", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "G", assigned = "proposed" },
+]
+notes = [
+    "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
+    "Tags (docs/turnout-signals.md): L-B3-B4-T1-CW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
+]
+confirm = [
+    "Turnout stop lights: photo of the LED box (B073QMYKDM): 3 or 5 mm, and the resistor value?",
+    "Turnout stop lights: is the look in hardware/3d/turnout-signal/renders OK, with green, yellow, red top to bottom?",
+]
+[[items]]
+id = "turnout_signal_t1_m"
+title = "Turnout stop light T1, main head, CCW from B3 (R/Y/G, common anode)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [
+    { board = "pca9685", pin = "CH3", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "R", assigned = "proposed" },
+    { board = "pca9685", pin = "CH4", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "Y", assigned = "proposed" },
+    { board = "pca9685", pin = "CH5", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "G", assigned = "proposed" },
+]
+notes = [
+    "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
+    "Tags (docs/turnout-signals.md): L-B3-T1-CCW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
+]
+confirm = [
+    "Turnout stop lights: photo of the LED box (B073QMYKDM): 3 or 5 mm, and the resistor value?",
+    "Turnout stop lights: is the look in hardware/3d/turnout-signal/renders OK, with green, yellow, red top to bottom?",
+]
+[[items]]
+id = "turnout_signal_t1_s"
+title = "Turnout stop light T1, siding head, CCW from B4 (R/Y/G, common anode)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [
+    { board = "pca9685", pin = "CH6", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "R", assigned = "proposed" },
+    { board = "pca9685", pin = "CH7", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "Y", assigned = "proposed" },
+    { board = "pca9685", pin = "CH8", role = "pwm-channel", driver = "pca9685_sig1", item_pin = "G", assigned = "proposed" },
+]
+notes = [
+    "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
+    "Tags (docs/turnout-signals.md): L-B4-T1-CCW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
+]
+confirm = [
+    "Turnout stop lights: photo of the LED box (B073QMYKDM): 3 or 5 mm, and the resistor value?",
+    "Turnout stop lights: is the look in hardware/3d/turnout-signal/renders OK, with green, yellow, red top to bottom?",
+]
+[[items]]
+id = "turnout_signal_t2_p"
+title = "Turnout stop light T2, points head, CCW into B3/B4 (R/Y/G, common anode)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [
+    { board = "pca9685", pin = "CH0", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "R", assigned = "proposed" },
+    { board = "pca9685", pin = "CH1", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "Y", assigned = "proposed" },
+    { board = "pca9685", pin = "CH2", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "G", assigned = "proposed" },
+]
+notes = [
+    "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
+    "Tags (docs/turnout-signals.md): L-B3-B4-T2-CCW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
+]
+confirm = [
+    "Turnout stop lights: photo of the LED box (B073QMYKDM): 3 or 5 mm, and the resistor value?",
+    "Turnout stop lights: is the look in hardware/3d/turnout-signal/renders OK, with green, yellow, red top to bottom?",
+]
+[[items]]
+id = "turnout_signal_t2_m"
+title = "Turnout stop light T2, main head, CW from B3 (R/Y/G, common anode)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [
+    { board = "pca9685", pin = "CH3", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "R", assigned = "proposed" },
+    { board = "pca9685", pin = "CH4", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "Y", assigned = "proposed" },
+    { board = "pca9685", pin = "CH5", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "G", assigned = "proposed" },
+]
+notes = [
+    "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
+    "Tags (docs/turnout-signals.md): L-B3-T2-CW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
+]
+confirm = [
+    "Turnout stop lights: photo of the LED box (B073QMYKDM): 3 or 5 mm, and the resistor value?",
+    "Turnout stop lights: is the look in hardware/3d/turnout-signal/renders OK, with green, yellow, red top to bottom?",
+]
+[[items]]
+id = "turnout_signal_t2_s"
+title = "Turnout stop light T2, siding head, CW from B4 (R/Y/G, common anode)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [
+    { board = "pca9685", pin = "CH6", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "R", assigned = "proposed" },
+    { board = "pca9685", pin = "CH7", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "Y", assigned = "proposed" },
+    { board = "pca9685", pin = "CH8", role = "pwm-channel", driver = "pca9685_sig2", item_pin = "G", assigned = "proposed" },
+]
+notes = [
+    "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
+    "Tags (docs/turnout-signals.md): L-B4-T2-CW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
+]
+confirm = [
+    "Turnout stop lights: photo of the LED box (B073QMYKDM): 3 or 5 mm, and the resistor value?",
+    "Turnout stop lights: is the look in hardware/3d/turnout-signal/renders OK, with green, yellow, red top to bottom?",
+]
+[[items]]
+id = "turnout_signal_t3_p"
+title = "Turnout stop light T3, points head, CW into B5/B6 (R/Y/G, common anode)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [
+    { board = "pca9685", pin = "CH0", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "R", assigned = "proposed" },
+    { board = "pca9685", pin = "CH1", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "Y", assigned = "proposed" },
+    { board = "pca9685", pin = "CH2", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "G", assigned = "proposed" },
+]
+notes = [
+    "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
+    "Tags (docs/turnout-signals.md): L-B5-B6-T3-CW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
+]
+confirm = [
+    "Turnout stop lights: photo of the LED box (B073QMYKDM): 3 or 5 mm, and the resistor value?",
+    "Turnout stop lights: is the look in hardware/3d/turnout-signal/renders OK, with green, yellow, red top to bottom?",
+]
+[[items]]
+id = "turnout_signal_t3_m"
+title = "Turnout stop light T3, main head, CCW from B5 (R/Y/G, common anode)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [
+    { board = "pca9685", pin = "CH3", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "R", assigned = "proposed" },
+    { board = "pca9685", pin = "CH4", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "Y", assigned = "proposed" },
+    { board = "pca9685", pin = "CH5", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "G", assigned = "proposed" },
+]
+notes = [
+    "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
+    "Tags (docs/turnout-signals.md): L-B5-T3-CCW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
+]
+confirm = [
+    "Turnout stop lights: photo of the LED box (B073QMYKDM): 3 or 5 mm, and the resistor value?",
+    "Turnout stop lights: is the look in hardware/3d/turnout-signal/renders OK, with green, yellow, red top to bottom?",
+]
+[[items]]
+id = "turnout_signal_t3_s"
+title = "Turnout stop light T3, siding head, CCW from B6 (R/Y/G, common anode)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [
+    { board = "pca9685", pin = "CH6", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "R", assigned = "proposed" },
+    { board = "pca9685", pin = "CH7", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "Y", assigned = "proposed" },
+    { board = "pca9685", pin = "CH8", role = "pwm-channel", driver = "pca9685_sig3", item_pin = "G", assigned = "proposed" },
+]
+notes = [
+    "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
+    "Tags (docs/turnout-signals.md): L-B6-T3-CCW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
+]
+confirm = [
+    "Turnout stop lights: photo of the LED box (B073QMYKDM): 3 or 5 mm, and the resistor value?",
+    "Turnout stop lights: is the look in hardware/3d/turnout-signal/renders OK, with green, yellow, red top to bottom?",
+]
+[[items]]
+id = "turnout_signal_t4_p"
+title = "Turnout stop light T4, points head, CCW into B5/B6 (R/Y/G, common anode)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [
+    { board = "pca9685", pin = "CH0", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "R", assigned = "proposed" },
+    { board = "pca9685", pin = "CH1", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "Y", assigned = "proposed" },
+    { board = "pca9685", pin = "CH2", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "G", assigned = "proposed" },
+]
+notes = [
+    "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
+    "Tags (docs/turnout-signals.md): L-B5-B6-T4-CCW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
+]
+confirm = [
+    "Turnout stop lights: photo of the LED box (B073QMYKDM): 3 or 5 mm, and the resistor value?",
+    "Turnout stop lights: is the look in hardware/3d/turnout-signal/renders OK, with green, yellow, red top to bottom?",
+]
+[[items]]
+id = "turnout_signal_t4_m"
+title = "Turnout stop light T4, main head, CW from B5 (R/Y/G, common anode)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [
+    { board = "pca9685", pin = "CH3", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "R", assigned = "proposed" },
+    { board = "pca9685", pin = "CH4", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "Y", assigned = "proposed" },
+    { board = "pca9685", pin = "CH5", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "G", assigned = "proposed" },
+]
+notes = [
+    "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
+    "Tags (docs/turnout-signals.md): L-B5-T4-CW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
+]
+confirm = [
+    "Turnout stop lights: photo of the LED box (B073QMYKDM): 3 or 5 mm, and the resistor value?",
+    "Turnout stop lights: is the look in hardware/3d/turnout-signal/renders OK, with green, yellow, red top to bottom?",
+]
+[[items]]
+id = "turnout_signal_t4_s"
+title = "Turnout stop light T4, siding head, CW from B6 (R/Y/G, common anode)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [
+    { board = "pca9685", pin = "CH6", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "R", assigned = "proposed" },
+    { board = "pca9685", pin = "CH7", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "Y", assigned = "proposed" },
+    { board = "pca9685", pin = "CH8", role = "pwm-channel", driver = "pca9685_sig4", item_pin = "G", assigned = "proposed" },
+]
+notes = [
+    "Printed signal: hardware/3d/turnout-signal, one per turnout with heads P, main and siding on one 2x5 plug.",
+    "Tags (docs/turnout-signals.md): L-B6-T4-CW-G-01, -Y-01, -R-01 (Y and R letters wait for the owner).",
+    "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM).",
+]
+confirm = [
+    "Turnout stop lights: photo of the LED box (B073QMYKDM): 3 or 5 mm, and the resistor value?",
+    "Turnout stop lights: is the look in hardware/3d/turnout-signal/renders OK, with green, yellow, red top to bottom?",
+]

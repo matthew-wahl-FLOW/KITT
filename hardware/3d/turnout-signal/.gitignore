@@ -1,0 +1,4 @@
+# The repository ignores *.stl and *.png (top-level .gitignore). The turnout signal ships
+# its printable STLs and preview renders, so they are kept here. Rebuild with ./build.sh.
+!stl/**/*.stl
+!renders/*.png
