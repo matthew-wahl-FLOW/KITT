@@ -34,8 +34,8 @@ CW/CCW as in `occupancy.toml` (seen from above, north up): CW runs T1, B3/B4, T2
 
 Each LED gets a tag in the owner's pattern `L-<blocks>-<turnout>-<CW|CCW>-<colour>-<nn>` (Equipment Tags, 2026-12-12).
 The head P tags below are final (blocks = the blocks the move enters; directions confirmed by Equipment Tags), except
-that only `G` came from the owner: the `Y` and `R` colour letters wait for the owner's OK. Head M and S tags wait for
-Equipment Tags' rule for the leg heads.
+that only `G` came from the owner: the `Y` and `R` colour letters wait for the owner's OK. Heads M and S name the one
+leg they guard (Equipment Tags, from the owner's answer, 2026-12-12).
 
 | Head | Green | Yellow | Red |
 |---|---|---|---|
@@ -43,7 +43,14 @@ Equipment Tags' rule for the leg heads.
 | T2 P (CCW, into B3/B4) | `L-B3-B4-T2-CCW-G-01` | `L-B3-B4-T2-CCW-Y-01` | `L-B3-B4-T2-CCW-R-01` |
 | T3 P (CW, into B5/B6) | `L-B5-B6-T3-CW-G-01` | `L-B5-B6-T3-CW-Y-01` | `L-B5-B6-T3-CW-R-01` |
 | T4 P (CCW, into B5/B6) | `L-B5-B6-T4-CCW-G-01` | `L-B5-B6-T4-CCW-Y-01` | `L-B5-B6-T4-CCW-R-01` |
-| T1-T4 M and S | TBC | TBC | TBC |
+| T1 M (CCW, B3 into the trunk) | `L-B3-T1-CCW-G-01` | `L-B3-T1-CCW-Y-01` | `L-B3-T1-CCW-R-01` |
+| T1 S (CCW, B4 into the trunk) | `L-B4-T1-CCW-G-01` | `L-B4-T1-CCW-Y-01` | `L-B4-T1-CCW-R-01` |
+| T2 M (CW, B3 into the trunk) | `L-B3-T2-CW-G-01` | `L-B3-T2-CW-Y-01` | `L-B3-T2-CW-R-01` |
+| T2 S (CW, B4 into the trunk) | `L-B4-T2-CW-G-01` | `L-B4-T2-CW-Y-01` | `L-B4-T2-CW-R-01` |
+| T3 M (CCW, B5 into the trunk) | `L-B5-T3-CCW-G-01` | `L-B5-T3-CCW-Y-01` | `L-B5-T3-CCW-R-01` |
+| T3 S (CCW, B6 into the trunk) | `L-B6-T3-CCW-G-01` | `L-B6-T3-CCW-Y-01` | `L-B6-T3-CCW-R-01` |
+| T4 M (CW, B5 into the trunk) | `L-B5-T4-CW-G-01` | `L-B5-T4-CW-Y-01` | `L-B5-T4-CW-R-01` |
+| T4 S (CW, B6 into the trunk) | `L-B6-T4-CW-G-01` | `L-B6-T4-CW-Y-01` | `L-B6-T4-CW-R-01` |
 
 ## 2. Proposed aspects
 
