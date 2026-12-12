@@ -35,13 +35,12 @@ from services.pi_services import kitt_inventory as ki
 from services.pi_services import cirkitt_model as cm
 from services.pi_services import cirkitt_scene as cs
 from services.pi_services import cirkitt_scope as cscope
+from services.pi_services import cirkitt_test_gui as ctg
 from services.pi_services import cirkitt_wirechecks as wc
 from services.pi_services import link_admin as lad
 from services.pi_services import link_system as ls
 
 PANELS = ("Design", "Simulate", "Build", "Test", "LIVE")
-LATER = {"Test": "Test (passive commissioning steps) comes in step 9 of docs/cirkitt-designer.md.",
-}
 VERDICT_COLOURS = {cc.FAIL: "#C62828", ce.ERROR: "#C62828", cc.WARN: "#B45309", cc.OK: "#1A7F37",
                    cc.CANNOT: "#5F5F5F", cc.SKIP: "#8A8A8A", ce.INFO: "#8A8A8A"}
 VERDICT_ORDER = {v: i for i, v in enumerate((ce.ERROR, cc.FAIL, cc.WARN, cc.CANNOT, cc.OK, ce.INFO, cc.SKIP))}
@@ -996,10 +995,10 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
 
     export_button.connect("clicked", export)
 
-    for name in ("Test",):
-        later = Gtk.Label(label=LATER[name])
-        later.set_line_wrap(True)
-        panels.append_page(later, Gtk.Label(label=name))
+    # -- Test: passive commissioning (cirkitt_test.py, cirkitt_test_gui.py) --
+    test_panel = ctg.TestPanel(Gtk, model, live_source, pathlib.Path(draft_dir) if draft_dir else None,
+                               lambda: page.get_toplevel())
+    panels.append_page(test_panel.box, Gtk.Label(label="Test"))
 
     # -- LIVE: the wiring coloured by what KITT LINK already hears. READ ONLY (cirkitt_live.py). --
     live_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -1085,6 +1084,7 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
             status.set_text(f"{len(model.wiring.places)} parts, {len(model.wiring.wires)} wires from {files} "
                             f"and {model.system_path.name}.")
         fill_build()
+        test_panel.refresh()                                      # the wiring changed: steps again
         scope_fill_channels()                                     # the wiring changed: new channel lists
         scope_state["result"], scope_state["message"] = None, ""
         scope_draw()
