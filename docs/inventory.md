@@ -101,12 +101,16 @@ channels.
 An item on the Mega's I2C bus lists its 7-bit addresses in `i2c = ["0x40"]` (addresses it uses, or
 holds for boards still to come). The report prints the bus's addresses under the pin map.
 
-The checks, for the Mega 2560:
+Planned hut Megas (the next stage, owner 2026-12-12) use `board = "hut1"` ... `"hut6"`. Each hut's pins are
+checked on their own, like hut 0's (`board = "mega"`), and each hut has its own I2C bus, so the same address on two
+huts is fine. The capacity answer is for hut 0, today's one Mega. `--pins --board hut3` prints a hut's pin map.
+
+The checks, for each Mega 2560:
 
 - the same pin used twice (an I2C bus shared by several boards is fine);
 - a pin that cannot do the job: PWM only on D2-D13 and D44-D46, analog only on A0-A15, interrupts
   on D2, D3, D18-D21, hardware serial RX on D19, D17, D15;
-- D0 and D1 (USB serial to the Pi), and the TX pin of a serial port a reader uses (it may only send
+- D0 and D1 (Serial0: USB and the bootloader; never a device or a bus such as RS-485), and the TX pin of a serial port a reader uses (it may only send
   on that port, for example to the Maestro), and the I2C and SPI pins once that bus is in use;
 - a firmware pin that differs from the sketch, and a pin the sketch's READY line names that the
   inventory does not list;

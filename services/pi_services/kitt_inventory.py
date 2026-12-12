@@ -54,6 +54,12 @@ PROCUREMENT = ("to buy", "outstanding", "on hold", "acquired")
 
 KINDS = ("sensor", "light", "servo", "actuator", "controller", "board", "power", "peripheral", "cable")
 BOARDS = ("mega", "csb1", "maestro", "pi", "none", "?")
+HUT_BOARD = re.compile(r"hut[1-9][0-9]?")   # hut1, hut2 ...: a planned hut's own Mega 2560 (next stage)
+
+
+def is_mega_board(board: str) -> bool:
+    """The hut-0 Mega ("mega") or a planned hut's Mega ("hut1" ...): both are Mega 2560s."""
+    return board == "mega" or bool(HUT_BOARD.fullmatch(board))
 ROLES = ("digital-in", "digital-out", "pwm", "analog-in", "serial-rx", "serial-tx", "i2c-sda", "i2c-scl",
          "spi-miso", "spi-mosi", "spi-sck", "spi-ss", "interrupt", "servo", "vpin")
 ASSIGNED = ("firmware", "proposed")
@@ -177,9 +183,11 @@ def _choice(raw: dict, key: str, where: str, allowed: Sequence[str], default: Op
 def _pin(raw: dict, item: str, where: str) -> PinUse:
     if not isinstance(raw, dict):
         raise InventoryError(f"{where}: each pin is a table")
-    board = _choice(raw, "board", where, ("mega", "csb1", "maestro", "pi"))
+    board = _text(raw, "board", where)
+    if not (is_mega_board(board) or board in ("csb1", "maestro", "pi")):
+        raise InventoryError(f"{where}: board {board!r} is not one of mega, hut1..hut99, csb1, maestro, pi")
     pin = _text(raw, "pin", where)
-    if board == "mega" and pin not in MEGA_PINS:
+    if is_mega_board(board) and pin not in MEGA_PINS:
         raise InventoryError(f"{where}: {pin!r} is not a Mega 2560 pin (D0-D53, A0-A15)")
     assigned = _choice(raw, "assigned", where, ASSIGNED)
     firmware = _text(raw, "firmware", where, "")
@@ -201,6 +209,13 @@ def _date(raw: dict, where: str) -> str:
         except ValueError as exc:
             raise InventoryError(f"{where}: stage_date {value!r} is not YYYY-MM-DD") from exc
     return value
+
+
+def _item_board(raw: dict, where: str) -> str:
+    board = _text(raw, "board", where, "?")
+    if board not in BOARDS and not HUT_BOARD.fullmatch(board):
+        raise InventoryError(f"{where}: board {board!r} is not one of {', '.join(BOARDS)} or hut1..hut99")
+    return board
 
 
 def _item(raw: dict, where: str) -> Item:
@@ -245,7 +260,7 @@ def _item(raw: dict, where: str) -> Item:
     if draw is not None and (not isinstance(draw, (int, float)) or isinstance(draw, bool) or draw <= 0):
         raise InventoryError(f"{where}: draw_ma must be a number above 0")
     return Item(id=ident, title=_text(raw, "title", where), kind=_choice(raw, "kind", where, KINDS),
-                stage=_choice(raw, "stage", where, STAGES), board=_choice(raw, "board", where, BOARDS, "?"),
+                stage=_choice(raw, "stage", where, STAGES), board=_item_board(raw, where),
                 qty=qty, device=_text(raw, "device", where, ""), place=_text(raw, "place", where, ""),
                 part=_text(raw, "part", where, ""), stage_date=_date(raw, where),
                 evidence=_text(raw, "evidence", where, ""), pins=pins, needs=tuple(needs),
@@ -303,8 +318,14 @@ def ready_pins(sketch_text: str) -> List[str]:
 
 # ---- checks -------------------------------------------------------------------------------------
 
-def mega_uses(inv: Inventory) -> List[PinUse]:
-    return [p for item in inv.items for p in item.pins if p.board == "mega"]
+def mega_uses(inv: Inventory, board: str = "mega") -> List[PinUse]:
+    return [p for item in inv.items for p in item.pins if p.board == board]
+
+
+def mega_boards(inv: Inventory) -> List[str]:
+    """Every Mega with pins in the inventory: "mega" (hut 0, now) first, then the planned huts."""
+    boards = {p.board for item in inv.items for p in item.pins if is_mega_board(p.board)} | {"mega"}
+    return sorted(boards, key=lambda b: (b != "mega", len(b), b))
 
 
 def _role_problem(use: PinUse) -> Optional[str]:
@@ -335,10 +356,11 @@ def _uart_of(pin: str) -> Optional[int]:
     return None
 
 
-def claimed_pins(inv: Inventory) -> Dict[str, str]:
+def claimed_pins(inv: Inventory, board: str = "mega") -> Dict[str, str]:
     """Mega pins taken by a bus a device uses, though no device is wired to them: why each is taken."""
-    uses = mega_uses(inv)
-    claimed: Dict[str, str] = {"D0": "USB serial RX0 to the Pi", "D1": "USB serial TX0 to the Pi"}
+    uses = mega_uses(inv, board)
+    claimed: Dict[str, str] = {"D0": "USB serial RX0 (Serial0: USB and the bootloader)",
+                               "D1": "USB serial TX0 (Serial0: USB and the bootloader)"}
     for use in uses:
         if use.role in ("serial-rx", "serial-tx"):
             n = _uart_of(use.pin)
@@ -352,6 +374,37 @@ def claimed_pins(inv: Inventory) -> Dict[str, str]:
             for pin in MEGA_SPI.values():
                 claimed.setdefault(pin, f"SPI bus (in use by {use.item})")
     return claimed
+
+
+def _check_mega(inv: Inventory, board: str) -> List[Finding]:
+    """The pin checks for one Mega 2560: "mega" (hut 0) or a planned hut's board."""
+    out: List[Finding] = []
+    where = "" if board == "mega" else f"{board} "
+    uses = mega_uses(inv, board)
+    by_pin: Dict[str, List[PinUse]] = {}
+    for use in uses:
+        by_pin.setdefault(use.pin, []).append(use)
+        problem = _role_problem(use)
+        if problem:
+            out.append(Finding(CONFLICT, f"{use.item}: {use.pin} {problem}, but it is used as {use.role}"))
+        if use.pin in ("D0", "D1"):
+            out.append(Finding(CONFLICT, f"{use.item}: {use.pin} is Serial0 (USB and the bootloader): never wire a device or a bus to it"))
+        if use.pin == MEGA_LED:
+            out.append(Finding(WARN, f"{use.item}: D13 also drives the on-board LED"))
+    for pin, users in by_pin.items():
+        shared_bus = all(u.role in MEGA_I2C for u in users) and len({u.role for u in users}) == 1
+        if len(users) > 1 and not shared_bus:
+            names = ", ".join(f"{u.item} ({u.role})" for u in users)
+            out.append(Finding(CONFLICT, f"{where}{pin} is used twice: {names}"))
+    claimed = claimed_pins(inv, board)
+    for use in uses:
+        why = claimed.get(use.pin)
+        if why and use.pin not in ("D0", "D1"):
+            fits = (use.role in ("serial-rx", "serial-tx") and _uart_of(use.pin) is not None) or \
+                   use.role in MEGA_I2C or use.role in MEGA_SPI
+            if not fits:
+                out.append(Finding(CONFLICT, f"{use.item}: {use.pin} is taken by {why}, but used as {use.role}"))
+    return out
 
 
 def check(inv: Inventory, system: Optional[ls.System] = None, sketch_text: Optional[str] = None) -> List[Finding]:
@@ -378,46 +431,28 @@ def check(inv: Inventory, system: Optional[ls.System] = None, sketch_text: Optio
             if use.board != item.board and item.board != "?":
                 out.append(Finding(WARN, f"{item.id}: pin {use.pin} is on {use.board}, the item says {item.board}"))
 
-    uses = mega_uses(inv)
-    by_pin: Dict[str, List[PinUse]] = {}
-    for use in uses:
-        by_pin.setdefault(use.pin, []).append(use)
-        problem = _role_problem(use)
-        if problem:
-            out.append(Finding(CONFLICT, f"{use.item}: {use.pin} {problem}, but it is used as {use.role}"))
-        if use.pin in ("D0", "D1"):
-            out.append(Finding(CONFLICT, f"{use.item}: {use.pin} is the USB serial line to the Pi"))
-        if use.pin == MEGA_LED:
-            out.append(Finding(WARN, f"{use.item}: D13 also drives the on-board LED"))
-    for pin, users in by_pin.items():
-        shared_bus = all(u.role in MEGA_I2C for u in users) and len({u.role for u in users}) == 1
-        if len(users) > 1 and not shared_bus:
-            names = ", ".join(f"{u.item} ({u.role})" for u in users)
-            out.append(Finding(CONFLICT, f"{pin} is used twice: {names}"))
-    claimed = claimed_pins(inv)
-    for use in uses:
-        why = claimed.get(use.pin)
-        if why and use.pin not in ("D0", "D1"):
-            fits = (use.role in ("serial-rx", "serial-tx") and _uart_of(use.pin) is not None) or \
-                   use.role in MEGA_I2C or use.role in MEGA_SPI
-            if not fits:
-                out.append(Finding(CONFLICT, f"{use.item}: {use.pin} is taken by {why}, but used as {use.role}"))
+    for board in mega_boards(inv):
+        out += _check_mega(inv, board)
 
-    owners: Dict[int, List[str]] = {}
+    owners: Dict[Tuple[str, int], List[str]] = {}      # (the Mega whose bus, address) -> items
     for item in inv.items:
-        for addr in item.i2c:
-            owners.setdefault(addr, []).append(item.id)
-        if item.i2c and not any(p.board == "mega" and p.role in MEGA_I2C for p in item.pins):
+        buses = sorted({p.board for p in item.pins if is_mega_board(p.board) and p.role in MEGA_I2C})
+        if item.i2c and not buses:
             out.append(Finding(ERROR, f"{item.id}: has I2C addresses but claims no Mega I2C pin (D20/D21)"))
-    for addr, ids in sorted(owners.items()):
+        for bus in buses:
+            for addr in item.i2c:
+                owners.setdefault((bus, addr), []).append(item.id)
+    for (bus, addr), ids in sorted(owners.items()):
         if len(ids) > 1:
-            out.append(Finding(CONFLICT, f"I2C address 0x{addr:02X} is used twice: {', '.join(ids)}"))
+            on = "" if bus == "mega" else f" on {bus}"
+            out.append(Finding(CONFLICT, f"I2C address 0x{addr:02X}{on} is used twice: {', '.join(ids)}"))
 
     servos = sum(1 for item in inv.items for p in item.pins if p.board == "maestro") + \
         sum(count for item in inv.items for key, count in item.needs if key == "servo")
     if servos > MAESTRO_CHANNELS:
         out.append(Finding(CONFLICT, f"{servos} servos planned, the Mini Maestro 12 has {MAESTRO_CHANNELS} channels"))
 
+    uses = mega_uses(inv)                 # the sketch is hut 0's (kitt_mega)
     fw = [u for u in uses if u.assigned == "firmware"]
     if sketch_text is None:
         if fw:
@@ -581,14 +616,14 @@ def _pins_text(item: Item) -> str:
     return " ".join(parts) or "-"
 
 
-def pin_map_rows(inv: Inventory) -> List[Tuple[str, str, str]]:
-    """(pin, what the pin can do, what uses it) for every Mega pin."""
+def pin_map_rows(inv: Inventory, board: str = "mega") -> List[Tuple[str, str, str]]:
+    """(pin, what the pin can do, what uses it) for every pin of one Mega ("mega" = hut 0, or "hut1" ...)."""
     users: Dict[str, List[str]] = {}
-    for use in mega_uses(inv):
+    for use in mega_uses(inv, board):
         what = f"{use.item}{' ' + use.label if use.label else ''} ({use.role}"
         what += ", fw " + use.firmware if use.assigned == "firmware" else ", proposed"
         users.setdefault(use.pin, []).append(what + ")")
-    claimed = claimed_pins(inv)
+    claimed = claimed_pins(inv, board)
     rows = []
     for pin in MEGA_PINS:
         caps = []
@@ -730,9 +765,10 @@ def shopping_text(inv: Inventory) -> str:
     return "\n".join(out)
 
 
-def pin_map_text(inv: Inventory) -> str:
-    lines = ["Arduino Mega 2560 pin map:"]
-    for pin, caps, use in pin_map_rows(inv):
+def pin_map_text(inv: Inventory, board: str = "mega") -> str:
+    name = "hut 0 (now)" if board == "mega" else f"{board} (next stage, planned)"
+    lines = [f"Arduino Mega 2560 pin map, {name}:"]
+    for pin, caps, use in pin_map_rows(inv, board):
         lines.append(f"  {pin:4} {caps:18} {use}")
     used = sorted((a, i.id) for i in inv.items for a in i.i2c)
     lines.append("I2C bus (D20/D21) addresses: " + (", ".join(f"0x{a:02X} {ident}" for a, ident in used) or "none"))
@@ -749,6 +785,7 @@ def main(argv=None) -> int:
     parser.add_argument("--system", default=str(ls.DEFAULT_SYSTEM))
     parser.add_argument("--sketch", help="the Mega sketch to check pins against (default: the file's `sketch`)")
     parser.add_argument("--pins", action="store_true", help="print the Mega pin map only")
+    parser.add_argument("--board", default="mega", help="with --pins: which Mega (mega = hut 0, or hut1 ...)")
     parser.add_argument("--shopping", action="store_true",
                         help="print the shopping list: to buy, confirm first, on hold, acquired")
     args = parser.parse_args(argv)
@@ -759,7 +796,10 @@ def main(argv=None) -> int:
         print(f"inventory: {exc}", file=sys.stderr)
         return 2
     if args.pins:
-        print(pin_map_text(inv))
+        if not is_mega_board(args.board):
+            print(f"inventory: --board {args.board!r} is not mega or hut1..hut99", file=sys.stderr)
+            return 2
+        print(pin_map_text(inv, args.board))
         return 0
     if args.shopping:
         print(shopping_text(inv))

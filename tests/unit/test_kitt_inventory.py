@@ -336,6 +336,52 @@ class I2cTests(unittest.TestCase):
         self.assertIn("0x41 pca9685_led2", inv.pin_map_text(data))
 
 
+class HutBoardTests(unittest.TestCase):
+    def hut(self, ident, board, *pins):
+        return item(ident, board=board, pins=[dict(pin(p, role), board=board) for p, role in pins])
+
+    def test_same_pin_on_two_huts_is_fine(self):
+        data = build(self.hut("a", "hut1", ("D22", "digital-out")), self.hut("b", "hut2", ("D22", "digital-out")))
+        self.assertFalse(inv.failed(inv.check(data)), levels(inv.check(data)))
+
+    def test_duplicate_on_one_hut_is_a_conflict(self):
+        data = build(self.hut("a", "hut1", ("D22", "digital-out")), self.hut("b", "hut1", ("D22", "digital-in")))
+        self.assertTrue(any("hut1 D22 is used twice" in f.text for f in inv.check(data)))
+
+    def test_serial0_on_a_hut_is_refused(self):
+        data = build(self.hut("rs485", "hut3", ("D0", "digital-in")))
+        self.assertTrue(any("bootloader" in f.text for f in inv.check(data)))
+
+    def test_hut_pins_do_not_touch_hut0_capacity(self):
+        data = build(self.hut("rs485", "hut1", ("D18", "serial-tx"), ("D19", "serial-rx")))
+        self.assertEqual(inv.capacity(data).used, 0)
+        self.assertIn("rs485", dict((r[0], r[2]) for r in inv.pin_map_rows(data, "hut1"))["D19"])
+
+    def test_same_i2c_address_on_two_huts_is_fine(self):
+        bus = lambda b: [dict(pin("D20", "i2c-sda"), board=b), dict(pin("D21", "i2c-scl"), board=b)]
+        data = build(item("s1", board="hut1", i2c=["0x42"], pins=bus("hut1")),
+                     item("s2", board="hut2", i2c=["0x42"], pins=bus("hut2")))
+        self.assertFalse(inv.failed(inv.check(data)), levels(inv.check(data)))
+        same = build(item("s1", board="hut1", i2c=["0x42"], pins=bus("hut1")),
+                     item("s2", board="hut1", i2c=["0x42"], pins=bus("hut1")))
+        self.assertTrue(any("0x42 on hut1" in f.text for f in inv.check(same)))
+
+    def test_bad_board_names_are_refused(self):
+        with self.assertRaisesRegex(inv.InventoryError, "board"):
+            build(item(board="hut0"))
+        with self.assertRaisesRegex(inv.InventoryError, "board"):
+            build(item(pins=[dict(pin("D22"), board="mega2")]))
+
+    def test_real_file_huts_reserve_rs485_on_serial1(self):
+        data = inv.load()
+        for h in range(1, 7):
+            uses = {u.pin: u.role for u in inv.mega_uses(data, f"hut{h}")}
+            self.assertEqual(uses, {"D18": "serial-tx", "D19": "serial-rx", "D22": "digital-out"})
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(inv.main(["--pins", "--board", "hut3"]), 0)
+        self.assertIn("hut3 (next stage", out.getvalue())
+
+
 class ModelTests(unittest.TestCase):
     def test_tables_cover_every_stage(self):
         self.assertEqual(set(inv.STAGE_LABELS), set(inv.STAGES))
