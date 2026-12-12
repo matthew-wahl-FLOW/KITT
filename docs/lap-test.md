@@ -37,7 +37,7 @@ dispatcher, so all dispatcher rules apply (docs/dispatch-design.md).
 For early testing, before any occupancy sensor exists: one timed lap on the real train, with a
 person watching. It does not use the dispatcher, which stays locked for unattended runs.
 
-To set 6313's speed from the keyboard instead of running the timed lap, see the supervised drive (`docs/supervised-drive.md`).
+To set 6313's or 645's speed from the keyboard instead of running the timed lap, see the supervised drive (`docs/supervised-drive.md`).
 
 ```bash
 python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0 --checked
@@ -173,6 +173,33 @@ Safety is as before: one person on the oval test track, watching the whole lap, 
 emergency stop (Ctrl-C, **■ STOP LAP**, or pulling track power) within reach. Scheduled laps are
 not affected: they stay route 101 with 6313.
 
+## Track-power lamp (`--lamp`)
+
+`--lamp` drives the track-power LEDs on the Arduino Mega during the lap, from the CSB1's main-track
+report (`<p1 MAIN>` / `<p0 MAIN>`). The Mega must run `firmware/arduino/kitt_mega` (the older `mega_io` also
+works), and `mega_feed` must be running: it is the only program that opens the Mega's port, and the lap sends
+its letters to `mega_feed`'s lamp socket (`--lamp-socket`, default `$XDG_RUNTIME_DIR/kitt-mega-lamp.sock`).
+Its letters:
+
+- flashing red: unknown (the default, at power-up, and after the lap);
+- solid green: track power on, no train known to be running;
+- green blinking: track power on, the lap's train known to be running (from the start evidence until the
+  stop sequence's commands have been sent);
+- solid red: track power off.
+
+Nothing is shown as on unless the CSB1 said so.
+
+On the command line it is **off by default**. KITT LINK's Test & routes lap always passes `--lamp`. The
+lap never opens the Mega's port, so the sensors keep reporting during the lap and the Mega is not reset.
+If `mega_feed` is not running, the lap prints a note and runs without the lamp.
+
+The lap repeats its letter every second and `mega_feed` forwards each one. If the lap, `mega_feed` or the
+USB link stops, the Mega's 3-second watchdog shows red flashing. When the lap ends or disconnects,
+`mega_feed` sends red flashing at once.
+
+Code: `services/pi_services/power_lamp.py` (FeedLamp) and `services/pi_services/mega_feed.py` (LampRelay,
+LampServer). Tests: `tests/unit/test_power_lamp.py`, `tests/unit/test_mega_feed.py`.
+
 ## Serial port and track power
 
 **Why opening the port can restart the CSB1.** When a program opens a USB serial port, Linux raises
@@ -221,6 +248,9 @@ after every restart" explicit and keeps it true if a later firmware or config ch
 Not changed here.
 
 ## Flashed build
+
+KITT LINK's firmware check expects the `<iDCC-EX ...>` line recorded here (`CSB1_BUILD` in
+`services/pi_services/link_firmware.py`): after a reflash with a new DCC-EX build, update both.
 
 **Reflashed 2026-12-10 for the 45 s lap** (`LAP_TIME_MS` 30000 -> 45000, nothing else changed). Same
 toolchain, FQBN and `config.h` as below. It uses 459,197 bytes of flash (35%), and the uploader
