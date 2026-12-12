@@ -708,7 +708,8 @@ every block it could reach stays occupied (the result line says so). A refusal k
 with the reason. Each choice is written to the admin audit log first
 (`occupancy_block_confirmed_clear`, `occupancy_train_placed`, `occupancy_unidentified_train_removed`,
 with who, the block, the loco and the direction); if that line cannot be written, nothing changes. If
-admin mode re-locked while the dialog was open, nothing changes. What you record is kept only until
+admin mode re-locked while the dialog was open, nothing changes. A refusal, for either reason, is
+logged as `admin_action_refused` with the reason. What you record is kept only until
 KITT LINK closes (like everything the engine tracks, apart from the HALT latch): after a restart,
 check again. Nothing here sends anything to a board.
 

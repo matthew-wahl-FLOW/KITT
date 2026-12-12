@@ -3503,29 +3503,47 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
 
     halt_ack.connect("clicked", halt_ack_clicked)
 
+    EYE_EVENTS = {EYE_CLEAR: "occupancy_block_confirmed_clear", EYE_PLACE: "occupancy_train_placed",
+                  EYE_DROP: "occupancy_unidentified_train_removed"}
+
+    def eye_refused(event: str, reason: str, **extra) -> None:
+        """A refused check by eye is logged too (docs/permission-modes.md); nothing changed, so not strict."""
+        session.audit("admin_action_refused", action=event, reason=reason, **extra)
+
     def eye_apply(choice) -> Tuple[bool, str]:
-        """Record one check by eye: the audit line first (strict), then the change; else nothing changes."""
+        """Record one check by eye: the audit line first (strict), then the change; else nothing changes.
+        A refusal (admin mode re-locked, or the engine says no) is logged as admin_action_refused."""
+        kind, now = choice[0], clock()
+        event = EYE_EVENTS[kind]
+        detail = ({"block": choice[1]} if kind == EYE_CLEAR else
+                  {"loco": choice[1], "block": choice[2], "direction": choice[3]} if kind == EYE_PLACE else
+                  {"train": choice[1]})
         if occ is None:
             return False, occ_problem or "Occupancy is not tracked."
         if not session.is_admin():          # admin mode re-locked while the dialog was open
+            eye_refused(event, "admin mode is off", **detail)
             return False, "Admin mode is off: nothing was changed. Type sudo on the Console tab."
         session.touch()
-        kind, now = choice[0], clock()
         if kind == EYE_CLEAR:
-            return occ.confirm_clear(choice[1], True, session.user, now, log=lambda rec: session.audit(
-                "occupancy_block_confirmed_clear", strict=True, block=rec.get("block")))[:2]
-        if kind == EYE_PLACE:
-            return occ.place_train(choice[1], choice[2], choice[3] or None, True, session.user, now,
-                                   log=lambda rec: session.audit("occupancy_train_placed", strict=True,
-                                                                 loco=rec.get("loco"), block=rec.get("block"),
-                                                                 direction=rec.get("direction")))[:2]
-        return occ.drop_train(choice[1], True, session.user, now, log=lambda rec: session.audit(
-            "occupancy_unidentified_train_removed", strict=True, train=rec.get("train"), blocks=rec.get("blocks")))[:2]
+            ok, message, _ = occ.confirm_clear(choice[1], True, session.user, now, log=lambda rec: session.audit(
+                event, strict=True, block=rec.get("block")))
+        elif kind == EYE_PLACE:
+            ok, message, _ = occ.place_train(choice[1], choice[2], choice[3] or None, True, session.user, now,
+                                             log=lambda rec: session.audit(event, strict=True, loco=rec.get("loco"),
+                                                                           block=rec.get("block"),
+                                                                           direction=rec.get("direction")))
+        else:
+            ok, message, _ = occ.drop_train(choice[1], True, session.user, now, log=lambda rec: session.audit(
+                event, strict=True, train=rec.get("train"), blocks=rec.get("blocks")))
+        if not ok:
+            eye_refused(event, message, **detail)
+        return ok, message
 
     def eye_clicked(_button) -> None:
         if occ is None:
             return
         if not session.is_admin():
+            session.audit("admin_action_refused", action="occupancy_checked_by_eye", reason="admin mode is off")
             console_write(["Admin mode is off: type sudo on the Console tab."], "admin")
             refresh_occupancy()
             return
