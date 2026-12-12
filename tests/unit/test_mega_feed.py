@@ -438,6 +438,16 @@ class SilentMegaTests(unittest.TestCase):
         self.assertEqual(after, before + 1)
         self.assertEqual(len(self.pulses), mf.RESET_TRIES)   # still no more resets inside the bound
 
+    def test_each_quiet_spell_is_said_once(self) -> None:
+        for _ in range(2):
+            self.clock.now += mf.HOLD_S + 0.1
+            self.relay.tick()
+            self.relay.letter("G")
+            self.relay.letter("G")
+            self.relay.mega_line("OCC B1 CLEAR")     # the quiet spell ends
+        quiet = [e for e in self.tap.events if e[0] == "refused" and "quiet" in e[2]]
+        self.assertEqual(len(quiet), 2)
+
     def test_letters_are_held_before_the_reset_while_the_mega_is_quiet(self) -> None:
         """At HOLD_S without a line no lamp letter is sent, so none is in flight when DTR drops."""
         self.relay.letter("G")
@@ -451,18 +461,44 @@ class SilentMegaTests(unittest.TestCase):
         self.relay.letter("G")
         self.assertEqual(self.mega.line(), "G")
 
-    def test_normal_reporting_after_ready_clears_the_count(self) -> None:
+    def test_resets_older_than_the_window_stop_counting(self) -> None:
         for _ in range(mf.RESET_TRIES):
             self.clock.now += mf.SILENT_S + 0.5
             self.relay.tick()
             self.relay.mega_line(HELLO)
-        for _ in range(int(mf.STABLE_S) + 2):         # reporting every second for a while
+        for _ in range(int(mf.RESET_WINDOW_S) + 2):  # reporting every second for over a minute
             self.clock.now += 1.0
             self.relay.mega_line("OCC B1 CLEAR")
             self.relay.tick()
         self.clock.now += mf.SILENT_S + 0.5
         self.relay.tick()
         self.assertEqual(len(self.pulses), mf.RESET_TRIES + 1)
+
+    def test_a_mega_that_hangs_12_s_after_each_start_is_bounded(self) -> None:
+        """Stable reporting (READY + 10 s) must not wipe the window: at most 3 resets in any 60 s, then the
+        give-up note."""
+        pulse_times = []
+        relay = mf.LampRelay(self.tap, clock=self.clock, hello_wait_s=30,
+                             pulse_fn=lambda fd: pulse_times.append(self.clock.now))
+        relay.port_open(self.mega.fd)
+        relay.mega_line(HELLO)
+        end = self.clock.now + 300
+        while self.clock.now < end:
+            for _ in range(12):                      # reports for 12 s, then hangs
+                self.clock.now += 1.0
+                relay.mega_line("OCC B1 CLEAR")
+                relay.tick()
+            for _ in range(8):                       # silent; reset (if allowed) brings READY back
+                self.clock.now += 0.5
+                if relay.tick():
+                    self.clock.now += 1.0
+                    relay.mega_line(HELLO)
+                    break
+        relay.port_closed()
+        for t in pulse_times:
+            self.assertLessEqual(len([u for u in pulse_times if t <= u < t + mf.RESET_WINDOW_S]), mf.RESET_TRIES)
+        self.assertGreater(len(pulse_times), 0)
+        self.assertTrue(any("did not keep running" in e[2] for e in self.downs()))
 
     def test_a_mega_talking_without_ready_after_a_reset_is_asked_not_reset(self) -> None:
         """The READY can be lost glued to a half line; a Mega sending well-formed lines is running."""

@@ -24,7 +24,8 @@ a reset without a READY (the READY was lost in a half-read line), it is asked ``
 then at most every 10 s) rather than reset again. Each reset follows at least 3 s of silence (10 s after a
 reset that brought no READY), and there are at most 3 in any 60 s; then mega_feed gives up and says so (again
 for each new silence after a READY). Only a READY ends the hold: the older mega_io answers ``?`` with a bare
-ERR, which does not. The count clears after a READY and 10 s of normal reporting. The lap repeats its letter every second; mega_feed forwards each one,
+ERR, which does not. A reset stops counting 60 s after it was sent; a READY and 10 s of normal reporting end a
+give-up. The lap repeats its letter every second; mega_feed forwards each one,
 so the Mega's 3-second watchdog shows red flashing if the lap, this program or the USB link stops. When the
 client disconnects, mega_feed sends F (red flashing, unknown) at once. When the Mega restarts (a READY line),
 the client's current letter is sent again.
@@ -72,8 +73,8 @@ LAMP_FIRMWARE = ("kitt_mega", "mega_io")   # sketches with the track-power lamp
 HELLO_QUERY = "?"          # kitt_mega answers with its READY line
 HELLO_WAIT_S = 3.0         # no READY this long after opening the port: ask once
 FRESH_S = 3 * pl.HEARTBEAT_S   # a client letter older than this is not sent again after a Mega restart
-NO_READY = "(no READY yet)"
-QUIET = "(quiet)"               # why a letter is held: the Mega has printed nothing for HOLD_S    # why a letter is held: the firmware has not said what it is since the port opened
+NO_READY = "(no READY yet)"    # why a letter is held: the firmware has not said what it is since the port opened
+QUIET = "(quiet)"              # why a letter is held: the Mega has printed nothing for HOLD_S
 CLIENT_MAX_BYTES = 64      # a client line longer than this is not a letter: drop the client
 HOLD_S = 2.0               # this long with no line: lamp letters are held, so none is in flight at a reset
 SILENT_S = 3.0             # kitt_mega reports every second: this long with no line and it is not running
@@ -192,6 +193,8 @@ class LampRelay:
         with self._lock:
             self._last_rx = self._clock()
             self._quiet = False
+            if self._refused_for == QUIET:
+                self._refused_for = None            # the next quiet spell is said again
         ready = parse_ready(line)
         if ready is not None:
             with self._lock:
@@ -237,9 +240,10 @@ class LampRelay:
                 self._quiet = True                  # hold lamp letters a second before any reset
             if name in REPORTING_FIRMWARE:
                 if not silent:
-                    if (self._ready_at is not None and now - self._ready_at >= STABLE_S
-                            and (self._reset_times or self._gave_up)):
-                        self._reset_times, self._gave_up = [], False   # running normally again
+                    if self._ready_at is not None and now - self._ready_at >= STABLE_S and self._gave_up:
+                        # Running normally again: resets may be tried again, but the resets of the last
+                        # RESET_WINDOW_S still count (pruned in the reset branch), so the bound holds.
+                        self._gave_up, self._note_due = False, False
                     return False
                 self.firmware = None                # from here every lamp letter is held until READY
                 self._refused_for = None

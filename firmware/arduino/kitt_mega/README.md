@@ -106,8 +106,7 @@ or reopening the port does not reset the Mega; the DTR pulse is the reset. Each 
 3 s of silence (10 s after a reset that brought no `READY`), at most 3 in any 60 s. Then `mega_feed` leaves the
 letters held and says so in KITT LINK, again for each new silence after a `READY` (press the Mega's RESET button
 or replug its USB cable, with no lap running). If the Mega talks again after a reset but its
-`READY` was lost, `mega_feed` asks `?` instead of resetting it again. The count clears after a `READY` and 10 s
-of normal reporting. Meanwhile the lamp shows red flashing, then dark while the Mega restarts, and KITT LINK
+`READY` was lost, `mega_feed` asks `?` instead of resetting it again. A reset stops counting 60 s after it was sent; a `READY` and 10 s of normal reporting end a give-up. Meanwhile the lamp shows red flashing, then dark while the Mega restarts, and KITT LINK
 shows the detector as stale.
 
 ## Build and flash
