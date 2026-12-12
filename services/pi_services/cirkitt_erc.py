@@ -107,11 +107,15 @@ def _joined(wiring: cm.Wiring, wires: Sequence[cm.Wire], src: str, dst: str) -> 
                 other = (ref[0], y if ref[1] == x else x)
                 adjacency.setdefault(ref, set()).add(other)
                 adjacency.setdefault(other, set()).add(ref)
-    start = [ref for ref in adjacency if ref[0] == src]
+    def is_(place: str, device: str) -> bool:
+        """A place counts as ``device`` when it is that device, or is part of it (``of``)."""
+        return place == device or wiring.places[place].of == device
+
+    start = [ref for ref in adjacency if is_(ref[0], src)]
     seen, stack = set(start), list(start)
     while stack:
         ref = stack.pop()
-        if ref[0] == dst:
+        if is_(ref[0], dst):
             return True
         for nxt in adjacency.get(ref, ()):
             if nxt not in seen:

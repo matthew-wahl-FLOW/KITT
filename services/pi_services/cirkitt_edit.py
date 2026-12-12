@@ -37,7 +37,7 @@ from services.pi_services import link_system as ls
 DRAFT_DIR = "draft"
 META = "draft.json"
 WIRE_FIELDS = ("net", "colour", "awg", "length_m", "current_a", "status", "link", "notes")
-PLACE_FIELDS = ("title", "status", "pullups", "notes")
+PLACE_FIELDS = ("title", "status", "pullups", "notes", "of")
 
 
 class EditError(ValueError):

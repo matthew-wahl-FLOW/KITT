@@ -60,7 +60,7 @@ notes = ["USB serial through a CH340, /dev/ttyUSB0. Track A main, track B progra
 id = "mega"
 title = "Arduino Mega 2560"
 kind = "controller"
-device = "mega"                       # becomes place = "mega" once Cirkitt's wiring places the Mega (after PR 64)
+place = "mega"                        # Cirkitt's place U1 (hardware/wiring/test-track.toml); was device = "mega"
 board = "mega"
 stage = "confirmed"
 stage_date = "2026-12-12"

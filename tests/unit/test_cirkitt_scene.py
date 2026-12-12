@@ -68,8 +68,14 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(rows[1][4:7], ("?", "?", "?"))
 
     def test_the_real_test_track_lays_out(self) -> None:
-        scene = cs.build_scene(cm.load_wiring())
-        self.assertEqual(len(scene.traces), 6)
+        wiring = cm.load_wiring()
+        scene = cs.build_scene(wiring)
+        self.assertEqual(len(scene.traces), len(wiring.wires))
+        boxes = list(scene.boxes.values())
+        for i, a in enumerate(boxes):                         # nothing drawn on top of anything else
+            for b in boxes[i + 1:]:
+                self.assertTrue(a.x + a.w <= b.x or b.x + b.w <= a.x or a.y + a.h <= b.y or b.y + b.h <= a.y,
+                                (a.place, b.place))
         self.assertGreater(scene.width, 0)
 
 

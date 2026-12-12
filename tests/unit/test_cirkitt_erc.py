@@ -192,8 +192,9 @@ class RealFileTests(unittest.TestCase):
         findings = ce.run_erc(w)
         self.assertFalse([f for f in findings if f.level == ce.ERROR], findings)
         self.assertTrue(all(wire.status == ls.PLACEHOLDER for wire in w.wires))
-        # No Mega pins yet: its pin map is being changed elsewhere.
-        self.assertNotIn("mega", w.places)
+        # The Mega is placed (kitt_mega's pin map, PR 64), with the BD20's output on its pulled-up D24.
+        self.assertIn("D24", w.places["mega"].pullups)
+        self.assertTrue(any({w2.a, w2.b} == {("bd20", "LOGIC"), ("mega", "D24")} for w2 in w.wires))
 
     def test_command_line(self) -> None:
         out = io.StringIO()

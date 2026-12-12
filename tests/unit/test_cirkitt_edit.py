@@ -46,6 +46,7 @@ class DraftTests(unittest.TestCase):
         self.system = self.wiring_dir / ls.DEFAULT_SYSTEM.name
         self.repo_text = (self.wiring_dir / "test-track.toml").read_text()
         self.draft = ed.start(self.system)
+        self.next_id = self.draft.next_wire_id()
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -56,7 +57,7 @@ class DraftTests(unittest.TestCase):
         d.place_part("test-track.toml", "psu_csb1", "psu-dc", "PS1")
         wire = d.add_wire("test-track.toml", "psu_csb1:V_POS", "csb1:PWR_IN_POS", net="12V", colour="red", awg=16,
                           length_m=0.6)
-        self.assertEqual(wire, "W007")
+        self.assertEqual(wire, self.next_id)
         d.update_wire(wire, colour="red/white", awg=None)          # None: back to not recorded
         w = next(x for x in d.wiring().wires if x.id == wire)
         self.assertEqual((w.colour, w.awg), ("red/white", None))
@@ -113,7 +114,7 @@ class DraftTests(unittest.TestCase):
         d.add_wire("test-track.toml", "csb1:TRACK_A_1", "track_main:RAIL_1", net="TRACK_A_1")
         patch = d.diff()
         self.assertIn("+[[wires]]", patch)
-        self.assertIn('+id = "W007"', patch)
+        self.assertIn(f'+id = "{self.next_id}"', patch)
         removed = [l for l in patch.splitlines() if l.startswith("-") and not l.startswith("---")]
         self.assertEqual(removed, [])                                        # only additions: nothing reformatted
         path = d.export_patch(self.root / "draft.patch")
@@ -182,9 +183,12 @@ class DraftTests(unittest.TestCase):
             self.draft.add_wire("test-track.toml", "csb1:USB", "bd20:GND", length_m=float("nan"))
 
     def test_next_ids(self) -> None:
-        self.assertEqual(self.draft.next_wire_id(), "W007")
-        self.assertEqual(self.draft.next_ref("U"), "U6")
-        self.assertEqual(self.draft.next_ref("R"), "R1")
+        wires = [int(w.id[1:]) for w in self.draft.wiring().wires]
+        self.assertEqual(self.draft.next_wire_id(), f"W{max(wires) + 1:03d}")
+        refs = [p.ref for p in self.draft.wiring().places.values()]
+        for prefix in ("U", "R", "Q"):
+            used = [int(r[len(prefix):]) for r in refs if r.startswith(prefix) and r[len(prefix):].isdigit()]
+            self.assertEqual(self.draft.next_ref(prefix), f"{prefix}{max(used, default=0) + 1}")
 
     def test_a_broken_repository_file_cannot_start_a_draft(self) -> None:
         (self.wiring_dir / "test-track.toml").write_text('schema_version = 1\n[wires]\nid = "W1"\n')
