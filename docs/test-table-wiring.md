@@ -63,12 +63,12 @@ Groups, each in its own labelled clip or channel: **DCC** (red), **logic** (blue
 6. **DCC and low voltage stay 3" apart** where they run alongside, and **cross only at right angles**.
    The checker enforces both on the drawing.
 7. **4" service loop at each end** of every run. Label both ends (Equipment Tags session's labels).
-8. **Board power.** Today the Mega is powered over USB from the Pi (USB = power and data), and it stays that
-   way until the owner says to switch. **Pending owner go-ahead:** the Mega gets its own supply in the
-   enclosure's power bay, feeding its barrel/VIN or 5 V input (`P-MEGA`; the owner picks which before buying).
-   The servos get their own supply at the Maestro's servo header (`P-SERVO`). Lights and sensors on the logic
-   branches take 5 V from a supply sized for them, never through the Mega's regulator. These runs stay
-   inside the enclosure, with the other low-voltage power, apart from DCC.
+8. **Board power** (owner go-ahead, 2026-12-12). Every Arduino gets its own supply, on the same power bar as
+   the CSB1's: the Mega's feeds its barrel/VIN or 5 V input (`P-MEGA`; the owner confirms which and the
+   supply before buying). USB to the Mega becomes data only once the swap is done; until then it is still
+   power and data. The swap is a hardware step that needs the owner's yes. The servos (at the Maestro's
+   servo header) and the LED driver boards share their own 5 V supply (`P-5V`), never the Mega's regulator.
+   These runs stay inside the enclosure, with the other low-voltage power, apart from DCC.
 
 The checks use Cirkitt's own gauge table and thresholds (`cirkitt_wire`, `cirkitt_wirechecks`). Where a
 current is not known (logic, servos), the check says how much the run could carry instead of guessing:
