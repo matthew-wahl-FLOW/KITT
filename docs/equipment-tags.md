@@ -124,6 +124,11 @@ One source of truth, no new file *(to agree with Hardware Architecture & Pin Map
   its tag from the inventory item that names it, as it already does for `stage`. Cables are Cirkitt's
   `[[wires]]`, so cable tags (`CBL-nnn`) go there.
 - Retired tags stay in the file (`retired`, `retired_reason`).
+- For filtering (KITT LINK's System view), each item also gets `system` and `area`, so nothing has
+  to parse a tag to group it. *(proposed)*
+  - `system`: `track-control`, `delivery`, `sensors`, `lights`, `power`, `controllers` (one each).
+  - `area`: where it is, `B1`..`B6`, `T1`..`T4`, `COLD-01`, `LIFT-01`, `ELEV-01`, `BOS-01`, `ENC-01`,
+    `HUT-01`, or a train tag.
 
 Checks, run with the tests:
 
