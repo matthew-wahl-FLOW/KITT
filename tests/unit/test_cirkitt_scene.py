@@ -1,6 +1,7 @@
 """Tests for Cirkitt Designer's drawing (cirkitt_scene.py) and the tab's non-GTK parts
 (cirkitt_gui.py: the PNG render, fitting, the Simulate list). No window, no hardware."""
 
+import importlib.util
 import unittest
 
 from services.pi_services import cirkitt_checks as cc
@@ -73,6 +74,7 @@ class SceneTests(unittest.TestCase):
 
 
 class TabPartsTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("cairo"), "pycairo (python3-cairo) is not installed")
     def test_render_is_a_png(self) -> None:
         wiring = cm.load_wiring()
         scene = cs.build_scene(wiring)
