@@ -30,7 +30,9 @@ from __future__ import annotations
 import argparse
 import math
 import pathlib
+import os
 import re
+import stat
 import sys
 import time
 import tomllib
@@ -49,7 +51,7 @@ BAR_LETTERS = frozenset(STEADY_LETTERS + BLINK_LETTERS + UNKNOWN_LETTER)
 
 # Colours in the order they may appear along the line: blue and green (either order) before yellow before red.
 COLOUR_RANK = {"blue": 0, "green": 0, "yellow": 1, "red": 2}
-SANE_C = (-40.0, 125.0)           # a reading outside this is a broken sensor, not a temperature
+SANE_C = (0.0, 125.0)             # outside this (0 included) is a broken sensor: a Pi 5 indoors is never at 0 C
 MAX_HYSTERESIS_C = 10.0
 
 _BAR_PINS_RE = re.compile(r"\bbar\s+(\d+(?:,\d+)*)\b")
@@ -137,13 +139,32 @@ def parse_config(data: dict) -> BarConfig:
     return BarConfig(tuple(colours), tuple(on_at), blink_at, hysteresis)
 
 
+def not_a_plain_file(path: pathlib.Path) -> str:
+    """Why ``path`` must not be opened, or "" if it is an ordinary file. Checked before opening, so a device
+    node such as /dev/ttyACM0 (opening a serial port can reset the board) is never opened by mistake.
+    This guards against a wrong path, not an attacker: a file swapped for a device between this check and the
+    open isn't covered (and no open flag could stop that open from reaching the device)."""
+    try:
+        real = pathlib.Path(os.path.realpath(path))
+        if real == pathlib.Path("/dev") or pathlib.Path("/dev") in real.parents:
+            return f"{path} is under /dev: not opened"
+        if not stat.S_ISREG(os.stat(real).st_mode):
+            return f"{path} is not an ordinary file: not opened"
+    except OSError as exc:
+        return f"cannot read {path}: {exc}"
+    return ""
+
+
 def load_config(path: pathlib.Path = CONFIG_PATH) -> BarConfig:
-    """Read and check the data file. Raises ConfigError."""
+    """Read and check the data file. Raises ConfigError. Never opens anything but an ordinary file."""
     path = pathlib.Path(path)
+    refused = not_a_plain_file(path)
+    if refused:
+        raise ConfigError(refused)
     try:
         with path.open("rb") as handle:
             data = tomllib.load(handle)
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, ValueError) as exc:   # ValueError covers TOMLDecodeError and a file that isn't UTF-8
         raise ConfigError(f"cannot read {path}: {exc}") from exc
     try:
         return parse_config(data)
@@ -153,14 +174,17 @@ def load_config(path: pathlib.Path = CONFIG_PATH) -> BarConfig:
 
 # ---- the temperature -----------------------------------------------------------------------------
 def read_temp_c(path: pathlib.Path = SENSOR_PATH) -> Optional[float]:
-    """The Pi's temperature in degrees C, or None if it can't be read or makes no sense."""
+    """The Pi's temperature in degrees C, or None if it can't be read or makes no sense (0 C or below, or
+    above 125 C). Never opens anything but an ordinary file (sysfs attributes are ordinary files)."""
+    if not_a_plain_file(pathlib.Path(path)):
+        return None
     try:
         text = pathlib.Path(path).read_text(encoding="ascii").strip()
         milli = int(text)
     except (OSError, ValueError, UnicodeDecodeError):
         return None
     temp = milli / 1000.0
-    if not SANE_C[0] <= temp <= SANE_C[1]:
+    if not SANE_C[0] < temp <= SANE_C[1]:
         return None
     return temp
 
@@ -183,8 +207,8 @@ class TempBar:
 
         An LED lights when the temperature reaches its value, and goes dark only when it drops
         hysteresis_c below it. Blinking starts at blink_at_c and stops hysteresis_c below it."""
-        if temp_c is None or not math.isfinite(temp_c):
-            self._level = None
+        if temp_c is None or not math.isfinite(temp_c) or not SANE_C[0] < temp_c <= SANE_C[1]:
+            self._level = None   # unreadable, or a reading no Pi 5 gives (0 C or below): unknown, never a cool bar
             return None
         cfg = self.config
         up = sum(1 for t in cfg.on_at_c if temp_c >= t)                       # lit going up
@@ -240,14 +264,14 @@ class BarSource:
             stamp = None
         if self._loaded and stamp == self._stamp:
             return
-        self._loaded = True
-        self._stamp = stamp
         try:
             self._bar = TempBar(load_config(self.config_path))
             self._config_problem = ""
-        except ConfigError as exc:
+        except Exception as exc:   # whatever went wrong, never keep the old thresholds or lose the reason
             self._bar = None
-            self._config_problem = str(exc)
+            self._config_problem = str(exc) if isinstance(exc, ConfigError) else f"cannot read {self.config_path}: {exc}"
+        self._loaded = True        # recorded only once this attempt has set _bar and _config_problem
+        self._stamp = stamp
 
     def next_letter(self, bar_pins: Optional[Sequence[int]]) -> Optional[str]:
         """The letter to send now, for firmware whose READY line listed ``bar_pins`` (parse_bar_pins);

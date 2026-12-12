@@ -3,6 +3,7 @@ temperature comes from temporary files or plain numbers."""
 
 import contextlib
 import io
+import os
 import pathlib
 import tempfile
 import unittest
@@ -87,13 +88,41 @@ class SensorTests(unittest.TestCase):
 
     def test_millidegrees(self):
         self.assertAlmostEqual(self.read("67750\n"), 67.75)
-        self.assertAlmostEqual(self.read("-5000"), -5.0)
+        self.assertAlmostEqual(self.read("125000"), 125.0)
 
     def test_unreadable_or_silly_is_none(self):
-        for text in ("", "warm", "67.5", "999000", "-100000"):
+        for text in ("", "warm", "67.5", "999000", "-100000", "-5000", "0"):   # 0 C or below: broken
             with self.subTest(text=text):
                 self.assertIsNone(self.read(text))
         self.assertIsNone(tb.read_temp_c(pathlib.Path("/nonexistent/kitt/temp")))
+
+    def test_device_nodes_and_specials_are_never_opened(self):
+        # /dev/null is only stat'ed, never opened. A FIFO would block forever if it were opened, so
+        # returning at all shows the check happens before any open.
+        self.assertIsNone(tb.read_temp_c(pathlib.Path("/dev/null")))
+        with tempfile.TemporaryDirectory() as tmp:
+            fifo = pathlib.Path(tmp) / "fifo"
+            os.mkfifo(fifo)
+            self.assertIsNone(tb.read_temp_c(fifo))
+            self.assertIsNone(tb.read_temp_c(pathlib.Path(tmp)))       # a directory
+            link = pathlib.Path(tmp) / "link"
+            link.symlink_to("/dev/null")
+            self.assertIsNone(tb.read_temp_c(link))                    # a link into /dev
+            for path in (fifo, link, pathlib.Path("/dev/null")):
+                with self.subTest(path=path), self.assertRaises(tb.ConfigError):
+                    tb.load_config(path)
+            self.assertIn("/dev", tb.not_a_plain_file(link))
+            self.assertEqual(tb.not_a_plain_file(tb.CONFIG_PATH), "")
+
+    def test_cli_refuses_a_device_path(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(tb.main(["--config", "/dev/null"]), 2)
+        self.assertIn("/dev", err.getvalue())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(tb.main(["--sensor", "/dev/null"]), 0)
+        self.assertIn("unreadable", out.getvalue())
 
 
 class LevelTests(unittest.TestCase):
@@ -126,6 +155,10 @@ class LevelTests(unittest.TestCase):
         self.assertIsNone(bar.update(None))
         self.assertIsNone(bar.level)
         self.assertIsNone(bar.update(float("nan")))
+        for silly in (0.0, -5.0, 130.0):
+            with self.subTest(temp=silly):
+                self.assertIsNone(bar.update(silly))
+                self.assertEqual(bar.letter(silly), "z")
 
     def test_hysteresis_going_down(self):
         bar = tb.TempBar(self.config)
@@ -309,6 +342,22 @@ class BarSourceTests(unittest.TestCase):
         self.path.write_bytes(good)
         self.assertEqual(self.source.next_letter(self.PINS), "g")
         self.assertEqual(self.source.problem, "")
+
+    def test_file_that_is_not_utf8(self):
+        self.assertEqual(self.source.next_letter(self.PINS), "g")   # a good file loaded first
+        self.path.write_bytes(b"\xff\xfe blink_at_c = 85\n")
+        for _ in range(2):   # the second call must not fall back to the old thresholds or drop the reason
+            self.assertEqual(self.source.next_letter(self.PINS), "z")
+            self.assertIn("cannot read", self.source.problem)
+        fresh = tb.BarSource(self.path, read=lambda path: 65.0)
+        for _ in range(2):
+            self.assertEqual(fresh.next_letter(self.PINS), "z")
+            self.assertIn("cannot read", fresh.problem)
+        with self.assertRaises(tb.ConfigError):
+            tb.load_config(self.path)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(tb.main(["--config", str(self.path)]), 2)
 
     def test_missing_file_from_the_start(self):
         source = tb.BarSource(pathlib.Path(self.tmp.name) / "none.toml", read=lambda path: 50.0)
