@@ -101,6 +101,11 @@ channels.
 An item on the Mega's I2C bus lists its 7-bit addresses in `i2c = ["0x40"]` (addresses it uses, or
 holds for boards still to come). The report prints the bus's addresses under the pin map.
 
+A light driven by a PCA9685 names its channel: `{ board = "pca9685", pin = "CH0", role = "pwm-channel",
+driver = "pca9685_sig1", item_pin = "R", assigned = "proposed" }`. `driver` is the item id of the board,
+which must have an `i2c` address. The same channel on one board twice is a CONFLICT. The report shows
+each board's channels used, out of 16. Channels use no Mega pins.
+
 The checks, for the Mega 2560:
 
 - the same pin used twice (an I2C bus shared by several boards is fine);
@@ -111,7 +116,9 @@ The checks, for the Mega 2560:
 - a firmware pin that differs from the sketch, and a pin the sketch's READY line names that the
   inventory does not list;
 - more servos than the Mini Maestro 12's 12 channels;
-- the same I2C address on two items, or an item with addresses that does not claim D20/D21.
+- the same I2C address on two items, or an item with addresses that does not claim D20/D21;
+- the same PCA9685 channel twice, or a channel on a board that is not an item or has no address;
+- any item at 0x70 while a PCA9685 is on the bus (a warning: every PCA9685 answers All Call 0x70 until the sketch clears MODE1 ALLCALL).
 
 When the sketch is not in the checkout (`kitt_mega` is in PR 64, not yet on main), the firmware
 check is skipped with a note. Pass `--sketch <file>` to check against another copy.

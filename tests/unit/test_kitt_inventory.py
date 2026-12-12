@@ -336,6 +336,57 @@ class I2cTests(unittest.TestCase):
         self.assertIn("0x41 pca9685_led2", inv.pin_map_text(data))
 
 
+class Pca9685Tests(unittest.TestCase):
+    BUS = [pin("D20", "i2c-sda"), pin("D21", "i2c-scl")]
+
+    def board(self, ident="sig1", addr="0x48"):
+        return item(ident, kind="board", i2c=[addr], pins=self.BUS)
+
+    def ch(self, n, driver="sig1"):
+        return {"board": "pca9685", "pin": f"CH{n}", "role": "pwm-channel", "driver": driver,
+                "item_pin": "R", "assigned": "proposed"}
+
+    def test_channels_on_a_board_pass(self):
+        data = build(self.board(), item("head", board="pca9685", kind="light", pins=[self.ch(0)]),
+                     item("head2", board="pca9685", kind="light", pins=[self.ch(1)]))
+        self.assertFalse(inv.failed(inv.check(data)), levels(inv.check(data)))
+        self.assertIn("2 of 16 channels used", inv.pin_map_text(data))
+
+    def test_same_channel_twice_is_a_conflict(self):
+        data = build(self.board(), item("a", board="pca9685", pins=[self.ch(3)]),
+                     item("b", board="pca9685", pins=[self.ch(3)]))
+        self.assertTrue(any("sig1 CH3 is used twice" in f.text for f in inv.check(data)))
+
+    def test_same_channel_on_two_boards_is_fine(self):
+        data = build(self.board(), self.board("sig2", "0x49"), item("a", board="pca9685", pins=[self.ch(3)]),
+                     item("b", board="pca9685", pins=[self.ch(3, "sig2")]))
+        self.assertFalse(inv.failed(inv.check(data)))
+
+    def test_unknown_driver_or_no_address_is_an_error(self):
+        self.assertTrue(inv.failed(inv.check(build(item("a", board="pca9685", pins=[self.ch(0, "nope")])))))
+        no_addr = item("sig1", kind="board", pins=self.BUS)
+        self.assertTrue(inv.failed(inv.check(build(no_addr, item("a", board="pca9685", pins=[self.ch(0)])))))
+
+    def test_bad_channel_rows_are_refused(self):
+        bad = [dict(self.ch(0), pin="CH16"), dict(self.ch(0), role="digital-out"), dict(self.ch(0), driver="")]
+        for row in bad:
+            with self.subTest(row=row), self.assertRaisesRegex(inv.InventoryError, "PCA9685"):
+                build(item(board="pca9685", pins=[row]))
+        with self.assertRaisesRegex(inv.InventoryError, "only for board pca9685"):
+            build(item(pins=[pin("D22", "pwm-channel")]))
+
+    def test_0x70_with_a_pca9685_is_warned(self):
+        mux = item("mux", kind="board", title="TCA9548A I2C mux", i2c=["0x70"], pins=self.BUS)
+        pca = item("sig1", kind="board", title="PCA9685 board", i2c=["0x48"], pins=self.BUS)
+        found = inv.check(build(pca, mux))
+        self.assertTrue(any(f.level == inv.WARN and "All Call" in f.text for f in found))
+        self.assertFalse(any("All Call" in f.text for f in inv.check(build(mux))))
+
+    def test_channels_do_not_touch_the_mega_map(self):
+        data = build(self.board(), item("a", board="pca9685", pins=[self.ch(0)]))
+        self.assertEqual(inv.capacity(data).used, 2)          # only D20/D21
+
+
 class ModelTests(unittest.TestCase):
     def test_tables_cover_every_stage(self):
         self.assertEqual(set(inv.STAGE_LABELS), set(inv.STAGES))
