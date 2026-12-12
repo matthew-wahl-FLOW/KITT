@@ -75,6 +75,9 @@ Lights have their own shape (section 3).
 | `FAN-` | fan | in an enclosure `ENC-01-FAN-01`; on its own `FAN-01` |
 | `ENC-` | enclosure | `ENC-01` central control enclosure |
 | `HUT-` | trackside hut | `HUT-01` block controller hut |
+| `AC-` | mains outlet or power strip | `AC-01` |
+| `B` | track block | keeps its block name `B1` to `B6`, as in the light tags; the main track is its blocks |
+| `PROG-` | programming track | `PROG-01` |
 | `CBL-` | cable (one run from one tag to another) | `CBL-001`. The registry records both ends by tag |
 
 A class the table doesn't cover gets a new prefix only with the owner's yes, added here first.
@@ -137,6 +140,11 @@ still to confirm the inventory side:
   - `system`: `track-control`, `delivery`, `sensors`, `lights`, `power`, `controllers` (one each).
   - `area`: where it is, `B1`..`B6`, `T1`..`T4`, `COLD-01`, `LIFT-01`, `ELEV-01`, `BOS-01`, `ENC-01`,
     `HUT-01`, or a train tag.
+  - Each `area` id has a title in an `[[areas]]` table in the same file (`id = "COLD-01"`,
+    `title = "Fridge"`).
+- Readers use `services/pi_services/kitt_tags.py`: `tag_rows()` (one plain row per tag: tag, item id,
+  title, kind, system, area, place, device, parent, retired), `areas()` (area id to title) and
+  `check()`. Standard library only; it only reads files.
 
 Checks, run with the tests:
 
