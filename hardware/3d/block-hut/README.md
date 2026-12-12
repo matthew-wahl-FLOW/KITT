@@ -10,7 +10,12 @@ the Arduino from a temperature sensor. Why one hut per block, and what goes in i
 
 - **Q7, the style.** Three styles are drawn (below), and the owner picks one.
 - **Q8, which PCA9685 board.** Its outline and holes are needed for standoffs. Until then the
-  driver bay beside the Mega is a flat floor with zip-tie anchors.
+  driver bay beside the Mega is a flat floor with zip-tie anchors. The Datasheets session's candidate,
+  Adafruit 815 (from Adafruit's design files, rev C), is 62.23 × 25.40 mm with 4 × Ø2.5 holes
+  55.88 × 19.05 mm apart. A turnout hut needs 3 boards (servo plus 2 light boards), which is more than
+  the bay holds, so the layout changes once the board is chosen.
+- **Fan screw spacing and hole size.** The owner gave the fan as 40 × 40 × 10 mm. The 32 mm spacing
+  and Ø3.4 holes are the Central Control Enclosure's placeholders, until the owner confirms them.
 
 Decided: Mega 2560; fan 40 × 40 × 10 mm (CJY 12 V 0.12 A); no Maestro.
 

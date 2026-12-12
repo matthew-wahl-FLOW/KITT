@@ -26,8 +26,8 @@ style    = "bungalow";   // bungalow | section_house | block_building  (owner pi
 /* [Fans: CJY 12 V 0.12 A, 40 x 40 x 10 mm (owner, 2026-12-12)] */
 fan_size  = 40;
 fan_thk   = 10;
-fan_pitch = 32;    // screw spacing, standard for 40 mm fans: check on the real fan
-fan_hole  = 3.4;
+fan_pitch = 32;    // PLACEHOLDER (Central Control Enclosure's): screw spacing not given by the owner yet
+fan_hole  = 3.4;   // PLACEHOLDER: hole size not given yet
 
 /* [Construction] */
 wall      = 2.4;   // shell wall

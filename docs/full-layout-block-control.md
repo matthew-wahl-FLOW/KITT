@@ -53,36 +53,33 @@ The lights per block are designed by the Block Occupancy Lights and Turnout Stop
 
 ### Standard hut pin map (proposal, same on hut 0)
 
-Because the test table is hut 0, this map must also fit the test-table Mega. It is being agreed with
-the Hardware Architecture & Pin Map session (inventory PR 119 currently puts DCC on D19). The
-conflict and the way out are below the table.
+Because the test table is hut 0, this map must also fit the test-table Mega. Hardware Architecture &
+Pin Map agreed it and wrote it up as the hut-0 proposal (shared notes `hut0-pin-map-proposal.md`).
+It's flagged to Mom as a major change, and the owner decides. Inventory PR 119 keeps DCC on D19 until
+then.
 
 | Use | Pins | Mega pins (proposal) |
 |---|---|---|
 | USB serial, service only (flashing, bench) | 2 | D0, D1 |
 | DCC input via optocoupler (6N137 proposed, not chosen) | 1 | **D2** (INT4, NmraDcc) |
-| RS-485 bus | 3 | **Serial1**: TX1 D18, RX1 D19, driver enable on a spare pin |
+| RS-485 bus | 3 | **Serial1**: TX1 D18, RX1 D19, driver enable D22 |
 | RFID reader 1 | 1 | Serial2: RX2 D17 (as on the test table today) |
 | RFID reader 2 (direction-pair block) | 1 | Serial3: RX3 D15 |
-| PCA9685 boards (servos, lights) | 2 | I2C: SDA D20, SCL D21 |
+| PCA9685 boards | 2 | I2C: SDA D20, SCL D21. Servo board 0x42 (OE on D46, pulled up), turnout light boards 0x48–0x4B (OE on A13); on hut 0 the Pi temperature bar's board is 0x43 |
+| Servo board OE | 1 | D46 |
 | Block detectors | 2 | digital inputs |
 | Detector and IR presence wires | 4 | digital inputs with pull-ups |
-| IR foul sensors, receiver + pulsed emitter | 4 | digital in + digital out per turnout (pin-map session: emitter pulsed to reject room light) |
+| IR foul sensors, receivers + pulsed emitters | 3 | one digital input per receiver; all emitters pulsed together from D23 |
 | Turnout position switches | 2 | digital inputs |
 | Temperature (thermistor, TMP36 or DS18B20) | 1 | an analog pin (or one digital pin for DS18B20) |
 | Fans, three in parallel via a logic-level MOSFET | 1 | a PWM pin |
 | Hut address (DIP switch, 5 bits = 32 huts) | 5 | digital inputs with pull-ups |
 | **Total** | **≈ 30** | **of 70; lights are on the PCA9685s, so ≈ 40 spare** |
 
-**Conflict with the test table today.** The Pi temperature bar (PR 86) uses D2 and D3, and PR 119 puts
-the DCC input on D19 (Serial1 RX). If that stays, a hut has only Serial2 and Serial3 for RS-485 plus
-two RFID readers, which is one serial port short. Two ways out:
-
-1. **Move the Pi temperature bar off D2/D3** (to plain pins, or onto a light PCA9685), then use the map
-   above on every hut including hut 0. Recommended: every hut is the same.
-2. Keep DCC on D19. Then RS-485 goes on Serial2, reader 1 on Serial3, and reader 2 runs in Wiegand
-   mode on D3 plus a pin-change pin. That works, but it spends a whole UART on one input and leaves
-   hut 0 different from the others.
+**What moves on the test table.** The Pi temperature bar (PR 86) used D2–D11. It moves onto its own
+PCA9685 at 0x43, and Pi Temperature Lights agrees (its code doesn't change). That frees D2 for DCC and
+D3 as a spare interrupt. Still open for the owner and the Mega Firmware session: hut 0 talking
+RS-485, rather than USB to `mega_feed`.
 
 ### Why not a Nano Every
 
@@ -335,7 +332,7 @@ absolute maximum) for any lamps left on them.
 | Q5 | RS-485 (recommended) or CAN? | owner |
 | Q7 | Hut style (reference photos in `hardware/3d/block-hut/README.md`) | owner |
 | Q8 | Which PCA9685 board (its exact outline and holes are needed for the hut) | owner / Datasheets session |
-| Q9 | Move the Pi temperature bar off D2/D3 so every hut, hut 0 included, uses one pin map? | owner / Pin Map / Pi Temperature Lights |
+| Q9 | Approve the standard hut pin map (Pin Map's hut-0 proposal), and hut 0 on RS-485 instead of USB? | owner / Pin Map / Mega Firmware |
 
 ## Owner's decisions
 
