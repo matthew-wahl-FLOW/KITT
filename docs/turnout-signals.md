@@ -141,6 +141,11 @@ wiring file follows once the owner approves.
 
 - Pi: the aspect logic above, fed by KITT's turnout, IR and occupancy states; it sends aspects to the Mega through
   `mega_feed` (the only program that opens the Mega's port).
+- Occupancy input: reuse Block Occupancy Lights' `read_shared(data_dir, now)` (`services/pi_services/block_lights.py`,
+  PR 117). It reads KITT LINK's `occupancy_report.json`, gives every block UNKNOWN if the report is missing or older
+  than 10 s, and gives the next-block-ahead set. Aspects use the combined `report.state(block)` (OCCUPIED / CLEAR /
+  UNKNOWN), not the block lights' separate sensor and logic lights. The next signal ahead needs the topology
+  (`occupancy.Topo` or `link_locos` path_ahead) plus turnout positions, which this module adds.
 - Mega (`kitt_mega`): drives the PCA9685s over I2C, does the flashing, drives A13, and falls back to all-flashing-red
   after 5 s without a fresh aspect message.
 
