@@ -115,7 +115,7 @@ pins = ["PWR_IN", "GND"]
 
 [[connectors]]
 id = "USB_A"
-kind = "4x USB-A: 2x USB 3.0 (blue), 2x USB 2.0 (black)"
+kind = "4x USB host ports: 2x USB 3.0 (blue), 2x USB 2.0 (black)"
 pins = ["USB_1", "USB_2", "USB_3", "USB_4"]
 
 [[connectors]]

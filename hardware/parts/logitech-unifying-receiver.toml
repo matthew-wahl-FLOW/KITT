@@ -17,7 +17,7 @@ notes = [
 
 [[connectors]]
 id = "USB"
-kind = "USB-A plug"
+kind = "USB plug"
 pins = ["USB"]
 
 [[pins]]
