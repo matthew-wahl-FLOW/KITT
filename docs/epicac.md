@@ -218,13 +218,25 @@ when its handover lands, own their structures' rows; this section is the common 
 
 ### 7.4 Mounting on the central control enclosure
 
-The owner wants EPICAC's lights on the outside of the central control enclosure. Proposal for the
-Central Control Enclosure session:
+The owner wants EPICAC's lights on the outside of the central control enclosure. Agreed with the
+Central Control Enclosure session (2026-12-12). The panel's size and positions are set by that
+session's parameters (`led_d`, `led_pitch`, `epicac_cols/rows/blue` in its `params.scad`):
 
-- The lights and their driver board(s) sit on one removable front panel. Only a few wires cross into
-  the enclosure, through **one keyed 2x5 IDC (10-pin) ribbon connector**:
-  5 V x2, GND x2, data (SPI DIN/CLK/CS for MAX7219, or SDA/SCL for PCA9685), the blue row's PWM line,
-  and one spare.
-- Panel size depends on the LED kit (pending). For example, 5 mm lights on a 10 mm pitch: an 8 x 8
-  activity grid is about 90 mm square, and the blue row adds a 90 mm strip.
-- LED power comes from a 5 V supply inside the enclosure, not from the Mega's pins.
+- **The status face:** one removable panel, 98 x 166 mm, on the front of the tower, facing the table.
+  EPICAC shares it with the Pi temperature bar (a vertical strip on the left edge) and the track-power
+  lamp (3 large lights across the top).
+- **EPICAC's layout:** an 8 x 8 activity grid in the middle (10 mm pitch, 70 mm between the outer
+  light centres), with the 8 blue order lights in a row under it. Each row is one link group, and the
+  columns are its 8 lights. Today's 6 groups use 6 rows, leaving 2 spare rows for later links.
+- **Width limit: at most 8 columns at 10 mm pitch.** The face width is set by the tower (115 mm, less
+  the corner pilaster). More than 8 lights per group means a smaller pitch or a talk with the
+  enclosure session first.
+- **Connector:** EPICAC has its own keyed 2x5 IDC (10-pin) ribbon plug, separate from the 2x8 plug
+  for the bar and lamp. It carries 5 V x2, GND x2, data (SPI DIN/CLK/CS for a MAX7219, or SDA/SCL for
+  a PCA9685), the blue row's PWM line, and one spare.
+- **Behind the face:** about 109 mm deep and open to the electronics storey, so a driver board, or a
+  Nano Every if the owner picks a dedicated board, fits on the panel's back. The tower is fixed, so
+  lifting the roof lids doesn't strain the ribbon.
+- **Power:** LED 5 V comes from a supply in the enclosure's power storey (about 0.5 A, part of the
+  owner's power supply question), never from the Mega's pins.
+- **LED size:** still open; it depends on the owner's kit. Only the face changes when it is known.
