@@ -231,6 +231,164 @@ confirm = [
     "Is an emergency stop fitted? Where is it, and what should it cut?",
 ]
 
+# ---- peripherals and cables plugged into the Pi (docs/hardware-reference.md) ---------------------
+# Evidence: a read-only survey on the Pi, 2026-12-12 (lsusb, lsusb -t, /sys/bus/usb/devices, lspci, lsblk,
+# /sys/class/drm, /sys/class/hwmon). No port or device was opened.
+
+[[items]]
+id = "usb_hub_1"
+title = "USB 2.0 hub, 4 ports (Genesys Logic controller)"
+kind = "peripheral"
+part = "usb-hub-genesys-0610"
+board = "none"
+stage = "confirmed"
+stage_date = "2026-12-12"
+evidence = "Pi lsusb 2026-12-12: 05e3:0610 enumerated on usb3 port 2, with the Logitech receiver working behind it"
+notes = ["Plugged into the Pi. PID 0610 is the Genesys GL852G family's default; the chip is not proven."]
+confirm = [
+    "What brand and model is the USB hub on the Pi, and does it have its own power supply? (photo of the label)",
+]
+
+[[items]]
+id = "usb_hub_2"
+title = "Second USB hub"
+kind = "peripheral"
+board = "none"
+stage = "acquired"
+stage_date = "2026-12-12"
+evidence = "the owner's hardware list (Mom's brief, 2026-12-12) names two USB hubs"
+notes = ["? The Pi sees only one hub (lsusb 2026-12-12): this one is not plugged into the Pi, or is power-only."]
+confirm = [
+    "Where is the second USB hub plugged in, what is it (brand, model), and is it powered?",
+]
+
+[[items]]
+id = "unifying_rx"
+title = "Logitech Unifying USB receiver"
+kind = "peripheral"
+part = "logitech-unifying-receiver"
+board = "none"
+stage = "confirmed"
+stage_date = "2026-12-12"
+evidence = "Pi lsusb 2026-12-12: 046d:c52b on hub port 3-2.1; its keyboard and mouse report in /sys/class/power_supply"
+confirm = [
+    "What model is the Logitech receiver? (label on the dongle; Logitech's MK540 page gives C-U0007)",
+]
+
+[[items]]
+id = "keyboard"
+title = "Logitech wireless keyboard (reports 'K540/K545')"
+kind = "peripheral"
+board = "none"
+stage = "confirmed"
+stage_date = "2026-12-12"
+evidence = "Pi 2026-12-12: paired on the Unifying receiver as 'Logitech K540/K545' (wireless id 4076), battery reported"
+notes = ["Wireless: no wired pins, so no part file."]
+confirm = [
+    "Is the keyboard a K540 or a K545? (label underneath)",
+]
+
+[[items]]
+id = "mouse"
+title = "Logitech wireless mouse"
+kind = "peripheral"
+board = "none"
+stage = "confirmed"
+stage_date = "2026-12-12"
+evidence = "Pi 2026-12-12: paired on the Unifying receiver as 'Logitech Wireless Mouse' (wireless id 4055), battery reported"
+notes = ["Wireless: no wired pins, so no part file."]
+confirm = [
+    "What model is the mouse? (label underneath)",
+]
+
+[[items]]
+id = "display"
+title = "HDMI display (EDID 'AVC VTF-6510')"
+kind = "peripheral"
+board = "none"
+stage = "confirmed"
+stage_date = "2026-12-12"
+evidence = "Pi /sys/class/drm 2026-12-12: HDMI-A-1 connected, EDID maker AVC, name VTF-6510, 2017"
+confirm = [
+    "What make and model is the display, and how is it powered? (label on the back)",
+]
+
+[[items]]
+id = "nvme"
+title = "NVMe SSD, BIWIN CE430T5D100-512G, on a PCIe adapter"
+kind = "peripheral"
+board = "none"
+stage = "confirmed"
+stage_date = "2026-12-12"
+evidence = "Pi lspci and lsblk 2026-12-12: KingSpec NX series NVMe on PCIe 0001:01:00.0; the Pi runs from it (root on nvme0n1p2)"
+notes = ["On the Pi's PCIe FFC connector (raspberry-pi-5 J20) through an adapter that is not identified."]
+confirm = [
+    "Which M.2 adapter holds the NVMe drive (Raspberry Pi M.2 HAT+ or another)? (photo)",
+]
+
+[[items]]
+id = "pi_fan"
+title = "Pi cooling fan"
+kind = "peripheral"
+board = "none"
+stage = "confirmed"
+stage_date = "2026-12-12"
+evidence = "Pi /sys/class/hwmon 2026-12-12: pwmfan reports about 7000 rpm"
+notes = ["On the Pi's FAN header (raspberry-pi-5 FAN_*); shares the USB current limit."]
+confirm = [
+    "Is the fan the Raspberry Pi Active Cooler, a case fan, or another? Which case is the Pi in? (photo)",
+]
+
+[[items]]
+id = "power_bar"
+title = "Power bar"
+kind = "power"
+board = "none"
+stage = "acquired"
+stage_date = "2026-12-12"
+evidence = "the owner's hardware list (Mom's brief, 2026-12-12)"
+confirm = [
+    "What power bar is it (model, rating, surge protection), and what is plugged into it?",
+]
+
+[[items]]
+id = "cable_usb_csb1"
+title = "USB cable, Pi to EX-CSB1 (Pi host port to USB-C)"
+kind = "cable"
+board = "none"
+stage = "confirmed"
+stage_date = "2026-12-12"
+evidence = "Pi lsusb 2026-12-12: the CSB1's CH340C (1a86:7523) enumerated on usb1 port 1"
+notes = ["The CSB1 end is USB-C (ex-csb1 J114). The Pi end is one of the Pi's four USB host ports."]
+confirm = [
+    "How long is the Pi-to-CSB1 USB cable, and which Pi socket is it in?",
+]
+
+[[items]]
+id = "cable_usb_mega"
+title = "USB cable, Pi to Arduino Mega (Pi host port to USB-B)"
+kind = "cable"
+board = "none"
+stage = "confirmed"
+stage_date = "2026-12-12"
+evidence = "Pi lsusb 2026-12-12: the Mega (2341:0042) enumerated on usb3 port 1"
+notes = ["The Mega end is USB-B (arduino-mega-2560 USB). It also powers the Mega."]
+confirm = [
+    "How long is the Pi-to-Mega USB cable, and which Pi socket is it in?",
+]
+
+[[items]]
+id = "cable_usb_hub"
+title = "USB cable, Pi to USB hub"
+kind = "cable"
+board = "none"
+stage = "confirmed"
+stage_date = "2026-12-12"
+evidence = "Pi lsusb 2026-12-12: the hub (05e3:0610) enumerated on usb3 port 2"
+confirm = [
+    "What cable joins the hub to the Pi (fixed lead or separate cable, length), and which Pi socket is it in?",
+]
+
 # ---- track-power lamp (on the Mega) -------------------------------------------------------------
 
 [[items]]
