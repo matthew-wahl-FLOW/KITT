@@ -169,6 +169,9 @@ asking the owner to confirm the block lights on a PCA9685.
   totem pole, inverted or not, for an LED between the supply and the output) is the Mega Firmware session's,
   per the NXP PCA9685 datasheet.
 - **Mega budget:** only I2C and OE are used, so no Mega output current and no Mega pins beyond those.
+- **Supplies in Cirkitt's model** (Cirkitt PR 98): the LED supply is `psu_acc` ("5 V driver and servo supply");
+  the Mega's own supply is `psu_mega` (planned, input to confirm). Light 1 runs off `psu_mega`. The model keeps
+  the Mega on USB power until the swap is recorded as done.
 
 ### Fallback: direct Mega pins
 
@@ -190,10 +193,13 @@ the control enclosure's fans), A15, EPICAC's SPI hold (D50–D53) and every prop
 and elevator pin. Pin Map's warning: direct pins leave only about 6 Mega pins spare for the lift, elevator and
 fridge actuators.
 
-Resistors on direct pins: 470 Ω to 1 kΩ, never less than 470 Ω (about 4 mA per white LED at 470 Ω). All 12
-lit at 470 Ω add about 47 mA; with the temperature bar and the lamp that is under 120 mA, inside the
-ATmega2560's 200 mA chip limit and its port-group limits. 220 Ω is not allowed: with the temperature bar also
-at 220 Ω the total passes 200 mA.
+**Current: close to the Mega's limit (flagged by Cirkitt for the owner).** The ATmega2560 allows 200 mA per
+VCC/GND pin. The temperature bar and the lamp already draw up to about 133 mA, because the bar's kit resistors
+are not known and may be as low as 220 Ω. Twelve more white LEDs at 470 Ω add about 12 × (5 − 3)/470 ≈ 50 mA
+(the kit's forward voltage is not known; 3 V assumed), about 185 mA in all. At 1 kΩ they add about 25 mA,
+about 160 mA in all. So the fallback uses **1 kΩ** on these pins (about 2 mA, dimmer), never less, and the
+three lights' brightness is matched on the bench. The PCA9685 plan avoids this: its LEDs draw nothing from
+the Mega.
 
 ## The fixture
 
