@@ -1,0 +1,347 @@
+# Test table wiring: proposed cable routes on the table top (Test Table Wiring session, 2026-12-12).
+#
+# PROPOSAL FOR THE OWNER'S REVIEW. Do not wire from this file. Every run is status = "placeholder":
+# the paths are drawn on the 4' x 8' PLAN (kitt/layouts/oval-4x8), not on the real table, and no
+# length, colour or position has been measured. A run becomes "known" once the owner confirms it from
+# the real table (photo, sketch or measurement), and "confirmed" once it is wired and checked.
+#
+# The owner's facts this follows (shared memory, test-track-wiring-facts):
+#   - black = the outside rail (longer), red = the inside rail (shorter);
+#   - only the black wire passes through a BD20;
+#   - the inside rails of T1 and T4 are gapped;
+#   - ONE Mega holds all sensors and lights;
+#   - all wiring lies on the table top; the central control enclosure sits inside the west curve.
+#
+# Coordinates are inches from the table's north-west corner: x east, y south. The track centre lines
+# come from the plan: north main y 0.33, north bypass y 2.33, south bypass y 42.33, south main
+# y 44.33, curve centres (25, 22.33) west and (71, 22.33) east, radius 22.
+#
+# Check and redraw (advice only, touches no hardware):
+#   python3 -m services.pi_services.table_routing            # wire list and checks
+#   python3 -m services.pi_services.table_routing --write    # regenerate test-table-routing.svg
+
+schema_version = 1
+
+[table]
+title = "KITT test table (4' x 8' oval)"
+width_in = 96
+depth_in = 48
+status = "placeholder"
+notes = ["Size from the plan's name (oval-4x8). The owner has not given the real table size yet."]
+
+[enclosure]
+title = "Central control enclosure"
+x_in = 8.0
+y_in = 14.33
+w_in = 12.0
+h_in = 16.0
+status = "placeholder"
+notes = [
+    "Owner 2026-12-12: the central control occupies the inside of the test table on the west curve.",
+    "Size and position are a placeholder until the Central Control Enclosure session has a footprint.",
+]
+
+# Rules for every run. keep_apart_in is the proposed gap between DCC and low-voltage runs that run
+# alongside each other; where they must cross, they cross at right angles (within cross_tolerance_deg).
+[rules]
+keep_apart_in = 3.0
+cross_tolerance_deg = 10.0
+service_loop_in = 4.0          # slack left at each end of every run, for re-terminating
+dcc_trip_a = 5.0               # EX-CSB1 track output limit (hardware/parts/ex-csb1.toml, i_max_a)
+
+# -- groups ---------------------------------------------------------------------------------------
+# draw = the colour on the drawing only. Insulation colours are on each run.
+
+[[groups]]
+id = "dcc"
+title = "DCC track power"
+draw = "#C0392B"
+net = "dcc"
+clip = "DCC (red clip)"
+notes = ["Twisted pairs where a pair runs together. Never in the same clip or channel as logic, servo or USB."]
+
+[[groups]]
+id = "logic"
+title = "Mega logic (sensors, lights)"
+draw = "#1F5FBF"
+net = "logic"
+volts = 5.0
+clip = "LOGIC (blue clip)"
+
+[[groups]]
+id = "servo"
+title = "Servo leads (Mini Maestro)"
+draw = "#D68910"
+net = "dc"
+clip = "SERVO (orange clip)"
+notes = ["Servo power plus signal. May share a channel wall with logic, never with DCC."]
+
+[[groups]]
+id = "power"
+title = "Power entry (mains cords / 12 V)"
+draw = "#2E7D32"
+net = "ac"
+clip = "POWER (green clip)"
+notes = ["Mains is never checked by Cirkitt. Which side of the table power enters is the owner's decision."]
+
+[[groups]]
+id = "usb"
+title = "USB"
+draw = "#6C3483"
+net = "logic"
+clip = "USB (purple clip)"
+
+# -- runs -----------------------------------------------------------------------------------------
+# One run = one cable route. conductors lists every wire in it; they share the gauge. current_a is a
+# known running current and is left out when not known; the checks then say how much the run could
+# carry instead of guessing. cirkitt = the Cirkitt wire ids (hardware/wiring/test-track.toml) a run
+# would carry once confirmed.
+
+[[runs]]
+id = "DCC-N"
+group = "dcc"
+title = "Track bus, north trunk"
+from = "enclosure DCC strip (north face)"
+to = "north straight, inside the bypass (feeder drops for B3, B4, start of B2)"
+path = [[18, 14.33], [18, 5.5], [70, 5.5]]
+awg = 16
+conductors = ["red: inside rail common (north)", "black: B3 home run (through BD20 B3)",
+              "black: B4 home run (through BD20 B4)", "black: B2 home run (through BD20 B2)"]
+colour = "red/black"
+cirkitt = ["W001", "W002"]
+status = "placeholder"
+notes = ["16 AWG is the heaviest the CSB1's track terminals take, so no pigtail is needed at the CSB1."]
+
+[[runs]]
+id = "DCC-S"
+group = "dcc"
+title = "Track bus, south trunk"
+from = "enclosure DCC strip (south face)"
+to = "south straight, inside the bypass (feeder drops for B5, B6)"
+path = [[18, 30.33], [18, 39], [70, 39]]
+awg = 16
+conductors = ["red: inside rail common (south)", "black: B5 home run (through BD20 B5)",
+              "black: B6 home run (through BD20 B6)"]
+colour = "red/black"
+status = "placeholder"
+notes = ["B5/B6 short with T3/T4 (owner, not confirmed fixed). Find the cause before adding feeders here."]
+
+[[runs]]
+id = "DCC-E"
+group = "dcc"
+title = "East curve spur (B2)"
+from = "end of DCC-N"
+to = "east curve apex, inside the curve"
+path = [[70, 5.5], [80, 8.5], [86, 16], [86, 22.33]]
+awg = 16
+conductors = ["red: inside rail common", "black: B2 (continues the B2 home run)"]
+colour = "red/black"
+status = "placeholder"
+notes = ["Run length is counted from the enclosure: B2's home run is DCC-N plus this spur."]
+continues = "DCC-N"
+
+[[runs]]
+id = "DCC-W"
+group = "dcc"
+title = "West curve feed (B1)"
+from = "enclosure DCC strip (west face)"
+to = "west curve apex"
+path = [[8, 20], [3.5, 20]]
+awg = 16
+conductors = ["red: B1 inside rail", "black: B1 (through BD20 B1)"]
+colour = "red/black"
+cirkitt = ["W003", "W004"]
+status = "placeholder"
+notes = ["B1's BD20 is not wired right now (owner 2026-12-11). Whether B1's red rail has its own feed is not known."]
+
+[[runs]]
+id = "DCC-P"
+group = "dcc"
+title = "Programming track feed (track B)"
+from = "enclosure (east face, north part)"
+to = "programming track, west end"
+path = [[20, 22.33], [42, 22.33]]
+awg = 16
+conductors = ["red: track B", "black: track B"]
+colour = "red/black"
+cirkitt = ["W005", "W006"]
+status = "placeholder"
+notes = ["The plan puts a 1 ft programming track at the table centre (orientation assumed). Drop this run if it is not on the table."]
+
+[[runs]]
+id = "L-SPINE"
+group = "logic"
+title = "Logic spine"
+from = "enclosure Mega (east face)"
+to = "east end of the table interior"
+path = [[20, 26], [64, 26]]
+awg = 22
+conductors = ["5 V", "GND", "signals: see the branches"]
+colour = "ribbon or Dupont 3-wire per device"
+status = "placeholder"
+notes = ["Carries the branch cables, not a bus: each sensor or light keeps its own cable to the Mega."]
+
+[[runs]]
+id = "L-T1"
+group = "logic"
+continues = "L-SPINE"
+title = "Logic branch to T1 / B3-B4 west entrance"
+from = "logic spine"
+to = "T1 frog end, inside the north bypass"
+path = [[36, 26], [36, 4]]
+awg = 22
+conductors = ["IR-T1 foul sensor (5 V, GND, OUT)", "T1 stop light", "B3/B4 west entrance signals"]
+colour = "per device"
+status = "placeholder"
+notes = ["Crosses DCC-P and DCC-N at right angles."]
+
+[[runs]]
+id = "L-T2"
+group = "logic"
+continues = "L-SPINE"
+title = "Logic branch to T2 / B3-B4 east entrance"
+from = "logic spine"
+to = "T2 frog end, inside the north bypass"
+path = [[60, 26], [60, 4]]
+awg = 22
+conductors = ["IR-T2 foul sensor (5 V, GND, OUT)", "T2 stop light", "B3/B4 east entrance signals"]
+colour = "per device"
+status = "placeholder"
+notes = ["Crosses DCC-N at a right angle."]
+
+[[runs]]
+id = "L-T4"
+group = "logic"
+continues = "L-SPINE"
+title = "Logic branch to T4 / B5-B6 west entrance"
+from = "logic spine"
+to = "T4 frog end, inside the south bypass"
+path = [[36, 26], [36, 41]]
+awg = 22
+conductors = ["IR-T4 foul sensor (5 V, GND, OUT)", "T4 stop light", "B5/B6 west entrance signals"]
+colour = "per device"
+status = "placeholder"
+notes = ["Crosses DCC-S at a right angle."]
+
+[[runs]]
+id = "L-T3"
+group = "logic"
+continues = "L-SPINE"
+title = "Logic branch to T3 / B5-B6 east entrance"
+from = "logic spine"
+to = "T3 frog end, inside the south bypass"
+path = [[60, 26], [60, 41]]
+awg = 22
+conductors = ["IR-T3 foul sensor (5 V, GND, OUT)", "T3 stop light", "B5/B6 east entrance signals"]
+colour = "per device"
+status = "placeholder"
+notes = ["Crosses DCC-S at a right angle."]
+
+[[runs]]
+id = "S-SPINE"
+group = "servo"
+title = "Servo spine"
+from = "enclosure Mini Maestro (east face)"
+to = "east turnouts"
+path = [[20, 29.5], [67, 29.5]]
+awg = 22
+conductors = ["servo extension leads, one 3-wire lead per turnout (GND, V+, signal)"]
+colour = "servo lead (brown/red/orange or black/red/white, as bought)"
+status = "placeholder"
+
+[[runs]]
+id = "S-T1"
+group = "servo"
+title = "Servo lead to T1"
+from = "servo spine"
+to = "T1 throwbar"
+path = [[29, 29.5], [29, 4]]
+awg = 22
+conductors = ["T1 servo: GND, V+, signal"]
+colour = "servo lead"
+status = "placeholder"
+continues = "S-SPINE"
+
+[[runs]]
+id = "S-T4"
+group = "servo"
+title = "Servo lead to T4"
+from = "servo spine"
+to = "T4 throwbar"
+path = [[29, 29.5], [29, 41]]
+awg = 22
+conductors = ["T4 servo: GND, V+, signal"]
+colour = "servo lead"
+status = "placeholder"
+continues = "S-SPINE"
+
+[[runs]]
+id = "S-T2"
+group = "servo"
+title = "Servo lead to T2"
+from = "servo spine"
+to = "T2 throwbar"
+path = [[67, 29.5], [67, 4]]
+awg = 22
+conductors = ["T2 servo: GND, V+, signal"]
+colour = "servo lead"
+status = "placeholder"
+continues = "S-SPINE"
+
+[[runs]]
+id = "S-T3"
+group = "servo"
+title = "Servo lead to T3"
+from = "servo spine"
+to = "T3 throwbar"
+path = [[67, 29.5], [67, 41]]
+awg = 22
+conductors = ["T3 servo: GND, V+, signal"]
+colour = "servo lead"
+status = "placeholder"
+continues = "S-SPINE"
+
+[[runs]]
+id = "P-IN"
+group = "power"
+title = "Power entry"
+from = "table edge (side not decided)"
+to = "enclosure (west face)"
+path = [[0, 26], [8, 26]]
+conductors = ["mains cord(s) for the PSUs, or 12 V / 5 V leads if the PSUs stay off the table"]
+colour = "as bought"
+status = "placeholder"
+notes = ["Drawn on the west edge only as the shortest path. Crosses the B1 curve: how wires cross the track on the real table is not known."]
+
+# Runs that stay inside the enclosure: listed for the wire list, not drawn on the table. Their routing
+# belongs to the Central Control Enclosure session.
+
+[[inside]]
+id = "U-CSB1"
+group = "usb"
+title = "Pi to EX-CSB1 (CH340, /dev/ttyUSB0)"
+status = "placeholder"
+
+[[inside]]
+id = "U-MEGA"
+group = "usb"
+title = "Pi to Arduino Mega (/dev/ttyACM0)"
+status = "placeholder"
+
+[[inside]]
+id = "U-MAESTRO"
+group = "usb"
+title = "Pi to Mini Maestro 12 (optional once its startup script runs)"
+status = "placeholder"
+
+[[inside]]
+id = "F-FAN"
+group = "power"
+title = "12 V enclosure fan"
+status = "placeholder"
+
+[[inside]]
+id = "D-STRIP"
+group = "dcc"
+title = "CSB1 track A to the DCC strip, through BD20 B1-B6 sense holes (black only)"
+status = "placeholder"
