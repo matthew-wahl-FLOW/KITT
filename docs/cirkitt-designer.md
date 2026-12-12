@@ -55,7 +55,8 @@ Ground rules this design keeps (CLAUDE.md, `docs/SAFETY.md`, owner decisions in 
 - **One source of truth.** Cirkitt extends `hardware/wiring/kitt-system.toml`; it does not start a
   second wiring model.
 - **KITT LINK never writes to a board or a serial port.** Cirkitt lives in the viewer process and
-  joins the viewer import ban (`tests/unit/test_link_monitor.py`, `VIEWER_MODULES`).
+  obeys the viewer import ban: the same static safety tests as `VIEWER_MODULES` run over every
+  Cirkitt module (`CirkittStaticSafetyTests` in `tests/unit/test_cirkitt_checks.py`).
 - **Standard library only** for services, GTK3 via `gi` (and pycairo, already used by GTK) in GUI
   code. Any extra package is proposed to the owner, never installed.
 - **No code copied** from GPL or proprietary tools. Ideas, published standards and documented file
@@ -310,10 +311,10 @@ System level   devices + links          (today: kitt-system.toml; System and Wir
          └── Board level   footprints + tracks          (later: PCB, KiCad export)
 ```
 
-A **link** stays the system-level summary ("CSB1 track A → main track"). A link may be *refined* by
-one or more **wires** (`wires = ["W012", "W013"]`). A link without wires is drawn as today and
-marked "not detailed yet". The checker refuses a model where a link's wires do not join the link's
-two devices, so the two levels cannot drift apart.
+A **link** stays the system-level summary ("CSB1 track A → main track"). A **wire** may say which
+link it details (`link = "csb1 -> track_main"`); the link itself is not edited. A link without wires
+is drawn as today and counted as "not detailed yet". The ERC flags wires that say they detail a link
+but do not join its two devices, so the two levels cannot drift apart.
 
 `status` says how sure the drawing is:
 
@@ -330,59 +331,76 @@ Everything stays TOML under `hardware/`, read with `tomllib`. Big layouts are sp
 so the full-size layout does not become one 5,000-line file:
 
 ```
-hardware/wiring/kitt-system.toml        devices, links (as today) + include = [...]
-hardware/wiring/test-track.toml         wires and nets for the 4' x 8' oval
-hardware/wiring/full-layout/*.toml      later: one file per area or bus
+hardware/wiring/kitt-system.toml        devices, links (as before) + include = [...]
+hardware/wiring/test-track.toml         places and wires for the 4' x 8' oval (included)
+hardware/wiring/full-layout/*.toml      later: one file per area or bus (included)
 hardware/parts/*.toml                   the parts library (one file per part)
-hardware/wiring/pins.toml               the pin table from docs/sensor-pins.md, if built (9.2)
+hardware/wiring/inventory.toml          the device inventory: stages and pin assignments (4.5),
+                                        read by kitt_inventory.py; not included, loaded on its own
 ```
 
-Writing TOML back: `tomllib` only reads, so Cirkitt has its own small writer for its own schema,
-with stable ordering and comments kept at section level, so a saved file diffs cleanly in git.
+Writing TOML back: `tomllib` only reads, so the editor (step 8) has its own small writer for its own
+schema, with stable ordering, so a saved file diffs cleanly in git.
 
-### 4.3 What is new in the schema
+### 4.3 The schema as built (steps 1 and 2)
 
-Sketch of the additions (field names are a proposal, to be fixed in the phase 1–2 PRs):
+`schema_version` stays 1: every addition is optional, and files written before Cirkitt still load.
+
+On **`kitt-system.toml`** (step 1, read by `link_system.py`, used by `cirkitt_checks`):
 
 ```toml
-schema_version = 2                 # version 1 files still load; new fields are all optional
-include = ["test-track.toml"]
+include = ["test-track.toml"]      # wiring files in the same folder
 
-[[devices]]
-id = "csb1"
-part = "ex-csb1"                   # -> hardware/parts/ex-csb1.toml
-ref = "U2"                         # stable reference designator (KiCad-style), never reused
-uuid = "8c1e…"                     # stable identity for later KiCad/PCB export
-# ... existing id/title/spec/kind/status/x/y/live/notes unchanged
+[[devices]]                        # existing fields unchanged; optional electrical facts:
+supply_v = 12.0                    # a supply's output voltage
+supply_a = 5.0                     # a supply's current rating
+draw_a = 0.2                       # worst-case draw of the device itself (on a track: its trains)
 
-[[nets]]
-name = "TRACK_A_P"                 # one electrical node
-kind = "dcc"                       # power | ground | dcc | logic | i2c | serial | analog
-volts = 14.5                       # nominal; omitted = unknown
-source = "csb1:TRACK_A_P"
+[[links]]                          # existing fields unchanged; optional electrical facts:
+net = "dcc"                        # dc | ac (mains: not checked) | dcc | logic
+volts = 5.0                        # when no supply upstream records supply_v
+awg = 14                           # 10-30
+colour = "red/black"
+length_m = 1.8                     # one way, metres (shown in feet and inches too)
+bundle = 3                         # current-carrying wires in the bundle (derates the gauge)
+current_a = 2.0                    # running current, when known or measured
+fuse_a = 5.0
+trip_a = 5.0                       # a booster output's short-circuit trip
+resistor_ohm = 220.0               # with resistor_w, led_vf, led_if_a, pin_limit_a for LED checks
+```
+
+In an **included wiring file** (step 2, read by `cirkitt_model.py`, checked by `cirkitt_erc`):
+
+```toml
+schema_version = 1
+
+[[place]]                          # one physical unit placed in the wiring
+id = "bd20"                        # a kitt-system.toml device id, or a wiring-only item ...
+part = "nce-bd20"                  # -> hardware/parts/nce-bd20.toml
+ref = "U5"                         # stable reference designator, never reused
+title = "..."                      # ... which then needs its own title
+status = "known"                   # known | placeholder (how sure the drawing is)
+pullups = ["D24"]                  # pins with a pull-up (INPUT_PULLUP or a fitted resistor)
+notes = ["..."]
 
 [[wires]]
-id = "W012"                        # printed on the labels at both ends
-from = "csb1:TRACK_A_P"            # device:pin, pins come from the part
-to = "tb_bus1:1"
-net = "TRACK_A_P"
-colour = "red"                     # insulation colour as bought; stripe = "white" optional
-awg = 14
-length_m = 1.8                     # stored in metres; shown in feet/inches too (9.4)
-cable = "C03"                      # optional: wires sharing a jacket/bundle (for derating)
-current_a = 2.0                    # expected; omitted = worked out from the loads
-status = "known"
-notes = ["Bus run under the north edge."]
-
-[[fuses]]                          # also: polyfuses, the CSB1's own trip
-id = "F1"
-on = "W001"
-rating_a = 5.0
-kind = "blade"
-
-[views.schematic]                  # drawing positions live per view, not on the device,
-"csb1" = { x = 120, y = 80, rot = 0 }   # so the System page and the schematic don't fight
+id = "W003"                        # printed on the labels at both ends
+from = "track_main:RAIL_2"         # place:PIN, pins come from the part
+to = "bd20:SENSE_IN"
+net = "TRACK_A_2"                  # nets are worked out from the wires; this names one
+link = "track_main -> bd20"        # the system link this wire details (optional)
+colour = "red"
+awg = 22
+length_m = 0.3
+status = "placeholder"
+notes = ["..."]
 ```
+
+Not built yet, and still planned: `[[fuses]]` as their own entries (today `fuse_a` on a link),
+`cable` ids for bundles (today a `bundle` count), per-view positions (`[views.schematic]`; today the
+Design drawing places system devices where the System page has them), and `uuid` for KiCad export.
+How far each device has got (its stage) and which board pin it uses are the inventory's (4.5), so
+there is no `verified` status and no firmware table in these files.
 
 A **part** (one file in `hardware/parts/`) carries what the checks need, and what PCB export will
 need later:
@@ -395,12 +413,13 @@ datasheet = "https://dcc-ex.com/…"
 v_in = [10.0, 25.0]                # allowed input range, from dcc-ex.com (cited)
 wire_awg = [16, 28]                # what the track terminals accept
 [[pins]]
-number = "J1-1"                    # the physical pin, as KiCad would number it
-name = "TRACK_A_P"
-type = "power_out"                 # power_in | power_out | ground | input | output | open_collector
-                                   # | bidirectional | passive | track (KiCad ERC types, plus track)
+name = "TRACK_A_1"                 # what wires use: csb1:TRACK_A_1
+number = "TRACK_A-1"               # the physical pin, as KiCad would number it
+type = "power_out"                 # KiCad ERC types: input | output | bidirectional | tri_state |
+                                   # passive | power_in | power_out | open_collector | open_emitter |
+                                   # no_connect (rails and ground pins are passive)
 i_max_a = 5.0
-[symbol]                           # how Design draws it (box with pins left/right, or a custom shape)
+bridges = [["SENSE_IN", "SENSE_OUT"]]   # pins that are one conductor inside the part (BD20 sense hole)
 [footprint]                        # later, for PCB: a KiCad footprint name; empty for now
 kicad = ""
 ```
@@ -631,8 +650,9 @@ the Pi only as a decoder programming tool and has no place in LIVE.
 ### 6.1 Modules
 
 All new modules go in `services/pi_services/`, are standard library only (the GUI one uses GTK3 and
-pycairo), and are added to `VIEWER_MODULES`, so the existing test proves none of them can import a
-serial module or a command path.
+pycairo), and are covered by `CirkittStaticSafetyTests` (`tests/unit/test_cirkitt_checks.py`): the
+viewer's own static safety tests (`tests/unit/test_link_monitor.py`) run over every Cirkitt module, so
+none of them can import a serial module or a command path, or open a device.
 
 | Module | Job | GUI? |
 |---|---|---|
@@ -723,8 +743,9 @@ the frame rate, and simulate only the selected net.
 
 What never changes, in any mode:
 
-- The viewer import ban holds for every Cirkitt module (`VIEWER_MODULES`): no `serial`, no
-  `dccex_serial`, no dispatcher, no lap scheduler, no `send_command`.
+- The viewer import ban holds for every Cirkitt module (`CirkittStaticSafetyTests`, the same tests as
+  `VIEWER_MODULES`): no `serial`, no `dccex_serial`, no dispatcher, no lap scheduler, no
+  `send_command`.
 - No serial port is opened. LIVE uses only what KITT LINK already reads.
 - Simulate and Build results are advice. They never arm, unlock or allow anything in the
   dispatcher, the throttle or the occupancy engine.
