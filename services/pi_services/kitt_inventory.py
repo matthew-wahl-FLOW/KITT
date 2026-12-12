@@ -53,9 +53,9 @@ NEEDS_EVIDENCE = ("tested", "confirmed")
 PROCUREMENT = ("to buy", "outstanding", "on hold", "acquired")
 
 KINDS = ("sensor", "light", "servo", "actuator", "controller", "board", "power", "peripheral", "cable")
-BOARDS = ("mega", "csb1", "maestro", "pi", "none", "?")
+BOARDS = ("mega", "csb1", "maestro", "pca9685", "pi", "none", "?")
 ROLES = ("digital-in", "digital-out", "pwm", "analog-in", "serial-rx", "serial-tx", "i2c-sda", "i2c-scl",
-         "spi-miso", "spi-mosi", "spi-sck", "spi-ss", "interrupt", "servo", "vpin")
+         "spi-miso", "spi-mosi", "spi-sck", "spi-ss", "interrupt", "servo", "vpin", "pwm-channel")
 ASSIGNED = ("firmware", "proposed")
 NEED_KEYS = ("digital", "analog", "pwm", "uart_rx", "interrupt", "servo")
 
@@ -70,6 +70,7 @@ MEGA_SPI = {"spi-miso": "D50", "spi-mosi": "D51", "spi-sck": "D52", "spi-ss": "D
 MEGA_LED = "D13"
 MEGA_USB_MA = 500        # the board's resettable polyfuse on USB power
 MAESTRO_CHANNELS = 12    # Pololu Mini Maestro 12
+PCA9685_CHANNELS = tuple(f"CH{n}" for n in range(16))   # LED0-LED15 on the NXP PCA9685
 
 ERROR, CONFLICT, WARN, NOTE = "ERROR", "CONFLICT", "WARN", "NOTE"
 
@@ -89,6 +90,7 @@ class PinUse:
     firmware: str = ""
     pullup: bool = False
     label: str = ""
+    driver: str = ""                # board = "pca9685": the item id of the driver board
 
 
 @dataclass(frozen=True)
@@ -177,15 +179,23 @@ def _choice(raw: dict, key: str, where: str, allowed: Sequence[str], default: Op
 def _pin(raw: dict, item: str, where: str) -> PinUse:
     if not isinstance(raw, dict):
         raise InventoryError(f"{where}: each pin is a table")
-    board = _choice(raw, "board", where, ("mega", "csb1", "maestro", "pi"))
+    board = _choice(raw, "board", where, ("mega", "csb1", "maestro", "pca9685", "pi"))
     pin = _text(raw, "pin", where)
     if board == "mega" and pin not in MEGA_PINS:
         raise InventoryError(f"{where}: {pin!r} is not a Mega 2560 pin (D0-D53, A0-A15)")
+    driver = _text(raw, "driver", where, "")
+    role = _choice(raw, "role", where, ROLES)
+    if board == "pca9685":
+        if pin not in PCA9685_CHANNELS or role != "pwm-channel" or not driver:
+            raise InventoryError(f"{where}: a PCA9685 output is pin CH0-CH15, role pwm-channel, and names its "
+                                 "board's item id in `driver`")
+    elif role == "pwm-channel" or driver:
+        raise InventoryError(f"{where}: role pwm-channel and `driver` are only for board pca9685")
     assigned = _choice(raw, "assigned", where, ASSIGNED)
     firmware = _text(raw, "firmware", where, "")
     if assigned == "firmware" and not firmware:
         raise InventoryError(f"{where}: a pin assigned by firmware names its constant in `firmware`")
-    return PinUse(item=item, board=board, pin=pin, role=_choice(raw, "role", where, ROLES), assigned=assigned,
+    return PinUse(item=item, board=board, pin=pin, role=role, assigned=assigned, driver=driver,
                   item_pin=_text(raw, "item_pin", where), firmware=firmware, pullup=bool(raw.get("pullup", False)), label=_text(raw, "label", where, ""))
 
 
@@ -413,6 +423,21 @@ def check(inv: Inventory, system: Optional[ls.System] = None, sketch_text: Optio
         if len(ids) > 1:
             out.append(Finding(CONFLICT, f"I2C address 0x{addr:02X} is used twice: {', '.join(ids)}"))
 
+    channels: Dict[Tuple[str, str], List[str]] = {}
+    for item in inv.items:
+        for use in item.pins:
+            if use.board != "pca9685":
+                continue
+            channels.setdefault((use.driver, use.pin), []).append(item.id)
+            board = inv.item(use.driver)
+            if board is None:
+                out.append(Finding(ERROR, f"{item.id}: {use.pin} is on driver {use.driver!r}, which is not an item"))
+            elif not board.i2c:
+                out.append(Finding(ERROR, f"{item.id}: driver {use.driver} has no I2C address (i2c = [\"0x40\"])"))
+    for (driver, channel), ids in sorted(channels.items()):
+        if len(ids) > 1:
+            out.append(Finding(CONFLICT, f"{driver} {channel} is used twice: {', '.join(ids)}"))
+
     servos = sum(1 for item in inv.items for p in item.pins if p.board == "maestro") + \
         sum(count for item in inv.items for key, count in item.needs if key == "servo")
     if servos > MAESTRO_CHANNELS:
@@ -575,7 +600,8 @@ def _pins_text(item: Item) -> str:
     parts = []
     for p in item.pins:
         mark = "" if p.assigned == "firmware" else "*"
-        parts.append(f"{p.pin}{mark}" if p.board in ("mega", "maestro") else f"{p.board}:{p.pin}")
+        where = p.driver if p.board == "pca9685" else p.board
+        parts.append(f"{p.pin}{mark}" if p.board in ("mega", "maestro") else f"{where}:{p.pin}{mark}")
     for key, count in item.needs:
         parts.append(f"needs {count} {key}")
     return " ".join(parts) or "-"
@@ -730,12 +756,25 @@ def shopping_text(inv: Inventory) -> str:
     return "\n".join(out)
 
 
+def pca9685_use(inv: Inventory) -> Dict[str, List[Tuple[str, str]]]:
+    """Each PCA9685 driver item (an item that drivers' channels name) -> its used channels, in order."""
+    out: Dict[str, List[Tuple[str, str]]] = {}
+    for item in inv.items:
+        for use in item.pins:
+            if use.board == "pca9685":
+                out.setdefault(use.driver, []).append((use.pin, item.id))
+    return {d: sorted(t, key=lambda ct: int(ct[0][2:])) for d, t in sorted(out.items())}
+
+
 def pin_map_text(inv: Inventory) -> str:
     lines = ["Arduino Mega 2560 pin map:"]
     for pin, caps, use in pin_map_rows(inv):
         lines.append(f"  {pin:4} {caps:18} {use}")
     used = sorted((a, i.id) for i in inv.items for a in i.i2c)
     lines.append("I2C bus (D20/D21) addresses: " + (", ".join(f"0x{a:02X} {ident}" for a, ident in used) or "none"))
+    for driver, taken in pca9685_use(inv).items():
+        lines.append(f"PCA9685 {driver}: {len(taken)} of {len(PCA9685_CHANNELS)} channels used"
+                     + (f" ({', '.join(f'{ch} {ident}' for ch, ident in taken)})" if taken else ""))
     return "\n".join(lines)
 
 
