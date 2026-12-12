@@ -1,14 +1,17 @@
-"""Supervised drive: you set loco 6313's speed from the keyboard, beside the test track, while you watch it.
+"""Supervised drive: you set a loco's speed from the keyboard, beside the test track, while you watch it.
 
     python3 -m services.pi_services.lap_scheduler supervised --drive --simulate   # practise: nothing moves
     python3 -m services.pi_services.lap_scheduler supervised --drive --port PORT  # the real train
 
-Approved by the owner on 2026-12-11, for loco 6313 on the test track only, forward only, top speed step 24.
+Approved by the owner on 2026-12-11, on the test track only, forward only: loco 6313 up to step 24, and
+(later the same day: "645 is on the track not 6313. allow for changing speed up to 60") loco 645 up to step 60.
+Each loco's limits are fixed in DRIVE_LIMITS. There is no guardian process yet: if the Pi or this program dies,
+the loco keeps going at up to its cap until track power is cut.
 How to run it, the limits and the power-cut drill: docs/supervised-drive.md.
 
 --simulate runs everything against an in-process stand-in for the CSB1 (FakeCSB1) and never opens a port or
 device. A live drive opens the CSB1 port through live_transport(), the only place in this module that builds
-a real link: exact commands only (DRIVE_PLAN.commands), the port held exclusively (flock plus TIOCEXCL), a
+a real link: exact commands only (the loco's DrivePlan.commands), the port held exclusively (flock plus TIOCEXCL), a
 second check right after the open that no other program already has the port, and every command and reply
 copied to KITT LINK. A live drive also listens for KITT LINK's MUTE button, as the supervised lap does.
 
@@ -17,23 +20,23 @@ What a run does, in order:
 1. Refusals, before anything opens: input or output is not a terminal; an SSH session, or a tmux or screen
    session (one can be attached from another computer), found from the environment or from this program's
    parent processes in /proc (you must be at the layout); --layout full (the full-size layout needs real
-   sensors); --checked (every answer is typed); any loco but 6313; for a live drive, another program holding
-   the CSB1 port.
-2. Preflight: your name, the mute question and five checklist items, one at a time. Nothing is pre-typed:
-   you type every answer yourself, and so for ON and GO.
+   sensors); --checked (every answer is typed); any loco not in DRIVE_LIMITS (6313 and 645); for a live
+   drive, another program holding the CSB1 port.
+2. Preflight: your name, the mute question (only for a loco with a known mute function: 6313's F8) and six
+   checklist items, one at a time. Nothing is pre-typed: you type every answer yourself, and so for ON and GO.
 3. The port opens. If another program also has it open (it opened the port during the checklist), the port
    is closed again and nothing is sent.
    Then the same start as the supervised lap (SupervisedLap._power_on): a CSB1 restart is waited out, leftover
    tasks and speeds are cleared with track power off, you type ON, power comes on and is checked, then the
    mute answer is sent.
-4. <m 6313 120 56> sets the lap's own momentum (myAutomation.ino). A <X> refusal stops here.
-5. You type GO. It sends <t 6313 0 1> (speed 0, forward: the train does not move) and needs an
-   <l 6313 ...> reply that reads forward, step 0, within 2 s. Keys typed before this are thrown away.
+4. <m LOCO 120 56> sets the lap's own momentum (myAutomation.ino). A <X> refusal stops here.
+5. You type GO. It sends <t LOCO 0 1> (speed 0, forward: the train does not move) and needs an
+   <l LOCO ...> reply that reads forward, step 0, within 2 s. Keys typed before this are thrown away.
 6. Driving, checked every 0.1 s. Keys: Up or + one notch (4 steps) faster, at most one notch per second,
    extra presses dropped; Down or - one notch slower; SPACE or 0 speed 0 (a gentle stop through momentum,
    power stays on); Enter "still watching" (sends nothing); q eases to 0, waits for step 0 to be reported
    plus 1 s, then runs the stop sequence.
-7. Every <t> must be answered within 1 s by an <l 6313 ...> line that reads forward, at a step between the
+7. Every <t> must be answered within 1 s by an <l LOCO ...> line that reads forward, at a step between the
    old and the new speed. Anything else runs the stop sequence. After that answer, a report may only come
    down towards the speed sent: any report above both the speed sent and the last report runs the stop
    sequence, so a loco that speeds up with no command from this program is stopped.
@@ -51,6 +54,8 @@ The session is capped at 10 min, with no speed-ups in its last 30 s.
 Limits: a terminal cannot see a key being released, so there is no hold-to-run. Nothing on the CSB1 stops a
 speed set with <t> if the Pi stops (power loss, crash, pulled USB cable): your hand on track power is the
 stop. If you pull track power by hand, press Ctrl-C before you restore it, because the CSB1 keeps the speed.
+No guardian process exists yet (one that would stop the loco if this program is killed): the owner chose on
+2026-12-11 to raise 645's cap to 60 before it is built.
 
 Output never blocks the drive: lines go through a bounded queue to a writer thread, and are dropped when the
 queue is full. A watchdog thread sends SIGINT to the main thread if the drive loop has not ticked for 2 s.
@@ -93,15 +98,38 @@ from services.pi_services import supervised_lap as sl
 REPO = sl.REPO
 DEFAULT_LOG = REPO / "services" / "data" / "supervised_drives.log"
 
-APPROVED = "2026-12-11"   # the owner approved the drive's commands, loco and limits on this date
-DRIVE_LOCO = 6313
-NOTCH = 4                 # steps per Up or Down press
-SPEED_CAP = 24            # <t 6313 24 1> is speed byte 0x80|25: step 24, the same step as the lap's FWD(25)
-MOMENTUM = f"<m {DRIVE_LOCO} 120 56>"   # the lap's own momentum (myAutomation.ino): gentle speed changes
+APPROVED = "2026-12-11"   # the owner approved the drive's commands, locos and limits on this date
+
+
+@dataclass(frozen=True)
+class DriveLimits:
+    """One loco's owner-approved drive limits. Changing any of them needs the owner's say-so."""
+    cap: int                        # the top speed step (of 126)
+    notch: int                      # steps per Up or Down press
+    mute_function: Optional[int]    # the decoder's checked mute function; None: no mute commands at all
+    approved: str                   # the date the owner approved these limits
+    owner_words: str                # what the owner said
+
+
+DRIVE_LIMITS: Dict[int, DriveLimits] = {
+    # <t 6313 24 1> is speed byte 0x80|25: step 24, the same step as the lap's FWD(25). F8 is the Tsunami2's
+    # mute, read from the decoder.
+    6313: DriveLimits(24, 4, sl.MUTE_FUNCTION, "2026-12-11", "Approve all, build"),
+    # 15 notches of 4 to step 60 (speed byte 0x80|61). 645's functions have not been read from its decoder:
+    # no mute, and the stop sequence's F0/F1/F2 off commands (the lap's) are unverified for it.
+    645: DriveLimits(60, 4, None, "2026-12-11",
+                     "645 is on the track not 6313. allow for changing speed up to 60. shorts will be addressed. "
+                     "right now turnouts set to not short."),
+}
+DRIVE_LOCO = 6313         # the default loco (--loco's default is the lap's, 6313)
+NOTCH = DRIVE_LIMITS[DRIVE_LOCO].notch
+SPEED_CAP = DRIVE_LIMITS[DRIVE_LOCO].cap
+MOMENTUM_ARGS = "120 56"  # the lap's own momentum (myAutomation.ino): gentle speed changes
+MOMENTUM = f"<m {DRIVE_LOCO} {MOMENTUM_ARGS}>"
 
 TICK_S = 0.1              # the drive loop reads the CSB1 and the keys this often
 MOMENTUM_READ_S = 1.0     # after <m ...>, read this long for a <X> refusal
-GO_REPLY_S = 2.0          # GO's <t 6313 0 1> must be answered within this
+GO_REPLY_S = 2.0          # GO's <t LOCO 0 1> must be answered within this
 CONFIRM_S = 1.0           # every other <t> must be answered within this
 UP_EVERY_S = 1.0          # at most one notch faster per this many seconds
 ATTENTION_WARN_S = 15.0   # moving with no Enter and no speed key: beep
@@ -111,7 +139,7 @@ IDLE_LIMIT_S = 300.0      # at speed 0 this long: finish
 SESSION_LIMIT_S = 600.0   # the whole drive, from GO
 NO_SPEEDUP_LAST_S = 30.0  # no Up in the session's last 30 s
 FINISH_SETTLE_S = 1.0     # q: after step 0 is reported, wait this long before the stop sequence
-FINISH_WAIT_S = 3.0       # q: if step 0 is never reported, run the stop sequence this long after <t 6313 0 1>
+FINISH_WAIT_S = 3.0       # q: if step 0 is never reported, run the stop sequence this long after <t LOCO 0 1>
 STALL_LIMIT_S = 2.0       # the watchdog interrupts the main thread when the loop has not ticked for this long
 OUTPUT_QUEUE_MAX = 256    # lines waiting for the terminal; more are dropped
 
@@ -139,7 +167,7 @@ class DrivePlan:
     loco: int
     cap: int
     notch: int
-    speeds: Tuple[Tuple[int, str], ...]   # (step, "<t 6313 step 1>") for step 0, 4, ..., cap
+    speeds: Tuple[Tuple[int, str], ...]   # (step, "<t LOCO step 1>") for step 0, notch, ..., cap
     momentum: str
     lap: sl.LapPlan                       # power, clear, stop and mute commands; .commands is the drive's set
     commands: FrozenSet[str]
@@ -149,28 +177,43 @@ class DrivePlan:
         return tuple(step for step, _ in self.speeds)
 
     def speed(self, step: int) -> str:
-        """The command for ``step``. Raises ValueError for anything but 0, 4, ..., cap."""
+        """The command for ``step``. Raises ValueError for anything but 0, notch, ..., cap."""
         for known, command in self.speeds:
             if known == step:
                 return command
         raise ValueError(f"step {step!r} is not a drive speed")
 
 
+def _drive_loco(loco) -> Optional[int]:
+    """``loco`` if it may be driven (a key of DRIVE_LIMITS), else None. A bool or a string never matches."""
+    if isinstance(loco, bool) or not isinstance(loco, int) or loco not in DRIVE_LIMITS:
+        return None
+    return loco
+
+
+def drive_locos_text() -> str:
+    return " and ".join(f"{loco} (up to step {limits.cap})" for loco, limits in DRIVE_LIMITS.items())
+
+
 def drive_plan(loco: int = DRIVE_LOCO) -> DrivePlan:
-    """The drive's commands. Only loco 6313. The new strings are <t 6313 N 1> for N = 0, 4, ..., 24 and
-    <m 6313 120 56>; everything else is the lap's set for 6313 (clear and stop sequences, <1 MAIN>, the F8
-    mute pair) without the lap's start. Never </ START>, </ RESERVE>, a turnout, reverse or a step above 24."""
-    if isinstance(loco, bool) or loco != DRIVE_LOCO:
-        raise ValueError(f"the supervised drive runs loco {DRIVE_LOCO} only, not {loco!r}")
-    base = sl.lap_plan(DRIVE_LOCO, sl.MUTE_FUNCTION)
-    speeds = tuple((step, speed_command(loco, step)) for step in range(0, SPEED_CAP + 1, NOTCH))
-    commands = frozenset(c for c in (sl.POWER_ON, base.mute_on, base.mute_off, MOMENTUM)
+    """The drive's commands for ``loco``, a key of DRIVE_LIMITS (6313 or 645). The new strings are
+    <t LOCO N 1> for N = 0, notch, ..., cap and <m LOCO 120 56>; everything else is the lap's set for that loco
+    (clear and stop sequences, <1 MAIN>, the mute pair if the loco has a checked mute function) without the
+    lap's start. Never </ START>, </ RESERVE>, a turnout, reverse or a step above the loco's cap."""
+    if _drive_loco(loco) is None:
+        raise ValueError(f"the supervised drive runs loco {drive_locos_text()} only, not {loco!r}")
+    limits = DRIVE_LIMITS[loco]
+    base = sl.lap_plan(loco, limits.mute_function)
+    momentum = f"<m {loco} {MOMENTUM_ARGS}>"
+    speeds = tuple((step, speed_command(loco, step)) for step in range(0, limits.cap + 1, limits.notch))
+    commands = frozenset(c for c in (sl.POWER_ON, base.mute_on, base.mute_off, momentum)
                          + base.clear_sequence + base.stop_sequence + tuple(c for _, c in speeds) if c)
-    lap = dataclasses.replace(base, start="", commands=commands)   # the drive never starts the lap
-    return DrivePlan(loco, SPEED_CAP, NOTCH, speeds, MOMENTUM, lap, commands)
+    lap = dataclasses.replace(base, start="", commands=commands)   # never starts the lap; never sends .reserve
+    return DrivePlan(loco, limits.cap, limits.notch, speeds, momentum, lap, commands)
 
 
-DRIVE_PLAN = drive_plan()
+DRIVE_PLAN = drive_plan()   # loco 6313
+DRIVE_PLANS: Dict[int, DrivePlan] = {loco: drive_plan(loco) for loco in DRIVE_LIMITS}
 
 
 # ---- refusals and preflight ----------------------------------------------------------------------------
@@ -239,8 +282,8 @@ def refusal(args, environ, stdin, stdout, remote: Optional[Callable[[], Optional
     if getattr(args, "checked", False):
         return "--checked is refused: every checklist item must be typed"
     loco = getattr(args, "loco", DRIVE_LOCO)
-    if isinstance(loco, bool) or loco != DRIVE_LOCO:
-        return f"the supervised drive runs loco {DRIVE_LOCO} only (not {loco})"
+    if _drive_loco(loco) is None:
+        return f"the supervised drive runs loco {drive_locos_text()} only (not {loco})"
     return None
 
 
@@ -252,36 +295,53 @@ def port_refusal(port: str, holders: Callable[[str], List[str]] = pr.port_holder
     return None
 
 
-CHECKLIST = (
-    f"Loco {DRIVE_LOCO} is on the main loop, stopped, and facing the way it should go (the drive runs forward "
-    "only).",
-    "Turnouts 1 and 2 are closed and the main loop is lined, with both turnouts of each bypass pair matching "
-    "(check by eye). The drive never sets or moves a turnout.",
-    "The main loop is clear of people, hands, tools and other trains.",
-    "You can see the whole oval from this keyboard.",
-    "You can reach the track power cut. If you pull track power by hand, press Ctrl-C before you restore it: "
-    "the CSB1 keeps the last speed.",
-)
+def checklist(loco: int = DRIVE_LOCO) -> Tuple[str, ...]:
+    """The typed checklist for a drive with ``loco``. One item per line, each answered Y on its own."""
+    return (
+        f"Loco {loco} is on the main loop, stopped, and facing the way it should go (the drive runs forward "
+        "only).",
+        "Turnouts 1 and 2 are closed and the main loop is lined, with both turnouts of each bypass pair matching "
+        "(check by eye). The drive never sets or moves a turnout.",
+        # The owner, 2026-12-11: "shorts will be addressed. right now turnouts set to not short." (B5 shorted
+        # with T3/T4 closed and B6 with T3/T4 thrown; not fixed yet.)
+        "The turnouts are set so nothing shorts (check by eye): the B5/B6 shorts are not fixed yet.",
+        "The main loop is clear of people, hands, tools and other trains.",
+        "You can see the whole oval from this keyboard.",
+        "You can reach the track power cut. If you pull track power by hand, press Ctrl-C before you restore it: "
+        "the CSB1 keeps the last speed.",
+    )
+
+
+CHECKLIST = checklist(DRIVE_LOCO)
 
 
 def drive_preflight(ask: sl.Ask, say: Callable[[str], None], *, name: Optional[str] = None,
-                    mute_saved: Optional[bool] = None) -> Tuple[List[str], bool]:
+                    mute_saved: Optional[bool] = None,
+                    plan: Optional[DrivePlan] = None) -> Tuple[List[str], Optional[bool]]:
     """Name, mute and the checklist, one item at a time. Returns (names, mute). Raises Aborted. Opens nothing.
-    Every question is asked with nothing typed in: an empty answer cancels."""
+    Every question is asked with nothing typed in: an empty answer cancels. A loco with no known mute function
+    gets no mute question, and mute is None."""
+    plan = DRIVE_PLAN if plan is None else plan
     if name is not None and name.strip() and name.strip().lower() != "unknown":
         names = [name.strip()]
     else:
         names = [sl._name(ask, "Your name: ")]
-    saved = "" if mute_saved is None else f" (saved setting: {'Y' if mute_saved else 'N'})"
-    answer = ask(f"Mute loco {DRIVE_LOCO}'s sound for this drive{saved}? Type Y or N: ", "").strip().lower()
-    if answer in ("y", "yes"):
-        mute = True
-    elif answer in ("n", "no"):
-        mute = False
+    if plan.lap.mute_function is None:
+        mute = None
+        say(f"No mute function known for loco {plan.loco}: no mute command is sent, and KITT LINK's MUTE button "
+            "does not reach this drive.")
     else:
-        raise sl.Aborted("answer Y or N to mute")
-    say(sl.bullets("Checklist: type Y to each item, one at a time.", CHECKLIST))
-    for number, item in enumerate(CHECKLIST, 1):
+        saved = "" if mute_saved is None else f" (saved setting: {'Y' if mute_saved else 'N'})"
+        answer = ask(f"Mute loco {plan.loco}'s sound for this drive{saved}? Type Y or N: ", "").strip().lower()
+        if answer in ("y", "yes"):
+            mute = True
+        elif answer in ("n", "no"):
+            mute = False
+        else:
+            raise sl.Aborted("answer Y or N to mute")
+    items = checklist(plan.loco)
+    say(sl.bullets("Checklist: type Y to each item, one at a time.", items))
+    for number, item in enumerate(items, 1):
         if ask(f"{number}. {item} (Y/N): ", "").strip().lower() not in ("y", "yes"):
             raise sl.Aborted(f"checklist item {number} not confirmed")
     return names, mute
@@ -1038,16 +1098,21 @@ class SoleOwnerPort:
 
 
 def live_transport(port: str, baud: int, command_timeout_s: float,
-                   holders: Optional[Callable[[str], List[str]]] = None) -> SoleOwnerPort:
+                   holders: Optional[Callable[[str], List[str]]] = None,
+                   plan: Optional[DrivePlan] = None) -> SoleOwnerPort:
     """The drive's real link to the CSB1, and the only place in this module that builds one.
 
-    It takes only the drive's exact commands (DRIVE_PLAN.commands, approved by the owner on 2026-12-11),
+    It takes only the drive's exact commands for its loco (plan.commands, default 6313's DRIVE_PLAN; approved
+    by the owner on 2026-12-11),
     opens the port exclusively (flock plus TIOCEXCL: no other program can open it while the drive runs),
     checks right after the open that no other program already had it open (SoleOwnerPort), and copies every
     command and reply to KITT LINK. Building it opens nothing: SupervisedDrive.run() opens it. Its logger
     never writes to the terminal, so a stalled terminal cannot hold up a command."""
     holders = pr.port_holders if holders is None else holders
-    link = dcc.SupervisedSerialTransport(port, baud, command_timeout_s, allowed_commands=DRIVE_PLAN.commands,
+    plan = DRIVE_PLAN if plan is None else plan
+    if DRIVE_PLANS.get(plan.loco) != plan:
+        raise ValueError(f"not an approved drive plan: loco {plan.loco!r}")
+    link = dcc.SupervisedSerialTransport(port, baud, command_timeout_s, allowed_commands=plan.commands,
                                          arm_live=True, exclusive=True, logger=quiet_log,
                                          tap=lt.LinkTap("csb1", program="lap_scheduler supervised --drive"))
     return SoleOwnerPort(link, port, holders)
@@ -1071,6 +1136,11 @@ def cmd_drive(args, *, environ=None, holders: Optional[Callable[[str], List[str]
     return _drive(args, site, holders)
 
 
+def no_guardian_warning(plan: DrivePlan) -> str:
+    return (f"NO GUARDIAN YET: if this Pi or this program dies, loco {plan.loco} keeps going at up to step "
+            f"{plan.cap} until track power is cut. Keep a hand on the track power.")
+
+
 def _banner(plan: DrivePlan, site: Optional[Tuple[str, int, float]]) -> None:
     if site is None:
         print(f"SUPERVISED DRIVE: loco {plan.loco}, forward only, top speed step {plan.cap} in notches of "
@@ -1084,14 +1154,18 @@ def _banner(plan: DrivePlan, site: Optional[Tuple[str, int, float]]) -> None:
           f"{plan.cap} in notches of {plan.notch}. No route, no turnouts. Test track only.")
     print(f"CSB1 port: {port} at {baud} baud, opened by this program alone.")
     print("Ctrl-C at any time: emergency stop and track power off.")
-    print("Nothing on the CSB1 stops the train if this Pi or this program stops. Keep the track power cut "
-          "within reach. If you cut power by hand, press Ctrl-C before you restore it.")
+    print(no_guardian_warning(plan))
+    print("Nothing on the CSB1 stops the train if this Pi or this program stops. If you cut power by hand, press "
+          "Ctrl-C before you restore it.")
 
 
-def _open_control(site) -> Optional[km.ControlListener]:
-    """Live only: listen for KITT LINK's MUTE button, as the supervised lap does. None if it cannot."""
+def _open_control(site, plan: Optional[DrivePlan] = None) -> Optional[km.ControlListener]:
+    """Live only: listen for KITT LINK's MUTE button, as the supervised lap does. None if it cannot, and for a
+    loco with no known mute function."""
     if site is None:
         return None          # a simulation never answers the MUTE button
+    if plan is not None and plan.lap.mute_function is None:
+        return None          # no mute function known for this loco: the MUTE button does not reach it
     control = km.ControlListener()
     try:
         control.open()
@@ -1106,20 +1180,20 @@ def _drive(args, site: Optional[Tuple[str, int, float]],
     """One drive. ``site`` is (port, baud, timeout) for a live drive, or None for --simulate. ``holders``
     lists the programs that have the port open; it is checked again right after the port opens."""
     live = site is not None
-    plan = DRIVE_PLAN
+    plan = DRIVE_PLANS[getattr(args, "loco", DRIVE_LOCO)]    # refusal() has checked the loco
     note = "" if live else " (Simulated.)"
     _banner(plan, site)
     saved, problem = km.read_state(getattr(args, "mute_state", km.STATE_FILE))
     mute_saved = None if problem else saved.muted
-    control = _open_control(site)
+    control = _open_control(site, plan)
     try:
         try:
             names, mute = drive_preflight(lambda prompt, default="": input(prompt), print, name=args.name,
-                                          mute_saved=mute_saved)
+                                          mute_saved=mute_saved, plan=plan)
         except (sl.Aborted, KeyboardInterrupt, EOFError) as exc:
             print(f"\nCancelled before the drive started: {exc or 'Ctrl-C'}. Nothing was opened or sent.")
             return 1
-        if control is not None:
+        if control is not None and mute is not None:
             control.poll()          # the typed answer replaces any MUTE press made before it
             try:
                 km.write_state(mute, f"supervised drive ({names[0]})", args.mute_state)
@@ -1134,9 +1208,9 @@ def _drive(args, site: Optional[Tuple[str, int, float]],
             return input(prompt)
 
         if live:
-            transport = live_transport(*site, holders=holders)
+            transport = live_transport(*site, holders=holders, plan=plan)
         else:
-            transport = FakeCSB1(plan.commands)    # simulation: in-process, nothing is opened
+            transport = FakeCSB1(plan.commands, loco=plan.loco)    # simulation: in-process, nothing is opened
         fd = sys.stdin.fileno()
         terminal = TerminalMode(fd)
         watchdog = StallWatchdog()
@@ -1182,7 +1256,8 @@ def _drive(args, site: Optional[Tuple[str, int, float]],
             try:
                 append_drive_log(log_path, mode="live" if live else "simulate", names=names, result=result,
                                  top_step=drive.top_step, duration_s=time.monotonic() - began,
-                                 power_off_confirmed=drive.power_off_confirmed if drive.opened else None)
+                                 power_off_confirmed=drive.power_off_confirmed if drive.opened else None,
+                                 loco=plan.loco, cap=plan.cap)
             except OSError as exc:
                 out.say(f"Could not write the drive log {log_path}: {exc}.")
                 code = max(code, 2)
