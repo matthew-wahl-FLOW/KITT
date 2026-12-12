@@ -51,6 +51,7 @@ class Box:
     h: float
     placeholder: bool
     pins: Dict[str, PinMark] = field(default_factory=dict)
+    stage: str = ""            # the device inventory's stage for this place, "" when it has no item
 
     def contains(self, p: Point) -> bool:
         return self.x <= p[0] <= self.x + self.w and self.y <= p[1] <= self.y + self.h
@@ -97,7 +98,9 @@ def _used_pins(wiring: cm.Wiring) -> Dict[str, List[str]]:
     return used
 
 
-def build_scene(wiring: cm.Wiring) -> Scene:
+def build_scene(wiring: cm.Wiring, stages: Optional[Dict[str, str]] = None) -> Scene:
+    """``stages``: place id -> the inventory's stage, shown as a badge on the box."""
+    stages = stages or {}
     used = _used_pins(wiring)
     boxes: Dict[str, Box] = {}
     system = wiring.system
@@ -108,7 +111,7 @@ def build_scene(wiring: cm.Wiring) -> Scene:
         h = max(float(device.h) if device else 60.0, BOX_HEAD + PIN_STEP * count + 6)
         x, y = (float(device.x), float(device.y)) if device else (0.0, 0.0)
         boxes[place.id] = Box(place.id, place.title, place.ref, place.part, x, y, w, h,
-                              place.status == ls.PLACEHOLDER)
+                              place.status == ls.PLACEHOLDER, stage=stages.get(place.id, ""))
     # Wiring-only items: beside the first system device they are wired to, else in a column on the right.
     spare_y = MARGIN + ls.BANNER_H
     right = max((b.x + b.w for b in boxes.values() if wiring.places[b.place].system), default=MARGIN)
@@ -190,12 +193,22 @@ def hit(scene: Scene, p: Point, tolerance: float = 5.0) -> Optional[Tuple[str, s
     return None
 
 
-def place_details(wiring: cm.Wiring, ident: str) -> List[str]:
+def place_details(wiring: cm.Wiring, ident: str, item=None) -> List[str]:
+    """``item``: the device inventory's item for this place (kitt_inventory.Item), if any."""
     place = wiring.places[ident]
     part = wiring.parts[place.part]
     lines = [f"{place.ref}  {place.title}", f"Part: {part.title} ({part.id})",
              "Status: " + {"placeholder": "PLACEHOLDER (not known yet)",
                            "known": "from notes, not checked"}.get(place.status, place.status)]
+    if item is not None:
+        lines.append(f"Stage: {item.stage}" + (f" ({item.stage_date})" if item.stage_date else "")
+                     + f", inventory item {item.id}")
+        if item.evidence:
+            lines.append(f"Evidence: {item.evidence}")
+        for use in item.pins:
+            lines.append(f"Assigned: {use.item_pin or '?'} -> {use.board}:{use.pin} ({use.role}, {use.assigned})")
+    else:
+        lines.append("Stage: not in the device inventory")
     if part.datasheet:
         lines.append(f"Datasheet: {part.datasheet}")
     wired = [w for w in wiring.wires if ident in (w.a[0], w.b[0])]
