@@ -72,14 +72,14 @@ notes = ["Not recorded yet: what powers the signal LEDs and the turnout motors, 
 
 [[devices]]
 id = "psu_mega"
-title = "Mega power supply"
-spec = "own supply: model, volts, amps ?"
+title = "Mega power supply (planned)"
+spec = "PENDING, not fitted: model, volts, amps ?"
 kind = "power"
 status = "placeholder"
 x = 240
 y = 240
 notes = [
-    "Owner 2026-12-12: each Arduino gets its own power supply; USB stays for data, grounds are common.",
+    "PLANNED, PENDING (owner 2026-12-12): not fitted. The Mega runs on USB power from the Pi until the owner says to switch; then USB becomes data only and grounds are common.",
     "Not chosen yet: barrel jack/VIN (7-12 V) or a regulated 5 V supply on the 5V pin. The owner confirms the model before buying, so no wire to the Mega is drawn yet.",
 ]
 
@@ -148,7 +148,7 @@ notes = [
     "Sketch firmware/arduino/kitt_mega: BD20 detector, RFID reader and track-power lamp in one. USB serial /dev/ttyACM0, 115200 baud.",
     "Pins: 17 RFID (RX2), 24 BD20 B1, 31 yellow, 32 red, 33 green. Kept free: 18, 19 (Serial1), 20, 21 (I2C).",
     "Only mega_feed opens its port; the lap's lamp letters go through mega_feed.",
-    "Powered from the Pi's USB port today. Owner 2026-12-12: it will get its own supply (psu_mega, placeholder) and USB stays for data. Nothing on it connects to a rail or the CSB1.",
+    "Powered from the Pi's USB port (power and data). Planned, pending the owner's go-ahead: its own supply (psu_mega); not changed until the owner says. Nothing on it connects to a rail or the CSB1.",
 ]
 
 [[devices]]
@@ -398,7 +398,7 @@ from = "psu_mega"
 to = "mega"
 kind = "power"
 name = "Mega power"
-label = "own supply: input and volts ?"
+label = "planned (pending): own supply"
 status = "placeholder"
 net = "dc"
 via = [[905, 270], [905, 140]]
