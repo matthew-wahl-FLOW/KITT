@@ -1,0 +1,173 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 820" width="1280" height="820" font-family="D-DIN, 'DejaVu Sans', sans-serif" font-size="12">
+  <title>KITT LINK System tab (BMS view): mock-up, focus on the fridge</title>
+  <!-- MOCK-UP for docs/kitt-link-bms.md. Data from kitt-system.toml and inventory.toml on main, 2026-12-12. Not a screenshot. -->
+  <defs>
+    <style>
+      .chip { fill: #FFFFFF; stroke: #B8B8B8; }
+      .chipon { fill: #DDE7FB; stroke: #0000DD; }
+      .t { fill: #202020; }
+      .dim { fill: #8A8A8A; }
+      .head { font-weight: bold; }
+      .power { stroke: #C62828; stroke-width: 2.5; fill: none; }
+      .logic { stroke: #1565C0; stroke-width: 2.5; fill: none; }
+      .ph { stroke-dasharray: 7 5; }
+      .boxok { fill: #E3F4E6; stroke: #1A7F37; stroke-width: 2; }
+      .boxph { fill: #F2F2F2; stroke: #9E9E9E; stroke-width: 2; stroke-dasharray: 6 4; }
+      .sel { stroke: #0000DD; stroke-width: 4; fill: none; }
+    </style>
+  </defs>
+  <rect width="1280" height="820" fill="#FAFAFA"/>
+
+  <!-- header and tabs: no Wiring tab -->
+  <rect x="0" y="0" width="1280" height="28" fill="#FFFFFF"/>
+  <rect x="8" y="6" width="74" height="17" fill="#0B6E99"/>
+  <text x="14" y="19" fill="#FFFFFF" class="head">KITT LINK</text>
+  <text x="92" y="19" class="dim">listening · MOCK-UP of the combined System view (design: docs/kitt-link-bms.md)</text>
+  <g transform="translate(8,34)">
+    <rect width="1264" height="26" fill="#EFEFEF"/>
+    <text x="14" y="17" class="dim">Monitor</text>
+    <text x="84" y="17" class="dim">Sensors</text>
+    <rect x="146" y="0" width="70" height="26" fill="#FFFFFF"/><rect x="146" y="23" width="70" height="3" fill="#0000DD"/>
+    <text x="158" y="17" class="t head">System</text>
+    <text x="234" y="17" class="dim">Schedule</text>
+    <text x="306" y="17" class="dim">Statistics</text>
+    <text x="380" y="17" class="dim">Orders</text>
+    <text x="440" y="17" class="dim">Console</text>
+    <text x="640" y="17" fill="#B45309">(the Wiring tab is gone: its drawings and wire schedule are in System)</text>
+  </g>
+
+  <!-- toolbar row 1 -->
+  <g transform="translate(8,68)">
+    <text x="0" y="16" class="dim head">LAYER</text>
+    <rect x="46" y="2" width="54" height="22" rx="3" class="chip"/><text x="56" y="17" fill="#C62828">Power</text>
+    <rect x="104" y="2" width="54" height="22" rx="3" class="chip"/><text x="115" y="17" fill="#1565C0">Logic</text>
+    <rect x="162" y="2" width="50" height="22" rx="3" class="chipon"/><text x="174" y="17" class="t head">Both</text>
+    <text x="236" y="16" class="dim head">DETAIL</text>
+    <rect x="286" y="2" width="64" height="22" rx="3" class="chipon"/><text x="296" y="17" class="t head">Devices</text>
+    <rect x="354" y="2" width="80" height="22" rx="3" class="chip"/><text x="364" y="17" class="t">Every wire</text>
+    <text x="458" y="16" class="dim head">FOCUS</text>
+    <rect x="504" y="2" width="170" height="22" rx="3" class="chip"/><text x="514" y="17" class="t head">Fridge</text><text x="660" y="17" class="dim">▾</text>
+    <text x="698" y="16" class="dim head">FIND</text>
+    <rect x="736" y="2" width="200" height="22" rx="3" class="chip"/><text x="746" y="17" class="dim">equipment tag, name or id</text>
+    <text x="960" y="16" class="dim head">STATUS</text>
+    <rect x="1012" y="2" width="40" height="22" rx="3" class="chipon"/><text x="1020" y="17" fill="#C62828">Fault</text>
+    <rect x="1056" y="2" width="44" height="22" rx="3" class="chipon"/><text x="1063" y="17" fill="#B45309">Stale</text>
+    <rect x="1104" y="2" width="70" height="22" rx="3" class="chipon"/><text x="1111" y="17" class="dim">No report</text>
+    <rect x="1178" y="2" width="82" height="22" rx="3" class="chipon"/><text x="1185" y="17" class="dim">Placeholder</text>
+  </g>
+  <!-- toolbar row 2: systems and kinds -->
+  <g transform="translate(8,96)">
+    <text x="0" y="16" class="dim head">SYSTEMS</text>
+    <rect x="62" y="2" width="92" height="22" rx="3" class="chip"/><text x="70" y="17" class="t">Power supply</text>
+    <rect x="158" y="2" width="92" height="22" rx="3" class="chip"/><text x="166" y="17" class="t">Track control</text>
+    <rect x="254" y="2" width="106" height="22" rx="3" class="chip"/><text x="262" y="17" class="t">Train detection</text>
+    <rect x="364" y="2" width="134" height="22" rx="3" class="chipon"/><text x="372" y="17" class="t head">Delivery &amp; ordering</text>
+    <rect x="502" y="2" width="54" height="22" rx="3" class="chip"/><text x="510" y="17" class="t">Lights</text>
+    <rect x="560" y="2" width="124" height="22" rx="3" class="chip"/><text x="568" y="17" class="t">Computers &amp; links</text>
+    <rect x="688" y="2" width="82" height="22" rx="3" class="chip"/><text x="696" y="17" class="dim">Unassigned</text>
+    <text x="796" y="16" class="dim head">KIND</text>
+    <rect x="834" y="2" width="56" height="22" rx="3" class="chipon"/><text x="842" y="17" class="t">Boards</text>
+    <rect x="894" y="2" width="62" height="22" rx="3" class="chipon"/><text x="902" y="17" class="t">Sensors</text>
+    <rect x="960" y="2" width="50" height="22" rx="3" class="chipon"/><text x="968" y="17" class="t">Lights</text>
+    <rect x="1014" y="2" width="70" height="22" rx="3" class="chipon"/><text x="1022" y="17" class="t">Actuators</text>
+    <rect x="1088" y="2" width="52" height="22" rx="3" class="chipon"/><text x="1096" y="17" class="t">Power</text>
+    <rect x="1144" y="2" width="96" height="22" rx="3" class="chipon"/><text x="1152" y="17" class="t">Wiring parts</text>
+  </g>
+  <!-- what is shown -->
+  <g transform="translate(8,126)">
+    <rect width="1264" height="22" fill="#DDE7FB"/>
+    <text x="8" y="15" class="t"><tspan class="head">Whole layout › Fridge</tspan>  ·  Showing 5 of 23 devices, 5 of 27 links  ·  Layer: Both  ·  Systems: Delivery &amp; ordering (+ one step out)</text>
+    <rect x="1170" y="2" width="86" height="18" rx="3" class="chip"/><text x="1186" y="15" class="t">Show all</text>
+  </g>
+  <text x="16" y="164" fill="#B45309" class="head">DRAFT WITH PLACEHOLDERS: do not wire from this.</text>
+  <text x="300" y="164" class="dim">hardware/wiring/kitt-system.toml + Cirkitt wiring files + inventory.toml</text>
+
+  <!-- drawing -->
+  <rect x="8" y="172" width="830" height="430" fill="#FFFFFF" stroke="#DDDDDD"/>
+  <!-- Mega (one step out, live OK) -->
+  <rect x="60" y="330" width="190" height="60" rx="4" class="boxok"/>
+  <text x="72" y="352" class="t head">Arduino Mega 2560</text>
+  <text x="72" y="370" class="dim">one step out · OK · heard 0.4 s ago</text>
+  <!-- hidden neighbour stubs -->
+  <path d="M155 330 L155 292" class="power"/><text x="100" y="286" class="dim">→ Raspberry Pi 5 (hidden) 5 V USB</text>
+  <path d="M60 372 L28 372" class="logic"/><text x="20" y="410" class="dim">→ Pi, BD20, RFID,</text><text x="20" y="424" class="dim">lamp … (hidden, 5)</text>
+  <!-- delivery devices, all placeholders -->
+  <g>
+    <rect x="560" y="200" width="200" height="50" rx="4" class="boxph"/>
+    <text x="572" y="221" class="t head">Lift</text><text x="572" y="239" class="dim">PLACEHOLDER · motor, limits ?</text>
+    <rect x="560" y="280" width="200" height="50" rx="4" class="boxph"/>
+    <text x="572" y="301" class="t head">Elevator</text><text x="572" y="319" class="dim">PLACEHOLDER</text>
+    <rect x="560" y="360" width="200" height="50" rx="4" class="boxph"/>
+    <text x="572" y="381" class="t head">Fridge</text><text x="572" y="399" class="dim">PLACEHOLDER · door, temperature ?</text>
+    <rect x="554" y="354" width="212" height="62" rx="6" class="sel"/>
+    <rect x="560" y="440" width="200" height="50" rx="4" class="boxph"/>
+    <text x="572" y="461" class="t head">Load cell</text><text x="572" y="479" class="dim">PLACEHOLDER · beer on the car ?</text>
+  </g>
+  <!-- logic links Mega -> delivery: placeholders, dashed -->
+  <path d="M250 345 L400 345 L400 225 L560 225" class="logic ph"/>
+  <path d="M250 355 L420 355 L420 305 L560 305" class="logic ph"/>
+  <path d="M250 365 L560 385" class="logic ph"/>
+  <path d="M250 378 L420 378 L420 465 L560 465" class="logic ph"/>
+  <text x="430" y="218" fill="#1565C0">pins: ?</text>
+  <text x="440" y="298" fill="#1565C0">pins: ?</text>
+  <text x="440" y="368" fill="#1565C0">D47, D48 proposed</text>
+  <text x="440" y="458" fill="#1565C0">pins: ?</text>
+  <!-- power not recorded: explicit stubs, never guessed -->
+  <path d="M760 225 L800 225" class="power ph"/><text x="768" y="216" fill="#C62828" font-size="10">power ?</text>
+  <path d="M760 385 L800 385" class="power ph"/><text x="768" y="376" fill="#C62828" font-size="10">power ?</text>
+  <text x="300" y="520" class="dim">Power for the lift, elevator, fridge and load cell is not recorded yet:</text>
+  <text x="300" y="535" class="dim">drawn as a dashed "power ?" stub, never guessed.</text>
+  <!-- legend -->
+  <g transform="translate(20,560)">
+    <path d="M0 6 L30 6" class="power"/><text x="36" y="10" class="dim">power</text>
+    <path d="M90 6 L120 6" class="logic"/><text x="126" y="10" class="dim">logic</text>
+    <path d="M180 6 L210 6" class="logic ph"/><text x="216" y="10" class="dim">placeholder</text>
+    <rect x="300" y="0" width="22" height="12" class="boxok"/><text x="328" y="10" class="dim">OK</text>
+    <rect x="360" y="0" width="22" height="12" class="boxph"/><text x="388" y="10" class="dim">placeholder</text>
+    <text x="470" y="10" class="dim">click: details · double-click: focus here · Esc: show all</text>
+  </g>
+
+  <!-- detail panel -->
+  <rect x="846" y="172" width="426" height="430" fill="#FFFFFF" stroke="#DDDDDD"/>
+  <g transform="translate(860,194)">
+    <text x="0" y="0" class="t head" font-size="16">Fridge</text>
+    <text x="0" y="20" class="dim">TAG</text><text x="80" y="20" class="t">from the Equipment Tags scheme (open)</text>
+    <text x="0" y="38" class="dim">KIND</text><text x="80" y="38" class="t">sensor (door, dispense, stock, temperature)</text>
+    <text x="0" y="56" class="dim">SYSTEMS</text><text x="80" y="56" class="t">Delivery &amp; ordering</text>
+    <text x="0" y="74" class="dim">AREA</text><text x="80" y="74" class="t">Fridge</text>
+    <text x="0" y="92" class="dim">STAGE</text><text x="80" y="92" class="t">planned (inventory: fridge_door, fridge_dispense,</text>
+    <text x="80" y="108" class="t">fridge_stock, fridge_temp)</text>
+    <text x="0" y="132" class="dim head">NOW</text>
+    <text x="80" y="132" class="dim">PLACEHOLDER: not wired, no report</text>
+    <text x="0" y="156" class="dim head">WIRING</text>
+    <text x="0" y="174" fill="#1565C0">logic  Arduino Mega → Fridge</text>
+    <text x="16" y="190" class="t">D47 door sensor OUT, pull-up (proposed)</text>
+    <text x="16" y="206" class="t">D48 dispense sensor OUT, pull-up (proposed)</text>
+    <text x="16" y="222" class="dim">stock and temperature sensors: pins not chosen</text>
+    <text x="0" y="242" fill="#C62828">power  not recorded</text>
+    <text x="0" y="266" class="dim head">NOTES</text>
+    <text x="0" y="284" class="t">Planned on the Mega. Sensors, actuators, pins</text>
+    <text x="0" y="300" class="t">and supply are not recorded.</text>
+    <text x="0" y="324" class="dim head">WHERE IT IS USED</text>
+    <text x="0" y="342" class="t">firmware/fridge_controller (ESP32 draft) · Orders</text>
+    <text x="0" y="358" class="t">(the fridge line)</text>
+    <rect x="0" y="378" width="92" height="24" rx="3" class="chip"/><text x="12" y="394" class="t">Focus here</text>
+    <rect x="100" y="378" width="96" height="24" rx="3" class="chip"/><text x="112" y="394" class="t">Sensors tab</text>
+    <rect x="204" y="378" width="120" height="24" rx="3" fill="#F2F2F2" stroke="#D0D0D0"/><text x="214" y="394" class="dim">Open in Cirkitt</text>
+    <text x="330" y="394" class="dim" font-size="10">developer only</text>
+  </g>
+
+  <!-- wire schedule, filtered -->
+  <rect x="8" y="610" width="1264" height="202" fill="#FFFFFF" stroke="#DDDDDD"/>
+  <g transform="translate(18,630)">
+    <text x="0" y="0" class="t head">WIRES SHOWN (5)</text><text x="130" y="0" class="dim">filtered like the drawing · the selected item's wires in bold</text>
+    <text x="0" y="24" class="dim head">No.</text><text x="50" y="24" class="dim head">From</text><text x="220" y="24" class="dim head">To</text><text x="380" y="24" class="dim head">What (pins, voltage, wire)</text><text x="1060" y="24" class="dim head">Status</text>
+    <line x1="0" y1="30" x2="1244" y2="30" stroke="#E0E0E0"/>
+    <text x="0" y="48" fill="#1565C0">L7</text><text x="50" y="48" class="t">Arduino Mega</text><text x="220" y="48" class="t">Lift</text><text x="380" y="48" class="t">pins: ?</text><text x="1060" y="48" class="dim">PLACEHOLDER</text>
+    <text x="0" y="68" fill="#1565C0">L8</text><text x="50" y="68" class="t">Arduino Mega</text><text x="220" y="68" class="t">Elevator</text><text x="380" y="68" class="t">pins: ?</text><text x="1060" y="68" class="dim">PLACEHOLDER</text>
+    <text x="0" y="88" fill="#1565C0" class="head">L9</text><text x="50" y="88" class="t head">Arduino Mega</text><text x="220" y="88" class="t head">Fridge</text><text x="380" y="88" class="t head">pins: ? (inventory proposes D47 door, D48 dispense)</text><text x="1060" y="88" class="dim head">PLACEHOLDER</text>
+    <text x="0" y="108" fill="#1565C0">L10</text><text x="50" y="108" class="t">Arduino Mega</text><text x="220" y="108" class="t">Load cell</text><text x="380" y="108" class="t">pins: ?</text><text x="1060" y="108" class="dim">PLACEHOLDER</text>
+    <text x="0" y="128" fill="#C62828">P3</text><text x="50" y="128" class="t">Raspberry Pi 5</text><text x="220" y="128" class="t">Arduino Mega</text><text x="380" y="128" class="t">5 V over the USB cable (one step out)</text><text x="1060" y="128" fill="#1A7F37">known</text>
+    <text x="0" y="160" class="dim">Wire numbers are illustrative in this mock-up.</text>
+  </g>
+</svg>
