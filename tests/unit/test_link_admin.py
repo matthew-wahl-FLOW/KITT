@@ -263,11 +263,17 @@ class ConsoleLookTests(unittest.TestCase):
         self.assertEqual(lad.console_font(["DejaVu Sans Mono", "Sans"]), "DejaVu Sans Mono")
         self.assertEqual(lad.console_font(["Sans"]), lad.CONSOLE_FONT_FALLBACK)
 
-    def test_darcula_colours(self) -> None:
-        self.assertEqual((lad.DARCULA["bg"], lad.DARCULA["fg"], lad.DARCULA["keyword"], lad.DARCULA["string"],
-                          lad.DARCULA["number"], lad.DARCULA["comment"], lad.DARCULA["error"]),
-                         ("#2B2B2B", "#A9B7C6", "#CC7832", "#6A8759", "#6897BB", "#808080", "#FF6B68"))
-
+    def test_console_uses_link_colours(self) -> None:
+        """The Console matches the rest of KITT LINK (owner, 2026-12-11); only the lap terminal stays dark."""
+        import pathlib
+        gui = pathlib.Path(lad.__file__).with_name("link_monitor_gui.py").read_text()
+        link = {"#0B6E99", "#1A7F37", "#C62828", "#8A8A8A", "#6A1B9A"}   # KITT LINK's blue, green, red, dim, admin
+        self.assertTrue(link <= set(lad.LINK_CONSOLE.values()))
+        self.assertEqual(lad.LAP_TERMINAL, {"bg": "#2B2B2B", "fg": "#A9B7C6"})
+        self.assertNotIn("DARCULA", gui)
+        self.assertNotIn("kitt-console", gui)          # no dark styling on the Console tab
+        for colour in link:
+            self.assertIn(colour, gui)
 
 if __name__ == "__main__":
     unittest.main()

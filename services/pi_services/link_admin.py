@@ -103,13 +103,16 @@ def banner_text(user: str, remaining_s: float, snapshot: bool = False) -> str:
     return f"ADMIN MODE · {user} · re-locks after {ka.IDLE_S // 60} min idle ({minutes} min left)"
 
 
-# -- the Console's look: PyCharm's Darcula colours, its font, Markdown-style output ------------------
+# -- the Console's look: KITT LINK's own light colours, Markdown-style output ----------------------
 
-# PyCharm's Darcula editor colours (the owner's choice, 2026-12-11).
-DARCULA = {"bg": "#2B2B2B", "fg": "#A9B7C6", "keyword": "#CC7832", "string": "#6A8759", "number": "#6897BB",
-           "comment": "#808080", "error": "#FF6B68", "panel": "#3C3F41", "code_bg": "#353739",
-           "admin": "#9876AA", "selection": "#214283"}
-CONSOLE_FONTS = ("JetBrains Mono", "DejaVu Sans Mono")   # PyCharm's default font, then the Pi's own monospace
+# The Console uses the rest of KITT LINK's colours on its normal light background (owner, 2026-12-11:
+# "back to how it was previously with colour matching the rest of LINK"). The lap terminal on the
+# Test & routes tab stays dark.
+LINK_CONSOLE = {"fg": "#202020", "keyword": "#0B6E99", "string": "#1A7F37", "number": "#0B6E99",
+                "comment": "#8A8A8A", "error": "#C62828", "admin": "#6A1B9A", "code_bg": "#E8EEF2"}
+# The lap terminal (Test & routes tab) stays dark: PyCharm's Darcula text and background.
+LAP_TERMINAL = {"bg": "#2B2B2B", "fg": "#A9B7C6"}
+CONSOLE_FONTS = ("JetBrains Mono", "DejaVu Sans Mono")   # the lap terminal's font (PyCharm's), then the Pi's monospace
 CONSOLE_FONT_FALLBACK = "Monospace"
 CONSOLE_FONT_SIZE = 11
 

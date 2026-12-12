@@ -156,15 +156,15 @@ The Console tab runs a few KITT commands. Type `help` for the list:
 **It is not a shell.** Nothing typed there is passed to the Pi's shell or to any program. The
 Up and Down keys bring back earlier commands (never a password).
 
-**Look (2026-12-11).** A dark terminal in PyCharm's Darcula colours: background `#2B2B2B`, text
-`#A9B7C6`, prompt and keywords `#CC7832`, strings and "ok" `#6A8759`, numbers `#6897BB`, notes
-`#808080`, errors `#FF6B68`. The font is JetBrains Mono (PyCharm's default) when fontconfig has it
-(`fc-list | grep -i jetbrains`; package `fonts-jetbrains-mono`), otherwise DejaVu Sans Mono. The
-output is formatted like PyCharm's Markdown view: `# heading` is bold and coloured, `**bold**`,
-`` `code` `` spans are tinted, `- ` lines are bullets and `> ` lines are dimmed notes; the markers
-themselves are not shown. Errors are red; a successful order is green; the lines that say admin
-mode is on or off (after `sudo`, `exit` or the Leave button) are bold purple `#9876AA`, the admin
-banner's colour. What you type
+**Look.** The Console matches the rest of KITT LINK: its normal light background, the same
+monospace font as the CSB1 and Mega panes, and KITT LINK's colours: headings, commands and numbers
+in blue `#0B6E99`, "ok" in green `#1A7F37`, errors in red `#C62828`, notes in grey `#8A8A8A`, and the
+lines that say admin mode is on or off (after `sudo`, `exit` or the Leave button) in bold admin
+purple `#6A1B9A`, like the admin prompt `kitt#`. (From 2026-12-11 it was briefly a dark Darcula
+terminal; the owner asked for it back in LINK's colours the same day. The lap terminal on the Test &
+routes tab stays dark.) The output is formatted like a Markdown view: `# heading` is bold and
+coloured, `**bold**`, `` `code` `` spans are tinted, `- ` lines are bullets and `> ` lines are dimmed
+notes; the markers themselves are not shown. What you type
 is shown exactly as typed. The formatting is worked out in
 `link_admin.console_spans` (no GTK; tested) and drawn with text tags.
 
@@ -270,7 +270,7 @@ is its own program and owns the CSB1 port; KITT LINK never writes to the CSB1.
 - The lap keeps its log and the MUTE setting in KITT LINK's `--data-dir` (by default
   `services/data`, the same files as from a terminal).
 - The lap runs in a terminal on the tab (the Vte widget, `gir1.2-vte-2.91`, installed on the Pi
-  2026-12-11), in the Console's Darcula colours and font. Before a lap starts it says where the lap
+  2026-12-11), dark (Darcula text on a dark background) in JetBrains Mono when installed. Before a lap starts it says where the lap
   will appear; nothing runs in it until you press the button. If the widget is ever missing, the
   button opens the lap in an `lxterminal` window instead, with the same behaviour, and that window
   stays open after the lap ends so its last lines can be read. To check which one KITT LINK will

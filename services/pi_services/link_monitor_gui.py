@@ -21,8 +21,8 @@
   beer_orders.py). Delivery is not built yet, so orders wait in the queue;
 - Console: a few KITT commands (kitt_admin.Console). It is not a shell. Typing ``sudo`` there (and
   nowhere else) asks for the Pi password: admin mode turns on only if the Pi accepts it (PAM service
-  "sudo") and the user is in the Pi's "sudo" group. A dark terminal in PyCharm's Darcula colours and
-  font, with Markdown-style output (link_admin.console_spans).
+  "sudo") and the user is in the Pi's "sudo" group. KITT LINK's own light look and colours, with
+  Markdown-style output (link_admin.console_spans).
 
 A Throttle window opened (loco double-click) while admin mode is on gets proof of it in its
 environment (admin_token.py: a token, never a password), so its throttle debug needs only CONFIRM.
@@ -2515,38 +2515,36 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                             + _span("a few KITT commands: type help. It is not a shell: nothing typed here runs "
                                     "on the Pi.", DIM))
     console_page.pack_start(console_head, False, False, 0)
-    # A traditional dark terminal in PyCharm's Darcula colours and font (JetBrains Mono, else DejaVu Sans
-    # Mono: fontconfig's list, as fc-list shows it). Output may carry Markdown-style markers, rendered with
-    # text tags (link_admin.console_spans); what a person types is never read as markers.
-    dark = lad.DARCULA
+    # KITT LINK's own light look and colours, in the same monospace as the link panes; Markdown-style
+    # output is drawn with text tags (link_admin.console_spans); what a person types is never read as markers.
+    # The lap terminal on the Test & routes tab keeps its dark look and console_font.
+    look = lad.LINK_CONSOLE
     console_font = lad.console_font(f.get_name() for f in window.get_pango_context().list_families())
-    console_term = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-    console_term.get_style_context().add_class("kitt-console")
-    console_term.set_border_width(6)
+    console_term = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     console_view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
     console_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-    console_view.set_left_margin(8)
-    console_view.set_top_margin(6)
+    console_view.set_left_margin(6)
+    console_view.set_top_margin(4)
     console_view.set_pixels_below_lines(2)
     console_buf = console_view.get_buffer()
     for name, props in (
-            ("prompt", {"foreground": dark["keyword"], "weight": Pango.Weight.BOLD}),
-            ("typed", {"foreground": dark["fg"]}),
-            ("dim", {"foreground": dark["comment"]}),
-            ("admin", {"foreground": dark["admin"], "weight": Pango.Weight.BOLD}),
-            (lad.H1, {"foreground": dark["keyword"], "weight": Pango.Weight.BOLD, "scale": 1.3,
+            ("prompt", {"foreground": look["fg"], "weight": Pango.Weight.BOLD}),
+            ("typed", {"foreground": look["fg"]}),
+            ("dim", {"foreground": look["comment"]}),
+            ("admin", {"foreground": look["admin"], "weight": Pango.Weight.BOLD}),
+            (lad.H1, {"foreground": look["keyword"], "weight": Pango.Weight.BOLD, "scale": 1.3,
                       "pixels_above_lines": 6}),
-            (lad.H2, {"foreground": dark["keyword"], "weight": Pango.Weight.BOLD, "scale": 1.15,
+            (lad.H2, {"foreground": look["keyword"], "weight": Pango.Weight.BOLD, "scale": 1.15,
                       "pixels_above_lines": 4}),
-            (lad.H3, {"foreground": dark["keyword"], "weight": Pango.Weight.BOLD}),
+            (lad.H3, {"foreground": look["keyword"], "weight": Pango.Weight.BOLD}),
             (lad.BOLD, {"weight": Pango.Weight.BOLD}),
-            (lad.CODE, {"foreground": dark["keyword"], "background": dark["panel"]}),
-            (lad.BULLET, {"foreground": dark["comment"]}),
-            (lad.QUOTE, {"foreground": dark["comment"], "style": Pango.Style.ITALIC}),
-            (lad.NUMBER, {"foreground": dark["number"]}),
-            (lad.STRING, {"foreground": dark["string"]}),
-            (ka.KIND_OK, {"foreground": dark["string"]}),        # made last: these colour the whole line
-            (ka.KIND_ERROR, {"foreground": dark["error"]})):
+            (lad.CODE, {"foreground": look["keyword"], "background": look["code_bg"]}),
+            (lad.BULLET, {"foreground": look["comment"]}),
+            (lad.QUOTE, {"foreground": look["comment"], "style": Pango.Style.ITALIC}),
+            (lad.NUMBER, {"foreground": look["number"]}),
+            (lad.STRING, {"foreground": look["string"]}),
+            (ka.KIND_OK, {"foreground": look["string"]}),        # made last: these colour the whole line
+            (ka.KIND_ERROR, {"foreground": look["error"]})):
         console_buf.create_tag(name, **props)
     console_end = console_buf.create_mark("end", console_buf.get_end_iter(), False)
     console_scroll = Gtk.ScrolledWindow()
@@ -2556,7 +2554,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     console_row.set_margin_start(8)
     console_prompt = Gtk.Label(xalign=0)
     console_entry = Gtk.Entry()
-    console_entry.set_has_frame(False)
+    console_entry.set_has_frame(True)
     console_row.pack_start(console_prompt, False, False, 0)
     console_row.pack_start(console_entry, True, True, 0)
     console_term.pack_start(console_row, False, False, 0)
@@ -2565,19 +2563,6 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     console_term.pack_start(console_note, False, False, 0)
     console_page.pack_start(console_term, True, True, 0)
     notebook.append_page(console_page, Gtk.Label(label=TAB_TITLES["console"]))
-    console_css = Gtk.CssProvider()
-    console_css.load_from_data((
-        f'.kitt-console {{ background-color: {dark["bg"]}; border: 1px solid {dark["panel"]}; }}'
-        f' .kitt-console textview, .kitt-console textview text, .kitt-console entry'
-        f' {{ background-color: {dark["bg"]}; background-image: none; color: {dark["fg"]};'
-        f' font-family: "{console_font}", monospace; font-size: {lad.CONSOLE_FONT_SIZE}pt; }}'
-        f' .kitt-console entry {{ border: none; box-shadow: none; caret-color: {dark["fg"]}; padding-left: 0; }}'
-        f' .kitt-console textview text selection, .kitt-console entry selection'
-        f' {{ background-color: {dark["selection"]}; color: {dark["fg"]}; }}'
-        f' .kitt-console label {{ color: {dark["comment"]}; }}').encode("utf-8"))
-    console_term.get_style_context().add_provider(console_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-    for widget in (console_view, console_entry, console_note, console_prompt):
-        widget.get_style_context().add_provider(console_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     def console_insert(spans) -> None:
         for text, tags in spans:
@@ -2613,8 +2598,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         console_scroll_end()
 
     def console_prompt_set(prompt: str, hidden: bool) -> None:
-        console_prompt.set_markup(f'<span font_family="{_esc(console_font)}" weight="bold" '
-                                  f'foreground="{dark["keyword"]}">{_esc(prompt)}</span>')
+        colour = look["admin"] if prompt.startswith(ka.Console.ADMIN_PROMPT) else look["fg"]
+        console_prompt.set_markup(f'<span font_family="monospace" weight="bold" foreground="{colour}">'
+                                  f"{_esc(prompt)}</span>")
         console_entry.set_visibility(not hidden)          # the password is never shown
         console_entry.set_input_purpose(Gtk.InputPurpose.PASSWORD if hidden else Gtk.InputPurpose.FREE_FORM)
 
@@ -2842,8 +2828,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         terminal.set_font(Pango.FontDescription(f"{console_font} {lad.CONSOLE_FONT_SIZE}"))
         colour = Gdk.RGBA()
         background = Gdk.RGBA()
-        if colour.parse(dark["fg"]) and background.parse(dark["bg"]):
-            terminal.set_colors(colour, background, None)       # Darcula, like the Console; default palette
+        if colour.parse(lad.LAP_TERMINAL["fg"]) and background.parse(lad.LAP_TERMINAL["bg"]):
+            terminal.set_colors(colour, background, None)       # dark (Darcula); default palette
         # Shown on the screen only (nothing runs): where the lap will appear. Start lap clears it.
         terminal.feed(b"\x1b[38;2;128;128;128mThe supervised lap runs here. Press \"Run supervised test lap\" above (admin "
                       b"mode), then answer its questions in this terminal.\r\nNothing is running now.\x1b[0m\r\n")
