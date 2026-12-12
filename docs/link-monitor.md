@@ -1043,6 +1043,22 @@ It runs `deploy/link-monitor/run-link-monitor.sh`. The `.desktop` file names the
 
 Do not create `~/.config/labwc/autostart` for this; the XDG autostart entry is enough.
 
+### Desktop icon
+
+KITT-LINK's icon is a Sasquatch walking in front of snowy peaks and pines, an original drawing in
+the spirit of a West Kootenay beer label (not the brewery's artwork). The source is
+`deploy/link-monitor/kitt-link-icon.svg`, with 48, 64 and 128 px PNGs in `deploy/link-monitor/icon/`.
+It is installed under the icon name `kitt-link`:
+
+```bash
+deploy/link-monitor/install-kitt-link-icon.sh
+```
+
+That copies it to `~/.local/share/icons/hicolor/scalable/apps/kitt-link.svg` (and
+`hicolor/<n>x<n>/apps/kitt-link.png`) and refreshes the icon cache. Every KITT-LINK `.desktop` file,
+including each version icon on the desktop (`~/Desktop/kitt-link-vX.Y.desktop`), uses
+`Icon=kitt-link`.
+
 ## RFID bridge hook (to add on PR 20)
 
 `services/pi_services/rfid_bridge.py` lives on the unmerged PR 20 branch.
