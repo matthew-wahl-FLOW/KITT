@@ -1,0 +1,424 @@
+"""KITT LINK's Cirkitt Designer tab (step 3 of docs/cirkitt-designer.md): read only.
+
+Five panels, as designed: Design and Simulate work in this step; Build, Test and LIVE say which
+step brings them.
+
+- Design: the pin-level wiring (cirkitt_model.py) drawn with Cairo. Wires in their insulation
+  colour, wider for heavier gauges, dashed while a placeholder. Mouse wheel zooms, drag pans,
+  click picks a part or a wire and shows its details. The wire schedule sits underneath.
+- Simulate: the gauge and load checks (cirkitt_checks.py) and the electrical rules check
+  (cirkitt_erc.py) in one list.
+
+Reads files only: no serial port, no command, no write. The tab is a developer-mode tab (row X10 of
+docs/permission-modes.md). Developer mode is not built yet, so KITT LINK shows it only when started
+with --cirkitt-preview: a PLACEHOLDER gate, to be replaced by kitt_modes.py.
+
+GTK 3 through the caller's gi modules (passed in, as the rest of KITT LINK does).
+"""
+
+from __future__ import annotations
+
+import pathlib
+from typing import Callable, List, Optional, Tuple
+
+from services.pi_services import cirkitt_checks as cc
+from services.pi_services import cirkitt_erc as ce
+from services.pi_services import cirkitt_model as cm
+from services.pi_services import cirkitt_scene as cs
+from services.pi_services import link_admin as lad
+from services.pi_services import link_system as ls
+
+PANELS = ("Design", "Simulate", "Build", "Test", "LIVE")
+LATER = {"Build": "Build (wire list, cut list, labels, BOM) comes in step 4 of docs/cirkitt-designer.md.",
+         "Test": "Test (passive commissioning steps) comes in step 9 of docs/cirkitt-designer.md.",
+         "LIVE": "LIVE (the drawing coloured by real readings, read only) comes in step 5 of docs/cirkitt-designer.md."}
+VERDICT_COLOURS = {cc.FAIL: "#C62828", ce.ERROR: "#C62828", cc.WARN: "#B45309", cc.OK: "#1A7F37",
+                   cc.CANNOT: "#5F5F5F", cc.SKIP: "#8A8A8A", ce.INFO: "#8A8A8A"}
+VERDICT_ORDER = {v: i for i, v in enumerate((ce.ERROR, cc.FAIL, cc.WARN, cc.CANNOT, cc.OK, ce.INFO, cc.SKIP))}
+HEADER = ("CIRKITT DESIGNER · READ ONLY · DEVELOPER PREVIEW",
+          "Shown because KITT LINK was started with --cirkitt-preview (a placeholder until developer mode "
+          "exists). Draft wiring with placeholders: do not wire from this.")
+
+
+def simulate_rows(system: Optional[ls.System], wiring: Optional[cm.Wiring]) -> List[Tuple[str, str, str, str]]:
+    """(verdict, item, check, detail) from the load checks and the ERC, worst first."""
+    rows: List[Tuple[str, str, str, str]] = []
+    if system is not None:
+        for r in cc.run_checks(system).results:
+            detail = r.text if not r.missing else r.text + " Needs: " + "; ".join(r.missing)
+            rows.append((r.verdict, r.subject, r.check, detail))
+    if wiring is not None:
+        for f in ce.run_erc(wiring):
+            rows.append((f.level, f.subject, f.rule, f.text))
+    return sorted(rows, key=lambda row: VERDICT_ORDER.get(row[0], 99))
+
+
+class Model:
+    """The files as last read, or why they could not be read."""
+
+    def __init__(self, system_path: pathlib.Path) -> None:
+        self.system_path = system_path
+        self.system: Optional[ls.System] = None
+        self.wiring: Optional[cm.Wiring] = None
+        self.scene: Optional[cs.Scene] = None
+        self.error = ""
+        self.reload()
+
+    def reload(self) -> None:
+        """Read the files again. Never raises: whatever goes wrong is kept in ``error`` and shown."""
+        self.error = ""
+        try:
+            self.system = ls.load_system(self.system_path)
+        except ls.SystemError_ as exc:
+            self.system, self.error = None, str(exc)
+        except Exception as exc:      # a malformed file must not take KITT LINK down
+            self.system, self.error = None, f"{type(exc).__name__}: {exc}"
+        try:
+            self.wiring = cm.load_wiring(self.system_path)
+            self.scene = cs.build_scene(self.wiring)
+        except cm.ModelError as exc:
+            self.wiring, self.scene = None, None
+            self.error = self.error or str(exc)
+        except Exception as exc:      # as above
+            self.wiring, self.scene = None, None
+            self.error = self.error or f"{type(exc).__name__}: {exc}"
+
+
+def render_png(scene: Optional[cs.Scene], width: int, height: int, scale: float, offset: Tuple[float, float],
+               picked: Optional[Tuple[str, str]] = None, family: str = "Sans", error: str = "") -> bytes:
+    """The Design drawing as PNG bytes, drawn with pycairo. (GTK's own Cairo hand-over needs
+    python3-gi-cairo, which is not installed; a PNG shown in a Gtk.Image needs nothing extra.)"""
+    import cairo
+    surface = cairo.ImageSurface(cairo.FORMAT_RGB24, max(1, width), max(1, height))
+    cr = cairo.Context(surface)
+    cr.set_source_rgb(1, 1, 1)
+    cr.paint()
+
+    def text(x: float, y: float, words: str, size: float, rgb=(0.13, 0.13, 0.13), bold: bool = False,
+             right: bool = False) -> None:
+        cr.select_font_face(family, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL)
+        cr.set_font_size(size)
+        extents = cr.text_extents(words)
+        cr.set_source_rgb(*rgb)
+        cr.move_to(x - extents.x_advance if right else x, y + size)
+        cr.show_text(words)
+
+    def path(points) -> None:
+        cr.move_to(*points[0])
+        for point in points[1:]:
+            cr.line_to(*point)
+
+    if scene is None:
+        text(16, 16, error or "No wiring loaded.", 13, (0.78, 0.16, 0.16))
+    else:
+        cr.translate(*offset)
+        cr.scale(scale, scale)
+        picked_wire = picked[1] if picked and picked[0] == "wire" else None
+        picked_place = picked[1] if picked and picked[0] == "place" else None
+        for trace in scene.traces:
+            if trace.wire == picked_wire:
+                cr.set_source_rgba(1.0, 0.85, 0.2, 0.8)
+                cr.set_line_width(trace.width + 6)
+                cr.set_dash([])
+                path(trace.points)
+                cr.stroke()
+            cr.set_source_rgb(*trace.rgb)
+            cr.set_line_width(trace.width)
+            cr.set_dash([6, 4] if trace.dashed else [])
+            path(trace.points)
+            cr.stroke()
+        cr.set_dash([])
+        for trace in scene.traces:
+            x = trace.points[2][0]
+            y = (trace.points[2][1] + trace.points[3][1]) / 2
+            text(x + 3, y - 12, trace.label, 9, (0.35, 0.35, 0.35))
+        for box in scene.boxes.values():
+            edge = (0.62, 0.62, 0.62) if box.placeholder else (0.13, 0.13, 0.13)
+            cr.rectangle(box.x, box.y, box.w, box.h)
+            cr.set_source_rgb(*((0.98, 0.98, 0.98) if box.placeholder else (1, 1, 1)))
+            cr.fill_preserve()
+            if box.place == picked_place:
+                cr.set_source_rgb(0.85, 0.6, 0.0)
+                cr.set_line_width(3)
+            else:
+                cr.set_source_rgb(*edge)
+                cr.set_line_width(1.2)
+            cr.set_dash([5, 3] if box.placeholder else [])
+            cr.stroke()
+            cr.set_dash([])
+            text(box.x + 6, box.y + 4, f"{box.ref}  {box.title}", 11, edge, bold=True)
+            text(box.x + 6, box.y + 19, box.part + ("  PLACEHOLDER" if box.placeholder else ""), 9, (0.45, 0.45, 0.45))
+            for mark in box.pins.values():
+                cr.set_source_rgb(*edge)
+                cr.arc(mark.at[0], mark.at[1], 2.5, 0, 6.2832)
+                cr.fill()
+                if mark.left:
+                    text(mark.at[0] + 6, mark.at[1] - 6, mark.name, 9, edge)
+                else:
+                    text(mark.at[0] - 6, mark.at[1] - 6, mark.name, 9, edge, right=True)
+    import io
+    out = io.BytesIO()
+    surface.write_to_png(out)
+    return out.getvalue()
+
+
+def fit_view(scene: Optional[cs.Scene], width: int, height: int) -> Tuple[float, Tuple[float, float]]:
+    """(scale, offset) that fits the whole scene in width x height, centred."""
+    if scene is None or scene.width <= 0 or scene.height <= 0 or width <= 0 or height <= 0:
+        return 1.0, (0.0, 0.0)
+    scale = min(width / scene.width, height / scene.height, 2.0)
+    return scale, ((width - scene.width * scale) / 2 - scene.left * scale,
+                   (height - scene.height * scale) / 2 - scene.top * scale)
+
+
+class Canvas:
+    """The Design drawing: rendered to an image, with zoom (mouse wheel), pan (drag) and pick (click)."""
+
+    def __init__(self, Gtk, Gdk, model: Model, on_pick: Callable[[Optional[Tuple[str, str]]], None],
+                 family: str = "Sans") -> None:
+        from gi.repository import GdkPixbuf
+        self.Gdk, self.GdkPixbuf = Gdk, GdkPixbuf
+        self.model, self.on_pick, self.family = model, on_pick, family
+        self.area = Gtk.ScrolledWindow()          # EXTERNAL: the picture never asks for more room than it has
+        self.area.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.EXTERNAL)
+        self.area.set_size_request(300, 200)
+        self.events = Gtk.EventBox()
+        self.image = Gtk.Image()
+        self.events.add(self.image)
+        self.area.add(self.events)
+        self.events.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.BUTTON_PRESS_MASK
+                               | Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.POINTER_MOTION_MASK)
+        self.events.connect("scroll-event", self._scroll)
+        self.events.connect("button-press-event", self._press)
+        self.events.connect("button-release-event", self._release)
+        self.events.connect("motion-notify-event", self._motion)
+        self.area.connect("size-allocate", self._allocated)
+        self.size = (0, 0)
+        self.scale: Optional[float] = None      # None: fit to the space on the next render
+        self.offset = (0.0, 0.0)
+        self.drag: Optional[Tuple[float, float, float, float]] = None
+        self.moved = False
+        self.picked: Optional[Tuple[str, str]] = None
+
+    def _allocated(self, widget, alloc) -> None:
+        size = (alloc.width, alloc.height)
+        if size != self.size:
+            self.size = size
+            self.scale = None
+            self.render()
+
+    def fit(self) -> None:
+        self.scale = None
+        self.render()
+
+    def render(self) -> None:
+        width, height = self.size
+        if width <= 1 or height <= 1:
+            return
+        if self.scale is None:
+            self.scale, self.offset = fit_view(self.model.scene, width, height)
+        data = render_png(self.model.scene, width, height, self.scale, self.offset, self.picked, self.family,
+                          self.model.error)
+        loader = self.GdkPixbuf.PixbufLoader.new_with_type("png")
+        loader.write(data)
+        loader.close()
+        self.image.set_from_pixbuf(loader.get_pixbuf())
+
+    def to_drawing(self, x: float, y: float) -> Tuple[float, float]:
+        scale = self.scale or 1.0
+        return (x - self.offset[0]) / scale, (y - self.offset[1]) / scale
+
+    def _scroll(self, widget, event) -> bool:
+        if self.scale is None:
+            return True
+        if event.direction == self.Gdk.ScrollDirection.SMOOTH:
+            factor = 0.9 if event.delta_y > 0 else 1.1
+        else:
+            factor = 1.1 if event.direction == self.Gdk.ScrollDirection.UP else 0.9
+        before = self.to_drawing(event.x, event.y)
+        self.scale = max(0.1, min(8.0, self.scale * factor))
+        self.offset = (event.x - before[0] * self.scale, event.y - before[1] * self.scale)
+        self.render()
+        return True
+
+    def _press(self, widget, event) -> bool:
+        if event.button == 1:
+            self.drag = (event.x, event.y, *self.offset)
+            self.moved = False
+        return True
+
+    def _motion(self, widget, event) -> bool:
+        if self.drag is not None:
+            dx, dy = event.x - self.drag[0], event.y - self.drag[1]
+            if abs(dx) + abs(dy) > 3:
+                self.moved = True
+            if self.moved:
+                self.offset = (self.drag[2] + dx, self.drag[3] + dy)
+                self.render()
+        return True
+
+    def _release(self, widget, event) -> bool:
+        if event.button == 1 and self.drag is not None:
+            if not self.moved and self.model.scene is not None:
+                self.pick(cs.hit(self.model.scene, self.to_drawing(event.x, event.y), 5.0 / (self.scale or 1.0)))
+            self.drag = None
+        return True
+
+    def pick(self, picked: Optional[Tuple[str, str]]) -> None:
+        self.picked = picked
+        self.render()
+        self.on_pick(picked)
+
+
+def safe_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
+    """build_page, but anything that goes wrong gives a page saying why instead of an exception, so the
+    Cirkitt tab can never stop KITT LINK (Monitor, HALT banner, STOP LAP) from starting."""
+    try:
+        return build_page(Gtk, Gdk, system_path)
+    except Exception as exc:
+        note = Gtk.Label(xalign=0, yalign=0)
+        note.set_line_wrap(True)
+        note.set_selectable(True)
+        note.set_text(unavailable_text(exc))
+        return note, {}
+
+
+def unavailable_text(exc: BaseException) -> str:
+    return (f"Cirkitt tab not available: {type(exc).__name__}: {exc}\n\nThe rest of KITT LINK is not affected. "
+            "Check the wiring and part files with: python3 -m services.pi_services.cirkitt_erc")
+
+
+def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
+    """The tab's page. Returns (page widget, helpers dict) where helpers has "reload" and "pick"
+    (for tests and snapshots)."""
+    model = Model(pathlib.Path(system_path))
+    page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    page.set_border_width(6)
+    head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    title = Gtk.Label(xalign=0)
+    title.set_markup(f'<span foreground="#B45309" weight="bold">{HEADER[0]}</span>  '
+                     f'<span foreground="#8A8A8A">{HEADER[1]}</span>')
+    title.set_line_wrap(True)
+    head.pack_start(title, True, True, 0)
+    reload_button = Gtk.Button(label="Reload files")
+    fit_button = Gtk.Button(label="Fit drawing")
+    head.pack_end(reload_button, False, False, 0)
+    head.pack_end(fit_button, False, False, 0)
+    page.pack_start(head, False, False, 0)
+    status = Gtk.Label(xalign=0)
+    page.pack_start(status, False, False, 0)
+    panels = Gtk.Notebook()
+    page.pack_start(panels, True, True, 0)
+
+    # -- Design --
+    details = Gtk.Label(xalign=0, yalign=0)
+    details.set_line_wrap(True)
+    details.set_selectable(True)
+    details.set_size_request(260, -1)
+
+    def show_details(picked: Optional[Tuple[str, str]]) -> None:
+        if picked is None or model.wiring is None:
+            details.set_text("Click a part or a wire for its details.\n\nMouse wheel zooms, drag pans.")
+            return
+        kind, ident = picked
+        lines = cs.place_details(model.wiring, ident) if kind == "place" else cs.wire_details(model.wiring, ident)
+        details.set_text("\n".join(lines))
+        if kind == "wire":
+            for row in schedule:
+                if row[0] == ident:
+                    schedule_view.get_selection().select_iter(row.iter)
+
+    family = lad.ui_font(f.get_name() for f in page.get_pango_context().list_families()) or "Sans"
+    canvas = Canvas(Gtk, Gdk, model, show_details, family)
+    design_top = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+    frame = Gtk.Frame()
+    frame.add(canvas.area)
+    design_top.pack1(frame, True, False)
+    side = Gtk.ScrolledWindow()
+    side.set_size_request(280, -1)
+    side.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    details.set_margin_start(8)
+    side.add(details)
+    design_top.pack2(side, False, False)
+    schedule = Gtk.ListStore(str, str, str, str, str, str, str, str)
+    schedule_view = Gtk.TreeView(model=schedule)
+    for i, heading in enumerate(("Wire", "From", "To", "Net", "Colour", "Gauge", "Length", "Status")):
+        column = Gtk.TreeViewColumn(heading, Gtk.CellRendererText(), text=i)
+        column.set_resizable(True)
+        schedule_view.append_column(column)
+
+    def schedule_picked(selection) -> None:
+        store, it = selection.get_selected()
+        if it is not None and canvas.picked != ("wire", store[it][0]):
+            canvas.picked = ("wire", store[it][0])
+            canvas.render()
+            details.set_text("\n".join(cs.wire_details(model.wiring, store[it][0])) if model.wiring else "")
+
+    schedule_view.get_selection().connect("changed", schedule_picked)
+    schedule_scroll = Gtk.ScrolledWindow()
+    schedule_scroll.set_size_request(-1, 150)
+    schedule_scroll.add(schedule_view)
+    design = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
+    design.pack1(design_top, True, False)
+    design.pack2(schedule_scroll, False, False)
+    panels.append_page(design, Gtk.Label(label="Design"))
+
+    # -- Simulate --
+    results = Gtk.ListStore(str, str, str, str, str)
+    results_view = Gtk.TreeView(model=results)
+    for i, heading in enumerate(("Result", "Item", "Check", "Detail")):
+        renderer = Gtk.CellRendererText()
+        if i == 3:
+            renderer.set_property("wrap-mode", 2)       # Pango.WrapMode.WORD_CHAR
+            renderer.set_property("wrap-width", 620)
+        column = Gtk.TreeViewColumn(heading, renderer, text=i, foreground=4)
+        column.set_resizable(True)
+        results_view.append_column(column)
+    results_scroll = Gtk.ScrolledWindow()
+    results_scroll.add(results_view)
+    simulate = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    simulate_note = Gtk.Label(xalign=0)
+    simulate_note.set_line_wrap(True)
+    simulate_note.set_text("Gauge and load checks and the electrical rules check, over the wiring files. Advice only: "
+                           "thresholds as recommended in docs/cirkitt-designer.md (9.5), not yet decided. The "
+                           "animated current view and the oscilloscope come in steps 6 and 7.")
+    simulate.pack_start(simulate_note, False, False, 0)
+    simulate.pack_start(results_scroll, True, True, 0)
+    panels.append_page(simulate, Gtk.Label(label="Simulate"))
+
+    for name in ("Build", "Test", "LIVE"):
+        later = Gtk.Label(label=LATER[name])
+        later.set_line_wrap(True)
+        panels.append_page(later, Gtk.Label(label=name))
+
+    def refill() -> None:
+        schedule.clear()
+        results.clear()
+        if model.wiring is not None:
+            for row in cs.schedule_rows(model.wiring):
+                schedule.append(list(row))
+        for verdict, item, check, detail in simulate_rows(model.system, model.wiring):
+            results.append([verdict, item, check, detail, VERDICT_COLOURS.get(verdict, "#202020")])
+        if model.error:
+            status.set_markup(f'<span foreground="#C62828" weight="bold">Cannot read the wiring: </span>'
+                              f'<span foreground="#C62828">{_escape(model.error)}</span>')
+        elif model.wiring is not None:
+            files = ", ".join(model.wiring.files) or "no wiring files"
+            status.set_text(f"{len(model.wiring.places)} parts, {len(model.wiring.wires)} wires from {files} "
+                            f"and {model.system_path.name}.")
+        show_details(None)
+        canvas.picked = None
+        canvas.fit()
+
+    def reload(*_args) -> None:
+        model.reload()
+        refill()
+
+    reload_button.connect("clicked", reload)
+    fit_button.connect("clicked", lambda *_a: canvas.fit())
+    refill()
+    return page, {"reload": reload, "pick": canvas.pick, "panels": panels, "model": model}
+
+
+def _escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

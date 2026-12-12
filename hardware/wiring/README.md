@@ -103,7 +103,7 @@ tabs. Its `include` lists wiring files in this folder that go down to pins and w
 
 Which board pin each device uses (and the sketch constant behind it) and how far each device has got
 (planned, acquired, installed, tested, confirmed) are kept once, in the device inventory
-(`inventory.toml`), not in these files.
+(`inventory.toml`, added by the device inventory work, PR 71), not in these files.
 
 Nets are worked out from the wires and never typed twice. Check everything with:
 

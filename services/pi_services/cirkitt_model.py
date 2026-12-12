@@ -15,7 +15,7 @@ holds:
 
 Which board pin each device uses, the sketch constant behind it, and how far each device has got
 (planned ... confirmed working) are the device inventory's (``hardware/wiring/inventory.toml``,
-kitt_inventory.py), not repeated here: one fact, one place.
+kitt_inventory.py, added by the device inventory work, PR 71), not repeated here: one fact, one place.
 
 Nets are worked out from the wires (and from parts' ``bridges``), never typed twice. Design:
 docs/cirkitt-designer.md section 4.
@@ -152,6 +152,17 @@ def _number(raw: dict, key: str, where: str) -> Optional[float]:
     return float(value)
 
 
+def _tables(data: object, key: str, where: str) -> List[dict]:
+    """``key``'s array of tables ([[key]]), checked: a wrong shape (``[key]`` or ``key = ["x"]``) is a
+    ModelError, never an AttributeError further on."""
+    if not isinstance(data, dict):
+        raise ModelError(f"{where}: must be a table")
+    value = data.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(entry, dict) for entry in value):
+        raise ModelError(f"{where}: {key} must be written [[{key}]] (a list of tables)")
+    return value
+
+
 def _read_toml(path: pathlib.Path) -> dict:
     try:
         with open(path, "rb") as f:
@@ -164,7 +175,7 @@ def parse_part(data: dict, where: str) -> Part:
     ident = _text(data, "id", where)
     pins: List[Pin] = []
     seen = set()
-    for i, raw in enumerate(data.get("pins", ())):
+    for i, raw in enumerate(_tables(data, "pins", where)):
         at = f"{where} pins[{i}]"
         name = _text(raw, "name", at)
         if name in seen:
@@ -178,7 +189,10 @@ def parse_part(data: dict, where: str) -> Part:
     if not pins:
         raise ModelError(f"{where}: a part needs at least one pin")
     bridges = []
-    for pair in data.get("bridges", ()):
+    bridges_raw = data.get("bridges", [])
+    if not isinstance(bridges_raw, list):
+        raise ModelError(f"{where}: bridges must be a list of pin pairs")
+    for pair in bridges_raw:
         if (not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(p, str) and p in seen for p in pair)):
             raise ModelError(f"{where}: each bridge must be two of the part's pin names")
         bridges.append((pair[0], pair[1]))
@@ -220,7 +234,7 @@ def parse_wiring(system: ls.System, parts: Dict[str, Part], files: Sequence[Tupl
     for name, data in files:
         if data.get("schema_version") != 1:
             raise ModelError(f"{name}: schema_version must be 1")
-        for i, raw in enumerate(data.get("place", ())):
+        for i, raw in enumerate(_tables(data, "place", name)):
             where = f"{name} place[{i}]"
             ident = _text(raw, "id", where)
             if ident in places:
@@ -243,7 +257,7 @@ def parse_wiring(system: ls.System, parts: Dict[str, Part], files: Sequence[Tupl
                     raise ModelError(f"{where}: pull-up on {pin!r}, which {part} does not have")
             places[ident] = Place(ident, title, part, ref, device is not None, pullups, status, name,
                                   _texts(raw, "notes", where))
-        raw_wires += [(name, i, raw) for i, raw in enumerate(data.get("wires", ()))]
+        raw_wires += [(name, i, raw) for i, raw in enumerate(_tables(data, "wires", name))]
     for name, i, raw in raw_wires:
         where = f"{name} wires[{i}]"
         ident = _text(raw, "id", where)
