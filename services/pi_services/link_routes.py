@@ -189,7 +189,8 @@ def run_rule(route: Route) -> Tuple[str, str]:
     if not route.in_sketch:
         return BLOCKED, "it is not in the flashed sketch, so the CSB1 does not know it"
     if route.kind == "ROUTE" and route.id == LAP_ROUTE:
-        return LAP, ("runs as the supervised lap, in the terminal on this tab: checklist, ON, GO, and Stop "
+        return LAP, ("runs as the supervised lap with the loco chosen in the Loco selector, in the terminal on "
+                     "this tab: checklist, ON, GO, and Stop "
                      "at any time (stop sequence, power off confirmed)"
                      + (". Note: it also sets turnouts on the CSB1, which has no turnout IR foul check yet"
                         if route.turnouts else ""))

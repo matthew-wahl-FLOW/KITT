@@ -303,6 +303,40 @@ def plan_for(loco, roster: Dict[int, Optional[int]]) -> LapPlan:
     return lap_plan(loco, roster[loco])
 
 
+def roster_name(loco: int, path=None) -> str:
+    """The roster name of ``loco`` (for example "BC Rail 645"), or "" when it has none or the roster cannot
+    be read. For display only: which locos may run is decided by roster_locos() and plan_for()."""
+    path = ROSTER if path is None else pathlib.Path(path)
+    try:
+        roster, _ = llo.load_roster(path, overrides=None)
+    except Exception:  # display only: a damaged roster is refused by roster_locos(), not here
+        return ""
+    entry = roster.get(loco)
+    return str(getattr(entry, "name", "") or "").strip() if entry is not None else ""
+
+
+def lap_loco_line(loco: int, name: str = "") -> str:
+    """The lap terminal's first line: which loco this lap drives, e.g. "LAP LOCO: 645 (BC Rail 645)"."""
+    return f"LAP LOCO: {loco} ({name})" if name else f"LAP LOCO: {loco}"
+
+
+def on_prompt(loco: int) -> str:
+    return f"Type ON to switch on track power for the lap with loco {loco} (anything else cancels): "
+
+
+def go_prompt(loco: int) -> str:
+    return f"Type GO to start the lap with loco {loco} (anything else cancels): "
+
+
+def other_loco_note(line: str, loco: int) -> str:
+    """For an <l N ...> line about a loco other than the lap's: a note saying it is the CSB1's status of a loco
+    it already knows, which the lap ignores. "" for every other line (including the lap loco's own)."""
+    match = re.match(r"^<l (\d{1,5}) ", line)
+    if match is None or int(match.group(1)) == loco:
+        return ""
+    return f"  (the CSB1's status of loco {match.group(1)}, not the lap loco {loco}: ignored)"
+
+
 def expected_run_s(lap_ms: int) -> float:
     return PRELUDE_S + lap_ms / 1000.0 + STOP_SETTLE_S + END_HORN_S
 
@@ -538,7 +572,7 @@ class SupervisedLap:
             if line is None:
                 continue
             lines.append(line)
-            self._say(f"  CSB1: {line}")
+            self._say(f"  CSB1: {line}{other_loco_note(line, self._plan.loco)}")
             if stop_when is not None and stop_when(line):
                 return lines
 
@@ -683,9 +717,10 @@ class SupervisedLap:
                 rest = self._read_for(RESTART_WAIT_S, stop_when=lambda line: line.startswith("<p0"))
                 if not any(line.startswith("<p0") for line in rest):
                     raise Aborted("the CSB1 restarted but did not report ready (<p0>)")
-        self._say("Clearing leftover tasks and speeds with track power off.")
+        self._say("Clearing leftover tasks and speeds with track power off. The CSB1 may answer with the status "
+                  f"of locos it already knows (<l N ...>); only loco {self._plan.loco} is this lap's.")
         self._clear_state()
-        if self._ask("Type ON to turn main-track power on (anything else cancels): ", "ON").strip() != "ON":
+        if self._ask(on_prompt(self._plan.loco), "ON").strip() != "ON":
             raise Aborted("power-on not confirmed")
         self._send(POWER_ON)
         replies = self._read_for(POWER_REPLY_S, stop_when=lambda line: line.startswith("<p1"))
@@ -705,7 +740,7 @@ class SupervisedLap:
             # The CSB1 answers an F8 change with an <l 6313 ...> line. Read it now, so it cannot be taken for
             # the sign that the lap started after GO.
             self._read_for(CLEAR_READ_S)
-        if self._ask("Type GO to start the lap (anything else cancels): ", "GO").strip() != "GO":
+        if self._ask(go_prompt(self._plan.loco), "GO").strip() != "GO":
             raise Aborted("start not confirmed")
         if self._plan.reserve is not None:
             self._reserve_block()

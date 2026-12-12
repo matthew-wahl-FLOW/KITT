@@ -10,7 +10,7 @@
 #        which run a loco is on.
 
 [[routes]]
-name = "Lap test (6313)"
+name = "Lap test"
 route = 101
 
 [[routes.zones]]

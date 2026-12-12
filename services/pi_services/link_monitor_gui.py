@@ -1409,12 +1409,15 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     lap_status = Gtk.Label(xalign=0)
     lap_status.set_line_wrap(True)
     # The loco the lap drives (--loco): the roster's locos, 6313 first. KITT LINK only passes the number on.
+    # It is set here once, when the tab is built; after that only the person changes it. The Start button and
+    # "Run this route" both start the lap with the loco shown here (ldb.selected_lap_loco).
     lap_loco_combo = Gtk.ComboBoxText()
     for cab, label in ldb.lap_loco_choices(roster):
         lap_loco_combo.append(str(cab), label)
     if not lap_loco_combo.set_active_id(str(ldb.LAP_DEFAULT_LOCO)):
         lap_loco_combo.set_active(0)
-    lap_loco_combo.set_tooltip_text("The loco the lap drives. 6313 runs ROUTE 101 as before. Any other loco: the "
+    lap_loco_combo.set_tooltip_text("The loco the lap drives, for this Start button and for \"Run this route\" "
+                                    "(route 101) alike. 6313 runs ROUTE 101 as before. Any other loco: the "
                                     "lap reserves block 1 itself and does not set the turnouts, so check by eye "
                                     "that turnouts 1 and 2 are closed.")
     lap_bar.pack_start(Gtk.Label(label="Loco"), False, False, 0)
@@ -1970,14 +1973,15 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         refresh(clock(), force=True)
 
     def run_selected(_button) -> None:
+        """The lap route: exactly what the lap Start button does, with the loco chosen in the Loco selector.
+        The selector is never changed here."""
         route = route_by_key.get(ui["route"] or "")
         if route is not None and lro.run_rule(route)[0] == lro.LAP:
-            lap_loco_combo.set_active_id(str(ldb.LAP_DEFAULT_LOCO))    # ROUTE 101 is 6313's lap
             start_lap(None)
 
-    def lap_loco() -> Optional[int]:
-        chosen = lap_loco_combo.get_active_id()
-        return int(chosen) if chosen else None
+    def lap_loco() -> int:
+        """The Loco selector's loco. Raises ValueError when none is chosen (start_lap then refuses)."""
+        return ldb.selected_lap_loco(lap_loco_combo.get_active_id())
 
     def pin_selected(_button) -> None:
         nonlocal prefs
@@ -2022,7 +2026,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             refresh(clock(), force=True)
             return
         try:
-            argv = ldb.lap_argv(ports["csb1"], pathlib.Path(args.data_dir), loco=lap_loco())
+            loco = lap_loco()               # the Loco selector, as it is: never switched to another loco
+            argv = ldb.lap_argv(ports["csb1"], pathlib.Path(args.data_dir), loco=loco)
         except ValueError as exc:
             debug["lap_note"] = f"Not started: {exc}."
             refresh(clock(), force=True)
@@ -2032,13 +2037,14 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             terminal.spawn_async(Vte.PtyFlags.DEFAULT, str(lm.REPO), argv, None, GLib.SpawnFlags.DEFAULT,
                                  None, None, -1, None, lap_spawned, None)
             terminal.grab_focus()
-            debug["lap_note"] = "Starting the lap here: answer its questions in the terminal below."
+            debug["lap_note"] = f"Starting the lap with loco {loco} here: answer its questions in the terminal below."
         else:
             import subprocess
 
             try:
                 subprocess.Popen(ldb.terminal_argv(argv), cwd=str(lm.REPO), start_new_session=True)
-                debug["lap_note"] = "Started the lap in its own terminal window: answer its questions there."
+                debug["lap_note"] = (f"Started the lap with loco {loco} in its own terminal window: answer its "
+                                     "questions there.")
             except OSError as exc:
                 debug["lap_note"] = f"Could not open a terminal for the lap: {exc}."
         debug["starting"] = time.monotonic() + STARTING_S
