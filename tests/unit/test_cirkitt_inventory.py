@@ -1,12 +1,16 @@
 """Tests for the joins between Cirkitt's wiring and the device inventory (cirkitt_inventory.py).
 Text only, no hardware."""
 
+import pathlib
+import re
+import tempfile
 import unittest
 
 from services.pi_services import cirkitt_erc as ce
 from services.pi_services import cirkitt_inventory as cinv
 from services.pi_services import cirkitt_scene as cs
 from services.pi_services import kitt_inventory as ki
+from services.pi_services import occupancy as occ
 from tests.unit import test_cirkitt_erc as bench
 
 
@@ -62,7 +66,23 @@ class ItemCheckTests(unittest.TestCase):
 
 
 class DetectorStageTests(unittest.TestCase):
-    """occupancy.toml (the real oval layout) has mega:B1 at west_curve, commissioned."""
+    """Each test writes its own occupancy.toml (a copy of the oval's, with mega:B1 at west_curve
+    commissioned or not), so the real file's state does not matter."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.layout = pathlib.Path(self.tmp.name)
+        self.real = (cinv.DEFAULT_LAYOUT / occ.CONFIG_FILE).read_text()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def layout_with(self, commissioned: bool) -> pathlib.Path:
+        text = re.sub(r'(sensor = "mega:B1"[^\[]*?commissioned = )(true|false)',
+                      lambda m: m.group(1) + ("true" if commissioned else "false"), self.real, count=1)
+        self.assertIn("mega:B1", text)
+        (self.layout / occ.CONFIG_FILE).write_text(text)
+        return self.layout
 
     def item(self, stage):
         raw = {"id": "bd20_b1", "title": "BD20 B1", "kind": "sensor", "stage": stage, "board": "mega",
@@ -72,18 +92,27 @@ class DetectorStageTests(unittest.TestCase):
             raw["evidence"] = "on the layout"
         return raw
 
-    def test_commissioned_must_be_confirmed(self) -> None:
-        found = cinv.check_detectors(inventory(self.item("confirmed")))
+    def test_commissioned_and_confirmed_agree(self) -> None:
+        found = cinv.check_detectors(inventory(self.item("confirmed")), self.layout_with(True))
         self.assertEqual(levels(found, "detector stage"), [ce.OK])
-        found = cinv.check_detectors(inventory(self.item("tested")))
+
+    def test_commissioned_but_only_tested_is_an_error(self) -> None:
+        found = cinv.check_detectors(inventory(self.item("tested")), self.layout_with(True))
         self.assertEqual(levels(found, "detector stage"), [ce.ERROR])
         self.assertIn("owner decides", found[0].text)
 
+    def test_confirmed_but_not_commissioned_is_a_warning(self) -> None:
+        found = cinv.check_detectors(inventory(self.item("confirmed")), self.layout_with(False))
+        self.assertEqual(levels(found, "detector stage"), [ce.WARN])
+        found = cinv.check_detectors(inventory(self.item("tested")), self.layout_with(False))
+        self.assertEqual(levels(found, "detector stage"), [ce.OK])
+
     def test_a_detector_with_no_item(self) -> None:
-        self.assertEqual(levels(cinv.check_detectors(inventory()), "detector stage"), [ce.WARN])
+        self.assertEqual(levels(cinv.check_detectors(inventory(), self.layout_with(True)), "detector stage"),
+                         [ce.WARN])
 
     def test_unreadable_layout(self) -> None:
-        found = cinv.check_detectors(inventory(), cinv.DEFAULT_LAYOUT / "no-such-folder")
+        found = cinv.check_detectors(inventory(), self.layout / "no-such-folder")
         self.assertEqual(found[0].level, ce.CANNOT)
 
 

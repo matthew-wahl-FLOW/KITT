@@ -120,6 +120,37 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(path.read_text(), patch)
         self.assertEqual(ed.start(self.system).diff(), "")                   # nothing changed: empty patch
 
+    def test_a_patch_is_never_written_into_the_repository(self) -> None:
+        d = self.draft
+        d.add_wire("test-track.toml", "csb1:TRACK_A_1", "track_main:RAIL_1")
+        for bad in (ls.REPO / "draft.patch", ls.REPO / "hardware" / "wiring" / "test-track.toml",
+                    ls.REPO / "services" / "data" / "cirkitt" / "x.patch", self.root / "draft.txt",
+                    self.root / "draft"):
+            with self.assertRaises(ed.EditError, msg=str(bad)):
+                d.export_patch(bad)
+            self.assertFalse(bad.exists() and bad.suffix in ed.PATCH_SUFFIXES and bad.parent == ls.REPO, bad)
+        self.assertFalse((ls.REPO / "draft.patch").exists())
+        self.assertEqual((ls.REPO / "hardware" / "wiring" / "test-track.toml").read_text(),
+                         (WIRING / "test-track.toml").read_text())
+        self.assertTrue(d.export_patch(self.root / "ok.diff").is_file())
+
+    def test_a_draft_json_of_the_wrong_shape_is_unreadable(self) -> None:
+        folder = self.root / "data" / "cirkitt"
+        self.draft.save(folder)
+        for bad in ("[1, 2]", '{"files": [], "log": []}', '{"files": {}, "log": "x"}'):
+            (folder / ed.DRAFT_DIR / ed.META).write_text(bad)
+            draft, warnings = ed.resume(folder, self.system)
+            self.assertIsNone(draft, bad)
+            self.assertTrue(any("expected shape" in w for w in warnings))
+        ed.discard(folder)
+        self.assertFalse((folder / ed.DRAFT_DIR).exists())
+
+    def test_non_finite_numbers_are_refused(self) -> None:
+        with self.assertRaises(ed.EditError):
+            self.draft.add_wire("test-track.toml", "csb1:USB", "bd20:GND", length_m=float("inf"))
+        with self.assertRaises(ed.EditError):
+            self.draft.add_wire("test-track.toml", "csb1:USB", "bd20:GND", length_m=float("nan"))
+
     def test_next_ids(self) -> None:
         self.assertEqual(self.draft.next_wire_id(), "W007")
         self.assertEqual(self.draft.next_ref("U"), "U6")
@@ -140,7 +171,7 @@ class EditorTextTests(unittest.TestCase):
         self.assertEqual(ceg.parse_length("30 in"), 0.762)
         self.assertEqual(ceg.parse_length("50 cm"), 0.5)
         self.assertIsNone(ceg.parse_length(""))
-        for bad in ("abc", "3 furlongs", "-1", "0"):
+        for bad in ("abc", "3 furlongs", "-1", "0", "inf", "nan m", "1e999"):
             with self.assertRaises(ValueError):
                 ceg.parse_length(bad)
 

@@ -107,6 +107,18 @@ class TabPartsTests(unittest.TestCase):
         self.assertIn("cannot read", model.error)
 
 
+class BuildExportTests(unittest.TestCase):
+    def test_no_build_export_from_an_unreviewed_draft(self) -> None:
+        model = cgui.Model(ls.DEFAULT_SYSTEM)
+        self.assertEqual(cgui.build_export_allowed(model), (True, ""))
+        model.editing = True
+        allowed, why = cgui.build_export_allowed(model)
+        self.assertFalse(allowed)
+        self.assertIn("UNREVIEWED DRAFT", why)
+        model.editing, model.wiring = False, None
+        self.assertFalse(cgui.build_export_allowed(model)[0])
+
+
 class NoPycairoTests(unittest.TestCase):
     def test_drawing_unavailable_says_why(self) -> None:
         from unittest import mock
