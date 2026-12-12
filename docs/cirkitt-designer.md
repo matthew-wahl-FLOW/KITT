@@ -19,9 +19,10 @@ It has five panels:
 | **Test** | Commissioning checklists that prove each real wire and sensor matches the design | Reads only. Any step that would *command* hardware needs its own owner approval (none planned) |
 | **LIVE** | The design coloured by real readings from the track and boards | Reads only, exactly as KITT LINK does today |
 
-How developer mode is entered, and what it may do, is being designed in a separate session
-(*Design admin mode vs developer mode for KITT*, `docs/permission-modes.md`, PR 55). This document
-does not redesign the permission model. Section 7 maps each panel to that design's rows X10–X12.
+How developer mode is entered, and what it may do, is set in `docs/permission-modes.md` (PR 55).
+In short: type `dev` in the KITT LINK Console, then the Pi password, checked as for admin mode
+(PAM `sudo` and the Pi's `sudo` group; KITT stores nothing). This document does not redesign the
+permission model. Section 7 maps each panel to that design's rows X10–X12.
 
 Contents:
 1. [What the owner asked for](#1-what-the-owner-asked-for)
@@ -715,9 +716,9 @@ design's `kitt_modes.py` levels (its build step 3) rather than any check of its 
 | X11 | Edit the wiring model (`hardware/wiring/*.toml`, `hardware/parts/*.toml`), saved as a draft for a PR | Developer | Design (editing), Build (progress ticks), Simulate (saved scenarios) |
 | X12 | Record passive commissioning results (`verified` on a wire; `commissioned` and date in `occupancy.toml`) | Developer, with a strict audit line: if the line cannot be written, the result is not recorded | Test |
 
-Whether X12 sits at developer or admin level is that design's owner question **D15** (developer
-recommended, because a commissioned detector is trusted to say CLEAR, which lets automation use the
-block). Cirkitt follows whichever the owner picks; nothing else in this design changes.
+**Decided by the owner, 2026-12-11 (D15 in `docs/permission-modes.md`):** recording commissioning
+results is developer mode, with a strict audit line, because a commissioned detector is trusted to
+say CLEAR, which lets automation use the block. X10 and X11 are developer mode too.
 
 ---
 
@@ -760,8 +761,8 @@ exports) are not KITT LINK releases on their own.
 ## 9. Decisions for the owner
 
 Each question has a recommendation. Only 9.1 to 9.3 matter before PR 3; PR 1 needs only approval
-of this design. Where commissioning results are recorded (developer or admin) is asked once, as
-D15 in `docs/permission-modes.md`, and not repeated here.
+of this design. Where commissioning results are recorded is already decided: developer mode (D15
+in `docs/permission-modes.md`, 2026-12-11).
 
 **9.1 Where do Design's edits go?**
 KITT LINK runs from a clean worktree of merged code (`run-main`, or a versioned `run-vX.Y`, 8.1),
