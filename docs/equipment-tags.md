@@ -136,6 +136,10 @@ One source of truth, no new file. Agreed with Cirkitt Designer and Hardware Arch
   group, one per unit). An item has one or the other, never both. Items with pins or a Cirkitt place
   are one unit, so they use `tag`. The trains join the inventory as `kind = "train"` (`board = "none"`,
   no pins). A part built into a machine names it by tag: `parent = "COLD-01"`.
+- A light item with several lamps (a signal head: one assembly, one plug, R/Y/G) tags each lamp on its
+  pin row: `{ ..., item_pin = "R", tag = "L-B3-T2-CW-R-01" }`. Only lamp pins carry a tag (`pwm-channel`
+  or `digital-out` on a `kind = "light"` item), never bus pins (SDA, SCL, OE). Such an item has no
+  item-level `tag`, and each of its lamp pins has exactly one. Its stage stays per item.
 - Cirkitt (`kitt-system.toml` and its includes) does not repeat equipment tags: a `[[place]]` takes
   its tag from the inventory item that names it, as it already does for `stage`. Places with no
   inventory item (resistors, connectors) keep their Cirkitt `ref` (R3, J2) as their label.
@@ -164,6 +168,8 @@ Checks, run with the tests:
 - no tag appears twice, retired ones included;
 - every inventory item with a count has its tags; an item with `qty = "?"` is listed as not tagged yet;
 - an item has `tag` or `tags`, not both;
+- a multi-lamp light item tags every lamp pin and has no item tag;
+- uniqueness covers item tags, `tags` lists, pin tags and cable tags together, retired included;
 - a `parent` tag exists and is not retired.
 
 ## 5. Labels
