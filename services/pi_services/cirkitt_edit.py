@@ -239,18 +239,58 @@ class Draft:
 
 
 PATCH_SUFFIXES = (".patch", ".diff")
+PATCH_DIR = pathlib.Path.home() / "cirkitt-patches"     # where Export patch offers to save: outside any checkout
+
+
+def main_checkout(repo: pathlib.Path = ls.REPO) -> Optional[pathlib.Path]:
+    """The main working tree of ``repo``'s repository, worked out from its ``.git`` entry without running
+    git: a ``.git`` folder is the main checkout's own; a ``.git`` file ("gitdir: ...") marks a linked
+    worktree, whose ``commondir`` leads to the shared ``.git`` folder, whose parent is the main checkout."""
+    dot_git = pathlib.Path(repo) / ".git"
+    try:
+        if dot_git.is_dir():
+            return dot_git.resolve().parent
+        text = dot_git.read_text().strip()
+    except OSError:
+        return None
+    if not text.startswith("gitdir:"):
+        return None
+    gitdir = (dot_git.parent / text.split(":", 1)[1].strip()).resolve()
+    try:
+        common = (gitdir / (gitdir / "commondir").read_text().strip()).resolve()
+    except OSError:
+        common = gitdir
+    return common.parent
+
+
+def _inside_a_working_tree(target: pathlib.Path) -> Optional[pathlib.Path]:
+    """The working tree ``target`` would land in: any folder above it with a ``.git`` entry (folder or
+    file: the main checkout or any worktree, of this repository or another)."""
+    for folder in target.parents:
+        if (folder / ".git").exists():
+            return folder
+    return None
 
 
 def check_patch_path(path: pathlib.Path, repo: pathlib.Path = ls.REPO) -> pathlib.Path:
-    """The resolved path to write a patch to, or EditError: never inside the repository (``repo``),
-    and only a .patch or .diff file."""
+    """The resolved path to write a patch to, or EditError: only a .patch or .diff file, and never inside a
+    git working tree: not this checkout (``repo``), not the main checkout or any sibling worktree (KITT
+    LINK may run from a run-vX.Y worktree), not any other repository."""
     target = pathlib.Path(path).expanduser().resolve()
     if target.suffix.lower() not in PATCH_SUFFIXES:
         raise EditError(f"a patch must be saved as a .patch or .diff file, not {target.name!r}")
-    root = pathlib.Path(repo).resolve()
-    if target == root or root in target.parents:
-        raise EditError(f"{target} is inside the repository ({root}): save the patch somewhere else, "
-                        "for example in the draft folder")
+    roots = [pathlib.Path(repo).resolve()]
+    main = main_checkout(repo)
+    if main is not None:
+        roots.append(main)
+    for root in roots:
+        if target == root or root in target.parents:
+            raise EditError(f"{target} is inside a KITT checkout ({root}): save the patch outside it, "
+                            f"for example in {PATCH_DIR}")
+    tree = _inside_a_working_tree(target)
+    if tree is not None:
+        raise EditError(f"{target} is inside a git working tree ({tree}): save the patch outside it, "
+                        f"for example in {PATCH_DIR}")
     return target
 
 
