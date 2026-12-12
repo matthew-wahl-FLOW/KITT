@@ -2,7 +2,8 @@
 
 **Status: DRAFT, waiting for the owner's approval (2026-12-12).** Nothing here is final until the
 owner approves it. The tags the owner gave are fixed: `BEER-01`, `BEER-02`, `COLD-01`, `BOS-01`, and the
-light pattern `L-B3-B4-4-T2-CCW-G-01`.
+light pattern `L-B3-B4-T2-CCW-G-01` (the owner dropped the lone `4` of their first example on
+2026-12-12: "Drop it").
 
 Every piece of KITT equipment gets one equipment tag: printed on a label stuck to it, and written
 in the registry so the software, the wiring drawings and KITT LINK all use the same name. The owner asked
@@ -18,8 +19,8 @@ for it on 2026-12-12:
 - Capital letters `A-Z`, digits `0-9` and hyphens only. No spaces, no lower case, no other punctuation.
 - Starts with the class prefix (section 2) and ends with a number.
 - The number is two digits, `01` to `99`. Cables use three (`CBL-001`), because there will be more than 99.
-- Numbers count up from `01` within the same tag stem: `BEER-01`, `BEER-02`; `L-B3-B4-4-T2-CCW-G-01`,
-  `L-B3-B4-4-T2-CCW-G-02` (the owner's "GREEN-LIGHT 1", "GREEN-LIGHT 2").
+- Numbers count up from `01` within the same tag stem: `BEER-01`, `BEER-02`; `L-B3-B4-T2-CCW-G-01`,
+  `L-B3-B4-T2-CCW-G-02` (the owner's "GREEN-LIGHT 1", "GREEN-LIGHT 2").
 - **A tag names a position or a job, not a particular unit.** A like-for-like swap (a dead LED, a new
   servo in the same turnout) keeps the tag; the inventory records the swap. *(proposed, owner to confirm)*
 - **A tag is never reused.** When a position is removed for good, its tag is retired: it stays in the
@@ -87,15 +88,14 @@ A class the table doesn't cover gets a new prefix only with the owner's yes, add
 The owner's example, field by field:
 
 ```
-L  - B3-B4  - 4   - T2      - CCW                - G     - 01
-|    blocks   ?     turnout   direction of travel   colour  number
+L  - B3-B4  - T2      - CCW                - G     - 01
+|    blocks   turnout   direction of travel   colour  number
 ```
 
 | Field | Rule |
 |---|---|
 | `L` | every light |
 | blocks | the block or blocks it governs, lowest first, each `B<n>`: `B3-B4` = "BLOCK 3 & 4" |
-| `4` | **not known yet: asked the owner** |
 | turnout | the turnout it stands at, `T<n>` |
 | direction | the travel it is for: `CW` or `CCW` (below) |
 | colour | `R` red, `Y` yellow, `G` green, `B` blue, `W` white |
@@ -106,17 +106,16 @@ definition `occupancy.toml` and KITT LINK already use. On the test oval, CW runs
 T3 → B5/B6 → T4 → B1 → T1: west to east along the north side, east to west along the south. CCW is the
 other way. The full-size layout uses the same rule on its own track plan.
 
-So `L-B3-B4-4-T2-CCW-G-01` is the first green light at turnout T2 for trains running CCW into B3/B4
+So `L-B3-B4-T2-CCW-G-01` is the first green light at turnout T2 for trains running CCW into B3/B4
 (B3 north main, B4 north bypass, both between T1 and T2).
 
 Open, for the owner:
 
-1. What the `4` means.
-2. A light with no turnout (a block occupancy light on plain track), or for both directions: leave the
+1. A light with no turnout (a block occupancy light on plain track), or for both directions: leave the
    field out (`L-B5-CW-R-01`)? *(proposed)*
-3. For a head facing trains coming off a turnout's legs (at T2: CW, from B3 or B4 into B2), does the
+2. For a head facing trains coming off a turnout's legs (at T2: CW, from B3 or B4 into B2), does the
    blocks field name the block it leads into (`B2`) or the blocks the train comes from (`B3-B4`)?
-4. Lights that are not on the track (the track-power lamp, the Pi temperature bar, EPICAC): a short job
+3. Lights that are not on the track (the track-power lamp, the Pi temperature bar, EPICAC): a short job
    code in place of blocks/turnout/direction, `L-PWR-G-01`, `L-TEMP-B-01`, `L-EPI-...`? *(proposed)*
 
 ## 4. Registry
