@@ -36,6 +36,8 @@
 #   outstanding = everything else that is planned. NEVER suggest buying a part that is not confirmed.
 # part_choice: the exact part (maker, model, listing). confirm: the questions the owner must answer first.
 # source, price: a candidate source and the price seen (with the date), only for a part that is to buy.
+# i2c: the 7-bit I2C addresses the item uses or holds on the Mega's bus (D20/D21), e.g. ["0x40"]. Two items
+# with the same address is a CONFLICT; the item must also claim D20/D21.
 
 schema_version = 1
 sketch = "firmware/arduino/kitt_mega/kitt_mega.ino"   # the Mega's one sketch (PR 64), checked against `firmware` pins
@@ -129,6 +131,7 @@ kind = "board"
 device = "pca"
 board = "mega"
 stage = "planned"
+i2c = ["0x40"]
 pins = [
     { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
     { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
@@ -147,6 +150,7 @@ kind = "board"
 device = "pca"
 board = "mega"
 stage = "planned"
+i2c = ["0x41"]
 pins = [
     { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
     { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
@@ -802,5 +806,4 @@ board = "?"
 qty = 24
 stage = "planned"
 notes = ["Driven by the PCA9685s, so no Mega pins of their own. ? Owner 2026-12-10: not included for now."]
-
 on_hold = "owner 2026-12-10: lights for block status are not included for now"

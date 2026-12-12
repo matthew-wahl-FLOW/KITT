@@ -311,6 +311,31 @@ class ProcurementTests(unittest.TestCase):
         self.assertEqual((row["procurement"], row["confirmation"]), ("acquired", "confirm first"))
 
 
+class I2cTests(unittest.TestCase):
+    BUS = [pin("D20", "i2c-sda"), pin("D21", "i2c-scl")]
+
+    def test_same_address_twice_is_a_conflict(self):
+        found = inv.check(build(item("a", i2c=["0x40"], pins=self.BUS), item("b", i2c=["0x40"], pins=self.BUS)))
+        self.assertTrue(any(f.level == inv.CONFLICT and "0x40" in f.text for f in found))
+
+    def test_different_addresses_share_the_bus(self):
+        found = inv.check(build(item("a", i2c=["0x40"], pins=self.BUS), item("b", i2c=["0x58", "0x59"], pins=self.BUS)))
+        self.assertFalse(inv.failed(found), levels(found))
+
+    def test_address_needs_the_bus_pins(self):
+        self.assertTrue(inv.failed(inv.check(build(item(i2c=["0x40"])))))
+
+    def test_bad_address_is_refused(self):
+        for bad in ("0x80", "64", "0x03", 64):
+            with self.subTest(addr=bad), self.assertRaisesRegex(inv.InventoryError, "7-bit"):
+                build(item(i2c=[bad]))
+
+    def test_real_file_addresses(self):
+        data = inv.load()
+        self.assertEqual(data.item("pca9685_led1").i2c, (0x40,))
+        self.assertIn("0x41 pca9685_led2", inv.pin_map_text(data))
+
+
 class ModelTests(unittest.TestCase):
     def test_tables_cover_every_stage(self):
         self.assertEqual(set(inv.STAGE_LABELS), set(inv.STAGES))

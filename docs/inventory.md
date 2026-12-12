@@ -98,6 +98,9 @@ device's own pin, a `hardware/parts` pin name such as the BD20's `LOGIC`) and `a
 lists pins still to find (`{ uart_rx = 5 }`). Pins on the CSB1 are VPINs; servos are Maestro
 channels.
 
+An item on the Mega's I2C bus lists its 7-bit addresses in `i2c = ["0x40"]` (addresses it uses, or
+holds for boards still to come). The report prints the bus's addresses under the pin map.
+
 The checks, for the Mega 2560:
 
 - the same pin used twice (an I2C bus shared by several boards is fine);
@@ -107,7 +110,8 @@ The checks, for the Mega 2560:
   on that port, for example to the Maestro), and the I2C and SPI pins once that bus is in use;
 - a firmware pin that differs from the sketch, and a pin the sketch's READY line names that the
   inventory does not list;
-- more servos than the Mini Maestro 12's 12 channels.
+- more servos than the Mini Maestro 12's 12 channels;
+- the same I2C address on two items, or an item with addresses that does not claim D20/D21.
 
 When the sketch is not in the checkout (`kitt_mega` is in PR 64, not yet on main), the firmware
 check is skipped with a note. Pass `--sketch <file>` to check against another copy.

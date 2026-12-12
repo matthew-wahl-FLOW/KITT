@@ -114,6 +114,7 @@ class Item:
     on_hold: str = ""               # why the owner put it off
     source: str = ""                # a candidate source, only for a part that is to buy
     price: str = ""                 # the price seen there, with the date
+    i2c: Tuple[int, ...] = ()       # 7-bit I2C addresses it uses or holds on the Mega's bus
 
     @property
     def unsure(self) -> bool:
@@ -228,6 +229,15 @@ def _item(raw: dict, where: str) -> Item:
     notes = raw.get("notes", ())
     if isinstance(notes, str) or not all(isinstance(n, str) for n in notes):
         raise InventoryError(f"{where}: notes must be a list of strings")
+    i2c = []
+    for addr in raw.get("i2c", ()):
+        try:
+            value = int(addr, 16) if isinstance(addr, str) and addr.lower().startswith("0x") else -1
+        except ValueError:
+            value = -1
+        if not 0x08 <= value <= 0x77:
+            raise InventoryError(f"{where}: i2c {addr!r} is not a 7-bit address written like \"0x40\" (0x08-0x77)")
+        i2c.append(value)
     confirm = raw.get("confirm", ())
     if isinstance(confirm, str) or not all(isinstance(q, str) and q for q in confirm):
         raise InventoryError(f"{where}: confirm must be a list of questions")
@@ -243,7 +253,7 @@ def _item(raw: dict, where: str) -> Item:
                 part_choice=_text(raw, "part_choice", where, ""),
                 choice_confirmed=_text(raw, "choice_confirmed", where, ""), confirm=tuple(confirm),
                 on_hold=_text(raw, "on_hold", where, ""), source=_text(raw, "source", where, ""),
-                price=_text(raw, "price", where, ""))
+                price=_text(raw, "price", where, ""), i2c=tuple(i2c))
 
 
 def parse(data: dict) -> Inventory:
@@ -392,6 +402,16 @@ def check(inv: Inventory, system: Optional[ls.System] = None, sketch_text: Optio
                    use.role in MEGA_I2C or use.role in MEGA_SPI
             if not fits:
                 out.append(Finding(CONFLICT, f"{use.item}: {use.pin} is taken by {why}, but used as {use.role}"))
+
+    owners: Dict[int, List[str]] = {}
+    for item in inv.items:
+        for addr in item.i2c:
+            owners.setdefault(addr, []).append(item.id)
+        if item.i2c and not any(p.board == "mega" and p.role in MEGA_I2C for p in item.pins):
+            out.append(Finding(ERROR, f"{item.id}: has I2C addresses but claims no Mega I2C pin (D20/D21)"))
+    for addr, ids in sorted(owners.items()):
+        if len(ids) > 1:
+            out.append(Finding(CONFLICT, f"I2C address 0x{addr:02X} is used twice: {', '.join(ids)}"))
 
     servos = sum(1 for item in inv.items for p in item.pins if p.board == "maestro") + \
         sum(count for item in inv.items for key, count in item.needs if key == "servo")
@@ -546,7 +566,7 @@ def device_rows(inv: Inventory) -> List[Dict[str, object]]:
             "procurement": item.procurement, "confirmation": item.confirmation,
             "questions": list(item.questions), "part_choice": item.part_choice,
             "choice_confirmed": item.choice_confirmed, "on_hold": item.on_hold,
-            "source": item.source, "price": item.price,
+            "source": item.source, "price": item.price, "i2c": [f"0x{a:02X}" for a in item.i2c],
         })
     return rows
 
@@ -714,6 +734,8 @@ def pin_map_text(inv: Inventory) -> str:
     lines = ["Arduino Mega 2560 pin map:"]
     for pin, caps, use in pin_map_rows(inv):
         lines.append(f"  {pin:4} {caps:18} {use}")
+    used = sorted((a, i.id) for i in inv.items for a in i.i2c)
+    lines.append("I2C bus (D20/D21) addresses: " + (", ".join(f"0x{a:02X} {ident}" for a, ident in used) or "none"))
     return "\n".join(lines)
 
 
