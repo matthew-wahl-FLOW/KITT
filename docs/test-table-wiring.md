@@ -51,7 +51,9 @@ Groups, each in its own labelled clip or channel: **DCC** (red), **logic** (blue
    0.25 V drop per conductor at the CSB1's 5 A trip (worst: the B2 spur, 2.4 m, 0.16 V).
 4. **Logic spine down the middle** (y 26"), with a branch at right angles to each turnout's frog end for the
    IR foul sensor, turnout stop light and the block-entrance signals there. 22 AWG.
-5. **Servo spine beside it** (y 29.5"), one 3-wire extension per turnout. 22 AWG.
+5. **Servo spine beside it** (y 29.5"), one 3-wire extension per turnout. 22 AWG. The spines are routes, not cables: every
+   cable tied along a spine counts toward its derating (four servo leads = 8 current-carrying conductors
+   together at the enclosure, so 22 AWG is good for 2.28 A per conductor there, not 3 A).
 6. **DCC and low voltage stay 3" apart** where they run alongside, and **cross only at right angles**.
    The checker enforces both on the drawing.
 7. **4" service loop at each end** of every run. Label both ends (Equipment Tags session's labels).

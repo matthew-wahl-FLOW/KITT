@@ -102,6 +102,36 @@ class GeometryTests(unittest.TestCase):
         self.assertIn("2.0 in apart", checks[0].text)
 
 
+class BundleTests(unittest.TestCase):
+    SPINE = """
+[[runs]]
+id = "SP"
+group = "logic"
+title = "spine"
+path = [[0, 0], [40, 0]]
+status = "placeholder"
+"""
+
+    def test_cables_tied_along_a_spine_derate_together(self):
+        r = load_text(HEAD + self.SPINE
+                      + run("A", "logic", "[[10, 0], [10, 9]]", 22, 'continues = "SP"\ncarrying = 2')
+                      + run("B", "logic", "[[30, 0], [30, 9]]", 22, 'continues = "SP"\ncarrying = 2'))
+        self.assertEqual(tr.shared_bundle(r, r.run("A")), 4)
+        (c,) = tr.check_run(r, r.run("A"))
+        self.assertIn("4 running together", c.text)
+        (spine,) = tr.check_run(r, r.run("SP"))
+        self.assertEqual(spine.verdict, tr.INFO)
+
+    def test_a_cable_continued_is_not_counted_twice(self):
+        r = load_text(HEAD + run("N", "dcc", "[[0, 0], [10, 0]]", 16)
+                      + run("E", "dcc", "[[10, 0], [20, 0]]", 16, 'continues = "N"'))
+        self.assertEqual(tr.shared_bundle(r, r.run("E")), 2)
+
+    def test_proposal_servo_leads_count_all_four(self):
+        r = tr.load()
+        self.assertEqual(tr.shared_bundle(r, r.run("S-T2")), 8)
+
+
 class CheckTests(unittest.TestCase):
     def test_long_thin_dcc_run_fails_at_trip_current(self):
         r = load_text(HEAD + run("D", "dcc", "[[0, 0], [400, 0]]", 24))

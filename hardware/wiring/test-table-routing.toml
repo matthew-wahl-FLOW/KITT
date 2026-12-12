@@ -92,7 +92,11 @@ net = "logic"
 clip = "USB (purple clip)"
 
 # -- runs -----------------------------------------------------------------------------------------
-# One run = one cable route. conductors lists every wire in it; they share the gauge. current_a is a
+# A run with conductors is a cable (or a tied pair/bundle); a run without conductors is a route (a
+# spine) that other runs' cables follow (continues = the spine). A run that continues a cable carries
+# the same wires on. carrying = the current-carrying conductors (default: as many as conductors lists).
+# Derating counts every current-carrying conductor running together: on a spine, all the cables on it.
+# A cable's conductors share its gauge. current_a is a
 # known running current and is left out when not known; the checks then say how much the run could
 # carry instead of guessing. cirkitt = the Cirkitt wire ids (hardware/wiring/test-track.toml) a run
 # would carry once confirmed.
@@ -175,11 +179,8 @@ title = "Logic spine"
 from = "enclosure Mega (east face)"
 to = "east end of the table interior"
 path = [[20, 26], [64, 26]]
-awg = 22
-conductors = ["5 V", "GND", "signals: see the branches"]
-colour = "ribbon or Dupont 3-wire per device"
 status = "placeholder"
-notes = ["Carries the branch cables, not a bus: each sensor or light keeps its own cable to the Mega."]
+notes = ["A route, not a cable: the branch cables run along it, each sensor or light with its own cable to the Mega."]
 
 [[runs]]
 id = "L-T1"
@@ -244,10 +245,8 @@ title = "Servo spine"
 from = "enclosure Mini Maestro (east face)"
 to = "east turnouts"
 path = [[20, 29.5], [67, 29.5]]
-awg = 22
-conductors = ["servo extension leads, one 3-wire lead per turnout (GND, V+, signal)"]
-colour = "servo lead (brown/red/orange or black/red/white, as bought)"
 status = "placeholder"
+notes = ["A route, not a cable: the four servo extensions run along it, tied together, so they derate as one bundle."]
 
 [[runs]]
 id = "S-T1"
@@ -258,6 +257,7 @@ to = "T1 throwbar"
 path = [[29, 29.5], [29, 4]]
 awg = 22
 conductors = ["T1 servo: GND, V+, signal"]
+carrying = 2                   # V+ and GND carry the servo current; the signal wire hardly any
 colour = "servo lead"
 status = "placeholder"
 continues = "S-SPINE"
@@ -271,6 +271,7 @@ to = "T4 throwbar"
 path = [[29, 29.5], [29, 41]]
 awg = 22
 conductors = ["T4 servo: GND, V+, signal"]
+carrying = 2                   # V+ and GND carry the servo current; the signal wire hardly any
 colour = "servo lead"
 status = "placeholder"
 continues = "S-SPINE"
@@ -284,6 +285,7 @@ to = "T2 throwbar"
 path = [[67, 29.5], [67, 4]]
 awg = 22
 conductors = ["T2 servo: GND, V+, signal"]
+carrying = 2                   # V+ and GND carry the servo current; the signal wire hardly any
 colour = "servo lead"
 status = "placeholder"
 continues = "S-SPINE"
@@ -297,6 +299,7 @@ to = "T3 throwbar"
 path = [[67, 29.5], [67, 41]]
 awg = 22
 conductors = ["T3 servo: GND, V+, signal"]
+carrying = 2                   # V+ and GND carry the servo current; the signal wire hardly any
 colour = "servo lead"
 status = "placeholder"
 continues = "S-SPINE"

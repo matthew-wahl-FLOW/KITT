@@ -68,6 +68,7 @@ class Run:
     colour: str = ""
     current_a: Optional[float] = None
     continues: Optional[str] = None
+    carrying: Optional[int] = None
     frm: str = ""
     to: str = ""
     cirkitt: List[str] = field(default_factory=list)
@@ -117,8 +118,9 @@ def load(path: Path = DEFAULT_FILE) -> Routing:
             raise RoutingError(f"run {r['id']}: awg {r['awg']} is not in Cirkitt's gauge table")
         runs.append(Run(r["id"], r["group"], r["title"], [tuple(p) for p in r["path"]], r["status"],
                         r.get("awg"), list(r.get("conductors", [])), r.get("colour", ""),
-                        r.get("current_a"), r.get("continues"), r.get("from", ""), r.get("to", ""),
-                        list(r.get("cirkitt", [])), list(r.get("notes", []))))
+                        r.get("current_a"), r.get("continues"), frm=r.get("from", ""), to=r.get("to", ""),
+                        cirkitt=list(r.get("cirkitt", [])), notes=list(r.get("notes", [])),
+                        carrying=r.get("carrying")))
     ids = [r.id for r in runs] + [i["id"] for i in data.get("inside", [])]
     dupes = sorted({i for i in ids if ids.count(i) > 1})
     if dupes:
@@ -162,6 +164,38 @@ def run_length_in(routing: Routing, run: Run) -> float:
         total += distance_along(parent.path, cur.path[0])
         cur = parent
     return total + 2 * float(routing.rules.get("service_loop_in", 0.0))
+
+
+def is_route(run: Run) -> bool:
+    """A route (spine) carries other runs' cables and has no conductors of its own."""
+    return not run.conductors
+
+
+def carrying(run: Run) -> int:
+    return run.carrying if run.carrying is not None else len(run.conductors)
+
+
+def _cables_on(routing: Routing, route: Run) -> int:
+    """Current-carrying conductors of every cable that follows this route (and routes off it)."""
+    total = 0
+    for child in routing.runs:
+        if child.continues == route.id:
+            total += _cables_on(routing, child) if is_route(child) else carrying(child)
+    return total
+
+
+def shared_bundle(routing: Routing, run: Run) -> int:
+    """The most current-carrying conductors running together anywhere along this run, counting every
+    cable tied along the same spine (they heat each other like one bundle). All cables on a spine share
+    its first segment, at the enclosure, so that is where the count is largest."""
+    worst, cur = carrying(run), run
+    for _ in range(10):
+        if not cur.continues:
+            break
+        parent = routing.run(cur.continues)
+        worst = max(worst, _cables_on(routing, parent) if is_route(parent) else carrying(parent))
+        cur = parent
+    return max(worst, 1)
 
 
 def _segments(path: Sequence[Point]) -> List[Tuple[Point, Point]]:
@@ -214,12 +248,15 @@ def check_run(routing: Routing, run: Run) -> List[Check]:
     group = routing.groups[run.group]
     out: List[Check] = []
     name = f"{run.id} {run.title}"
+    if is_route(run):
+        return [Check(name, "route", INFO, f"A route: {_cables_on(routing, run)} current-carrying conductors "
+                                            "of the cables on it run together at its start (checked on each cable).")]
     if group.net == "ac":
         return [Check(name, "electrical", cc.SKIP, "Mains or power entry: not checked (Cirkitt never checks mains).")]
     length_m = run_length_in(routing, run) / IN_PER_M
     if run.awg is None:
         return [Check(name, "electrical", cc.CANNOT, "Needs a gauge (awg).")]
-    bundle = len(run.conductors) or 1
+    bundle = shared_bundle(routing, run)
     low, high = cw.ampacity(run.awg, bundle)
     ohm = cw.ohm_per_m(run.awg) * length_m
     where = f"{cw.metres_text(length_m)} of {run.awg} AWG"
@@ -240,13 +277,13 @@ def check_run(routing: Routing, run: Run) -> List[Check]:
     if group.net == "dcc" and run.current_a is None and trip:
         verdict = cc.OK if trip <= low else cc.WARN if trip <= high else cc.FAIL
         out.append(Check(name, "gauge at trip current", verdict,
-                         f"{trip:g} A (worst case, the CSB1 trips there) on {run.awg} AWG, {bundle} in the run "
+                         f"{trip:g} A (worst case, the CSB1 trips there) on {run.awg} AWG, {bundle} running together "
                          f"(rated {low:.2f} A at 60 degC)"))
     elif run.current_a is not None:
         amps = run.current_a
         verdict = cc.OK if amps <= low else cc.WARN if amps <= high else cc.FAIL
         out.append(Check(name, "gauge vs current", verdict,
-                         f"{amps:g} A on {run.awg} AWG, {bundle} in the run (rated {low:.2f} A at 60 degC)"))
+                         f"{amps:g} A on {run.awg} AWG, {bundle} running together (rated {low:.2f} A at 60 degC)"))
         if group.net != "dcc":
             if volts:
                 pct = amps * ohm / volts * 100
@@ -255,7 +292,7 @@ def check_run(routing: Routing, run: Run) -> List[Check]:
             else:
                 out.append(Check(name, "voltage drop", cc.CANNOT, "Needs the supply voltage of this group."))
     else:
-        text = f"Current not known. {where} carries up to {low:.2f} A within the 60 degC rating ({bundle} in the run)"
+        text = f"Current not known. {where} carries up to {low:.2f} A within the 60 degC rating ({bundle} running together)"
         if group.net != "dcc":
             if volts:
                 text += f", and up to {_max_amps_for_drop(volts * cwc.WIRE_DROP_WARN_PCT / 100, run.awg, length_m):.2f} A " \
@@ -298,7 +335,7 @@ def check_all(routing: Routing) -> List[Check]:
 
 
 def worst(checks: Sequence[Check]) -> str:
-    for v in (cc.FAIL, cc.WARN, cc.CANNOT, cc.OK, INFO, cc.SKIP):
+    for v in (cc.FAIL, cc.WARN, cc.CANNOT, cc.OK, cc.SKIP, INFO):
         if any(c.verdict == v for c in checks):
             return v
     return cc.OK
