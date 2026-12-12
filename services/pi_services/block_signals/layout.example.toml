@@ -1,0 +1,158 @@
+# Block signal layout, EXAMPLE: six blocks, two passing loops (four turnouts), two curves.
+#
+# Read before using:
+#   * The track plan is a placeholder that matches "two curves plus two turnout pairs with sidings".
+#     Edit [[connections]] to match the real track before wiring anything.
+#   * Pins are Pi BCM numbers and are placeholders. Each must be free and used once.
+#   * active = "low": the detector's optocoupler pulls the pin low when the block is occupied.
+#   * active = "high" on the track sense: the pin goes high when track power is present.
+#   * Check driver polarity with `selftest` before trusting any lamp (see README.md).
+#
+# Ring, clockwise:  T1 -> MA / SA -> T2 -> C1 -> T3 -> MB / SB -> T4 -> C2 -> T1
+#
+# Connections: a block end ("C1.A") or a turnout leg ("T2.trunk") joined to another one.
+# Every block end is joined, so every block gets two heads (one per direction).
+
+schema_version = 1
+name = "KITT test loop (example)"
+
+connections = [
+  ["C1.A", "T2.trunk"],
+  ["C1.B", "T3.trunk"],
+  ["C2.A", "T4.trunk"],
+  ["C2.B", "T1.trunk"],
+  ["MA.A", "T1.straight"],
+  ["MA.B", "T2.straight"],
+  ["SA.A", "T1.diverging"],
+  ["SA.B", "T2.diverging"],
+  ["MB.A", "T3.straight"],
+  ["MB.B", "T4.straight"],
+  ["SB.A", "T3.diverging"],
+  ["SB.B", "T4.diverging"],
+]
+
+[[drivers]]
+name = "led1"
+kind = "pca9685"
+bus = 1
+address = 0x40
+invert = false          # true if lamps on this board are dark when commanded on
+
+[[drivers]]
+name = "led2"
+kind = "pca9685"
+bus = 1
+address = 0x41          # A0 jumpered on the second board
+invert = false
+
+[[blocks]]
+id = "C1"
+name = "Curve 1"
+occupancy = { kind = "gpio", pin = 4, active = "low" }
+
+[[blocks]]
+id = "C2"
+name = "Curve 2"
+occupancy = { kind = "gpio", pin = 17, active = "low" }
+
+[[blocks]]
+id = "MA"
+name = "Pair A main"
+occupancy = { kind = "gpio", pin = 27, active = "low" }
+
+[[blocks]]
+id = "SA"
+name = "Pair A siding"
+occupancy = { kind = "gpio", pin = 22, active = "low" }
+
+[[blocks]]
+id = "MB"
+name = "Pair B main"
+occupancy = { kind = "gpio", pin = 23, active = "low" }
+
+[[blocks]]
+id = "SB"
+name = "Pair B siding"
+occupancy = { kind = "gpio", pin = 24, active = "low" }
+
+[[turnouts]]
+id = "T1"
+name = "Pair A west"
+
+[[turnouts]]
+id = "T2"
+name = "Pair A east"
+
+[[turnouts]]
+id = "T3"
+name = "Pair B west"
+
+[[turnouts]]
+id = "T4"
+name = "Pair B east"
+
+# One head per block end. Names default to BLOCK-END, for example C1-A.
+[[heads]]
+block = "C1"
+end = "A"
+lamp = { driver = "led1", red = 0, green = 1 }
+
+[[heads]]
+block = "C1"
+end = "B"
+lamp = { driver = "led1", red = 2, green = 3 }
+
+[[heads]]
+block = "C2"
+end = "A"
+lamp = { driver = "led1", red = 4, green = 5 }
+
+[[heads]]
+block = "C2"
+end = "B"
+lamp = { driver = "led1", red = 6, green = 7 }
+
+[[heads]]
+block = "MA"
+end = "A"
+lamp = { driver = "led1", red = 8, green = 9 }
+
+[[heads]]
+block = "MA"
+end = "B"
+lamp = { driver = "led1", red = 10, green = 11 }
+
+[[heads]]
+block = "SA"
+end = "A"
+lamp = { driver = "led1", red = 12, green = 13 }
+
+[[heads]]
+block = "SA"
+end = "B"
+lamp = { driver = "led1", red = 14, green = 15 }
+
+[[heads]]
+block = "MB"
+end = "A"
+lamp = { driver = "led2", red = 0, green = 1 }
+
+[[heads]]
+block = "MB"
+end = "B"
+lamp = { driver = "led2", red = 2, green = 3 }
+
+[[heads]]
+block = "SB"
+end = "A"
+lamp = { driver = "led2", red = 4, green = 5 }
+
+[[heads]]
+block = "SB"
+end = "B"
+lamp = { driver = "led2", red = 6, green = 7 }
+
+[power]
+track = { kind = "gpio", pin = 25, active = "high" }
+short = { kind = "none" }   # no short detection wired yet; the yellow short lamp will not light
+lamp = { driver = "led2", red = 8, green = 9 }
