@@ -219,7 +219,9 @@ port open can reset a board.
   - **Turnouts:** DCC accessory decode in each hut, now decided (section 4). Throwbar switches give
     each turnout's position.
   - **Runner-up bus:** CAN.
-- **ASK Block Controller Hut:** the report message format, once the owner picks the bus.
+- **ASK Block Controller Hut:** the report message format, once the owner picks the bus. Also the
+  ground reference between huts on different booster districts: each hut's DCC opto input and logic
+  sit near booster outputs, so the bus cable must not become a ground loop.
 - **ASK Hardware Architecture & Pin Map:** how `inventory.toml` scales from one Mega to many boards
   (board id per row), and a per-hut pin template.
 
