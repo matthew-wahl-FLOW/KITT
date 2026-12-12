@@ -141,7 +141,9 @@ def parse_config(data: dict) -> BarConfig:
 
 def not_a_plain_file(path: pathlib.Path) -> str:
     """Why ``path`` must not be opened, or "" if it is an ordinary file. Checked before opening, so a device
-    node such as /dev/ttyACM0 (opening a serial port can reset the board) is never opened by mistake."""
+    node such as /dev/ttyACM0 (opening a serial port can reset the board) is never opened by mistake.
+    This guards against a wrong path, not an attacker: a file swapped for a device between this check and the
+    open isn't covered (and no open flag could stop that open from reaching the device)."""
     try:
         real = pathlib.Path(os.path.realpath(path))
         if real == pathlib.Path("/dev") or pathlib.Path("/dev") in real.parents:
@@ -162,7 +164,7 @@ def load_config(path: pathlib.Path = CONFIG_PATH) -> BarConfig:
     try:
         with path.open("rb") as handle:
             data = tomllib.load(handle)
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, ValueError) as exc:   # ValueError covers TOMLDecodeError and a file that isn't UTF-8
         raise ConfigError(f"cannot read {path}: {exc}") from exc
     try:
         return parse_config(data)
@@ -262,14 +264,14 @@ class BarSource:
             stamp = None
         if self._loaded and stamp == self._stamp:
             return
-        self._loaded = True
-        self._stamp = stamp
         try:
             self._bar = TempBar(load_config(self.config_path))
             self._config_problem = ""
-        except ConfigError as exc:
+        except Exception as exc:   # whatever went wrong, never keep the old thresholds or lose the reason
             self._bar = None
-            self._config_problem = str(exc)
+            self._config_problem = str(exc) if isinstance(exc, ConfigError) else f"cannot read {self.config_path}: {exc}"
+        self._loaded = True        # recorded only once this attempt has set _bar and _config_problem
+        self._stamp = stamp
 
     def next_letter(self, bar_pins: Optional[Sequence[int]]) -> Optional[str]:
         """The letter to send now, for firmware whose READY line listed ``bar_pins`` (parse_bar_pins);

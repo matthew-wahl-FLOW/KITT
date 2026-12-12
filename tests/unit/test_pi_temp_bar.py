@@ -343,6 +343,22 @@ class BarSourceTests(unittest.TestCase):
         self.assertEqual(self.source.next_letter(self.PINS), "g")
         self.assertEqual(self.source.problem, "")
 
+    def test_file_that_is_not_utf8(self):
+        self.assertEqual(self.source.next_letter(self.PINS), "g")   # a good file loaded first
+        self.path.write_bytes(b"\xff\xfe blink_at_c = 85\n")
+        for _ in range(2):   # the second call must not fall back to the old thresholds or drop the reason
+            self.assertEqual(self.source.next_letter(self.PINS), "z")
+            self.assertIn("cannot read", self.source.problem)
+        fresh = tb.BarSource(self.path, read=lambda path: 65.0)
+        for _ in range(2):
+            self.assertEqual(fresh.next_letter(self.PINS), "z")
+            self.assertIn("cannot read", fresh.problem)
+        with self.assertRaises(tb.ConfigError):
+            tb.load_config(self.path)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(tb.main(["--config", str(self.path)]), 2)
+
     def test_missing_file_from_the_start(self):
         source = tb.BarSource(pathlib.Path(self.tmp.name) / "none.toml", read=lambda path: 50.0)
         self.assertEqual(source.next_letter(self.PINS), "z")
