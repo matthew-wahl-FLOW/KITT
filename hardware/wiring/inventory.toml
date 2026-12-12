@@ -99,23 +99,16 @@ confirm = [
 
 [[items]]
 id = "maestro"
-title = "Pololu Mini Maestro 12 (servo controller)"
+title = "Pololu Mini Maestro 12 (spare / bench tool only)"
 kind = "controller"
-board = "maestro"
-qty = 1
-stage = "planned"
+board = "none"
+stage = "acquired"
+stage_date = "2026-12-12"
+evidence = "owner 2026-12-12: \"Keep the Maestro we own as a spare/bench tool only\""
 notes = [
-    "? The owner asked how to power it on 2026-12-10, so it may already be bought: confirm, then set acquired.",
-    "12 servo channels. Logic from USB or VIN 5-16 V (at least 50 mA); servo power on the 2-pin corner header (memory: mini-maestro-servo-power).",
-    "Servo power comes from psu_acc (the 5 V driver and servo supply), so the VSRV=VIN shorting block stays OFF.",
-    "Owner 2026-12-12 (dcc-accessory-turnouts): the Pi never moves servos. A hut Arduino decodes DCC, checks the IR, and",
-    "commands the Maestro over TTL serial (0-5 V). Block Controller Hut proposes a Micro Maestro 6 per turnout hut on the",
-    "full-size layout. No Mega pin is planned for it: the test-table Mega has no hardware UART to spare.",
-]
-part_choice = "Pololu Mini Maestro 12-channel USB servo controller"
-confirm = [
-    "Is the Pololu Mini Maestro 12 already bought? (You asked how to power it on 2026-12-10.)",
-    "Which Arduino commands the test-table Maestro over TTL serial? (The shared Mega has no hardware UART to spare.)",
+    "Owner 2026-12-12 (memory: no-maestro-pca9685-hut0): the Mini Maestro is dropped from every design, test table and",
+    "full-size layout. Nothing is designed around it: no pins, no channels, no place in the plan.",
+    "Servos run from the Mega through a PCA9685 at 50 Hz (ServoEasing), with the IR foul check on the Mega.",
 ]
 
 [[items]]
@@ -145,10 +138,12 @@ pins = [
 ]
 notes = [
     "Drafted in kitt/layouts/oval-4x8/block_signals.toml. kitt_mega keeps D20/D21 free for them.",
-    "? Owner 2026-12-10: lights for block status are not included for now. Kept here so their pins stay free.",
+    "Owner 2026-12-12 lifted the 2026-12-10 \"not for now\" hold on PCA9685 servo and light boards (memory: no-maestro-pca9685-hut0).",
 ]
 part_choice = "PCA9685 16-channel PWM board"
-on_hold = "owner 2026-12-10: lights for block status are not included for now"
+confirm = [
+    "Which PCA9685 breakout board (maker and model)? The same board for servos and lights?",
+]
 
 [[items]]
 id = "pca9685_led2"
@@ -164,10 +159,12 @@ pins = [
 ]
 notes = [
     "Drafted in kitt/layouts/oval-4x8/block_signals.toml. kitt_mega keeps D20/D21 free for them.",
-    "? Owner 2026-12-10: lights for block status are not included for now. Kept here so their pins stay free.",
+    "Owner 2026-12-12 lifted the 2026-12-10 \"not for now\" hold on PCA9685 servo and light boards (memory: no-maestro-pca9685-hut0).",
 ]
 part_choice = "PCA9685 16-channel PWM board"
-on_hold = "owner 2026-12-10: lights for block status are not included for now"
+confirm = [
+    "Which PCA9685 breakout board (maker and model)? The same board for servos and lights?",
+]
 
 [[items]]
 id = "esp32_nodes"
@@ -243,7 +240,7 @@ device = "psu_acc"
 stage = "planned"
 notes = [
     "Owner 2026-12-12: LED driver boards (PCA9685s) and servos on their own 5 V supply, not the Arduinos' (memory: arduino-own-power).",
-    "Feeds the PCA9685s' V+ (LED power) and the Maestro's servo header. Its ground joins the Arduino's ground.",
+    "Feeds the PCA9685s' V+ (LED power and the servo board's servo power). Its ground joins the Arduino's ground.",
     "Sized from the loads once they are chosen: about 36 turnout lamps, the signal and EPICAC lights, and the servos' stall current.",
 ]
 confirm = [
@@ -803,11 +800,11 @@ device = "turnouts"
 board = "?"
 qty = 4
 stage = "planned"
-needs = { servo = 4 }
 notes = [
-    "Owner 2026-12-12 (dcc-accessory-turnouts): servos, moved by the hut Arduino after it decodes the DCC accessory",
-    "command and checks the IR foul sensor. Four Maestro channels. Power from psu_acc (5 V).",
-    "The Maestro reports only the pulse it sends, not where the points are: see turnout_position.",
+    "Owner 2026-12-12 (dcc-accessory-turnouts, no-maestro-pca9685-hut0): servos on a PCA9685 at 50 Hz on the Mega's I2C,",
+    "their own board apart from the light boards, moved by the Mega after it decodes the DCC accessory command and",
+    "checks the IR foul sensor. Servo power from psu_acc (5 V) on that PCA9685's V+. Channels assigned once the board is.",
+    "A servo pulse is not proof the points moved: see turnout_position.",
 ]
 confirm = [
     "Turnout servos: which model, and how many (one per turnout, four on the test table)?",
@@ -837,8 +834,7 @@ kind = "servo"
 device = "fridge"
 board = "?"
 stage = "planned"
-needs = { servo = 1 }
-notes = ["From firmware/fridge_controller (kServoPin). A Maestro channel if the Maestro drives it."]
+notes = ["From firmware/fridge_controller (kServoPin). A PCA9685 channel or a Mega pin, once the fridge's board is chosen (no Maestro)."]
 confirm = [
     "Which servo for the fridge dispenser?",
 ]
@@ -892,5 +888,7 @@ device = "signals"
 board = "?"
 qty = 24
 stage = "planned"
-notes = ["Driven by the PCA9685s, so no Mega pins of their own. ? Owner 2026-12-10: not included for now."]
-on_hold = "owner 2026-12-10: lights for block status are not included for now"
+notes = ["Driven by the PCA9685s, so no Mega pins of their own. The 2026-12-10 hold was lifted by the owner on 2026-12-12."]
+confirm = [
+    "Block signals: are the 12 red/green heads drafted in block_signals.toml still wanted, alongside the block occupancy lights?",
+]
