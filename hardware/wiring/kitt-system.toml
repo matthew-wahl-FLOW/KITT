@@ -38,7 +38,7 @@ x = 20
 y = 390
 notes = [
     "Not recorded yet: which outlet or power strip feeds the layout.",
-    "Owner 2026-12-12: the Arduino supplies go on the same power bar as the CSB1 supply.",
+    "Owner 2026-12-12: the Arduino adapters plug into the same mains power bar as the CSB1's supply.",
 ]
 
 [[devices]]
@@ -86,7 +86,7 @@ status = "placeholder"
 x = 240
 y = 240
 notes = [
-    "PLANNED (owner go-ahead 2026-12-12): every Arduino gets its own supply, on the same power bar as the CSB1; USB becomes data only; grounds are common. Not fitted yet: the Mega runs on USB power from the Pi until the swap is recorded as done.",
+    "PLANNED (owner go-ahead 2026-12-12): every Arduino gets its own adapter, plugged into the same mains power bar as the CSB1's supply (not the CSB1's DC); USB becomes data only; grounds are common. Not fitted yet: the Mega runs on USB power from the Pi until the swap is recorded as done.",
     "Input type still to confirm: barrel jack/VIN (7-12 V) or a regulated 5 V supply on the 5V pin. The owner confirms the model before buying, so no wire to the Mega is drawn yet.",
 ]
 
@@ -201,16 +201,17 @@ notes = [
 [[devices]]
 id = "turnouts"
 title = "Turnout motors T1-T4"
-spec = "servos via a hut Arduino + Maestro; servo model, count ?"
+spec = "servos via PCA9685 on the hut Mega; servo model, count ?"
 kind = "output"
 status = "placeholder"
 x = 920
 y = 560
 notes = [
-    "Owner 2026-12-12: CSB1 DCC accessory commands -> hut Arduino (optocoupler + NmraDcc) -> turnout IR foul check in the hut (fouled or unknown = refuse) -> Maestro -> servo; real position and refusals reported to the Pi. The Pi never moves servos.",
-    "Servos on the 5 V driver and servo supply (psu_acc); the Maestro's VSRV=VIN block off; grounds joined (Pololu 0J40 1.b).",
-    "A hobby servo reports no position (Maestro Get Position is the commanded pulse, 0J40 5.e). Each turnout needs its own position sensor, not chosen yet (owner question); until then its position counts as unknown and routes through it stay refused.",
-    "Today: VIRTUAL_TURNOUT placeholders in the sketch. Servo model and count, the hut Arduino and its wiring are not recorded.",
+    "Owner 2026-12-12: CSB1 DCC accessory commands -> hut Mega (optocoupler + NmraDcc) -> turnout IR foul check on the Mega (fouled or unknown = refuse) -> PCA9685 at 50 Hz on I2C D20/D21 (its own board, apart from the light PCA9685s; ServoEasing for slow moves) -> servo; real position and refusals reported to the Pi. The Pi never moves servos.",
+    "The test table is hut 0: its hut Mega is the one Mega. No Mini Maestro (owner: spare/bench only).",
+    "Servo power: its own 5 V supply (psu_acc) on the servo PCA9685's V+; grounds common. The PCA9685 breakout model is not recorded.",
+    "A hobby servo reports no position, and the PCA9685 only sends pulses. Each turnout needs its own position sensor, not chosen yet (owner question); until then its position counts as unknown and routes through it stay refused.",
+    "Today: VIRTUAL_TURNOUT placeholders in the sketch. Servo model and count and the servo board wiring are not recorded.",
 ]
 
 [[devices]]
