@@ -7,10 +7,12 @@ socket. No hardware: nothing here opens a device.
 
 import os
 import pathlib
+import signal
 import socket
 import stat
 import tempfile
 import threading
+import time
 import unittest
 
 from services.pi_services import mega_feed as mf
@@ -285,6 +287,32 @@ class LampRelayTests(unittest.TestCase):
         self.assertEqual(self.mega.line(), mf.HELLO_QUERY)
         self.assertIn(("tx", "?", "ask which firmware runs"), self.tap.events)
 
+    def test_an_old_hello_timer_does_not_fire_into_a_reopened_port(self) -> None:
+        """The reopened port gets the same fd number; the first opening's timer must not ask on it."""
+        mega = MegaEnd()
+        relay = mf.LampRelay(self.tap, hello_wait_s=0.3)
+        try:
+            relay.port_open(mega.fd)
+            time.sleep(0.1)
+            relay.port_closed()                  # the link drops about 0.1 s after opening
+            relay.port_open(mega.fd)             # reopened: same fd; the old timer would fire 0.2 s from now
+            self.assertTrue(mega.nothing(0.25))  # nothing before this opening's own 0.3 s
+            self.assertEqual(mega.line(), "?")   # this opening's own question, once
+            self.assertTrue(mega.nothing(0.3))
+        finally:
+            relay.port_closed()
+            mega.close()
+
+    def test_closing_the_port_cancels_the_question(self) -> None:
+        mega = MegaEnd()
+        relay = mf.LampRelay(self.tap, hello_wait_s=0.05)
+        try:
+            relay.port_open(mega.fd)
+            relay.port_closed()
+            self.assertTrue(mega.nothing(0.2))
+        finally:
+            mega.close()
+
     def test_the_firmware_is_not_asked_for_after_a_ready_line(self) -> None:
         relay = mf.LampRelay(self.tap, hello_wait_s=0.1)
         relay.port_open(self.mega.fd)
@@ -306,6 +334,11 @@ class RecordingRelay:
 
 
 class MainTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # main() installs its own SIGINT/SIGTERM handlers: put the test process's back afterwards.
+        saved = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+        self.addCleanup(lambda: [signal.signal(sig, handler) for sig, handler in saved.items()])
+
     def test_a_lamp_socket_that_cannot_be_served_leaves_the_sensors_running(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             blocker = os.path.join(folder, "lamp.sock")

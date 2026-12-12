@@ -184,7 +184,7 @@ Its letters:
 - flashing red: unknown (the default, at power-up, and after the lap);
 - solid green: track power on, no train known to be running;
 - green blinking: track power on, the lap's train known to be running (from the start evidence until the
-  stop sequence begins);
+  stop sequence's commands have been sent);
 - solid red: track power off.
 
 Nothing is shown as on unless the CSB1 said so.

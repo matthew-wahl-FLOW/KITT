@@ -10,7 +10,8 @@ The letters are the ones the Mega's lamp understands (firmware/arduino/kitt_mega
   R  track power off                           (solid red)
   F  unknown, red flashing                     (the default; nothing heard yet, or the feed has stopped)
 
-A train is known to be running from the moment the lap sees it start until its stop sequence begins.
+A train is known to be running from the moment the lap sees it start until its stop sequence's commands have
+been sent (the lamp is told only then, so lamp traffic can never delay a stop command).
 
 Yellow (short) is not produced: no short source is wired, and the CSB1's overload line is unverified.
 
@@ -251,8 +252,8 @@ class LampTap:
 
 
 def running_reporter(belief: PowerBelief, lamp) -> Callable[[bool], None]:
-    """The lap's callback: True when its train starts, False when its stop sequence begins. It shows the
-    belief's letter on the lamp. Never raises, so a lamp fault cannot change the lap."""
+    """The lap's callback: True when its train starts, False once its stop sequence's commands have been sent.
+    It shows the belief's letter on the lamp. Never raises, so a lamp fault cannot change the lap."""
 
     def report(running: bool) -> None:
         try:

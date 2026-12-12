@@ -107,24 +107,39 @@ class LampRelay:
         self._last_ok: Optional[str] = None   # the Mega's last "OK ..." reply, shown once
         self._refused_for: Optional[str] = None
         self._asked = False                   # "?" sent since the port opened, and no READY yet
+        self._generation = 0                  # counts port openings and closings: an old timer cannot match
+        self._hello_timer: Optional[threading.Timer] = None
         self.firmware: Optional[Tuple[str, Optional[int]]] = None
 
     # ---- the port -----------------------------------------------------------------------------
     def port_open(self, fd: int) -> None:
+        timer = None
         with self._lock:
+            self._cancel_hello()
+            self._generation += 1
             self._fd = fd
             self.firmware = None
             self._last_ok = None
             self._tapped = None
             self._refused_for = None
             self._asked = False
-        timer = threading.Timer(self._hello_wait_s, self._ask_hello, args=(fd,))
-        timer.daemon = True
+            # The fd number is reused when the port is reopened, so the timer is tied to this opening.
+            timer = threading.Timer(self._hello_wait_s, self._ask_hello, args=(self._generation,))
+            timer.daemon = True
+            self._hello_timer = timer
         timer.start()
 
     def port_closed(self) -> None:
         with self._lock:
+            self._cancel_hello()
+            self._generation += 1
             self._fd = None
+
+    def _cancel_hello(self) -> None:
+        """Call with the lock held."""
+        if self._hello_timer is not None:
+            self._hello_timer.cancel()
+            self._hello_timer = None
 
     def mega_line(self, line: str) -> bool:
         """Note one line from the Mega. Returns True if it should go to the monitor."""
@@ -172,10 +187,11 @@ class LampRelay:
             self._write("F")
 
     # ---- writing ------------------------------------------------------------------------------
-    def _write(self, text: str) -> None:
+    def _write(self, text: str, generation: Optional[int] = None) -> None:
+        """Write one command. With ``generation``, only if the port is still the one opened then."""
         with self._lock:
             fd = self._fd
-            if fd is None:
+            if fd is None or (generation is not None and generation != self._generation):
                 return
             name = self.firmware[0] if self.firmware else None
             if text in pl.LAMP_LETTERS:
@@ -203,11 +219,11 @@ class LampRelay:
             note = "ask which firmware runs" if text == HELLO_QUERY else "track-power lamp"
             lt.safe_emit(self._tap, "tx", text, note)
 
-    def _ask_hello(self, fd: int) -> None:
+    def _ask_hello(self, generation: int) -> None:
         with self._lock:
-            ask = self._fd == fd and self.firmware is None
+            ask = self._generation == generation and self.firmware is None
         if ask:
-            self._write(HELLO_QUERY)
+            self._write(HELLO_QUERY, generation)   # checked again under the lock, as it writes
 
 
 def bind_lamp_socket(path: str) -> socket.socket:
