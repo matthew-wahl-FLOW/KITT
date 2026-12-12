@@ -14,6 +14,9 @@ Commands, from the repo root:
     python3 -m services.pi_services.lap_scheduler serve --times 14:05
 
 `run-now` runs one lap through the same path as a scheduled run, at any time of day (dry run).
+`supervised --drive --simulate` practises the supervised drive (supervised_drive.py) against a stand-in for the
+CSB1: no port or device is opened. `supervised --drive` drives loco 6313 for real, with a person at the
+layout (docs/supervised-drive.md).
 `serve --times` tests the scheduling itself at a time you choose.
 
 Fail-closed choices:
@@ -55,6 +58,7 @@ from services.pi_services import dispatcher as dp
 from services.pi_services import kitt_mute as km
 from services.pi_services import link_tap as lt
 from services.pi_services import power_lamp as pl
+from services.pi_services import supervised_drive as sd
 from services.pi_services import supervised_lap as sl
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -628,6 +632,10 @@ def cmd_supervised(args) -> int:
     """One live lap with a person at the terminal confirming each step (supervised_lap.py)."""
     if not sys.stdin.isatty():
         raise ScheduleError("supervised needs a terminal: a person must answer each step")
+    if getattr(args, "drive", False):      # the supervised drive (supervised_drive.py): its own checks and run
+        return sd.cmd_drive(args)
+    if getattr(args, "simulate", False):
+        raise ScheduleError("--simulate works only with --drive. Nothing was opened")
     try:   # only a roster loco; refused before anything is opened
         plan = sl.plan_for(args.loco, sl.roster_locos())
     except sl.Aborted as exc:
@@ -796,6 +804,15 @@ def main(argv: Optional[list] = None) -> int:
                             "resets the Mega")
     p_sup.add_argument("--lamp-port", default="/dev/ttyACM0",
                        help="--lamp: the Mega's serial port (default: %(default)s)")
+    p_sup.add_argument("--drive", action="store_true",
+                       help="supervised drive instead of a lap: you set loco 6313's speed from the keyboard "
+                            "(forward only, top step 24, test track only; see docs/supervised-drive.md). Practise with "
+                            "--simulate first")
+    p_sup.add_argument("--simulate", action="store_true",
+                       help="with --drive: practise against a stand-in for the CSB1 inside the program; no port "
+                            "or device is opened")
+    p_sup.add_argument("--drive-log", type=pathlib.Path, default=sd.DEFAULT_LOG,
+                       help="with --drive: append a record of each drive here (default: %(default)s)")
 
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):

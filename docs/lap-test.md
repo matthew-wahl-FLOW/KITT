@@ -37,6 +37,8 @@ dispatcher, so all dispatcher rules apply (docs/dispatch-design.md).
 For early testing, before any occupancy sensor exists: one timed lap on the real train, with a
 person watching. It does not use the dispatcher, which stays locked for unattended runs.
 
+To set 6313's speed from the keyboard instead of running the timed lap, see the supervised drive (`docs/supervised-drive.md`).
+
 ```bash
 python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0 --checked
 ```
