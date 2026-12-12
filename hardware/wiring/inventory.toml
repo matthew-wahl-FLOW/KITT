@@ -242,7 +242,7 @@ pins = [{ board = "mega", pin = "D24", role = "digital-in", item_pin = "LOGIC", 
 notes = [
     "Not wired now, so back to acquired. kitt_mega still reads D24 for B1; with nothing on it the pull-up reads CLEAR.",
     "Earlier, while wired (2026-12-09/10): kitt_mega reported OCC B1 OCCUPIED with no loco on B1, even with fewer wraps.",
-    "Being uncommissioned in occupancy.toml by the Detectors and RFID session. Open: B5/B6 shorts fixed? Does B1's red rail have its own feed?",
+    "Uncommissioned in occupancy.toml (PR 75). Open: B5/B6 shorts fixed? Does B1's red rail have its own feed?",
 ]
 
 [[items]]
