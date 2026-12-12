@@ -1,0 +1,356 @@
+# Full-size layout: scaling plan
+
+Started 2026-12-12. Owner: "have someone begin thinking about designing everything we're doing but for
+the new full size layout in parallel. we will give it a floor plan and wall power outlet locations with
+power specs."
+
+This is a **plan, not a layout**. No floor plan, track plan or outlet list has arrived yet, so this file
+draws no blocks, picks no positions and sizes nothing that depends on the room. It goes through each
+thing KITT does on the 4' x 8' test table and says what changes at full size (about 170 ft of track,
+one Arduino per block, with a turnout's main and siding sharing one). Each point ends as either:
+
+- **OWNER:** a decision for the owner, or
+- **ASK <session>:** a question for the session that owns that part of KITT.
+
+Nothing here changes the test table. The test table keeps its rules (one Mega, one person, no e-stop
+needed) while this plan runs in parallel.
+
+## 0. Waiting on the owner
+
+Nothing in sections 1-12 gets sized or placed until these arrive. Sketches, photos with a tape measure
+in them, or CAD/track-planning files are all fine.
+
+1. **Room floor plan:** inside wall lengths, ceiling height, and where the doors, windows, posts and
+   stairs are.
+2. **Benchwork:** table or shelf outlines, their heights and depths, and how people reach the middle
+   (aisles, duck-unders, lift-outs).
+3. **Track plan,** if one exists: the drawing or file, with the turnout sizes (#4, #5, #6...), sidings,
+   reversing loops or wyes, and grades. If none exists yet, say so. KITT will not invent one.
+4. **Fixed stations:** where the fridge/dispense point, the beer elevator and the lift, the ordering
+   station, the control enclosure and the beer trains' parking siding should go.
+5. **Wall outlets:** for each outlet, its position (wall, distance from a corner, height), which
+   circuit it is on, the breaker size (15 A or 20 A), whether it is GFCI, what else shares that circuit
+   (fridge, heater, lights), and whether it is switched.
+6. **Track and trains:** rail code and brand, the most locos running at once, and which of them have
+   sound.
+
+Once these arrive, section 13 lists what gets built from them.
+
+## 1. DCC power: districts and boosters
+
+**Test table:** one EX-CSB1. Output A (MAIN, 5 A) feeds the whole oval and output B is the programming
+track. The CSB1 trips at about 5 A (the 4,998 mA limit seen in the lap logs). A short anywhere stops
+everything.
+
+**Full size:** about 170 ft of track will not run from one 5 A output.
+
+- **Districts.** Split the track into power districts, each with its own short-circuit protection, so
+  a derailment stops one district instead of the whole layout. Size each district by the most locos
+  that can be in it at once, using **measured** draw. KITT can measure each roster loco's running and
+  stall current from the CSB1's current reading during a lap. Sound locos and lit passenger cars draw
+  more than plain locos.
+- **Where the extra current comes from (OWNER):**
+  - (a) the CSB1 as command station, plus separate boosters, one per district or one per few
+    districts, fed the DCC signal from the CSB1; or
+  - (b) one larger booster, with electronic circuit breakers splitting it into districts; or
+  - (c) a mix of the two.
+
+  Before choosing a model, check that it works with DCC-EX: how the CSB1 hands its DCC signal to a
+  booster, and whether a second CSB1 can run as a booster. This isn't verified here.
+- **Boundaries.** Gap **both rails** wherever two boosters meet. A loco crossing between boosters
+  needs them in phase and on a common reference, following the booster maker's instructions. Inside a
+  district, the per-block detector gaps (section 2) stay single-rail as on the test table, unless the
+  booster maker says otherwise.
+- **Reversing loops and wyes,** if the track plan has any, each need an auto-reverser (or a booster
+  output set up for reversing). `occupancy.toml` already supports `reversing_sections`.
+- **Bus and feeders.** Run a heavy twisted bus along each district, with short feeders to every
+  piece of rail. Cirkitt's checks already flag 22 AWG feeders as marginal at 4 ft and failing at 6 ft
+  (docs/cirkitt-designer.md). Every block gets Cirkitt's predicted "quarter test", and then the real
+  one: a coin across the rails must trip that district's protection.
+- **Programming track:** stays on the CSB1's output B, at a spot the owner chooses near the enclosure.
+- **ASK Cirkitt Designer:** a district-level model (booster → district bus → block feeders), so the
+  gauge, voltage-drop and quarter-test checks run on the full layout's runs, not just the oval's.
+- **ASK Central Control Enclosure:** whether boosters live in the enclosure (long bus runs out to each
+  district) or out at the districts (the DCC signal and a supply run out instead).
+
+## 2. Block detection
+
+**Test table:** one NCE BD20 on B1's feeder, read by the Mega on pin 24. It is uncommissioned right
+now (2026-12-12). The other five blocks have no detector.
+
+**Full size:** the owner's rule is "full layout gets detectors on every block". Occupancy is never
+guessed. Unknown counts as occupied, and the full-system commissioning test must prove every sensor
+sits at its assigned block.
+
+- **One detector per block,** for example a BD20 on one rail's feeder, read by that block's Arduino
+  (section 6). The BD20 is rated for boosters up to 12 A. Long blocks can false-trigger and need a
+  desensitising resistor. Cirkitt already checks BD20 turns against booster size.
+- **Block length (OWNER, once the track plan arrives):** each block needs to hold the longest train
+  that must stop in it, plus stopping distance. That includes the beer trains with their momentum and
+  the longest freight with 645 and 688.
+- **Turnout blocks:** a turnout's main and siding are separate blocks with separate detectors. They
+  share one Arduino, as the owner decided.
+- **Commissioning:** every detector goes in the layout's `occupancy.toml` with
+  `commissioned = false` until the two-person loco on/off test passes (docs/commissioning.md).
+- **ASK Train Detection:** whether the BD20 stays the detector at full size, or whether something
+  that reports on its own (for example over the block bus) is better at 20-plus blocks.
+- **ASK Block Controller Hut:** BD20 input pins and pull-ups on the per-block board. Also: a block
+  board that is unplugged or silent must read UNKNOWN, never CLEAR. On the test table the BD20 is
+  unplugged and the Mega's pull-up reads CLEAR.
+
+## 3. RFID readers
+
+**Test table:** one Grove 125 kHz reader on the Mega's Serial2 (pin 17). The plan is 6-8 readers. A
+Mega has only three spare hardware serial ports, so readers 4-8 don't fit on one Mega
+(rfid-reader-options memory; device inventory note).
+
+**Full size:** with one Arduino per block, the reader limit goes away. Each block that has a reader
+reads it on its own board.
+
+- **Where (OWNER, once the track plan arrives):** which blocks get readers. The occupancy design wants
+  at least one **direction pair** (two readers in one block, more than one tag's read range apart, not
+  on a reversing section), plus readers where trains must be identified: at the fridge and dispense
+  spot, at the parking siding, and at the entries to the main sidings.
+- **Reader and tag model (OWNER, still open):** keep the Grove reader, or move to the suggested
+  SparkFun ID-12LA with 16 mm 125 kHz button tags under the cars.
+- **ASK Block Controller Hut:** a block with a direction pair needs two reader inputs on one board.
+  Which board model allows that (spare UARTs, or a software serial port for a 9600-baud reader)?
+- **ASK Equipment Tags:** a tag number for every loco and car, held in KITT's roster rather than in
+  the sketches.
+
+## 4. Turnouts and servos
+
+**Test table:** four turnouts, T1-T4, still `VIRTUAL_TURNOUT` placeholders in the candidate sketch,
+and one Pololu Mini Maestro 12. The IR foul sensors aren't built (placeholders in `occupancy.toml`).
+
+**Full size:**
+
+- **Safety rule that shapes this:** "the EX-CSB1 is the only authority for track power and motion.
+  Pi services authorize actions and never actuate motors or servos directly. EX-RAIL must stay safe
+  with the Pi offline." So a full-size turnout must be thrown on the CSB1's command, not by the Pi
+  writing to a servo board. **Options (OWNER, after ASK Block Controller Hut):**
+  - (a) Each turnout's block board decodes **DCC accessory commands** straight off the track signal,
+    so EX-RAIL uses `TURNOUT` and no Pi is involved. This works with the Pi offline and needs no
+    long data wire.
+  - (b) EX-RAIL drives servos through I/O expanders on the CSB1. This needs I2C or similar run out to
+    each turnout, which is short-range and doesn't suit 170 ft.
+  - (c) A Maestro per turnout area, commanded by the block board. Then the open question is who
+    commands the block board while the Pi is offline.
+- **Servo count and power:** one servo per turnout, plus frog-polarity switching for powered frogs.
+  Each turnout area needs a local servo supply sized for all its servos starting at once. The Mini
+  Maestro power notes (servo power on the corner header; VSRV=VIN block) carry over.
+- **IR foul check (required):** one IR foul sensor per turnout. **No throw, and no route through a
+  turnout, unless its sensor reports clear. Unknown counts as fouled.** At full size this is a real
+  sensor per turnout, read by that turnout's block board.
+- **Position feedback (OWNER):** a microswitch or similar per turnout, so KITT knows the points
+  actually moved instead of assuming success. This is recommended: "the orchestrator never assumes
+  success without confirmation".
+- **ASK Block Controller Hut / Servos & turnouts:** which of (a), (b) and (c), and the pin plan per
+  turnout board (servo, frog relay, IR foul sensor, position switch).
+
+## 5. Signals and occupancy lights
+
+**Test table:** the owner's rule is "for lights, for now include only the future lights for track power
+status and not the block status". Only the track-power lamp is built (Mega pins 33/32/31). The oval's
+12 block-entrance lamps are drawn in `track-plan.svg` and `block_signals.toml`, with PCA9685 drivers as
+placeholders.
+
+**Full size:**
+
+- **Signal heads at every block entrance,** driven by the block board at that entrance, or by a
+  driver board in its hut. The aspect logic stays in `block_signals` and reads the layout's
+  `block_signals.toml` connections, so the screen and the real lamps keep one track description.
+- **Track-power lamps per district (OWNER):** one green/red/yellow lamp per booster district, with the
+  same meanings as the test table's lamp. Or keep one lamp at the enclosure.
+- **ASK Block Occupancy Lights and Turnout Stop Lights:** whether their test-table designs assume one
+  Mega. At full size each block's lights come from that block's board.
+- **ASK Block Controller Hut:** LED driver per hut (PCA9685, shift registers or direct pins) and the
+  lamp supply.
+
+## 6. Pi to many Arduinos
+
+**Test table:** one Mega over USB (`/dev/ttyACM0`), owned by `mega_feed`, which is the only program
+allowed to open it. A second Mega or CH340 clone can swap `/dev/tty*` names (EPICAC note), so boards
+are opened by `/dev/serial/by-id`.
+
+**Full size:** one Arduino per block means 20-plus boards. That figure is a guess at block count for
+planning only, not a layout. The boards are spread across about 170 ft. Plain USB to each one doesn't
+work: USB cables are limited to about 5 m, the Pi lacks the ports, the device names swap, and every
+port open can reset a board.
+
+- **The link (OWNER, after ASK Block Controller Hut):**
+  - **RS-485 multidrop.** One twisted pair runs past every board, the Pi polls each board by address
+    through one USB adapter, and one bus-owner program holds that adapter. This is the same idea as
+    the classic model-railroad CMRI bus. It is cheap, long-range and simple.
+  - **CAN bus.** One pair, and boards talk without being polled. This is the basis of the NMRA's LCC.
+    Each board needs a CAN transceiver.
+  - **Wi-Fi or Ethernet** to each board. Not recommended for safety signals, because dropouts are
+    normal.
+- **One owner, as now:** the bus adapter gets exactly one owner program (the full-size successor to
+  `mega_feed`), and everything else goes through it. That keeps CLAUDE.md's one-owner rule.
+- **Silence is a fault:** every board reports on a fixed period, as the Mega already does once a
+  second (`repeats = true`). A board that goes silent makes all its blocks, turnouts and sensors
+  UNKNOWN, and therefore occupied or fouled, and KITT stops and alerts.
+- **Board identity:** each board's address (and serial number) goes in the inventory and the wiring
+  model. Commissioning proves board N sits at block N.
+- **Bootloader gap:** the Mega reset gap found on 2026-12-11 (a reset while letters flow leaves the
+  board stuck in its bootloader) needs a full-size answer, because a bus with 20-plus boards must not
+  hang on one board.
+- **ASK Block Controller Hut:** the board model, the bus, addressing, and the report message format.
+- **ASK Hardware Architecture & Pin Map:** how `inventory.toml` scales from one Mega to many boards
+  (board id per row), and a per-hut pin template.
+
+## 7. Power distribution from the wall outlets
+
+**Test table:** not recorded yet. The repo shows the mains outlet, the Pi supply, the CSB1 supply and
+the accessory supply as placeholders (`hardware/wiring/kitt-system.toml`).
+
+**Full size:** waits on the outlet list (section 0, item 5). Here is how the budget will be built:
+
+- **Every load gets a measured or rated draw:** the Pi (5.1 V 5 A supply), the CSB1 and each booster
+  supply, the servo and lamp supplies per hut, the block boards, the fridge (including its compressor
+  start surge), the lift and elevator motors, the ordering station screen, EPICAC, and any room
+  lighting on the same circuits.
+- **Continuous load stays at or under 80% of the breaker** (a 15 A circuit gives 12 A continuous, a
+  20 A circuit gives 16 A). Electrical codes use this rule for continuous loads. The exact limits for
+  the room are the electrician's call, not KITT's. KITT only plans within them.
+- **Fridge (OWNER):** preferably on a circuit away from the track and electronics supplies, so its
+  compressor start doesn't dip them.
+- **Central or local supplies (OWNER, once the outlet positions are known):** either supplies at each
+  hut plugged into nearby outlets (short low-voltage runs, more outlets used), or a central supply
+  with a distributed DC bus and local converters (fewer outlets, heavier wire). Cirkitt's gauge and
+  voltage-drop checks settle the wire sizes for either.
+- **Pi shutdown (OWNER):** a small UPS for the Pi, so a power cut doesn't corrupt its SD card or
+  storage. EX-RAIL stays safe with the Pi offline either way.
+- **Isolation:** SAFETY.md requires "track power and lift power circuits are independently
+  isolatable". Track (booster) supplies and lift and elevator supplies each get their own switch.
+
+## 8. Lift, elevator, fridge and ordering station
+
+These aren't built on the test table. At full size their positions come from the floor plan.
+
+- **Lift and elevator:** these are motion devices, so each gets its own controller with hardwired limit
+  switches, its own isolatable supply, and a place on the e-stop loop. Software confirms each move from
+  sensors (DEPLOYMENT_READINESS.md: safe travel limits). **ASK Track Lift:** whether its design
+  depends on the test table's single Mega, and how it joins the block bus or the CSB1.
+- **Fridge:** the inventory sensors and the dispense mechanism (orders check fridge stock, as decided
+  2026-12-11). **ASK Fridge:** its controller, its power draw and surge, and how it talks to the Pi.
+- **Ordering station:** the KITT webapp on a screen, at a spot the owner chooses. It needs a network
+  link to the Pi and one outlet. **OWNER:** where it goes, and whether it is wired or Wi-Fi.
+- **Parking siding** for the beer trains (still undefined): **OWNER**, from the track plan.
+
+## 9. EPICAC
+
+EPICAC (PR 87) reads the Pi's USB traffic, read only, and blinks lights per link: CSB1, Mega, Maestro,
+fridge, lift, elevator.
+
+**Full size:** with a block bus, all block-board traffic crosses one USB adapter, so USB monitoring sees
+it as one group. To show traffic per board or per hut, EPICAC would read activity from the bus owner
+program instead, never by opening the adapter itself.
+
+- **ASK EPICAC:** whether it wants per-board activity at full size, and whether its lights live at the
+  enclosure.
+- **OWNER (still open from the test table):** EPICAC's board, driver, light count and colours.
+
+## 10. Central control enclosure
+
+At full size this holds the Pi, the CSB1, the bus adapter(s), probably the boosters, the e-stop relay
+or contactor, the supplies and the UPS.
+
+- **Placement (OWNER, from the floor plan):** near the electrical middle of the track, so the
+  longest bus and booster runs are as short as possible, near an outlet on a suitable circuit, and
+  reachable for the programming track and the screen.
+- **ASK Central Control Enclosure:** what it holds at full size versus on the test table, its heat
+  and ventilation, and where the e-stop loop enters it.
+
+## 11. KITT's software and data at full size
+
+Most of KITT already reads its layout from a folder, so the full-size layout gets its own folder next
+to `kitt/layouts/oval-4x8/`, with the same files. Name it when the floor plan arrives
+(`kitt/layouts/<name>/`).
+
+| File | What changes |
+|---|---|
+| `map.toml` | One `[blocks.*]` per block, with its EX-RAIL ID and detector. `live_signoff` stays empty (dry run) until the two-person sign-off |
+| `myAutomation.ino` | Candidate EX-RAIL: blocks, real turnout definitions (section 4), routes. A plan, not flashed, as on the oval |
+| `block_signals.toml` | The full connection list, the signal heads and the drivers per hut |
+| `occupancy.toml` | Every detector (uncommissioned), RFID readers and direction pairs, reversing sections, an IR foul sensor per turnout, siding IR, parking siding |
+| `diagram.toml` / track map | The KITT LINK track map has to show 20-plus blocks in its quadrant. **ASK KITT LINK app:** zoom or pan, or a per-district view |
+| Cirkitt wiring | A full-layout pin-level file included from `kitt-system.toml`, next to `test-track.toml`, plus district and hut groupings |
+| `inventory.toml` | Rows per board and per hut (section 6) |
+
+- **Which layout is live (OWNER):** KITT needs one clear setting naming the active layout folder, so
+  nothing ever runs the oval's data against the full layout or the other way round. Switching it
+  should be developer mode and logged.
+
+## 12. Full-layout safety rules (carried over, unchanged)
+
+From CLAUDE.md, docs/SAFETY.md, docs/commissioning.md and the permission-modes decisions:
+
+- **Two people and e-stop access** for every live test on the full layout (track or lift energized),
+  for commissioning, and for live sign-off. One person makes the sensor read or the train move; the
+  other watches KITT LINK and keeps the e-stop in reach. Announce live test start and end.
+- **A hardware e-stop is required** at full size, tested before live runs. **OWNER:** how many e-stop
+  buttons and where, so one is in reach from anywhere along the 170 ft. They should be wired as one
+  loop that drops every booster's track power, and the lift and elevator.
+- **The EX-CSB1 stays the only authority** for track power and motion. EX-RAIL stays safe with the Pi
+  offline.
+- **Never enter an occupied block.** Occupancy is never guessed, and unknown counts as occupied. A
+  silent board counts as unknown.
+- **IR foul check** before any turnout throw or route through one. Unknown counts as fouled.
+- **Dry run by default:** the dispatcher, Throttle window and right-of-way planner send nothing until
+  armed.
+- **Developer motion switches** are allowed on the full layout, but only by hand and only with the
+  two-person and e-stop checklist. These are X13 (enter a block known occupied) and X14 (throw with no
+  IR check). Each is ON by default, needs the Pi password once per developer session to switch off,
+  is logged, and never applies to anything automatic (permission-modes decisions, 2026-12-11).
+- **Commissioning before automation:** scheduled runs, right-of-way diverts and beer runs need every
+  block they use proved clear by commissioned detectors. Until then, only driving by hand is allowed.
+- The supervised-drive limits approved for the test track (6313 only, forward, cap 24) **do not carry
+  over**. The full layout needs its own approved limits.
+
+## 13. After the floor plan arrives
+
+1. The layout model in KITT's existing formats (section 11): blocks, turnouts, districts, connections
+   and occupancy placeholders, checked with the existing validators (`dispatch_map`,
+   `block_signals validate`, Cirkitt's ERC).
+2. A power budget against the actual outlets and breakers (section 7), as a table: load, supply, outlet,
+   circuit, amps, and percentage of the 80% limit.
+3. A placement plan for the control enclosure and the block controller huts, with bus and booster run
+   lengths for Cirkitt's checks.
+
+Each goes to the owner for decision. Nothing here is wired, flashed or powered.
+
+## Decision list for the owner
+
+| # | Decision | Section |
+|---|---|---|
+| 1 | Booster scheme: separate boosters, one booster with breakers, or a mix | 1 |
+| 2 | Block lengths, from the longest train that must stop in a block | 2 |
+| 3 | Which blocks get RFID readers and direction pairs, and the reader and tag model | 3 |
+| 4 | How turnouts are commanded while keeping the CSB1 as the authority (DCC accessory decode recommended for a look) | 4 |
+| 5 | Turnout position feedback switches | 4 |
+| 6 | Track-power lamps per district or one at the enclosure | 5 |
+| 7 | Board bus: RS-485 or CAN | 6 |
+| 8 | Supplies per hut or central DC distribution; fridge circuit; UPS for the Pi | 7 |
+| 9 | Ordering station position and network; parking siding | 8 |
+| 10 | Control enclosure position | 10 |
+| 11 | Active-layout setting, and who may switch it | 11 |
+| 12 | Number and positions of e-stop buttons | 12 |
+
+## Questions for other sessions
+
+| Session | Question | Section |
+|---|---|---|
+| Block Controller Hut | Board model, bus, addressing, report format; silent or unplugged = UNKNOWN; two RFID inputs; turnout options a/b/c; LED drivers | 2-6 |
+| Hardware Architecture & Pin Map | `inventory.toml` with many boards; per-hut pin template | 6 |
+| Cirkitt Designer | District-level model; full-layout wiring file next to `test-track.toml` | 1, 11 |
+| Train Detection | BD20 or a self-reporting detector at 20-plus blocks | 2 |
+| Equipment Tags | Tag numbers held in the roster | 3 |
+| Servos & turnouts | Turnout command path and pin plan | 4 |
+| Block Occupancy Lights, Turnout Stop Lights | One-Mega assumptions in their designs | 5 |
+| Track Lift, Fridge | Controllers, power and surge, link to the Pi | 8 |
+| EPICAC | Per-board activity at full size | 9 |
+| Central Control Enclosure | Contents at full size, heat, e-stop entry | 10 |
+| KITT LINK app | Track map for 20-plus blocks | 11 |
+| Testing & Automation | Full-layout lap and commissioning test plan (two people) | 12 |

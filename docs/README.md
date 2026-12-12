@@ -37,6 +37,7 @@ between hardware, firmware, and software teams.
 ## Core References
 - `ARCHITECTURE.md` - System overview and component boundaries.
 - `DEPLOYMENT_READINESS.md` - Deployment readiness runbook for Raspberry Pi installs.
+- `full-size-layout.md` - Scaling plan for the full-size layout (about 170 ft); owner decisions and open questions.
 - `MQTT_TOPICS.md` - Message bus topic hierarchy and QoS guidance.
 - `SAFETY.md` - Safety procedures and expectations.
 - `TEST_PLAN.md` - Testing scope and acceptance criteria.
