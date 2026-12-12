@@ -88,8 +88,9 @@ disagree, show "no reading" and ask an admin. This follows the occupancy rule.
   notes). Cooling outputs (relay or MOSFET) have no board chosen, like the other actuators. The
   dispenser servo is planned as a Maestro channel.
   - Mega pins are tight. Ask the inventory session (Hardware Architecture & Pin Map) before taking new ones.
-  - Owner, 2026-12-12: every Arduino gets its own power supply, and USB is for data only. If the fridge
-    gets its own board, add a `psu_<board>` item next to it (like `psu_mega`, PR 104).
+  - Power: USB still powers the Mega (owner: "dont change that until you are told"). A separate power
+    supply for each Arduino is pending the owner's go-ahead. If that comes and the fridge gets its own
+    board, add a `psu_<board>` item next to it (like `psu_mega`, PR 104).
   - If an SHT3x/SHT4x is chosen, add `i2c = ["0x44"]` to `fridge_temp` (0x44/0x45 are held for it);
     the inventory checker flags clashes.
 
