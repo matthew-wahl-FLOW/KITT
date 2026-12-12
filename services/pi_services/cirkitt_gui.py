@@ -1,7 +1,7 @@
-"""KITT LINK's Cirkitt Designer tab (step 3 of docs/cirkitt-designer.md): read only.
+"""KITT LINK's Cirkitt Designer tab (docs/cirkitt-designer.md).
 
-Five panels, as designed: Design and Simulate work in this step; Build, Test and LIVE say which
-step brings them.
+Five panels, as designed: Design (with the draft editor and Devices & pins), Simulate and Build work;
+Test and LIVE say which step brings them.
 
 - Design: the pin-level wiring (cirkitt_model.py) drawn with Cairo. Wires in their insulation
   colour, wider for heavier gauges, dashed while a placeholder. Mouse wheel zooms, drag pans,
@@ -9,7 +9,8 @@ step brings them.
 - Simulate: the gauge and load checks (cirkitt_checks.py) and the electrical rules check
   (cirkitt_erc.py) in one list.
 
-Reads files only: no serial port, no command, no write. The tab is a developer-mode tab (row X10 of
+No serial port, no command, no device. It never writes the repository's files: edits go to a draft on
+the Pi (cirkitt_edit.py) and exports go where the person chooses. The tab is a developer-mode tab (row X10 of
 docs/permission-modes.md). Developer mode is not built yet, so KITT LINK shows it only when started
 with --cirkitt-preview: a PLACEHOLDER gate, to be replaced by kitt_modes.py.
 
@@ -627,7 +628,9 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
                                   + build_note.get_label())
 
     def export(*_args) -> None:
-        if model.wiring is None:
+        allowed, why = build_export_allowed(model)          # not only a greyed button: checked here too
+        if not allowed:
+            build_note.set_text(why)
             return
         dialog = Gtk.FileChooserDialog(title="Export Cirkitt build files into…", transient_for=page.get_toplevel(),
                                        action=Gtk.FileChooserAction.SELECT_FOLDER)

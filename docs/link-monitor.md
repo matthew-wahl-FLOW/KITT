@@ -478,9 +478,9 @@ A developer-mode tab (row X10 of `docs/permission-modes.md`; design in `docs/cir
 Developer mode is not built yet, so for now the tab appears only when KITT LINK is started with
 `--cirkitt-preview`. That flag is a placeholder gate, replaced by developer mode once it exists. The
 tab reads `hardware/wiring/kitt-system.toml`, the wiring files it includes, `hardware/parts/` and the
-device inventory. It never writes them: edits go to a draft on the Pi (Edit draft, below), and Build
-and Export patch write only into a folder you choose outside the repository. It opens no port and
-sends nothing.
+device inventory. It never writes them: edits go to a draft on the Pi (Edit draft, below). Export
+patch writes only outside every git working tree (it offers `~/cirkitt-patches/`); Build's Export
+writes its lists into the folder you choose. It opens no port and sends nothing.
 
 ```bash
 python3 -m services.pi_services.link_monitor --gui --cirkitt-preview --tab cirkitt

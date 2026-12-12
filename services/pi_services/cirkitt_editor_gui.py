@@ -106,7 +106,7 @@ class EditorBar:
         if button.get_active():
             try:
                 warning = self.model.start_editing()
-            except Exception as exc:           # a broken file: say so, stay read-only
+            except Exception as exc:           # a broken file: say so, and do not start a draft
                 button.set_active(False)
                 self.update(f"Cannot start a draft: {exc}", error=True)
                 return
@@ -359,9 +359,11 @@ class EditorBar:
                                        action=Gtk.FileChooserAction.SAVE)
         dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Export", Gtk.ResponseType.OK)
         dialog.set_current_name("cirkitt-draft.patch")
-        if self.model.draft_dir is not None:                  # never the repository by default
-            self.model.draft_dir.mkdir(parents=True, exist_ok=True)
-            dialog.set_current_folder(str(self.model.draft_dir))
+        try:                                                  # outside every checkout (check_patch_path)
+            ed.PATCH_DIR.mkdir(parents=True, exist_ok=True)
+            dialog.set_current_folder(str(ed.PATCH_DIR))
+        except OSError:
+            pass
         dialog.set_do_overwrite_confirmation(True)
         try:
             if dialog.run() != Gtk.ResponseType.OK or not dialog.get_filename():
