@@ -91,13 +91,25 @@ Status chips leave them out, so "what is not known yet" is never hidden by accid
 ## 3. Data: one model, two new optional fields
 
 The view reads only what exists: `cirkitt_model` (kitt-system.toml + included wiring files + parts),
-`inventory.toml`, the equipment tags, and KITT LINK's live state. It adds **two optional fields**, on
-`[[devices]]` in kitt-system.toml and on `[[place]]` (a place without them takes its system device's):
+`inventory.toml`, the equipment tags, and KITT LINK's live state. It adds **two optional fields** on
+`[[devices]]` in kitt-system.toml, checked against two top-level lists in the same file, so a typo is an
+error, not a new area (agreed with Cirkitt Designer, 2026-12-12):
 
 ```toml
-systems = ["delivery"]          # one or more of the Systems chips (ids below)
-area = "fridge"                 # one Focus area (ids below)
+# top of kitt-system.toml
+systems = ["power", "track", "detection", "delivery", "lights", "computers"]
+areas = ["enclosure", "table", "lift", "elevator", "fridge"]
+
+[[devices]]
+id = "fridge"
+systems = ["delivery"]          # one or more of the Systems chips
+area = "fridge"                 # one Focus area
 ```
+
+A `[[place]]` takes its system device's values, or its `of` device's for a wiring-only item (PR 96).
+It sets its own `area` / `systems` only when they differ. `link_system.py` parses the device fields;
+`cirkitt_model` parses the place override. Block areas (`block:B1` …) come from the layout's diagram,
+not from this list.
 
 Proposed ids (the owner names them; this is a first list from today's 23 devices):
 
@@ -117,9 +129,24 @@ Proposed ids (the owner names them; this is a first list from today's 23 devices
 | `lift` / `elevator` / `fridge` | Track lift / Elevator / Fridge | lift / elevator / fridge, loadcell |
 | `block:B1` … | Block B1 … | per block, from the layout's diagram (a detector, its rail feed) |
 
-Unset means **Unassigned**: its own chip, never hidden. Cirkitt Designer owns the schema doc for these
-fields (they sit in its model); the inventory's `kind` gives the Kind chips. Equipment tags come from the
-Equipment Tags session's scheme and file, joined on the same ids (open: section 6).
+Unset means **Unassigned**: its own chip, never hidden. Cirkitt Designer owns the schema docs for these
+fields (hardware/wiring/README.md, docs/cirkitt-designer.md section 4); the inventory's `kind` gives the
+Kind chips. Equipment tags come from the Equipment Tags session's scheme (Cirkitt proposed a `tag` on
+`[[place]]`; open: section 6).
+
+### 3.1 The read-only pieces it uses (from Cirkitt Designer, 2026-12-12)
+
+| Piece | Gives |
+|---|---|
+| `link_system.load_system()`, `live_health()`, `device_health()`, `link_health()` | devices and links (kind power / logic, positions, status, live keys) and their live health, for the Devices level |
+| `cirkitt_model.load_wiring()`, `wiring.nets()`, `wiring.part_of(place)` | places, parts, pins, wires and nets, for the Every wire level |
+| `cirkitt_scene.build_scene(wiring, stages)`, `hit()`, `place_details()`, `wire_details()`, `schedule_rows()` | pin-level geometry, clicks, detail lines and the wire schedule (no GTK) |
+| `cirkitt_live.snapshot(wiring, state, now, fmt_age, flows=None)` (PR 93, not on main yet) | health per place and per wire (a Mark: health, text, facts, colour), read only; `flows=None` skips the solver |
+
+The BMS view never imports `cirkitt_edit`, `cirkitt_editor_gui`, `cirkitt_test`, `cirkitt_test_gui`
+(they write drafts, patches and audit lines) or `cirkitt_gui` (the developer tab). A test pins that.
+At the Devices level it keeps its own layout (kitt-system.toml's x/y, zoomed to the focus); Cirkitt's
+scene layout is used only at the Every wire level.
 
 ## 4. Safety and scope
 
@@ -138,13 +165,13 @@ Equipment Tags session's scheme and file, joined on the same ids (open: section 
    `link_system` / `cirkitt_model` (optional, checked against the id lists), with tests. With Cirkitt
    Designer. The equipment tag join, with Equipment Tags.
 3. **`link_bms.py`**: the filters, focus (one step out), hidden-neighbour stubs, the selection's detail
-   lines and the filtered wire schedule, as pure functions over the model, rendered to SVG by extending
-   `link_system.render_svg`. No GTK; tested without a window.
+   lines and the filtered wire schedule, as pure functions over the model (3.1), rendered to SVG by
+   extending `link_system.render_svg`. No GTK; tested without a window.
 4. **The new System tab** in KITT LINK: toolbar, drawing, detail panel, wire schedule, links in (2.5).
    **This PR removes the Wiring tab** (`--tab wiring` opens System). **Owner's approval needed before it
    merges** (major change). Snapshot pictures in the PR.
 5. **Every wire** detail level: Cirkitt's pin-level places and wires, placed with `cirkitt_scene`'s
-   geometry, filtered the same way.
+   geometry, coloured by `cirkitt_live.snapshot` (after PR 93 merges), filtered the same way.
 
 Each PR that changes KITT LINK is reported to Mom, who decides the version.
 
@@ -161,7 +188,6 @@ For the owner:
 For other sessions (asked 2026-12-12, answers to be folded in):
 4. **Equipment Tags**: which file holds the tags, the tag format, and which id it joins on
    (kitt-system device, Cirkitt place, inventory item).
-5. **Cirkitt Designer**: whether `systems` / `area` belong on `[[devices]]` and `[[place]]` as proposed,
-   and whether this view can reuse the LIVE panel's device-to-live mapping (PR 93) instead of
-   `link_system.live_health`.
+5. ~~Cirkitt Designer~~: answered 2026-12-12. The fields go on `[[devices]]` with top-level lists, and
+   places inherit (section 3). Reuse `cirkitt_live.snapshot` for the wiring level (3.1).
 6. **Central Control Enclosure** and **Track Lift / Fridge**: which devices sit in their areas.
