@@ -239,9 +239,10 @@ class AdminSession:
 
     # -- audit ------------------------------------------------------------------------------
 
-    def audit(self, event: str, **extra) -> None:
+    def audit(self, event: str, strict: bool = False, **extra) -> None:
         """Append one line to the admin audit: when, who, the event, and ``extra`` (for admin edits:
-        what, before, after). Keys that look like secrets are dropped. A write error is ignored."""
+        what, before, after). Keys that look like secrets are dropped. A write error is ignored, unless
+        ``strict``: then it raises OSError, for a change that must be logged or not done."""
         if self.audit_path is None:
             return
         record = {"ts": dt.datetime.fromtimestamp(self._wall()).isoformat(timespec="seconds"),
@@ -250,11 +251,10 @@ class AdminSession:
             if not any(word in key.lower() for word in _SECRET_KEYS):
                 record[key] = value
         try:
-            self.audit_path.parent.mkdir(parents=True, exist_ok=True)
-            with self.audit_path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(record, default=str) + "\n")
+            ku.append_jsonl_all(self.audit_path, [json.loads(json.dumps(record, default=str))])
         except OSError:
-            pass
+            if strict:
+                raise
 
 
 # --------------------------------------------------------------------------------------------

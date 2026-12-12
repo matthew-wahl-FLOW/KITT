@@ -169,6 +169,14 @@ class SessionTests(AdminBase):
         self.assertTrue(s.leave())
         self.assertFalse(s.is_admin())
 
+    def test_a_strict_audit_reports_a_write_error_and_a_plain_one_ignores_it(self) -> None:
+        s = self.session()
+        self.audit.parent.mkdir(parents=True, exist_ok=True)
+        self.audit.mkdir()                                 # the audit file cannot be written
+        s.audit("admin_on")                                # ignored
+        with self.assertRaises(OSError):
+            s.audit("occupancy_halt_acknowledged", strict=True, blocks=["east_curve"])
+
     def test_audit_never_contains_the_password(self) -> None:
         s = self.session()
         for _ in range(ta.MAX_FAILURES):

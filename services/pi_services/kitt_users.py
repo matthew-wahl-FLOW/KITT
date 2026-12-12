@@ -156,23 +156,20 @@ def append_jsonl_all(path: pathlib.Path, records: Sequence[dict]) -> None:
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = "".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in records).encode("utf-8")
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
-    try:
-        start = os.fstat(fd).st_size
+    with open(path, "ab", buffering=0) as fh:          # unbuffered: nothing is left to write on close
+        start = fh.seek(0, os.SEEK_END)
         try:
             view = memoryview(data)
             while view:
-                view = view[os.write(fd, view):]
-            os.fsync(fd)
+                view = view[fh.write(view) or 0:]
+            os.fsync(fh.fileno())
         except OSError:
             try:
-                os.ftruncate(fd, start)
-                os.fsync(fd)
+                fh.truncate(start)
+                os.fsync(fh.fileno())
             except OSError:
                 pass
             raise
-    finally:
-        os.close(fd)
 
 
 def read_jsonl(path: pathlib.Path) -> Tuple[List[dict], int]:

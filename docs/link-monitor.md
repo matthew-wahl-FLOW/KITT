@@ -162,7 +162,9 @@ Up and Down keys bring back earlier commands (never a password).
 (`fc-list | grep -i jetbrains`; package `fonts-jetbrains-mono`), otherwise DejaVu Sans Mono. The
 output is formatted like PyCharm's Markdown view: `# heading` is bold and coloured, `**bold**`,
 `` `code` `` spans are tinted, `- ` lines are bullets and `> ` lines are dimmed notes; the markers
-themselves are not shown. Errors are red; a successful `sudo`, `exit` or order is green. What you type
+themselves are not shown. Errors are red; a successful order is green; the lines that say admin
+mode is on or off (after `sudo`, `exit` or the Leave button) are bold purple `#9876AA`, the admin
+banner's colour. What you type
 is shown exactly as typed. The formatting is worked out in
 `link_admin.console_spans` (no GTK; tested) and drawn with text tags.
 
@@ -191,7 +193,9 @@ Users & totals, Roster).
   changed and the tab says so. Delete and Restore check again after their question is answered, so a
   question left open past the re-lock changes nothing.
 - **Logged or not done:** if the audit line for an admin change cannot be written (disk full, file
-  not writable), the change is undone and the tab says nothing was changed.
+  not writable), the change is undone and the tab says nothing was changed. **Acknowledge halt** and
+  the Orders tab's **Put back in queue…** write their audit line first: if it cannot be written,
+  nothing is done (the HALT stays latched; the order stays released).
 - **Logged:** entering, a refused or wrong password, leaving, and every admin change go to
   `services/data/admin_audit.jsonl` (who, when, what; for edits the before and after).
 - **One exception to hiding:** while a supervised lap runs, the Test & routes tab stays shown even
@@ -388,7 +392,9 @@ not built yet". The newest delivered or cancelled orders are listed underneath.
 - **Released mid-order:** throttle debug may take a beer train off its order (the Throttle window's
   **Release train from its order**, with a warning and typed CONFIRM; see `docs/throttle-design.md`). The order then shows in red, "check for beer on the train / in the elevator". In
   admin mode, **Put back in queue…** returns it to its place once the train and the elevator were
-  checked; or cancel it.
+  checked (an admin change: it goes in the admin audit and counts as admin activity); or cancel it.
+  An order that was being cancelled (cancel pending) when its train was released is cancelled
+  instead, never put back; RECENTLY FINISHED shows its check-the-train warning in red.
 
 Files (on the Pi, not in git): `services/data/beer_queue.json` (the queue, the fridge state and the
 big-order answer, keyed by order id, written whole or not at all) and
@@ -619,7 +625,8 @@ train, a detector that is not commissioned).
 should be), a direction pair reading a train going the other way, or a loco read in two places
 latches a HALT: a red banner under the header on every tab, with the reason. The would-be action is
 "stop every loco" (`<!>`); track power stays on. Only an admin clears it: in admin mode the banner
-has an **Acknowledge halt** button (logged in the admin audit). The blocks behind it stay occupied
+has an **Acknowledge halt** button (logged in the admin audit before the latch is cleared; if the
+audit line cannot be written, the halt stays). The blocks behind it stay occupied
 until their detectors read clear. Throttle debug may override a halt for the locos it drives, with
 CONFIRM. Lines reloaded from the log when KITT LINK starts never halt.
 

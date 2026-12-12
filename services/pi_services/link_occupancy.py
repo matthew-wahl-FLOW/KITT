@@ -34,7 +34,7 @@ import os
 import pathlib
 import re
 import tempfile
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from services.pi_services import occupancy as oc
 from services.pi_services.dccex_serial import parse_sensor_event
@@ -332,12 +332,20 @@ class Tracker:
             write_json_atomic(self.data_dir / REPORT_FILE, oc.report_to_dict(self.report))
             self._last_saved, self._saved_ts = text, now
 
-    def acknowledge(self, admin: bool, by: str, now: float, note: str = "") -> Tuple[bool, str, Optional[dict]]:
-        """Clear the HALT latch (admin mode only). Returns (ok, message, audit record). The caller writes
-        the record to the admin audit log."""
+    def acknowledge(self, admin: bool, by: str, now: float, note: str = "",
+                    log: Optional[Callable[[dict], None]] = None) -> Tuple[bool, str, Optional[dict]]:
+        """Clear the HALT latch (admin mode only). Returns (ok, message, audit record). ``log`` writes the
+        record to the admin audit log BEFORE the latch is cleared: if it raises OSError, nothing is
+        changed and the halt stays latched (logged or not done). Without ``log`` the caller writes it."""
         new, ok, message, record = oc.acknowledge_halt(self.state, admin, by, now, note)
         if not ok:
             return False, message, None
+        if log is not None and record is not None:
+            try:
+                log(record)
+            except OSError as exc:
+                return False, (f"Cannot write the admin audit log ({exc}), so nothing was changed: KITT stays "
+                               f"halted."), None
         self.state = new
         self.report = oc.report(self.topo, self.state, now, self._turnouts(None))
         try:

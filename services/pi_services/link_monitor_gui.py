@@ -667,15 +667,23 @@ class OrdersTab:
     live beer queue with a Cancel button per open order. ``Gtk`` and ``Pango`` are passed in because
     GTK is imported only when the window opens. ``changed`` is called after anything was ordered or
     cancelled (the Statistics tab and the Console's name list then update). ``admin`` says whether admin
-    mode is on (only then can a released order be put back in the queue)."""
+    mode is on (only then can a released order be put back in the queue). ``session`` (KITT LINK's
+    AdminSession, or None): putting an order back in the queue counts as admin activity and goes in the
+    admin audit first (logged or not done)."""
 
     COLUMNS = ("#", "Name", "Ordered", "Delivered", "Outstanding", "State", "Train", "Note", "")
 
+    NAMES_EVERY_S = 5.0             # the saved names for the completion are read again this often
+
     def __init__(self, Gtk, Pango, window, users: ku.Users, queue: bo.BeerQueue, pi_user: str, snapshot: bool,
-                 changed: Callable[[], None], admin: Callable[[], bool]) -> None:
+                 changed: Callable[[], None], admin: Callable[[], bool], session=None,
+                 admin_shown: Optional[Callable[[], bool]] = None) -> None:
         self.Gtk, self.Pango, self.window = Gtk, Pango, window
         self.users, self.queue, self.pi_user = users, queue, pi_user
         self.snapshot, self.changed, self.admin = snapshot, changed, admin
+        self.session = session
+        self.admin_shown = admin_shown or admin     # the admin buttons are drawn (a --snapshot-admin picture too)
+        self._names_at: Optional[float] = None
         self.by = lad.order_by(pi_user, "Orders tab")
         self.shown_rows: Optional[list] = None
         self.pending: Dict[str, object] = {}       # the Add step: {"qty": n, "typed": text, "saved": name}
@@ -865,6 +873,7 @@ class OrdersTab:
         return response
 
     def refresh_names(self) -> List[str]:
+        self._names_at = time.monotonic()
         try:
             names = self.users.names()
         except ku.UserError as exc:
@@ -1012,10 +1021,20 @@ class OrdersTab:
         if not self.admin():       # the question may have been open past the idle re-lock
             self.tell(False, "Admin mode is off: nothing was changed.")
             return
+        if self.session is not None:
+            self.session.touch()
+            try:               # logged or not done: the admin audit line first
+                self.session.audit("order put back in queue", strict=True, order=row.id, name=row.name,
+                                   before=bo.RELEASED, after=bo.QUEUED)
+            except OSError as exc:
+                self.tell(False, f"Cannot write the admin audit log ({exc}), so nothing was changed.")
+                return
         try:
             self.tell(True, self.queue.requeue(row.id, lad.order_by(self.pi_user, "Orders tab, admin mode")))
         except (ku.UserError, OSError) as exc:
             self.tell(False, f"Not changed: {exc}")
+            if self.session is not None:
+                self.session.audit("order put back in queue: not done", order=row.id, reason=str(exc))
         self.refresh(force=True)
 
     def answer(self, accept: bool) -> None:
@@ -1037,6 +1056,8 @@ class OrdersTab:
         self.grid.attach(label, column, row, 1, 1)
 
     def refresh(self, force: bool = False) -> None:
+        if force or self._names_at is None or time.monotonic() - self._names_at >= self.NAMES_EVERY_S:
+            self.refresh_names()       # the name box completes saved names from the start
         try:
             state = self.queue.load()
         except ku.UserError as exc:
@@ -1052,15 +1073,16 @@ class OrdersTab:
             self.prompt_label.set_markup(_esc(prompt.text()))
         self.prompt_frame.set_visible(prompt is not None)
         rows = bo.rows(state, self.queue.delivery_built)
-        admin = self.admin()
+        admin = self.admin_shown()
         key = [r for r in rows] + [admin]
         if force or key != self.shown_rows:
             self.shown_rows = key
             self._draw(rows, admin)
         done = bo.finished_rows(state)
         if done:
-            lines = [f"{o.id} {o.name}: {o.state}, {o.delivered} of {o.ordered}" for o in done]
-            self.finished.set_markup(_span("RECENTLY FINISHED: ", DIM, True) + _span(" · ".join(lines), DIM))
+            lines = [_span(f"{o.id} {o.name}: {o.state}, {o.delivered} of {o.ordered}", DIM)
+                     + (_span(f" ({o.attention})", BAD_RED, True) if o.attention else "") for o in done]
+            self.finished.set_markup(_span("RECENTLY FINISHED: ", DIM, True) + _span(" · ", DIM).join(lines))
         else:
             self.finished.set_markup("")
         if self.queue.problems:
@@ -2474,7 +2496,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         refresh_names()
 
     orders_tab = OrdersTab(Gtk, Pango, window, users, queue, pi_user, args.snapshot is not None,
-                           orders_changed, lambda: session.is_admin())
+                           orders_changed, lambda: session.is_admin(), session, admin_view)
+    orders_tab.refresh_names()        # the name box completes saved names even before the tab is shown
     notebook.append_page(orders_tab.page, Gtk.Label(label=TAB_TITLES["orders"]))
 
     def refresh_names() -> None:
@@ -3311,9 +3334,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             refresh_occupancy()
             return
         session.touch()
-        ok, message, record = occ.acknowledge(True, session.user, clock())
-        if ok and record is not None:
-            session.audit("occupancy_halt_acknowledged", reasons=record.get("reasons"), blocks=record.get("blocks"))
+        # Logged or not done: the audit line is written first; if it cannot be, the halt stays latched.
+        ok, message, record = occ.acknowledge(True, session.user, clock(), log=lambda rec: session.audit(
+            "occupancy_halt_acknowledged", strict=True, reasons=rec.get("reasons"), blocks=rec.get("blocks")))
         occ_ui["note"] = "" if ok else message
         console_write([message], "admin")
         refresh(clock(), force=True)

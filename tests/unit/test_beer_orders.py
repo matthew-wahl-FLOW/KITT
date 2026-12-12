@@ -183,23 +183,26 @@ class QueueTests(Base):
         self.assertIsNotNone(self.q.prompt())
         queue_before = (self.data / bo.QUEUE_FILE).read_bytes()
         log_before = (self.data / bo.LOG_FILE).read_bytes()
-        real_write, calls = ku.os.write, []
+        real_fsync, calls = ku.os.fsync, []
+        log_inode = (self.data / bo.LOG_FILE).stat().st_ino
 
-        def failing_write(fd, data):               # the first part goes out, then the disk is full
-            calls.append(len(data))
-            if len(calls) == 1:
-                return real_write(fd, bytes(data[: len(data) // 2]))
-            raise OSError(28, "No space left on device")
+        def failing_fsync(fd):                     # the log's lines went out, then the disk reports an error
+            if ku.os.fstat(fd).st_ino == log_inode:
+                calls.append(fd)
+                if len(calls) == 1:
+                    raise OSError(28, "No space left on device")
+            return real_fsync(fd)
 
-        ku.os.write = failing_write
+        ku.os.fsync = failing_fsync
         try:
             with self.assertRaises(bo.QueueError) as ctx:
                 self.q.answer_big_order(big, True, "Sam Sample")       # two events: the answer and the pause
         finally:
-            ku.os.write = real_write
+            ku.os.fsync = real_fsync
         self.assertIn("nothing was changed", str(ctx.exception))
         self.assertEqual((self.data / bo.QUEUE_FILE).read_bytes(), queue_before)
         self.assertEqual((self.data / bo.LOG_FILE).read_bytes(), log_before)   # no line of the undone change
+        self.assertEqual(len(calls), 2)            # the failed fsync, then the one after cutting the file back
         self.q.answer_big_order(big, True, "Sam Sample")
         self.assertEqual([e["event"] for e in self.log()[-2:]], ["big_order_answer", "paused"])
 

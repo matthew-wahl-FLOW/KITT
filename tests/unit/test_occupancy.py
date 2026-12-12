@@ -801,6 +801,29 @@ class TrackerTests(unittest.TestCase):
         self.assertIsNone(lo.load_halt(self.dir))
         self.assertIsNone(lo.read_report(self.dir, 104.5)[0].halt)
 
+    def test_a_halt_acknowledgement_that_cannot_be_logged_changes_nothing(self) -> None:
+        state, track = tracker(self.dir)
+        line(state, "rfid", "OCC B1 CLEAR", 100.0)
+        track.feed(state, 100.2)
+        line(state, "rfid", "OCC B1 OCCUPIED", 101.0)
+        halt = track.feed(state, 101.2).halt
+        self.assertIsNotNone(halt)
+
+        def full_disk(record):
+            raise OSError(28, "No space left on device")
+
+        ok, message, record = track.acknowledge(True, "Pat Example", 102.0, log=full_disk)
+        self.assertFalse(ok)
+        self.assertIn("nothing was changed", message)
+        self.assertIsNone(record)
+        self.assertEqual(track.state.halt, halt)                        # still latched
+        self.assertEqual(lo.load_halt(self.dir), halt)
+        written = []
+        ok, message, record = track.acknowledge(True, "Pat Example", 103.0, log=written.append)
+        self.assertTrue(ok, message)
+        self.assertEqual(written, [record])                             # logged, then cleared
+        self.assertIsNone(lo.load_halt(self.dir))
+
     def test_an_old_report_counts_every_block_unknown_but_keeps_the_halt(self) -> None:
         state, track = tracker(self.dir)
         line(state, "rfid", "OCC B1 CLEAR", 100.0)
