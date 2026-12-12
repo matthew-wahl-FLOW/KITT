@@ -9,7 +9,8 @@ Sources (read only):
   ``{"leaderboard": [{"name": ..., "count": beers}]}``, written by POST /leaderboard/record), and
   the admin corrections in services/data/kitt_adjustments.jsonl. The web app's own orders in
   orders.db do not say how many beers, so their beers come from its leaderboards, never twice.
-  Deleted users are left off the leaderboards;
+  Both leaderboards list every registered user, those with 0 beers too (the owner's live record);
+  deleted users are left off;
 - services/data/deliveries.jsonl, one JSON object per completed delivery, written by the delivery
   service once it exists:
 
@@ -102,6 +103,7 @@ def load_stats(data_dir: pathlib.Path = lsc.DATA_DIR, webapp_data: pathlib.Path 
     stats = Stats()
     totals = ku.Users(pathlib.Path(data_dir), webapp_data=pathlib.Path(webapp_data)).totals(now)
     stats.problems += totals.problems
+    # every registered user, 0 included; names that are not saved only with beers
     stats.weekly, stats.all_time = totals.leaderboard("week"), totals.leaderboard("all_time")
     ordered = totals.all_time
     parts = []

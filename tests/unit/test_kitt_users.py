@@ -114,7 +114,7 @@ class RegistryTests(Base):
         self.assertEqual(self.users.suggest("jor"), [])
         totals = self.users.totals(THU)
         self.assertIsNone(totals.row("Jordan"))
-        self.assertEqual(totals.leaderboard("all_time"), [("Alex Smith", 1)])
+        self.assertEqual(totals.leaderboard("all_time"), [("Alex Smith", 1), ("sam", 0)])   # every saved user
         self.assertEqual((totals.all_time, totals.deleted_all_time), (5, 4))
         self.assertEqual(len(ku.read_orders(self.users.db_path)[0]), 2)
         rec = self.audit_lines()[-1]
@@ -166,8 +166,28 @@ class OrderTests(Base):
         row = totals.row("Jordan")
         self.assertEqual((row.all_time, row.week, row.orders, row.web_orders), (7, 2, 2, 1))
         self.assertEqual((totals.orders, totals.web_orders), (3, 1))
-        self.assertEqual(totals.leaderboard("week"), [("Jordan", 2), ("Web Visitor", 1)])
+        # every saved user is on the board, 0 too; a name that is not saved only with beers
+        self.assertEqual(totals.leaderboard("week"), [("Jordan", 2), ("Web Visitor", 1), ("Alex Smith", 0), ("sam", 0)])
         self.assertEqual((totals.all_time, totals.week), (8, 3))
+
+    def test_a_cancelled_order_counts_only_the_beers_it_delivered(self) -> None:
+        OrderStorage(self.users.db_path)
+        conn = sqlite3.connect(self.users.db_path)
+        with conn:
+            for delivered in (3, 0, None):
+                metadata = {"beers": 9} if delivered is None else {"beers": 9, "delivered_beers": delivered}
+                conn.execute("INSERT INTO orders (timestamp, user_id, status, metadata) VALUES (?, ?, ?, ?)",
+                             ((THU - dt.timedelta(hours=1)).astimezone(dt.timezone.utc).isoformat(), "Jordan",
+                              "cancelled", json.dumps(metadata)))
+        conn.close()
+        self.assertEqual(self.users.totals(THU).row("Jordan").all_time, 3)
+
+    def test_leaderboards_list_every_saved_user_with_zero(self) -> None:
+        totals = self.users.totals(THU)
+        self.assertEqual(totals.leaderboard("all_time"), [("Alex Smith", 0), ("Jordan", 0), ("sam", 0)])
+        self.assertEqual(totals.leaderboard("week"), [("Alex Smith", 0), ("Jordan", 0), ("sam", 0)])
+        self.users.delete("sam", by="admin")
+        self.assertNotIn("sam", [n for n, _ in self.users.totals(THU).leaderboard()])
 
     def test_web_app_leaderboards_add_their_beers(self) -> None:
         web = self.root / "web"

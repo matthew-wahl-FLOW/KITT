@@ -172,6 +172,19 @@ class StatsTests(unittest.TestCase):
         self.assertIn("2 from deleted users", stats.beers_source)
         self.assertAlmostEqual(stats.volume_l, 10 * lst.BEER_ML / 1000)
 
+    def test_leaderboards_list_every_registered_user_with_zero(self) -> None:
+        users = self.kitt_users()
+        users.add("Pat Example")              # the registry file is written on its first change
+        users.place_order("alex", 2, by="test")
+        stats = lst.load_stats(self.f.data, self.f.web, lsc.SKETCH, now=dt.datetime.now().astimezone())
+        everyone = [("Alex", 2), ("Kim", 0), ("Pat Example", 0), ("Sam", 0)]
+        self.assertEqual(stats.all_time, everyone)
+        self.assertEqual(stats.weekly, everyone)
+        self.assertEqual(stats.beers, 2)
+        self.board("leaderboard_all_time.json", [("Web Only", 1)])     # not saved: listed only with beers
+        stats = lst.load_stats(self.f.data, self.f.web, lsc.SKETCH, now=dt.datetime.now().astimezone())
+        self.assertEqual(stats.all_time, [("Alex", 2), ("Web Only", 1), ("Kim", 0), ("Pat Example", 0), ("Sam", 0)])
+
     def test_web_app_beers_still_count_once_orders_exist(self) -> None:
         """The web app's /order keeps no quantity: its beers come from its leaderboards, never as 1 per order."""
         from services.orders.api import OrderService

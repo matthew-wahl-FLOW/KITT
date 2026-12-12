@@ -37,11 +37,19 @@ class SafetyChecks:
 
     def check_plan(self, p: rw.Plan, trains, occupancy, ir) -> None:
         at = {t.block: t.cab for t in trains if t.block}
+        manual = {t.cab for t in trains if t.manual}
         entering = [tp.next_block for tp in p.trains.values() if tp.speed_allowed]
         self.assertEqual(len(entering), len(set(entering)), "two trains sent into one block")
+        if p.halt:
+            self.assertEqual(entering, [], "a train sent on during a halt")
+            self.assertEqual(p.throws, (), "a turnout thrown during a halt")
         for tp in p.trains.values():
             if tp.speed_allowed:
-                self.assertEqual(occupancy.get(tp.next_block), rw.CLEAR, tp)
+                state = occupancy.get(tp.next_block, rw.UNKNOWN)
+                if tp.cab in manual and state == rw.UNKNOWN:
+                    self.assertIn("UNKNOWN", tp.warning, tp)          # by hand into UNKNOWN: with a warning
+                else:
+                    self.assertEqual(state, rw.CLEAR, tp)
                 self.assertNotIn(tp.next_block, at, tp)
                 self.assertIn(tp.action, (rw.PROCEED, rw.DIVERT))
             else:
@@ -102,7 +110,7 @@ class HeadOnTests(SafetyChecks, unittest.TestCase):
         self.assertEqual((y.action, y.next_block, y.bypass, y.yields_to), (rw.DIVERT, "north_bypass", "north_bypass", 6313))
         self.assertEqual(p.throws, (("T2", rw.DIVERGING, 688),))
         self.assertEqual((w.action, w.next_block, w.yields_to), (rw.PROCEED, "north_main", None))
-        self.assertIn("6313 (beer)", y.reason)
+        self.assertIn("6313 (PRECIOUS CARGO)", y.reason)
 
     def test_the_other_way_round(self) -> None:
         trains = [freight(6313, "west_curve", "A"), beer(688, "east_curve", "A")]
@@ -160,9 +168,9 @@ class HeadOnTests(SafetyChecks, unittest.TestCase):
         self.assertEqual(rw.plan(TOPO, untyped, ALL_CLEAR, CLOSED, IR_CLEAR).notices, ("10 yields right of way to 3176",))
 
     def test_bypass_already_occupied_both_hold(self) -> None:
-        occupancy = dict(ALL_CLEAR, north_bypass=rw.OCCUPIED)
+        occupancy = dict(ALL_CLEAR, north_bypass=rw.OCCUPIED)          # acknowledged by an admin: an obstacle
         trains = [beer(6313, "west_curve", "A"), freight(688, "east_curve", "A")]
-        p = rw.plan(TOPO, trains, occupancy, CLOSED, IR_CLEAR)
+        p = rw.plan(TOPO, trains, occupancy, CLOSED, IR_CLEAR, acknowledged=("north_bypass",))
         self.check_plan(p, trains, occupancy, IR_CLEAR)
         for cab in (6313, 688):
             self.assertEqual(p.trains[cab].action, rw.HOLD)
@@ -173,13 +181,13 @@ class HeadOnTests(SafetyChecks, unittest.TestCase):
     def test_bypass_occupied_uses_a_farther_free_one(self) -> None:
         occupancy = dict(ALL_CLEAR, north_bypass=rw.OCCUPIED)
         trains = [beer(6313, "south_main", "B"), freight(688, "north_main", "B")]   # meet round the east
-        p = rw.plan(TOPO, trains, occupancy, CLOSED, IR_CLEAR)
+        p = rw.plan(TOPO, trains, occupancy, CLOSED, IR_CLEAR, acknowledged=("north_bypass",))
         self.assertEqual(p.notices, ("688 yields right of way to 6313",))
         self.assertEqual((p.trains[688].action, p.trains[688].next_block, p.trains[688].bypass),
                          (rw.DIVERT, "east_curve", "south_bypass"))
         self.assertEqual(p.trains[6313].action, rw.HOLD)            # waits in south main for 688
         self.check_plan(p, trains, occupancy, IR_CLEAR)
-        self.run_sim(trains, occupancy, steps=5)
+        self.run_sim(trains, occupancy, steps=5, acknowledged=("north_bypass",))
 
     def test_ir_sensor_unknown_holds_the_yielder_and_throws_nothing(self) -> None:
         trains = [beer(6313, "west_curve", "A"), freight(688, "east_curve", "A")]
@@ -302,11 +310,13 @@ class UnknownAndDebugTests(SafetyChecks, unittest.TestCase):
         ]
         for trains, occupancy in cases:
             debug = [rw.Train(t.cab, t.priority, t.block, t.leaving, rules_enabled=False, debug=True) for t in trains]
+            ack = [b for b, state in occupancy.items() if state == rw.OCCUPIED]    # admin-acknowledged obstacles
             for ir in (IR_CLEAR, {}):
-                p = rw.plan(TOPO, debug, occupancy, CLOSED, ir, rules_on=False, debug=True)
+                p = rw.plan(TOPO, debug, occupancy, CLOSED, ir, rules_on=False, debug=True, acknowledged=ack)
                 self.check_plan(p, debug, occupancy, ir)
                 self.assertEqual(p.notices, ())
-                self.run_sim(debug, occupancy, ir=ir, steps=6, rules_on=False, debug=True)
+                self.assertEqual(p.halt, "")
+                self.run_sim(debug, occupancy, ir=ir, steps=6, rules_on=False, debug=True, acknowledged=ack)
         # with the rules off, 688 may pass the stopped 645 on the free bypass (with T1 confirmed clear)
         trains = [rw.Train(688, 2, "west_curve", "A", rules_enabled=False, debug=True),
                   rw.Train(645, 2, "north_main", "A", moving=False, rules_enabled=False, debug=True)]
@@ -344,6 +354,241 @@ class StoppedPassedAndScopeTests(SafetyChecks, unittest.TestCase):
             self.check_plan(p, trains, ALL_CLEAR, IR_CLEAR)
             self.assertEqual(p.notices, ("6313 yields right of way to 645",), rules_on)
             self.assertEqual(p.trains[6313].next_block, "north_bypass")
+
+
+class UnaccountedDetectionHaltTests(SafetyChecks, unittest.TestCase):
+    """Owner, 2026-12-11: a detector reporting a train where no train is accounted for halts
+    everything until an admin acknowledges it."""
+
+    def test_a_ghost_detection_halts_every_train_and_throws_nothing(self) -> None:
+        occupancy = dict(ALL_CLEAR, north_main=rw.OCCUPIED, west_curve=rw.OCCUPIED)
+        trains = [freight(688, "west_curve", "A"), beer(6313, "south_bypass", "A")]
+        p = rw.plan(TOPO, trains, occupancy, CLOSED, IR_CLEAR)
+        self.check_plan(p, trains, occupancy, IR_CLEAR)
+        self.assertEqual(p.unaccounted, ("north_main",))
+        for text in ("HALT", "north_main", "<!>", "track power stays on", "admin mode"):
+            self.assertIn(text, p.halt)
+        self.assertEqual(p.throws, ())
+        self.assertEqual(p.notices, ())
+        for tp in p.trains.values():
+            self.assertEqual((tp.action, tp.speed_allowed), (rw.HOLD, False))
+            self.assertEqual(tp.reason, p.halt)
+        self.assertIn(p.halt, rw.describe(p))
+
+    def test_the_halt_holds_debug_and_hand_driven_trains_too(self) -> None:
+        occupancy = dict(ALL_CLEAR, north_main=rw.OCCUPIED, west_curve=rw.OCCUPIED)
+        trains = [rw.Train(688, 2, "west_curve", "A", rules_enabled=False, debug=True, manual=True)]
+        p = rw.plan(TOPO, trains, occupancy, CLOSED, IR_CLEAR, rules_on=False, debug=True)
+        self.assertTrue(p.halt)
+        self.assertFalse(p.trains[688].speed_allowed)
+
+    def test_an_acknowledged_detection_is_an_obstacle(self) -> None:
+        occupancy = dict(ALL_CLEAR, north_main=rw.OCCUPIED, west_curve=rw.OCCUPIED)
+        trains = [freight(688, "west_curve", "A")]
+        p = rw.plan(TOPO, trains, occupancy, CLOSED, IR_CLEAR, acknowledged=("north_main",))
+        self.assertEqual(p.halt, "")
+        self.assertEqual(p.trains[688].next_block, "north_bypass")     # round it, never into it
+        self.check_plan(p, trains, occupancy, IR_CLEAR)
+
+    def test_the_block_behind_a_train_is_its_tail_through_the_turnouts_as_set(self) -> None:
+        trains = [beer(6313, "north_main", "B")]                       # came from the west curve over T1
+        occupancy = dict(ALL_CLEAR, north_main=rw.OCCUPIED, west_curve=rw.OCCUPIED)
+        self.assertEqual(rw.plan(TOPO, trains, occupancy, CLOSED, IR_CLEAR).halt, "")
+        thrown = dict(CLOSED, T1=rw.DIVERGING)                         # T1 set for the bypass: not its tail
+        self.assertEqual(rw.plan(TOPO, trains, occupancy, thrown, IR_CLEAR).unaccounted, ("west_curve",))
+        ahead = dict(ALL_CLEAR, north_main=rw.OCCUPIED, east_curve=rw.OCCUPIED)    # ahead of it: never a tail
+        self.assertEqual(rw.plan(TOPO, trains, ahead, CLOSED, IR_CLEAR).unaccounted, ("east_curve",))
+
+    def test_a_lost_train_explains_one_group_of_detections_only(self) -> None:
+        lost = [rw.Train(688, 2, None, None)]
+        one = dict(ALL_CLEAR, east_curve=rw.OCCUPIED, north_main=rw.OCCUPIED)   # next to each other (T2)
+        self.assertEqual(rw.plan(TOPO, lost, one, CLOSED, IR_CLEAR).halt, "")     # it may be there
+        for two in (dict(ALL_CLEAR, east_curve=rw.OCCUPIED, west_curve=rw.OCCUPIED),
+                    dict(ALL_CLEAR, north_main=rw.OCCUPIED, north_bypass=rw.OCCUPIED)):   # side by side
+            self.assertEqual(len(rw.plan(TOPO, lost, two, CLOSED, IR_CLEAR).unaccounted), 2)
+        both = lost + [rw.Train(645, 2, None, None)]
+        self.assertEqual(rw.plan(TOPO, both, two, CLOSED, IR_CLEAR).halt, "")    # two lost trains may be there
+
+    def test_nothing_moves_in_a_simulated_halt(self) -> None:
+        occupancy = dict(ALL_CLEAR, east_curve=rw.OCCUPIED)
+        snaps = self.run_sim([beer(6313, "west_curve", "A")], occupancy, steps=3)
+        self.assertTrue(all(s.plan.halt and s.blocks == {6313: "west_curve"} for s in snaps))
+
+    def test_the_occupancy_engines_halt_is_the_one_latch(self) -> None:
+        """occupancy.py keeps the HALT latch: given, the plan uses it and does not look for itself."""
+        occupancy = dict(ALL_CLEAR, north_main=rw.OCCUPIED, west_curve=rw.OCCUPIED)
+        trains = [freight(688, "west_curve", "A")]
+        p = rw.plan(TOPO, trains, occupancy, CLOSED, IR_CLEAR, halt="")       # the engine accounts for it
+        self.assertEqual(p.halt, "")
+        self.assertEqual(p.trains[688].next_block, "north_bypass")         # still never into north_main
+        self.check_plan(p, trains, occupancy, IR_CLEAR)
+        text = "HALT: a test reason. Would stop every loco (<!>); track power stays on."
+        p = rw.plan(TOPO, trains, ALL_CLEAR, CLOSED, IR_CLEAR, halt=text)  # nothing occupied: the engine halts
+        self.assertEqual(p.halt, text)
+        self.assertEqual(p.throws, ())
+        self.assertTrue(all(not tp.speed_allowed for tp in p.trains.values()))
+
+
+class ManualDrivingIntoUnknownTests(SafetyChecks, unittest.TestCase):
+    """Owner, 2026-12-11: by hand a train may enter a block whose occupancy is UNKNOWN, with a warning;
+    anything automatic needs known occupancy; a block known to be occupied is never entered."""
+
+    TODAY = dict({b: rw.UNKNOWN for b in TOPO.blocks}, west_curve=rw.OCCUPIED)    # one detector
+
+    def test_by_hand_into_unknown_with_a_warning(self) -> None:
+        for kw in ({}, {"debug": True, "rules_enabled": False}):
+            trains = [beer(6313, "west_curve", "A", manual=True, **kw)]
+            p = rw.plan(TOPO, trains, self.TODAY, CLOSED, IR_CLEAR, rules_on=not kw, debug=bool(kw))
+            self.check_plan(p, trains, self.TODAY, IR_CLEAR)
+            tp = p.trains[6313]
+            self.assertEqual((tp.action, tp.next_block), (rw.PROCEED, "north_main"), kw)
+            self.assertIn("UNKNOWN", tp.warning)
+            self.assertIn("north_main", tp.warning)
+            self.assertIn(tp.warning, tp.reason)
+
+    def test_automatic_moves_need_known_occupancy(self) -> None:
+        p = rw.plan(TOPO, [beer(6313, "west_curve", "A")], self.TODAY, CLOSED, IR_CLEAR)
+        self.assertFalse(p.trains[6313].speed_allowed)
+        self.assertIn("not known to be clear", p.trains[6313].reason)
+        self.assertEqual(p.trains[6313].warning, "")
+
+    def test_a_known_occupied_block_is_never_entered_by_hand(self) -> None:
+        occupancy = dict(self.TODAY, north_main=rw.OCCUPIED)
+        trains = [beer(6313, "west_curve", "A", manual=True, debug=True, rules_enabled=False)]
+        p = rw.plan(TOPO, trains, occupancy, CLOSED, IR_CLEAR, rules_on=False, debug=True,
+                    acknowledged=("north_main",))
+        self.assertEqual(p.trains[6313].next_block, "north_bypass")    # round it (UNKNOWN, with a warning)
+        self.assertIn("UNKNOWN", p.trains[6313].warning)
+        occupancy = dict(occupancy, north_bypass=rw.OCCUPIED)
+        p = rw.plan(TOPO, trains, occupancy, CLOSED, IR_CLEAR, rules_on=False, debug=True,
+                    acknowledged=("north_main", "north_bypass"))
+        self.assertFalse(p.trains[6313].speed_allowed)
+        self.assertIn("north_main is occupied", p.trains[6313].reason)
+        held = [beer(6313, "west_curve", "A", manual=True), freight(688, "north_main", "A", moving=False)]
+        p = rw.plan(TOPO, held, self.TODAY, CLOSED, IR_CLEAR)
+        self.assertNotEqual(p.trains[6313].next_block, "north_main")    # holds a train: never by hand either
+        self.check_plan(p, held, self.TODAY, IR_CLEAR)
+
+    def test_a_known_clear_route_is_preferred_and_diverts_need_known_tracks(self) -> None:
+        occupancy = dict(ALL_CLEAR, north_main=rw.UNKNOWN)
+        trains = [beer(6313, "west_curve", "A", manual=True)]
+        p = rw.plan(TOPO, trains, occupancy, dict(CLOSED, T1=rw.DIVERGING), IR_CLEAR)
+        self.assertEqual((p.trains[6313].next_block, p.trains[6313].warning), ("north_bypass", ""))
+        # giving way is automatic: a passing place with an UNKNOWN track is not used, even by hand
+        meet = [beer(6313, "west_curve", "A"), freight(688, "east_curve", "A", manual=True)]
+        occupancy = dict(ALL_CLEAR, north_bypass=rw.UNKNOWN)
+        p = rw.plan(TOPO, meet, occupancy, CLOSED, IR_CLEAR)
+        self.assertEqual(p.trains[688].action, rw.HOLD)
+        self.assertIn("no free passing place", p.trains[688].reason)
+
+
+class MeetKeepsItsDecisionTests(SafetyChecks, unittest.TestCase):
+    """Owner, 2026-12-11: a priority change applies to the next meet; a meet already being resolved
+    keeps its decision until both trains are clear, and no turnout is re-thrown because of it."""
+
+    T2_SET = dict(CLOSED, T2=rw.DIVERGING)              # already set for 688 to go into the north bypass
+
+    def test_a_priority_swap_mid_meet_keeps_the_yielder_and_throws_nothing(self) -> None:
+        first = [beer(6313, "west_curve", "A"), freight(688, "east_curve", "A")]
+        p1 = rw.plan(TOPO, first, ALL_CLEAR, self.T2_SET, IR_CLEAR)
+        self.assertEqual((p1.trains[688].action, p1.trains[688].next_block), (rw.DIVERT, "north_bypass"))
+        self.assertEqual(p1.throws, ())
+        self.assertEqual(p1.meets, (rw.Meet(6313, 688, "north_main|north_bypass", "north_bypass"),))
+        swapped = [freight(6313, "west_curve", "A"), beer(688, "east_curve", "A")]
+        fresh = rw.plan(TOPO, swapped, ALL_CLEAR, self.T2_SET, IR_CLEAR)
+        self.assertEqual(fresh.yields_to(6313), 688)                    # with no memory it would flip
+        p2 = rw.plan(TOPO, swapped, ALL_CLEAR, self.T2_SET, IR_CLEAR, meets=p1.meets)
+        self.check_plan(p2, swapped, ALL_CLEAR, IR_CLEAR)
+        self.assertEqual(p2.yields_to(688), 6313)
+        self.assertIsNone(p2.yields_to(6313))
+        self.assertEqual((p2.trains[688].next_block, p2.trains[6313].next_block), ("north_bypass", "north_main"))
+        self.assertEqual(p2.throws, ())
+        self.assertEqual(p2.meets, p1.meets)
+        self.assertTrue(any("next meet" in n for n in p2.notes))
+
+    def test_the_decision_holds_while_one_train_stands_and_ends_once_they_have_passed(self) -> None:
+        start = [beer(6313, "south_main", "A"), freight(688, "east_curve", "A")]
+        p = rw.plan(TOPO, start, ALL_CLEAR, CLOSED, IR_CLEAR)
+        standing = [freight(6313, "south_main", "A", moving=False), beer(688, "east_curve", "A")]
+        kept = rw.plan(TOPO, standing, ALL_CLEAR, CLOSED, IR_CLEAR, meets=p.meets)
+        self.assertEqual(kept.meets, p.meets)                          # carried while 6313 stands
+        passing = [freight(6313, "north_main", "B"), beer(688, "north_bypass", "A")]
+        kept = rw.plan(TOPO, passing, ALL_CLEAR, CLOSED, IR_CLEAR, meets=p.meets)
+        self.assertEqual(kept.meets, p.meets)                          # passing each other in the section
+        passed = [freight(6313, "east_curve", "B"), beer(688, "west_curve", "B")]
+        later = rw.plan(TOPO, passed, ALL_CLEAR, CLOSED, IR_CLEAR, meets=kept.meets)
+        self.assertEqual(later.notices, ("6313 yields right of way to 688",))   # round the far side: a new meet
+        self.assertEqual(later.meets[0].section, "south_main|south_bypass")
+
+    def test_a_meet_is_kept_while_a_train_is_not_located_for_a_moment(self) -> None:
+        first = [beer(6313, "west_curve", "A"), freight(688, "east_curve", "A")]
+        p1 = rw.plan(TOPO, first, ALL_CLEAR, self.T2_SET, IR_CLEAR)
+        swapped = [freight(6313, "west_curve", "A"), beer(688, "east_curve", "A")]     # an admin swaps priorities
+        p2 = rw.plan(TOPO, swapped, ALL_CLEAR, self.T2_SET, IR_CLEAR, meets=p1.meets)
+        for gap in ([freight(6313, "west_curve", None), beer(688, "east_curve", "A")],    # heading not known
+                    [freight(6313, "west_curve", "A"), beer(688, None, None)]):          # location not known
+            p3 = rw.plan(TOPO, gap, ALL_CLEAR, self.T2_SET, IR_CLEAR, meets=p2.meets)
+            self.assertEqual(p3.meets, p1.meets)
+            p4 = rw.plan(TOPO, swapped, ALL_CLEAR, self.T2_SET, IR_CLEAR, meets=p3.meets)
+            self.check_plan(p4, swapped, ALL_CLEAR, IR_CLEAR)
+            self.assertEqual(p4.yields_to(688), 6313)                     # the yield did not flip
+            self.assertIsNone(p4.yields_to(6313))
+            self.assertEqual(p4.throws, ())                               # and T2 is not re-thrown
+
+    def test_a_meet_ends_once_they_have_passed_with_the_yielder_still_in_the_bypass(self) -> None:
+        occ, points = ALL_CLEAR, dict(CLOSED, T1=rw.DIVERGING)
+        p1 = rw.plan(TOPO, [beer(6313, "east_curve", "A"), freight(688, "west_curve", "A")], occ, CLOSED, IR_CLEAR)
+        self.assertEqual(p1.yields_to(688), 6313)
+        waiting = [beer(6313, "east_curve", "A"), freight(688, "north_bypass", "B")]
+        p2 = rw.plan(TOPO, waiting, occ, points, IR_CLEAR, meets=p1.meets)
+        passing = [beer(6313, "north_main", "A"), freight(688, "north_bypass", "B")]
+        p3 = rw.plan(TOPO, passing, occ, points, IR_CLEAR, meets=p2.meets)
+        self.assertEqual(p3.meets, p1.meets)                              # still passing each other
+        # 6313 has passed; 688 is still in the bypass. An admin now makes 688 priority 1.
+        passed = [rw.Train(6313, 3, "west_curve", "B", kind="beer"), rw.Train(688, 1, "north_bypass", "B", kind="freight")]
+        p4 = rw.plan(TOPO, passed, occ, points, IR_CLEAR, meets=p3.meets)
+        fresh = rw.plan(TOPO, passed, occ, points, IR_CLEAR)
+        self.assertEqual(p4.yields_to(6313), 688)                         # a new meet, with the new priorities
+        self.assertEqual(p4.yields_to(6313), fresh.yields_to(6313))
+        self.assertNotIn("decided when this meet began", p4.trains[688].reason)
+        self.assertFalse(any("passes 6313 on north_main" in p4.trains[c].reason for c in (688, 6313)))
+
+    def test_a_meet_ends_when_the_gap_grows_even_if_the_pass_was_not_seen(self) -> None:
+        occ, points = ALL_CLEAR, dict(CLOSED, T1=rw.DIVERGING)
+        p1 = rw.plan(TOPO, [beer(6313, "east_curve", "A"), freight(688, "north_bypass", "B")], occ, points, IR_CLEAR)
+        self.assertEqual(p1.yields_to(688), 6313)
+        passed = [rw.Train(6313, 3, "west_curve", "B", kind="beer"), rw.Train(688, 1, "north_bypass", "B", kind="freight")]
+        p2 = rw.plan(TOPO, passed, occ, points, IR_CLEAR, meets=p1.meets)
+        self.assertEqual(p2.yields_to(6313), 688)
+
+    def test_the_tie_break_does_not_flip_mid_meet(self) -> None:
+        trains = [beer(6313, "west_curve", "A"), beer(3176, "east_curve", "A")]
+        p1 = rw.plan(TOPO, trains, ALL_CLEAR, CLOSED, IR_CLEAR)
+        yielder = p1.meets[0].yielder
+        moved = [beer(6313, "south_bypass", "B"), beer(3176, "east_curve", "A")] if yielder == 6313 else trains
+        p2 = rw.plan(TOPO, moved, ALL_CLEAR, CLOSED, IR_CLEAR, meets=p1.meets)
+        self.assertEqual(p2.meets[0].yielder, yielder)
+
+    def test_a_yielder_switched_to_rules_off_in_debug_no_longer_gives_way(self) -> None:
+        first = [beer(6313, "west_curve", "A"), freight(688, "east_curve", "A")]
+        p1 = rw.plan(TOPO, first, ALL_CLEAR, self.T2_SET, IR_CLEAR)
+        off = [beer(6313, "west_curve", "A"), freight(688, "east_curve", "A", rules_enabled=False, debug=True)]
+        p2 = rw.plan(TOPO, off, ALL_CLEAR, self.T2_SET, IR_CLEAR, debug=True, meets=p1.meets)
+        self.assertEqual(p2.notices, ("6313 yields right of way to 688",))
+
+    def test_the_simulator_carries_meets(self) -> None:
+        snaps = self.run_sim([beer(6313, "south_main", "A"), freight(688, "east_curve", "A")], steps=3)
+        self.assertEqual([s.plan.meets[0].yielder for s in snaps], [688, 688, 688])
+
+
+class TypeNameTests(unittest.TestCase):
+    def test_types_show_as_kitt_link_shows_them(self) -> None:
+        from services.pi_services import link_locos as llo
+
+        for kind in ("beer", "freight", "passenger"):
+            self.assertEqual(rw.type_name(kind), llo.type_name(kind))
+        self.assertEqual(beer(6313, "west_curve", "A").label, "6313 (PRECIOUS CARGO)")
+        self.assertEqual(freight(688, "east_curve", "A").label, "688 (FREIGHT)")
 
 
 class PlannerIsPureTests(unittest.TestCase):

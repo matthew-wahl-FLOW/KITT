@@ -1,10 +1,15 @@
 # KITT Link Monitor
 
-A permanent, read-only window on the Pi. The top half is the layout's track plan (the same
-drawing as in the layout's README), recoloured live to show which blocks were last reported
-occupied, which way each turnout is set, and what each block-entrance signal would show. The bottom
-half shows the serial traffic between the Pi and the EX-CSB1 command station (left pane), and on
-the RFID side everything between the Pi, the Arduino Mega and the tag reader (right pane).
+A permanent, read-only window on the Pi. Its Monitor tab is in quarters. The top-left quarter is
+the layout's track plan (the same drawing as in the layout's README), recoloured live to show which
+blocks were last reported occupied and which way each turnout is set, with the locomotives in a
+panel at its side. The top-right quarter lists the blocks, turnouts and sensors. The bottom half
+shows the serial traffic between the Pi and the EX-CSB1 command station (left pane), and on the
+Mega side everything between the Pi, the Arduino Mega and the tag reader (right pane).
+
+Related documents: [throttle-design.md](throttle-design.md) (the Throttle window, throttle debug,
+HALT override), [commissioning.md](commissioning.md) (proving each sensor sits at its block),
+[sensor-pins.md](sensor-pins.md) (design only: reassigning sensor pins from admin mode).
 
 > **The Link Monitor is not a safety device.** It shows what was *last seen* on a link. That can
 > be stale, incomplete or missing entirely. **Never use this screen to decide that track power is
@@ -12,11 +17,12 @@ the RFID side everything between the Pi, the Arduino Mega and the tag reader (ri
 
 ## Tabs (graphical window)
 
-The graphical window (`--gui`) has seven tabs for everyone, and three **admin tabs** that are shown
+The graphical window (`--gui`) has eight tabs for everyone, and three **admin tabs** that are shown
 only in **admin mode** (see "Admin mode" below). The number keys switch between the tabs that are
-shown: `1` is the first, `0` the tenth. `--tab NAME` opens on one (`monitor`, `sensors`, `system`,
-`wiring`, `schedule`, `statistics`, `console`); an admin tab (`test`, `users`, `roster`) is refused,
-because admin mode is entered only on the Console tab.
+shown: `1` is the first, `0` the tenth and `-` the eleventh (Roster, in admin mode). `--tab NAME`
+opens on one (`monitor`, `sensors`, `system`, `wiring`, `schedule`, `statistics`, `orders`,
+`console`); an admin tab (`test`, `users`, `roster`) is refused, because admin mode is entered only on
+the Console tab.
 
 No tab can send anything to a board. Two controls reach *other programs* (never the CSB1): the
 Test & routes tab starts the supervised lap as its own program and can send it Ctrl-C, and the MUTE
@@ -28,12 +34,13 @@ was called Debug is now **Test & routes**.
 
 | Tab | What it shows |
 |---|---|
-| **Monitor** | The track plan and the two link panes, as described below. |
-| **Sensors** | One row per sensor: track power, each track's current and alerts, the loco on the PROG track, each block detector, the RFID reader, the Mega link and the turnout positions. Each row shows the status, the reading now, the last report and the value before that. Select a row for its details and the raw line. Sensors that are planned but not wired (lift, elevator, fridge, IR, load cell, detectors B2-B6) are listed grey as PLACEHOLDER. |
+| **Monitor** | In quarters: the track plan top left (always a quarter of the tab, whatever the window size) with the locomotives in a panel at its side that folds away; BLOCKS & TURNOUTS and SENSORS top right; the two link panes across the bottom half. See "Monitor tab" below. |
+| **Sensors** | Every sensor, grouped by type: track power and current, block detectors, RFID readers, turnout positions (one row each), IR sensors, the EX-RAIL sensors of the flashed sketch, the lift, elevator, fridge and load cell, and the board links. Click a group to open it (all start closed; **Expand all** / **Collapse all**). Each row shows the status, the reading now, the last report and the value before that. Select a row for its details, the board and pin it is wired to and what it serves. **Double-click** a sensor for "Where this sensor is used". Sensors that are planned but not wired are grey PLACEHOLDER rows. See "Where a sensor is used" below. |
 | **System** | A BMS-style drawing of the whole system: power supplies, e-stop, Pi, CSB1, Mega, sensors, track and outputs, with power (red) and logic (blue) links. Each device is coloured by what KITT LINK sees now: green OK, amber stale or not visible, red fault, grey no report yet. Click a device for its live facts, notes and connections. |
 | **Wiring (draft)** | The power and logic wiring drawings, with a wire number on each line and a wire schedule underneath (pins, voltage, wire colour). |
-| **Schedule** | Every timed or automatic job and the train it drives: the timed lap test (run times, next run, last run, whether `lap_scheduler serve` is running and in which mode), the supervised lap (its log), the PROG track reader, the CSB1's own EX-RAIL routes and automations from the flashed sketch, and the beer delivery (PLACEHOLDER until it is built). Select a row for details. |
-| **Statistics** | Total beers, total volume, delivery distance and deliveries, the weekly and all-time leaderboards, deliveries per train, and the test laps run. **Order beer**: a name box (it completes saved names), 1 to 24 beers and an Order button. See "Order beer". |
+| **Schedule** | Every timed or automatic job and the train it drives: the timed lap test (run times, next run, last run, whether `lap_scheduler serve` is running and in which mode), the supervised lap (its log), the PROG track reader, the CSB1's own EX-RAIL routes and automations from the flashed sketch, and the beer delivery (PLACEHOLDER until it is built). Click a job to open its side panel with the written description (while it is open, the table hides When, Next and Last run, which the panel shows); **Show code** in it shows the job's EX-RAIL code, read-only. See "Schedule: a job's code" below. |
+| **Statistics** | Total beers, total volume, delivery distance and deliveries, the weekly and all-time leaderboards (every saved user, 0 too), deliveries per train, and the test laps run. An **Order beer… (Orders tab)** button opens the Orders tab. |
+| **Orders** | **Order beer** (a name box that completes saved names, 1 to 24 beers, Order), the fridge line, the big-order question when it applies, and the live beer queue: place, name, beers ordered, delivered and outstanding, state, train, and a **Cancel…** button per open order. See "Orders tab". |
 | **Console** | A few KITT commands (`help`, `status`, `locos`, `users`, `order`, `stats`, `whoami`, `clear`). It is not a shell. Admin mode is entered here. See "Console" and "Admin mode". |
 
 Admin tabs, shown only in admin mode:
@@ -41,8 +48,8 @@ Admin tabs, shown only in admin mode:
 | Tab | What it shows |
 |---|---|
 | **Test & routes** | Every route and automation under a descriptive name, the last route run, ★ quick-access pins; the supervised test lap in a terminal on the tab with a STOP LAP button; and a live readout of the CSB1 link, the Mega link and every sensor. |
-| **Users & totals** | Every user with this week's and all-time beers; rename, delete, correct a total (with a reason); the backups with **Backup now** and **Restore selected…**; the newest admin changes. |
-| **Roster** | The four locos: picture, ID, name, model, train type, priority and history. An admin can change a loco's train type. |
+| **Users & totals** | **Add user…** at the top; every user with this week's and all-time beers; select a user, then **Edit <name>** to rename, delete or correct a total (with a reason); the backups with **Backup now** and **Restore selected…**; the newest admin changes. |
+| **Roster** | The four locos: picture, ID, name, model, road, TYPE and priority; click one for its history and the write-ups. The same view as the read-only Roster window, plus the edit controls: a loco's train type, its own priority, and the priority of each type. |
 
 The System and Wiring tabs both draw `hardware/wiring/kitt-system.toml`. **It is a draft.** Items
 taken from KITT's firmware and BOM notes are drawn solid, but they have not been checked against
@@ -56,6 +63,80 @@ python3 -m services.pi_services.link_system --write
 `services/pi_services/link_sensors.py` keeps each sensor's newest and previous readings, and
 `services/pi_services/link_system.py` loads and draws the system file. Neither opens a device.
 
+### Monitor tab
+
+- **Top left, LAYOUT:** the track plan, with the colour key in one short line under it. The tab is a
+  grid of equal rows and columns, so the plan keeps the top-left quarter as the window is resized.
+  At its right side, **LOCOMOTIVES** lists each active loco in three short lines (ID and model; train
+  type, priority, speed and direction; who controls it, where it is and when it was last reported).
+  The bar with the vertical word LOCOMOTIVES folds the panel away and brings it back. Click, double-click
+  and Esc work as before (see "Locomotives, and the path ahead").
+- **On the plan:** after each block's name, where its occupancy comes from: `[S]` sensor, `[L]` logic,
+  `[S+L]` both, `[?]` UNKNOWN (amber hatching); a key line under the plan explains them, and a line
+  "Occupancy unknown in N blocks" warns when any block is UNKNOWN. **Click a train's ID** on the plan
+  for its info card, with **View entire roster** (see "Locomotives, and the path ahead").
+- **HALT banner:** when the occupancy engine halts KITT, a red banner under the header gives the
+  reason. Its **Acknowledge halt** button is shown only in admin mode. See "Occupancy and the HALT
+  banner".
+- **Top right:** BLOCKS & TURNOUTS (each block's state and age, the PROG track, the turnouts, whether
+  the CSB1's replies are live), and **SENSORS**: every sensor with its status and reading. **Click** a
+  sensor for a small popover: what it is, the board and pin it is wired to, the block or turnout it
+  serves, its reading now and the one before, whether it is a placeholder, and how many files name it.
+  **Double-click** opens it on the Sensors tab, selected and scrolled to, with only that sensor listed
+  and a bar "Showing sensor X · Show all" to list them all again. The popover waits the desktop's
+  double-click time, so a double click does not flash it.
+- **Bottom half:** the CSB1 pane and the ARDUINO MEGA pane (its sensor link: BD20, RFID and,
+  later, the lift, elevator, fridge and IR sensors).
+
+### Where a sensor is used
+
+Double-click a sensor on the Sensors tab. The window "Where this sensor is used" lists every file
+line that names it, in four groups, each with a button:
+
+| Group | Files | Button |
+|---|---|---|
+| Wiring diagram | `hardware/wiring/kitt-system.toml`: the device and its connections | **Go to Wiring**: the Wiring tab with the device outlined in blue, its wires bold in the table, and a bar "Showing <device> · Show all" |
+| Logic | the layout folder's `block_signals.toml`, `map.toml`, `automation.toml`, `diagram.toml` and `occupancy.toml` (when it exists), and the IR foul check rule in `throttle_modes.py` | **Open file**: the file, read-only, with the line marked |
+| Routes and EX-RAIL | `kitt/routes/routes.toml`, the flashed sketch `kitt/ex-csb1/myAutomation.ino` and the oval's candidate sketch | flashed sketch and routes.toml: **Go to Schedule**, the job's side panel with its code shown and the line marked; candidate sketch: **Open file** |
+| Firmware pins | the pin constants in `firmware/*/` (pseudocode, not flashed) | **Open file** |
+
+The index is built once at start by `services/pi_services/link_xref.py`, from the files on disk. A
+configuration line names a sensor when it holds the sensor's id (`occ:B1`, `turnout:T1`), its block
+(`west_curve`), its Mega channel (`B1`) or its turnout (`T1`); comments are skipped. Another layout
+file is added by naming it in `LOGIC_FILES` in that module. A file that cannot be read is listed as
+a problem on the Sensors tab and never stops KITT LINK. Nothing in this window can change a file or
+a board.
+
+The layout's `occupancy.toml` also names sensors of its own: the RFID readers of the direction
+pairs (`rfid:RFID-A`, `rfid:RFID-B`), the turnout foul IR sensors (`ir:IR-T1` ...) and the bypass
+siding IR sensors (`ir:IR-SB-E` ...). They are listed on the Sensors tab (RFID and IR groups) as grey
+PLACEHOLDER rows until they are fitted, and their where-used window shows the occupancy.toml lines
+that name them (and, for a foul IR sensor, the IR foul check rule in `throttle_modes.py`).
+
+Two things to know:
+
+- The flashed sketch belongs to a different track plan (main loop, staging siding, delivery spur).
+  Its `SENSOR_LOOP_EXIT`, `SENSOR_STAGING_EXIT` and `SENSOR_DELIVERY_EXIT` (VPIN 40, 41, 42) are listed
+  as EX-RAIL sensors, PLACEHOLDER until the CSB1 reports them (`<Q n>` / `<q n>`). Its turnouts 1
+  and 2 are CSB1 turnout ids 1 and 2, the ids the oval's T1 and T2 use, so they are listed under T1 and
+  T2 with the note "flashed sketch".
+- How pins could later be reassigned from admin mode is a design only:
+  [sensor-pins.md](sensor-pins.md).
+
+### Schedule: a job's code
+
+Click a job: a panel opens at the right with its written description (close it with **Close ✕**).
+Under the job's name, **Show code** shows the code behind it, read-only, in a monospace font
+(JetBrains Mono when it is installed, else DejaVu Sans Mono):
+
+- an EX-RAIL route or automation: its lines in the flashed sketch, the SEQUENCE it starts with
+  `SENDLOCO`, and its entry in `kitt/routes/routes.toml`;
+- the lap test (timed or supervised): ROUTE 101 and SEQUENCE 201;
+- the PROG track reader and the beer delivery have no EX-RAIL code, and say so.
+
+Sensor and turnout ids in the code (`SENSOR_LOOP_EXIT`, `CLOSE(1)`) are underlined: click one to open
+that sensor on the Sensors tab. Changing the code means reflashing the CSB1; KITT LINK never does that.
+
 ### Console
 
 The Console tab runs a few KITT commands. Type `help` for the list:
@@ -66,7 +147,7 @@ The Console tab runs a few KITT commands. Type `help` for the list:
 | `status` | what KITT LINK sees now: link status, track power (last seen), active locos, whether a lap runs, admin mode |
 | `locos` | the roster: ID, name, model, train type and priority |
 | `users` | the saved names for beer orders |
-| `order <qty> <name>` | orders beer for a saved name. A name that is not saved gets "Did you mean …?" and is added only after `yes` |
+| `order <qty> <name>` | orders beer for a saved name, with the same fridge rules as the Orders tab. A name that is not saved gets "Did you mean …?" and is added only after `yes`; a partial order, or 1 beer when nothing is free, also needs `yes` |
 | `stats` | the beer total, the top of both leaderboards and the test laps |
 | `whoami` | the Pi user KITT LINK runs as |
 | `clear` | clears the Console |
@@ -74,6 +155,18 @@ The Console tab runs a few KITT commands. Type `help` for the list:
 
 **It is not a shell.** Nothing typed there is passed to the Pi's shell or to any program. The
 Up and Down keys bring back earlier commands (never a password).
+
+**Look (2026-12-11).** A dark terminal in PyCharm's Darcula colours: background `#2B2B2B`, text
+`#A9B7C6`, prompt and keywords `#CC7832`, strings and "ok" `#6A8759`, numbers `#6897BB`, notes
+`#808080`, errors `#FF6B68`. The font is JetBrains Mono (PyCharm's default) when fontconfig has it
+(`fc-list | grep -i jetbrains`; package `fonts-jetbrains-mono`), otherwise DejaVu Sans Mono. The
+output is formatted like PyCharm's Markdown view: `# heading` is bold and coloured, `**bold**`,
+`` `code` `` spans are tinted, `- ` lines are bullets and `> ` lines are dimmed notes; the markers
+themselves are not shown. Errors are red; a successful order is green; the lines that say admin
+mode is on or off (after `sudo`, `exit` or the Leave button) are bold purple `#9876AA`, the admin
+banner's colour. What you type
+is shown exactly as typed. The formatting is worked out in
+`link_admin.console_spans` (no GTK; tested) and drawn with text tags.
 
 ### Admin mode
 
@@ -100,7 +193,9 @@ Users & totals, Roster).
   changed and the tab says so. Delete and Restore check again after their question is answered, so a
   question left open past the re-lock changes nothing.
 - **Logged or not done:** if the audit line for an admin change cannot be written (disk full, file
-  not writable), the change is undone and the tab says nothing was changed.
+  not writable), the change is undone and the tab says nothing was changed. **Acknowledge halt** and
+  the Orders tab's **Put back in queue…** write their audit line first: if it cannot be written,
+  nothing is done (the HALT stays latched; the order stays released).
 - **Logged:** entering, a refused or wrong password, leaving, and every admin change go to
   `services/data/admin_audit.jsonl` (who, when, what; for edits the before and after).
 - **One exception to hiding:** while a supervised lap runs, the Test & routes tab stays shown even
@@ -110,8 +205,13 @@ Users & totals, Roster).
   lap's terminal takes no typing, and Ctrl-C in it does what STOP LAP does.
 - A user who is not in the `sudo` group is told so; no password is asked.
 
-The Throttle window is a separate program with its own password for debug mode; admin mode does not
-change that.
+**Throttle debug opens only from admin mode (2026-12-11).** Double-clicking a loco while admin mode
+is on opens the Throttle window with proof of admin mode (a random token in its environment, checked
+against a 0600 file in `$XDG_RUNTIME_DIR`; no password is passed). Its DEBUG mode then needs only
+typed CONFIRM. Leaving admin mode, or the idle re-lock, ends throttle debug within 2 s: the locos
+driven there are stopped and the window drops to full control. Opened outside admin mode, DEBUG is
+greyed. Full control still asks for the Pi login password. Details: `docs/throttle-design.md`,
+"Throttle debug and admin mode".
 
 ### Test & routes tab
 
@@ -169,9 +269,13 @@ is its own program and owns the CSB1 port; KITT LINK never writes to the CSB1.
   stops the lap first and quits when the lap has ended (at most 30 s). A second signal quits at once.
 - The lap keeps its log and the MUTE setting in KITT LINK's `--data-dir` (by default
   `services/data`, the same files as from a terminal).
-- The terminal widget needs `gir1.2-vte-2.91` (`sudo apt install gir1.2-vte-2.91`, once). Without
-  it, the button opens the lap in an `lxterminal` window instead, with the same behaviour. That
-  window stays open after the lap ends so its last lines can be read.
+- The lap runs in a terminal on the tab (the Vte widget, `gir1.2-vte-2.91`, installed on the Pi
+  2026-12-11), in the Console's Darcula colours and font. Before a lap starts it says where the lap
+  will appear; nothing runs in it until you press the button. If the widget is ever missing, the
+  button opens the lap in an `lxterminal` window instead, with the same behaviour, and that window
+  stays open after the lap ends so its last lines can be read. To check which one KITT LINK will
+  use: `python3 -c "import gi; gi.require_version('Vte','2.91'); from gi.repository import Vte"`
+  (no error: the terminal on the tab).
 
 **Live readout (bottom right).** The CSB1 link, the Mega link and every sensor, updating as on the
 Monitor and Sensors tabs.
@@ -215,7 +319,8 @@ it says so.
 - **Beers and leaderboards:** three sources added up per person by `kitt_users.py`, on the
   Statistics tab and the Users & totals tab alike:
   - KITT LINK orders in the order database `services/data/orders.db`: each counts its
-    `metadata.beers`; cancelled orders do not count;
+    `metadata.beers`; a cancelled order counts only the beers it delivered before it was cancelled
+    (`metadata.delivered_beers`, written by the beer queue);
   - the web app's beers, from its leaderboards `webapp/backend/data/leaderboard_all_time.json` and
     (this week) `leaderboard_weekly.json`. The web app's `/order` does not store how many beers were
     ordered, so its orders in `orders.db` add no beers (that would count each one as 1); they are
@@ -239,25 +344,79 @@ it says so.
 `--data-dir` and `--webapp-data` point the two tabs at other folders (for example to try them with
 sample files).
 
-### Order beer
+### Orders tab
 
-On the Statistics tab, for everyone (no admin mode needed):
+For everyone (no admin mode needed). It holds the Order beer box (it used to be on the Statistics
+tab, which now has a button that opens this tab), the fridge line, the big-order question and the
+live beer queue. The queue's rules are in `services/pi_services/beer_orders.py`; the Console's
+`order` command uses the same rules.
+
+**Order beer**
 
 1. Type a name. The box completes saved names (a name, or any word in it, that starts with what you
    typed).
-2. Pick the number of beers (1 to 24) and press **Order** (or Enter).
-3. A saved name is ordered for at once. A name that is not saved shows "No saved name …", buttons
-   with similar saved names ("Did you mean …?", from `difflib`), and **Add <name>**, which saves the
-   new name and then places the order.
+2. Pick the number of beers (1 to 24 per order) and press **Order** (or Enter).
+3. A saved name (any capitals) is ordered for at once. A name that is not saved shows "No saved name
+   …", buttons with similar saved names ("Did you mean …?", from `difflib`), and **Add <name>…**.
+4. **Add** opens a text box with the name as typed, so a last name can be added or the spelling
+   fixed, and **Save and order**. The name is saved with the capitals as typed (spaces trimmed). If it
+   matches a saved name when capitals are ignored, it is not added: the tab says "<name> is already
+   saved as <Saved>. Assign the order to <Saved>?" **Yes** orders for the saved name; **No** goes back
+   to the text box.
 
-The result line says what happened, and the tiles and leaderboards update. The order is recorded
-through the order service (`services/data/orders.db`) with `by` set to `KITT LINK Statistics tab
-(<Pi user>)`. The Console's `order` command does the same.
+The order is recorded through the order service (`services/data/orders.db`) with `by` set to
+`KITT LINK Orders tab (<Pi user>)`, then put at the back of the queue.
+
+**Fridge rules.** Until the fridge sensors are set up and commissioned, the fridge line says
+"fridge level unknown: fridge sensors not set up yet" and orders are accepted with no stock limit
+(the order's note says "fridge level unknown"). Once the stock is known:
+
+- beers free = beers in the fridge − beers still to deliver on open orders;
+- if nothing is free, a new order may queue only **1** beer (a dialog offers "Order 1 beer");
+- if some are free but fewer than asked, a dialog offers a **partial order**: what is free now and
+  the rest when the fridge is restocked (or order only what is free);
+- a partial restock delivers what it can; an order the fridge runs out on waits for a restock, and
+  its beer train goes to the parking siding (PLACEHOLDER: not defined yet) and may be driven.
+
+**Big-order question.** When the order being served needs more beer than the fridge holds and orders
+are queued behind it that the stock could serve in full, a box asks whether to pause it after what
+it has, serve the orders behind it (as many as the stock allows, in queue order) and then resume it.
+Delivery never waits for the answer: until someone answers, orders are served first come, first
+served. The box goes away once it no longer applies. The answer is logged.
+
+**Live queue.** One row per open order, in the order they will be served: place, name, beers
+ordered, delivered and outstanding, state, train and a note. States: queued, in progress,
+dispensing, waiting for restock, partially delivered (paused for the big-order plan), cancel pending,
+released mid-order (needs attention). Delivery is not built yet, so orders show "queued: delivery
+not built yet". The newest delivered or cancelled orders are listed underneath.
+
+- **Cancel…** (asks first) cancels at once, unless a beer is being dispensed for that order: then
+  the order is "cancel pending", the dispense finishes, then it is cancelled and the beer train
+  released. A cancelled order still counts the beers it delivered.
+- **Beer trains:** the locos with train type beer on the roster (6313 and 3176). An order is served
+  by one that nobody is driving; if one is driven by a person the other fills the order; if both
+  are, the order waits. One order is served at a time (one fridge, one elevator).
+- **Released mid-order:** throttle debug may take a beer train off its order (the Throttle window's
+  **Release train from its order**, with a warning and typed CONFIRM; see `docs/throttle-design.md`). The order then shows in red, "check for beer on the train / in the elevator". In
+  admin mode, **Put back in queue…** returns it to its place once the train and the elevator were
+  checked (an admin change: it goes in the admin audit and counts as admin activity); or cancel it.
+  An order that was being cancelled (cancel pending) when its train was released is cancelled
+  instead, never put back; RECENTLY FINISHED shows its check-the-train warning in red.
+
+Files (on the Pi, not in git): `services/data/beer_queue.json` (the queue, the fridge state and the
+big-order answer, keyed by order id, written whole or not at all) and
+`services/data/beer_queue_log.jsonl` (one line per change: when, who, the order, before and after;
+a change whose line cannot be written is undone). Each order's status is also kept in `orders.db`
+(requested, in_progress, delivered, cancelled, with `delivered_beers`). Orders placed before the queue
+existed, and web app orders, are not in the queue.
 
 ### Users & totals tab
 
-An admin tab. The left side lists every user with this week's beers, all-time beers, beers on
-KITT LINK orders and on the web app's leaderboard, and corrections. Select a user to:
+An admin tab. **Add user…** at the top saves a new name (a dialog; capitals kept as typed; a name
+already saved in other capitals is refused with its saved spelling; logged). The left side lists every
+user with this week's beers, all-time beers, beers on KITT LINK orders and on the web app's
+leaderboard, and corrections. Selecting a user shows only **Edit <name>**; the controls below appear
+after it is clicked, and hide again when another name is selected or **Done** is clicked:
 
 - **Rename** them. Orders under the old name still count for them.
 - **Delete** them (asks first). They leave the name box and the leaderboards; their orders are kept
@@ -273,10 +432,29 @@ pre-restore backup, then restores. Below that are the newest admin changes from 
 
 ### Roster tab
 
-An admin tab. One row per loco in `kitt/locos/roster.toml`: picture, ID, name, model, train type,
-priority and a one-line history. Select a loco to see its full history (owner, serial number,
-built, built as, later numbers, notes, decoder and the source). Pick a train type and press
-**Change type** to change it (see "Train types and right of way").
+An admin tab. It is the same roster view as the read-only **Roster window** (see "Locomotives, and
+the path ahead"), with edit controls added; everything the window shows is shown here too.
+
+- **Table:** one row per loco in `kitt/locos/roster.toml`: picture, ID, name, model, road, TYPE
+  and priority. There is no history column. Types are shown in capitals: the beer type is
+  **PRECIOUS CARGO** (its key in the files stays `beer`), then **FREIGHT**, **PASSENGER** and
+  **NO TYPE**. Priority is shown as `1 (highest)`, `2`, `3 (lowest)`, with the key
+  "Priority: 1 is highest". A `*` marks a type or a priority changed in admin mode.
+- **Side panel:** click a loco to see its picture (with a note when the picture is not confirmed),
+  marks, model, road, type, priority and where it comes from, owner, serial number, built, built
+  as, later numbers, decoder and notes. The **source** of these facts (a web address) is shown only
+  in admin mode, here, in the loco table's tooltip and on the info card.
+- **Write-ups:** the road, model, owner and built-as entries are links. Each opens a short
+  paragraph under the history: what that railway, leasing fleet or locomotive type is, what trains
+  it typically pulled and where it ran. They come from `kitt/locos/writeups.toml`. All of them are
+  drafts for now, shown with the marker **Draft: for review** and the facts still to check; the
+  owner marks one `status = "reviewed"` once checked. A value with no write-up (for example BN 7124)
+  is plain text.
+- **Edit controls (admin mode):** **TYPE** with **Change type**; **Own priority** with **Set
+  priority** (`none: follow its type`, or 1 to 3); and **Priority of each type** with **Save type
+  priorities**. Each change is checked again for admin mode, kept in
+  `services/data/roster_overrides.json` and logged (see "Train types and right of way"). In a
+  `--snapshot-admin` picture they are shown but cannot be used.
 
 ### Users, orders and backups
 
@@ -285,16 +463,17 @@ up. Both only read and write files in `services/data` on the Pi; none of these f
 
 - **Users:** `services/data/kitt_users.json`. If it does not exist, it starts from the web app's staff
   list (`webapp/backend/data/staff_roster.json`). Names are trimmed, extra spaces are removed, and
-  capitals do not make a different name. A rename keeps the old name with the time it changed, so
-  older orders still count for the same person. A deleted user is hidden from the name box and the
-  leaderboards; their orders are kept and still count in the grand total.
+  capitals do not make a different name; a new name is saved with the capitals as typed. A rename
+  keeps the old name with the time it changed, so older orders still count for the same person. A
+  deleted user is hidden from the name box and the leaderboards; their orders are kept and still count
+  in the grand total. The leaderboards list every saved user, those with 0 beers too.
 - **Orders:** recorded through the order service (`services/data/orders.db`) with the person's saved
   name and `{"beers": n, "source": "KITT LINK", "by": ...}`. 1 to 24 beers. A name that is not saved
-  is refused; add it first.
+  is refused; add it first. KITT LINK's orders then go through the beer queue (see "Orders tab").
 - **Corrections:** an admin change to a total is saved as a correction in
   `services/data/kitt_adjustments.jsonl` (amount, reason, who, when). Orders are never changed.
-- **Audit log:** every admin change (rename, delete, correction, bringing back a deleted name,
-  restore) is added to `services/data/admin_audit.jsonl` with who, when, before and after.
+- **Audit log:** every admin change (adding a user on Users & totals, rename, delete, correction,
+  bringing back a deleted name, restore) is added to `services/data/admin_audit.jsonl` with who, when, before and after.
 - **Backups:** `services/data/backups/YYYY-MM-DD/`, at most one per day, kept 30 days. KITT LINK makes
   it by itself at start and then once a day while it runs, in the background; a failure is shown on
   the Users & totals tab and tried again an hour later, and never stops KITT LINK. **Backup now** adds
@@ -353,7 +532,7 @@ kernel copy of the CSB1's USB traffic, which needs no change to any program that
   has the port open*) and the old value dimmed as *was OFF 2 h ago*. A value from before watching
   began reads **NOT REPORTED YET** until the CSB1 says it again (it does on every power change and
   whenever a program asks for status).
-- **Track diagram** (top half): see [Track diagram](#track-diagram).
+- **Track diagram** (top-left quarter): see [Track diagram](#track-diagram).
 - **Two panes** (bottom half): every tapped line with a millisecond timestamp and its meaning.
   - cyan `→` Pi to board, green `←` board to Pi
   - red `✖` a command the transport refused (nothing was written)
@@ -420,8 +599,47 @@ What it shows, from what the boards said (never from what the Pi sent):
 | `TAG <hex>` from the reader | train name beside the reader block's label | name in the block list |
 | (computed) | each **signal lamp** red, yellow or green | not shown |
 
-Beside the plan the window lists every block's state and age, every turnout's state, the signal
-count by colour, where the reader is, and a colour key.
+Under the plan is a colour key. In the quarter to the right, BLOCKS & TURNOUTS lists every block's
+state and age, every turnout's state and where the reader is.
+
+### Occupancy and the HALT banner (occupancy engine)
+
+KITT LINK feeds the occupancy engine (`services/pi_services/occupancy.py`, through
+`link_occupancy.py`) with the same tapped lines: detector reports, RFID tags, the locos' speeds and
+directions, and the turnouts as reported (a turnout shown *closed (assumed)* counts as UNKNOWN). Its
+settings are in the layout folder's `occupancy.toml`: which blocks have a detector and whether each
+is commissioned ([commissioning.md](commissioning.md)), the RFID readers and direction pairs,
+reversing sections, the IR sensors (placeholders), the beer trains' parking siding (not defined yet)
+and the bypass speed limit. CW and CCW are as seen on the track plan from above: CW runs west to east
+along the north side.
+
+The engine never guesses. A train that leaves a detected block is somewhere up to the next detector,
+and every block it may be in is OCCUPIED; a turnout or direction that is not known counts both ways.
+A block is CLEAR only when a commissioned detector says so, or when an admin checked it by eye and
+no train can have reached it since. On the plan:
+
+| Mark | Meaning |
+|---|---|
+| `[S]` after the block's name | its state comes from a detector |
+| `[L]`, block red and dashed | logic says a train may be there (its span), no detector shows it |
+| `[S+L]` | a detector and logic agree |
+| `[?]`, amber hatching | occupancy UNKNOWN: by hand only, with a warning; nothing automatic may use it |
+
+Under the plan: "Occupancy unknown in N blocks" and the engine's other warnings (an unidentified
+train, a detector that is not commissioned).
+
+**HALT.** A detector reporting a train where no train can be (or where a train's route says no train
+should be), a direction pair reading a train going the other way, or a loco read in two places
+latches a HALT: a red banner under the header on every tab, with the reason. The would-be action is
+"stop every loco" (`<!>`); track power stays on. Only an admin clears it: in admin mode the banner
+has an **Acknowledge halt** button (logged in the admin audit before the latch is cleared; if the
+audit line cannot be written, the halt stays). The blocks behind it stay occupied
+until their detectors read clear. Throttle debug may override a halt for the locos it drives, with
+CONFIRM. Lines reloaded from the log when KITT LINK starts never halt.
+
+The latch is kept in `services/data/occupancy_halt.json`, so restarting KITT LINK does not forget it,
+and the newest report in `services/data/occupancy_report.json` for the Throttle window. Neither file
+is written in `--demo`, `--replay` or a `--snapshot`.
 
 ### Locomotives, and the path ahead
 
@@ -430,10 +648,11 @@ Trains run both ways round the oval, so KITT LINK draws **no signal lamps** on i
 still marks where the real block-entrance lamps will stand (`data-signal`), for the README and the
 block signal controller.
 
-Under the plan, **LOCOMOTIVES** lists every loco the CSB1 has reported or been told about in the
+Beside the plan, **LOCOMOTIVES** lists every loco the CSB1 has reported or been told about in the
 last 30 minutes, with:
 - its picture, from `kitt/locos/roster.toml`;
-- its train type and priority (`beer train · 1`); point at the row to see its model and history;
+- its TYPE and priority (`PRECIOUS CARGO · 1 (highest)`); point at the row to see its model and
+  history (the source only in admin mode);
 - speed and direction, from the CSB1's `<l …>` reports;
 - the automated route driving it: a `</ START n>` of a route that sends that loco out, in the flashed
   sketch. It ends at `</ KILL ALL>`, an e-stop, power off, a CSB1 restart or the lap's length plus 20 s;
@@ -460,29 +679,52 @@ from the block the loco was last seen in before. Until that is known, both ways 
 under the table says the same in words. **Double-click** a loco to control it (the Throttle
 window). **Esc** clears the pick.
 
+**Click a train on the plan** (its ID) for its **info card**, beside it over the plan: ID, name,
+TYPE, priority, model, road, where it is and its speed, with the key "Priority: 1 is highest" (and,
+in admin mode only, the source of its history). The click also picks the loco as above. **View
+entire roster** on the card, or above the loco table, opens the **Roster window**: the same roster
+view as the Roster tab (table, side panel, write-ups), for everyone and view only. Click elsewhere
+on the plan, the card's **×**, or **Esc** to close the card.
+
 `kitt/locos/roster.toml` lists KITT's four locos. For each it can give a name, a train type, a
-model, a road, a picture, an RFID tag and the prototype's history.
+model, a road, a picture (and a note on what the picture does not confirm), an RFID tag and the
+prototype's history.
 
 | Loco | Train | Model | Picture |
 |---|---|---|---|
-| 6313 | Kokanee beer train 1 | not known yet | none |
+| EMDX 6313 | Kokanee beer train 1 | EMD SD40-2 | `sd40-2-emdx-6313.svg` (livery not confirmed) |
 | CEFX 3176 | Kokanee beer train 2 | EMD SD40-2 | `sd40-2-cefx-3176.svg` |
 | BC Rail 645 | freight | MLW M420W | `m420w-bcr-645.svg` |
 | BC Rail 688 | freight | MLW M420B (cabless booster) | `m420b-bcr-688.svg` |
 
 The pictures are original side-view drawings (not copies of photos), nose to the right. Replace one
-by changing `picture`.
+by changing `picture`. 6313's drawing is the SD40-2 drawing of 3176 in an EMDX-style dark blue with
+white "EMDX 6313" lettering; the owner has not confirmed the model's actual livery, and the Roster
+says so under the picture (`picture_note`).
 
-**Train types and right of way.** `type` is `beer`, `freight` or `passenger`. It sets the loco's
-priority: beer 1 (highest), freight 2, passenger 3; a loco with no type comes last (9). An admin can
-change a type in the Roster tab (admin mode). The change is kept on the Pi in `services/data/roster_overrides.json`
-(not in git), wins over `roster.toml`, and is logged to `services/data/admin_audit.jsonl` with who,
-when, before and after. Setting a loco back to its `roster.toml` type removes the change.
+**Train types and right of way.** `type` is `beer`, `freight` or `passenger`; KITT LINK shows them
+as PRECIOUS CARGO, FREIGHT and PASSENGER (NO TYPE for none). The type sets the loco's priority, by
+default PRECIOUS CARGO 1 (highest), FREIGHT 2, PASSENGER 3 (lowest); a loco with no type comes last.
+In admin mode the Roster tab can change:
 
-**History.** `[locos.history]` holds the owner, serial number, build date, the number it was built
-as, later numbers, notes and the source (the rrpicturearchives.net roster page for 3176, 645 and
-688). `link_locos.history_lines()` gives it as text: on the Roster tab and as the loco table's
-tooltip. 6313's model and history are not known yet.
+- a loco's **type**;
+- the **priority of each type** (1 to 3); setting a type back to its default removes the change;
+- a loco's **own priority** (1 to 3), which wins over its type's; `none: follow its type` removes it.
+
+Each change is kept on the Pi in `services/data/roster_overrides.json` (not in git; sections
+`types`, `type_priority` and `loco_priority`, written whole and atomically), wins over
+`roster.toml`, and is logged to `services/data/admin_audit.jsonl` with who, when, before and after.
+If the audit line cannot be written, the change is undone. A priority change applies to the **next**
+right-of-way decision: a meet already being resolved keeps its decision until both trains are
+clear, and no turnout is thrown because of the change (`right_of_way.py`, `Plan.meets`). The Throttle
+window takes each loco's priority from the roster with these changes and reads them again within
+2 s of a change.
+
+**History.** `[locos.history]` holds the marks, owner, serial number, build date, the number it was
+built as, later numbers, notes, decoder and the source (the rrpicturearchives.net roster page for
+each loco; for 6313 https://www.rrpicturearchives.net/locomotives/emdx-6313/45012).
+`link_locos.history_lines()` gives it as text: in the roster views' side panel and as the loco
+table's tooltip. The source is shown only in admin mode.
 
 ### Programming track
 
@@ -667,11 +909,28 @@ Other options:
 `--snapshot-admin` (only with `--snapshot`) draws it as in admin mode so the admin tabs can be
 checked; it never turns admin mode on, and nothing can be changed. `--console-input LINE`
 (repeatable, only with `--snapshot`) types Console commands before the picture; `sudo` is never
-run there. For example:
+run there. `--pick-sensor KEY` (Monitor tab: the sensor's popover, saved as `<snapshot>-popover.png`;
+Sensors tab: the sensor selected and its group open), `--focus-sensor KEY` (the Sensors tab showing only
+that sensor), `--where-used` (with a picked sensor: its "Where this sensor is used" window, saved as
+`<snapshot>-where-used.png`), `--go-ref N` (then its Go button number N, counting from 0), `--pick-job KEY`
+and `--show-code` (the Schedule tab's side panel and its code) are honoured only with `--snapshot`.
+`--pick-user NAME` (with `--snapshot`) selects a user on the Users & totals tab, and `--edit-user`
+also opens its edit controls (drawn only). For example:
 
 ```bash
 python3 -m services.pi_services.link_monitor --gui --demo --duration 4 --data-dir /tmp/kitt-sample \
     --tab users --snapshot-admin --snapshot /tmp/users.png
+```
+
+For the roster views, also only with `--snapshot`: `--card-loco N` shows loco N's info card on the
+Monitor tab, as if its ID were clicked (the demo reaches 6313 sooner with `--demo-speed 3`);
+`--roster-window` saves the read-only Roster window instead of the main window; `--pick-roster N`
+picks loco N in the roster views; `--writeup KEY` opens that write-up (a `key` in
+`kitt/locos/writeups.toml`). For example:
+
+```bash
+python3 -m services.pi_services.link_monitor --gui --demo --duration 4 --data-dir /tmp/kitt-sample \
+    --roster-window --pick-roster 6313 --writeup emdx --snapshot /tmp/roster.png
 ```
 
 Live events are appended to `services/data/link_monitor.jsonl` (gitignored, rotated to `.1` at
@@ -698,7 +957,7 @@ cp deploy/link-monitor/kitt-link-monitor.desktop ~/.local/share/applications/
 It runs `deploy/link-monitor/run-link-monitor.sh`. The `.desktop` file names the repo at
 `/home/flowtrain/KITT`; edit the `Exec=` path if the checkout is somewhere else. Notes:
 
-- The window opens at 1800 x 1000 and can be resized; the plan scales to fit the top half.
+- The window opens at 1800 x 1000 and can be resized; the plan scales to fit the top-left quarter.
 - The `.desktop` file keeps the old terminal window as a commented-out `Exec=` line. For that one,
   `lxterminal --no-remote` is needed (without it a second `lxterminal` hands its window to the first
   process and exits at once), and `--geometry=132x40` fits the large text drawing.
@@ -754,15 +1013,34 @@ or a display, as on CI). `tests/unit/test_link_signals.py` checks the signal rul
 occupancy, turnout and train-label rules, and that the window puts the diagram above the panes at
 80 x 24, 132 x 40 and 180 x 50. `tests/unit/test_link_monitor.py` checks that the transports behave identically with no tap, a
 broken tap and a real tap; the decoder case table; a static check that `link_monitor`,
-`link_decode`, `link_tap`, `link_layout`, `link_plan`, `link_signals`, `link_usbmon` and `link_monitor_gui` never open `/dev/tty*` or import a write path; and that the viewer runs
+`link_decode`, `link_tap`, `link_layout`, `link_plan`, `link_signals`, `link_usbmon`, `link_xref` and `link_monitor_gui` never open `/dev/tty*` or import a write path; and that the viewer runs
 headless in `--demo` and live from the socket. No test opens a real serial device (the transport
 tests use an `os.openpty()` pair, as `test_dispatch.py` does).
+
+`tests/unit/test_link_xref.py` covers the where-used index: every Sensors tab row has an entry and a
+group, each reference points at its own line, comments are skipped, `occupancy.toml` is read when it is
+there, Go targets are real devices and Schedule jobs, the code behind a job and its clickable ids, the
+`<Q n>` / `<q n>` readings, one row per turnout, and the Monitor, Sensors and Schedule text helpers.
 
 `tests/unit/test_link_admin.py` covers which tabs are shown (admin tabs only in admin mode, Test &
 routes also while a lap runs), the number keys, the `--tab` rule, ordering beer (saved, similar and
 new names, quantity limits), the Users & totals and Roster text, and that the daily backup never
 raises. `tests/unit/test_kitt_admin.py` covers admin mode and the Console with fake password checks
-only.
+only. `test_link_admin.py` also covers the Console's Markdown-style formatting and font choice.
+`tests/unit/test_admin_token.py` covers the proof of admin mode for the Throttle window: made on
+entry with mode 0600 and no token in it, refreshed on activity, refused when expired, tampered,
+missing, readable by others or written by a KITT LINK that has gone, deleted on leaving and on the
+idle re-lock, and throttle debug ending when it goes (always in a temporary folder).
+`tests/unit/test_link_roster.py` covers the roster views: exactly the four locos and their
+pictures, the write-ups (every road, model and owner has one; all marked as drafts), the table and
+info card text with the source only in admin mode, priority changes per type and per loco with their
+audit lines, and that edited priorities reach the right-of-way planner while a meet already being
+resolved keeps its decision.
+`tests/unit/test_beer_orders.py` covers the beer queue: the fridge rules (unknown fridge, the
+owner's examples of 13 ordered with 1 in the fridge and 3 + 1 ordered with 2 in the fridge), the
+24-beer limit, first come first served, the beer trains, cancel (also during a dispense), release
+mid-order with CONFIRM, the big-order question, the log, the Console's `order` rules and the Add
+step's name check.
 
 `tests/unit/test_link_debug.py` covers the Test & routes tab and the MUTE button:
 - the route list, its names and its start rules (every route in the flashed sketch must have a name);

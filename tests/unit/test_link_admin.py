@@ -20,7 +20,9 @@ NOW = dt.datetime(2026, 12, 10, 15, 0).astimezone()
 class TabTests(unittest.TestCase):
     def test_admin_tabs_only_in_admin_mode(self) -> None:
         normal = lad.visible_tabs(False)
-        self.assertEqual(normal, ("monitor", "sensors", "system", "wiring", "schedule", "statistics", "console"))
+        self.assertEqual(normal, ("monitor", "sensors", "system", "wiring", "schedule", "statistics", "orders",
+                                  "console"))
+        self.assertEqual(lad.TAB_TITLES["orders"], "Orders")
         self.assertEqual(lad.visible_tabs(True), lad.TABS)
         for tab in lad.ADMIN_TABS:
             self.assertNotIn(tab, normal)
@@ -62,15 +64,20 @@ class TabTests(unittest.TestCase):
     def test_number_keys_only_reach_shown_tabs(self) -> None:
         normal = lad.visible_tabs(False)
         self.assertEqual(lad.tab_for_key("1", normal), "monitor")
-        self.assertEqual(lad.tab_for_key("7", normal), "console")
-        self.assertIsNone(lad.tab_for_key("8", normal))
+        self.assertEqual(lad.tab_for_key("7", normal), "orders")
+        self.assertEqual(lad.tab_for_key("8", normal), "console")
+        self.assertIsNone(lad.tab_for_key("9", normal))
         self.assertIsNone(lad.tab_for_key("0", normal))
+        self.assertIsNone(lad.tab_for_key("minus", normal))
         admin = lad.visible_tabs(True)
-        self.assertEqual(lad.tab_for_key("8", admin), "test")
-        self.assertEqual(lad.tab_for_key("0", admin), "roster")
+        self.assertEqual(lad.tab_for_key("9", admin), "test")
+        self.assertEqual(lad.tab_for_key("0", admin), "users")
+        self.assertEqual(lad.tab_for_key("minus", admin), "roster")      # the eleventh tab
         self.assertIsNone(lad.tab_for_key("x", admin))
-        self.assertEqual(lad.keys_text(normal), "1-7")
-        self.assertEqual(lad.keys_text(admin), "1-9, 0")
+        self.assertEqual(lad.keys_text(normal), "1-8")
+        self.assertEqual(lad.keys_text(admin), "1-9, 0, -")
+        self.assertEqual(lad.keys_text(lad.visible_tabs(False, lap_running=True)), "1-9")
+        self.assertEqual(lad.check_tab_arg("orders", False, False), "")      # the Orders tab is for everyone
 
     def test_tab_argument(self) -> None:
         self.assertEqual(lad.check_tab_arg("statistics", False, False), "")
@@ -177,21 +184,89 @@ class OrderAndUsersTests(unittest.TestCase):
 
 
 class RosterTextTests(unittest.TestCase):
-    def test_roster_rows_by_priority_with_history(self) -> None:
+    def test_roster_rows_by_priority_with_no_history_column(self) -> None:
         roster, problem = llo.load_roster(overrides=None)
         self.assertEqual(problem, "")
         rows = lad.roster_rows(roster)
         self.assertEqual([r[0] for r in rows], [3176, 6313, 645, 688])
         by_id = {r[0]: r for r in rows}
-        self.assertEqual(by_id[6313][2], "not known yet")
-        self.assertEqual(by_id[6313][5], "history not known yet")
-        self.assertIn("Wrecked at Squamish", by_id[688][5])
-        self.assertEqual(by_id[645][3:5], ("freight", "2"))
-        self.assertEqual(lad.type_cell(roster[3176]), "beer train · 1")
-        self.assertEqual(lad.type_cell(None), "not on the roster · 9")
+        self.assertEqual(by_id[6313], (6313, "Kokanee Express 1", "EMD SD40-2", "EMDX", "PRECIOUS CARGO",
+                                       "1 (highest)"))
+        self.assertEqual(by_id[645][4:], ("FREIGHT", "2"))
+        self.assertFalse(any("Squamish" in cell or "http" in cell for r in rows for cell in map(str, r)))
+        self.assertEqual(lad.type_cell(roster[3176]), "PRECIOUS CARGO · 1 (highest)")
+        self.assertEqual(lad.type_cell(None), "not on the roster · none (last)")
         self.assertIn("Serial number: 6088-08", lad.history_tooltip(roster[688]))
-        self.assertEqual([k for k, _ in lad.type_choices()], ["beer", "freight", "passenger", ""])
-        self.assertIn("MLW M420B", "\n".join(lad.loco_lines(roster)))
+        self.assertNotIn("Source:", lad.history_tooltip(roster[688]))          # sources only in admin mode
+        self.assertIn("Source: https://", lad.history_tooltip(roster[688], admin=True))
+        self.assertEqual(lad.type_choices(), [("beer", "PRECIOUS CARGO"), ("freight", "FREIGHT"),
+                                              ("passenger", "PASSENGER"), ("", "NO TYPE")])
+        lines = "\n".join(lad.loco_lines(roster))
+        self.assertIn("MLW M420B", lines)
+        self.assertIn("Priority: 1 is highest", lines)
+        self.assertIn("PRECIOUS CARGO, priority 1 (highest)", lines)
+
+    def test_audit_lines_name_the_type_of_a_type_priority_change(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = pathlib.Path(tmp) / "admin_audit.jsonl"
+            audit.write_text(json.dumps({"when": "2026-12-11T10:00:00", "by": "Pat Example", "what": "type priority",
+                                         "type": "beer", "before": 1, "after": 2}) + "\n")
+            self.assertEqual(lad.audit_lines(audit),
+                             ["2026-12-11 10:00:00  Pat Example  type priority PRECIOUS CARGO: 1 → 2"])
+
+
+class ConsoleLookTests(unittest.TestCase):
+    """The Console's Markdown-style output (console_spans: pure, no GTK), its font and its colours."""
+
+    def test_heading(self) -> None:
+        self.assertEqual(lad.console_spans("# Commands"), [("Commands", (lad.H1,))])
+        self.assertEqual(lad.console_spans("## Status now"), [("Status now", (lad.H2,))])
+        self.assertEqual(lad.console_spans("### Small"), [("Small", (lad.H3,))])
+        self.assertEqual(lad.console_spans("#nospace"), [("#nospace", ())])          # not a heading
+        self.assertEqual(lad.console_spans("# 3 saved names"), [("3 saved names", (lad.H1,))])   # no tint inside
+
+    def test_bold_and_code(self) -> None:
+        self.assertEqual(lad.console_spans("Admin mode **on** for `pat`."),
+                         [("Admin mode ", ()), ("on", (lad.BOLD,)), (" for ", ()), ("pat", (lad.CODE,)), (".", ())])
+        self.assertEqual(lad.console_spans("**bold `code` here**"),
+                         [("bold ", (lad.BOLD,)), ("code", (lad.BOLD, lad.CODE)), (" here", (lad.BOLD,))])
+
+    def test_markers_never_shown_but_unclosed_ones_are_kept(self) -> None:
+        for line in ("# Commands", "- `help`  this list", "**bold** and `code`"):
+            plain = lad.console_plain(line)
+            self.assertNotIn("**", plain)
+            self.assertNotIn("`", plain)
+            self.assertFalse(plain.startswith(("#", "- ")))
+        self.assertEqual(lad.console_plain("2 * 3 and a ` tick"), "2 * 3 and a ` tick")
+        self.assertEqual(lad.console_plain("** spaced **"), "** spaced **")
+        self.assertEqual(lad.console_plain("open **bold"), "open **bold")
+
+    def test_bullets_and_notes(self) -> None:
+        self.assertEqual(lad.console_spans("- `status`  what KITT sees"),
+                         [("• ", (lad.BULLET,)), ("status", (lad.CODE,)), ("  what KITT sees", ())])
+        self.assertEqual(lad.console_spans("  * nested")[0], ("  • ", (lad.BULLET,)))
+        self.assertEqual(lad.console_spans("> a note"), [("a note", (lad.QUOTE,))])
+
+    def test_numbers_and_strings_are_tinted_in_plain_text(self) -> None:
+        self.assertEqual(lad.console_spans('loco 6313 at "west curve"'),
+                         [("loco ", ()), ("6313", (lad.NUMBER,)), (" at ", ()), ('"west curve"', (lad.STRING,))])
+        self.assertEqual(lad.console_spans("`<t 6313 0 1>`"), [("<t 6313 0 1>", (lad.CODE,))])   # not inside code
+
+    def test_backslash_escapes(self) -> None:
+        self.assertEqual(lad.console_plain("\\# not a heading"), "# not a heading")
+        self.assertEqual(lad.console_plain("\\*\\*Sam\\*\\*"), "**Sam**")
+        self.assertEqual(lad.console_plain("\\- not a bullet"), "- not a bullet")
+
+    def test_font_falls_back(self) -> None:
+        self.assertEqual(lad.console_font(["DejaVu Sans Mono", "JetBrains Mono", "Sans"]), "JetBrains Mono")
+        self.assertEqual(lad.console_font(["jetbrains mono"]), "JetBrains Mono")
+        self.assertEqual(lad.console_font(["DejaVu Sans Mono", "Sans"]), "DejaVu Sans Mono")
+        self.assertEqual(lad.console_font(["Sans"]), lad.CONSOLE_FONT_FALLBACK)
+
+    def test_darcula_colours(self) -> None:
+        self.assertEqual((lad.DARCULA["bg"], lad.DARCULA["fg"], lad.DARCULA["keyword"], lad.DARCULA["string"],
+                          lad.DARCULA["number"], lad.DARCULA["comment"], lad.DARCULA["error"]),
+                         ("#2B2B2B", "#A9B7C6", "#CC7832", "#6A8759", "#6897BB", "#808080", "#FF6B68"))
 
 
 if __name__ == "__main__":

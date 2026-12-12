@@ -173,6 +173,33 @@ class OccupancyColourTests(unittest.TestCase):
         self.assertTrue(svg.startswith("<svg"))
 
 
+class OccupancySourceTests(unittest.TestCase):
+    """The occupancy engine's view on the plan: where each block's state comes from."""
+
+    def test_source_tags_logic_dashes_and_unknown_hatching(self) -> None:
+        real = lay.LayoutState(lay.load_layout(OVAL))
+        marks = {"west_curve": ("CLEAR", "SENSOR"), "north_main": ("OCCUPIED", "LOGIC"),
+                 "east_curve": ("OCCUPIED", "SENSOR+LOGIC"), "north_bypass": ("UNKNOWN", "UNKNOWN"),
+                 "south_main": ("UNKNOWN", "UNKNOWN"), "south_bypass": ("UNKNOWN", "UNKNOWN")}
+        svg = lp.styled_svg(plan_text(real.diagram), real, occupancy=marks)
+        self.assertTrue("".join(element(svg, label="west_curve").itertext()).endswith("[S]"))
+        self.assertTrue("".join(element(svg, label="north_main").itertext()).endswith("[L]"))
+        self.assertTrue("".join(element(svg, label="east_curve").itertext()).endswith("[S+L]"))
+        self.assertTrue("".join(element(svg, label="north_bypass").itertext()).endswith("[?]"))
+        logic = element(svg, block="north_main")
+        self.assertEqual((logic.get("stroke"), logic.get("stroke-dasharray")), (lp.OCCUPIED_RED, "9 5"))
+        root = ET.fromstring(svg)
+        hatch = root.find(".//svg:g[@data-occupancy-hatch='true']", NS)
+        self.assertEqual(len(hatch), 3)                                   # the three UNKNOWN blocks
+        self.assertIsNotNone(root.find(f".//svg:pattern[@id='{lp.HATCH_ID}']", NS))
+        self.assertEqual([t for t, _, _ in lp.OCCUPANCY_KEY], ["[S]", "[L]", "[S+L]", "[?]"])
+
+    def test_without_the_engine_nothing_changes(self) -> None:
+        real = lay.LayoutState(lay.load_layout(OVAL))
+        text = plan_text(real.diagram)
+        self.assertEqual(lp.styled_svg(text, real), lp.styled_svg(text, real, occupancy={}))
+
+
 class SignalLampTests(unittest.TestCase):
     """Trains run both ways, so the owner asked for no signal lamps on KITT LINK's map (2026-12-10).
     The plan file still marks where the real lamps will stand."""
@@ -256,8 +283,8 @@ class ProgTrackTests(unittest.TestCase):
                 lp.load_plan(bad, self.diagram)
 
 
-class KeyColumnTests(unittest.TestCase):
-    def test_key_is_its_own_column_not_under_the_list(self) -> None:
+class KeyTests(unittest.TestCase):
+    def test_key_is_under_the_plan_not_in_the_list(self) -> None:
         from services.pi_services import link_monitor as lm
         from services.pi_services import link_monitor_gui as gui
 
@@ -266,10 +293,10 @@ class KeyColumnTests(unittest.TestCase):
         side, key = gui.side_markup(state, 1.0), gui.key_markup(state)
         self.assertIn("BLOCKS", side)
         self.assertNotIn("KEY", side)
-        self.assertTrue(key.startswith("<span weight=\"bold\">KEY"))
+        self.assertIn(">KEY<", key)
         self.assertNotIn("signal", key)
         for _, meaning in lp.KEY + lp.FOCUS_KEY:
-            self.assertIn(meaning, key)
+            self.assertIn(meaning.replace(" ", "\u00a0"), key)      # no line break inside an entry
         state.layout = None
         self.assertEqual(gui.key_markup(state), "")
 

@@ -1,7 +1,7 @@
 # KITT throttle: design for review
 
-Status: **design agreed 2026-12-10. The Throttle window is built in DRY RUN: it sends nothing.**
-KITT LINK itself stays view only.
+Status: **design agreed 2026-12-10, updated 2026-12-11 (throttle debug only from admin mode). The
+Throttle window is built in DRY RUN: it sends nothing.** KITT LINK itself stays view only.
 
 ## The Throttle window (dry run)
 
@@ -17,7 +17,8 @@ python3 -m services.pi_services.throttle_gui --loco 6313
 - **Right half:** the layout, as on KITT LINK's Monitor tab, with this loco and its path ahead. It is
   read from KITT LINK's live log, so KITT LINK must be running.
 - **Modes the loco can't use are greyed, with the reason.** On an automated route that's full
-  control. The password modes are also greyed if the password check isn't available. Every control
+  control. Full control is also greyed if the password check isn't available, and DEBUG unless the
+  window was opened from KITT LINK in admin mode. Every control
   stays locked until a mode is chosen; STOP and EMERGENCY STOP always work.
 - **Semi-auto, for any loco** (2026-12-10): a loco on an automated route, or one running free on no
   schedule. Speed and sound only: the loco keeps its direction, and KITT keeps the turnouts and every
@@ -36,14 +37,51 @@ python3 -m services.pi_services.throttle_gui --loco 6313
   Off only for the locos driven in debug with the rules switched off.
 - **Reversing:** block protection checks the block the loco would actually enter. Asked to run
   against the way it is heading, the block behind it is checked. When KITT does not know which
-  decoder direction is which way (no direction reported), the blocks at both ends must be clear.
+  decoder direction is which way (no direction reported), the blocks at both ends must be clear
+  (or UNKNOWN, with a warning).
+- **UNKNOWN occupancy (2026-12-11):** a block with no detector, or no reading yet, may be entered
+  in any throttle mode, because a person is driving. The window warns ("... whose occupancy is
+  UNKNOWN ... drive at caution") in the reply and the warning list. A block known to be occupied is
+  still refused in every mode.
+- **HALT (2026-12-11):** when a detector reports a train where no train is accounted for (or where
+  a route says no train should be, or a direction pair contradicts a train's direction), a red
+  HALT banner appears and every speed-up is refused in every mode, debug with the rules off
+  included. Stopping always works. Throttle debug alone may override it for the locos it drives:
+  type CONFIRM and press "Override HALT for the locos driven here". The halted blocks are then
+  treated as occupied, the banner stays (KITT is still halted), the override is logged and it ends
+  when debug ends or a new reason halts again. Clearing the halt needs an admin: the Acknowledge
+  halt button on KITT LINK's red banner, shown only in admin mode, logged in the admin audit.
+- **Occupancy engine (2026-12-11):** KITT LINK runs `occupancy.py` and shares its report and the
+  HALT latch in `services/data/occupancy_report.json`; the Throttle window reads it every tick
+  (`--data-dir`, which KITT LINK passes). The block ahead takes its state from that report: KNOWN
+  occupied (by a detector, or by logic: a train's possible span) is refused in every mode;
+  UNKNOWN is allowed by hand with a warning. Without a report (KITT LINK not running) the
+  right-of-way plan's own check of unaccounted detections stands in; a report older than 10 s
+  counts every block as UNKNOWN and keeps its HALT. `throttle_modes.refuse_automation` is the
+  check for anything automatic: every block it uses must be KNOWN clear. See
+  [commissioning.md](commissioning.md) for what makes a detector trusted.
+- **Release a beer train from its order (throttle debug, 2026-12-11):** when the loco is a beer train
+  working on an order in the beer queue (`beer_orders.py`), throttle debug shows the warning "This beer
+  train is on an order. Releasing it ends KITT's control of the order: there may be beer on the train
+  or in the elevator." with a CONFIRM box and **Release train from its order**. With CONFIRM typed the
+  order becomes "released mid-order" (shown in red on KITT LINK's Orders tab, "check for beer on the
+  train / in the elevator") and the train is free to drive. An order someone has cancelled during a
+  dispense (cancel pending) becomes cancelled instead, with the same warning: it is never put back
+  in the queue. The release is logged in the beer queue's
+  log and in `throttle_audit.jsonl`. In admin mode the Orders tab can then put the order back in the
+  queue or cancel it. The window reads the queue (`services/data/beer_queue.json`) at most every 2 s;
+  it changes only that one order. Outside throttle debug the button is not shown.
 - **Semi-auto direction:** the loco runs in the direction it last reported. Until it has reported
   one, semi-auto cannot start it.
 - **Debug:** extra locos can be added, and a warning appears when any moving loco heads into a block
   that is occupied, not known to be clear, or holds another driven loco. Debug alone shows a
   "Right-of-way rules" switch.
-- **Password:** the Pi login password, checked by PAM (`throttle_auth.py`, service `login`). After 3
-  wrong tries the check locks for 60 s. The password is never logged.
+- **Password:** full control asks for the Pi login password, checked by PAM (`throttle_auth.py`,
+  service `login`). After 3 wrong tries the check locks for 60 s. The password is never logged.
+- **Throttle debug opens only from KITT LINK in admin mode (2026-12-11),** with typed CONFIRM and no
+  password. Opened any other way (from a terminal, or from KITT LINK outside admin mode), the DEBUG
+  button is greyed: "Throttle debug opens only from KITT LINK in admin mode". See "Throttle debug
+  and admin mode" below.
 - **Dry run:** `throttle_gui.DRY_RUN` is True. A test checks the throttle code imports no serial
   code and names no transport. Every would-be command goes to `services/data/throttle_audit.jsonl`
   marked `dry_run`. Arming is a separate change: the throttle's commands added to the allowlist,
@@ -59,16 +97,26 @@ three modes. This page says how, and what stays protected in every mode.
   the dispatcher's checks and (if switched off) the right-of-way rules. It never overrides the
   e-stop, the stop sequence or power-off on a fault. Every debug action is logged.
 - **Changed 2026-12-10: no mode enters an occupied block, debug included.** Before, debug also
-  overrode block protection. Now the throttle refuses speed into a block that is not known to be
-  clear in every mode, and so do debug's raw `<t …>` speed commands. Stopping is always allowed.
-  Until detectors and RFID tags report where locos are, this means debug cannot raise a loco's
-  speed either.
+  overrode block protection. Now the throttle refuses speed into a block known to be occupied in
+  every mode, and so do debug's raw `<t …>` speed commands. Stopping is always allowed. A loco
+  whose location is not known still cannot be sped up.
+- **Changed 2026-12-11: UNKNOWN occupancy.** A block whose occupancy is UNKNOWN may be entered by
+  hand (semi-auto, full control, throttle debug) with a clear warning. Anything automatic
+  (scheduled runs, right-of-way diverts, beer runs) needs known occupancy for every block it uses.
+  A block counts as known occupied when KITT LINK's occupancy report says so OR this window's own
+  newest detector reading says OCCUPIED: an old or incomplete report (every block UNKNOWN) never
+  lets a train into a block a detector shows occupied.
+- **New 2026-12-11: a detection no train accounts for halts everything** (see HALT above). The
+  would-be action is "stop every loco" (`<!>`); track power stays on.
 - **New 2026-12-10: every turnout throw needs the turnout's IR foul sensor to say it is clear**, in
   every mode, debug and raw `<T id 0|1>` commands included, and with the interlock off. The sensors
   are not fitted yet. No reading counts as fouled, so every throw is refused for now.
 - **Right of way (2026-12-10):** see below. Only debug may switch the rules off.
 - **Password = the Pi's own login password** (the one the terminal and `sudo` ask for). KITT keeps
   no password of its own.
+- **Changed 2026-12-11: throttle debug needs admin mode, not a second password.** Typing `sudo` in
+  KITT LINK's Console (admin mode) covers it; the Throttle window then asks only for typed CONFIRM.
+  Full control still asks for the Pi login password.
 - **Semi-auto needs no password.** It changes only the speed of a train on a set route, with every
   interlock on.
 - **Switching the turnout interlock off (full control) asks for the password again.**
@@ -102,7 +150,7 @@ KITT LINK (view only)  --click a loco-->  starts the Throttle window (its own pr
 
 | | Semi-auto | Full control | Debug |
 |---|---|---|---|
-| Password | none | Pi login password | Pi login password and a typed confirmation |
+| Password | none | Pi login password | none: opened from KITT LINK in admin mode, then typed CONFIRM (2026-12-11) |
 | Which locos | any loco: on an automated route, or running free | a loco not on an automated route | any, several at once |
 | Speed | yes (zones on an automated route) | yes | yes |
 | Direction | no: the loco keeps its direction | yes | yes |
@@ -110,11 +158,12 @@ KITT LINK (view only)  --click a loco-->  starts the Throttle window (its own pr
 | Route / turnouts | KITT keeps them | throw by hand | throw by hand |
 | IR foul sensor must confirm a turnout clear before it moves | **always** | **always** | **always** |
 | Turnout interlock (no throw under an occupied or reserved route) | on | on; off only after the password again | off |
-| Block protection (never into a block not known to be clear) | **always** | **always** | **always** (changed 2026-12-10) |
+| Block protection (never into a block known to be occupied; UNKNOWN only with a warning) | **always** | **always** | **always** (changed 2026-12-10, 2026-12-11) |
+| HALT on a detection no train accounts for | **always** | **always** | **always**; may be overridden with CONFIRM for the locos driven here |
 | Right-of-way rules (give way, no overtaking) | on | on | on; may be switched off |
 | Signals (stop before a red) | on | on | off |
 | Raw DCC-EX commands | no | no | three tiers, logged (below); speed, turnout and route-start commands still checked |
-| Times out | when you hand back | 10 min idle | 15 min, then back to full control |
+| Times out | when you hand back | 10 min idle | 15 min, then back to full control if the Pi login password unlocked it in this window, else no mode; the same at once when admin mode ends in KITT LINK |
 | E-stop button, deadman, stop on fault | **always** | **always** | **always** |
 
 **Always on, in every mode:**
@@ -131,15 +180,29 @@ KITT LINK (view only)  --click a loco-->  starts the Throttle window (its own pr
 heading and its train type, what each train may do next. It plans and simulates only: it sends
 nothing and throws nothing. The Throttle window uses it for the YIELDING banner.
 
-- **Priority by train type:** beer 1 (highest), freight 2, passenger 3; a loco with no type is
-  lowest. The type comes from the roster.
+- **Priority by train type:** by default beer (shown as PRECIOUS CARGO) 1 (highest), freight 2,
+  passenger 3; a loco with no type is lowest. The type comes from the roster. In KITT LINK's admin
+  mode (Roster tab) an admin can give a type another priority, or one loco its own priority
+  (`services/data/roster_overrides.json`, audited). The Throttle window takes each loco's priority
+  from the roster with those changes (`link_locos.row_priority`) and reads them again within 2 s of
+  a change (2026-12-11). The change applies to the next decision; a meet already being resolved keeps
+  its decision (see below).
 - **Head-on:** the lower-priority train turns into the nearest free bypass between the two trains
   and holds there until the other has passed. With equal priority, the one closer to a free
   passing place gives way; if both are as close, or it can't be worked out, the lower loco number
   gives way. No free passing place between them: both hold.
 - **Same direction:** no overtaking. The follower waits behind.
-- **Never into an occupied block**, in every mode and with the rules off. A block that is not known
-  to be clear counts as occupied.
+- **Never into an occupied block**, in every mode and with the rules off. A block whose occupancy
+  is UNKNOWN may be entered only by a train driven by hand (`Train.manual`), and its plan carries a
+  warning (`TrainPlan.warning`). Automatic moves, and every passing place used for giving way, need
+  blocks known to be clear (2026-12-11).
+- **HALT on a detection no train accounts for (2026-12-11).** A block reporting OCCUPIED that no
+  train accounts for halts the plan: every train holds, nothing is thrown, and `Plan.halt` gives
+  the red-banner text ("Would stop every loco (`<!>`); track power stays on"). A train accounts
+  for its own block and, while it moves on, the block directly behind it through the turnouts as
+  set (its tail). A train KITT has lost may explain one group of neighbouring detections; more
+  groups than lost trains halt too. Blocks an admin has acknowledged are passed in `acknowledged`
+  and are then plain obstacles. The admin acknowledgement itself is not built yet (placeholder).
 - **A turnout moves only when its IR foul sensor confirms it clear.** Unknown counts as fouled: the
   plan then holds the train that needed the throw and says why.
 - **A train KITT can't place, or whose direction it doesn't know,** blocks both ways: the others
@@ -150,10 +213,20 @@ nothing and throws nothing. The Throttle window uses it for the YIELDING banner.
   next block and needs no turnout thrown. A train behind it still waits (no overtaking).
 - **Passed:** two trains on the two tracks of one passing place are passing each other. Once they
   have left it, a meeting round the far side of the loop is planned as a new one.
+- **A meet keeps its decision (2026-12-11).** Every plan returns the meets it is resolving
+  (`Plan.meets`); the caller passes them into the next `plan()` (the simulator and the Throttle
+  window do). Until both trains are clear of each other, the same train gives way on the same
+  track, whatever the priorities are now, so a priority change never flips a yield or re-throws a
+  turnout. The new priorities apply from the next meet, and the plan notes it. A meet is over once
+  the two trains have passed each other (seen together in the passing place heading opposite ways,
+  or the gap between them has grown), even while the train that gave way still stands in the bypass.
+  A train whose location or heading is unknown for a moment does not end a meet: it is carried
+  unchanged until both trains are placed again.
 - Speed zones in `automation.toml` still apply.
 
 With today's layout (one detector, no RFID tags, no IR sensors) nothing is known well enough for
-any train to be sent anywhere, so every plan holds. Run a scenario on the oval without hardware:
+any automatic move, so those plans hold; a loco driven by hand may go into the UNKNOWN blocks with a
+warning, and no turnout can be thrown. Run a scenario on the oval without hardware:
 
 ```python
 from services.pi_services import link_layout as lay, right_of_way as rw
@@ -163,6 +236,42 @@ for step in rw.simulate(track, trains, {b: rw.CLEAR for b in track.blocks},
                         {t: rw.STRAIGHT for t in ("T1", "T2", "T3", "T4")}, {t: True for t in ("T1", "T2", "T3", "T4")}):
     print(step.blocks, rw.describe(step.plan))
 ```
+
+## Throttle debug and admin mode (2026-12-11)
+
+Owner decision: throttle debug is reachable only from KITT LINK's admin mode. One `sudo` in the
+Console covers it; the Throttle window then asks only for typed CONFIRM, never a second password.
+Full control keeps the Pi login password. How the Throttle window (its own program) knows KITT LINK
+is in admin mode, without any password being passed (`services/pi_services/admin_token.py`):
+
+- **On entering admin mode** KITT LINK makes a random token. It writes only the token's SHA-256
+  hash, the Pi user, KITT LINK's process id and an expiry to `$XDG_RUNTIME_DIR/kitt-admin-token.json`
+  (`/run/user/<uid>`, a RAM folder only this user can open). The file has mode 0600 and is replaced
+  in one step. The token itself is never written, logged or shown.
+- **Activity** in admin mode moves the expiry on (at most every 30 s). **Leaving** admin mode (the
+  Leave button, `exit`), the **15 min idle re-lock** and **closing KITT LINK** delete the file.
+- **Opening the Throttle window** from KITT LINK in admin mode passes the token in the window's
+  environment (`KITT_ADMIN_TOKEN`), never on the command line (other users can read command lines
+  with `ps`). The Throttle window takes it out of its environment at once.
+- **The Throttle window checks** the token when DEBUG is chosen, before each debug-only action (raw
+  command, adding a loco, switching the right-of-way rules off, overriding a HALT, releasing a beer
+  train from its order, a speed-up) and
+  every 2 s. It accepts it only if the file is a plain file of this user that nobody else can read,
+  names this user, has not expired, the KITT LINK process that wrote it still runs, and the hash
+  matches. A tampered, missing or old token is refused.
+- **When admin mode ends** while the window is in throttle debug: it logs speed 0 for every loco
+  driven there (a would-be command in dry run), and says why: "Throttle debug ended: admin mode is
+  not on in KITT LINK. Every loco driven here was stopped (speed 0); ...". It drops to full control
+  only if the Pi login password unlocked full control in this window (and it has not been handed
+  back or timed out since); otherwise to no mode, "the controls are locked. Full control needs the
+  Pi login password." (Debug itself asks no password, so leaving it must not hand anyone full
+  control.) A HALT override made in debug ends with it: the next debug session needs its own
+  CONFIRM. The audit log gets `debug ended`.
+- **No valid token** (opened from a terminal, from KITT LINK outside admin mode, or after admin mode
+  ended): the DEBUG button is greyed with "Throttle debug opens only from KITT LINK in admin mode".
+- Admin mode's 15 min idle timer counts activity in KITT LINK only. Driving in the Throttle window
+  does not keep admin mode on, so a long throttle debug session ends when KITT LINK re-locks
+  (touch KITT LINK, for example type `status` in the Console, to keep it on).
 
 ## Password check
 
@@ -239,8 +348,11 @@ when the result matches.
    - **Semi-auto:** start a lap, take it over, slow down, stop, hand back.
    - **Full control:** drive 6313, use lights, bell and horn; try a turnout throw the interlock
      refuses; switch the interlock off (password again) once real turnouts are fitted.
-   - **Debug:** a blocked command is refused; a confirmed one needs CONFIRM; the 15 min timeout
-     returns to full control.
+   - **Debug:** opened from a terminal, DEBUG is greyed; opened from KITT LINK in admin mode it needs
+     only CONFIRM; a blocked command is refused; a confirmed one needs CONFIRM; the 15 min timeout
+     returns to full control (only if full control was unlocked with the password in this window
+     first; otherwise no mode); leaving admin mode in KITT LINK (Leave button) stops the locos driven
+     in debug within 2 s, with the same fall-back.
 3. **In every mode, before it counts as working:**
    - the e-stop button stops the loco and turns track power off;
    - closing (or killing) the Throttle window stops the loco within 2 s (the deadman);

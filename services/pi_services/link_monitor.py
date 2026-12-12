@@ -60,7 +60,7 @@ TICK_S = 0.1
 # Device names to look for in /proc/*/fd. These are only compared as strings; never opened.
 DEFAULT_PORTS = {"csb1": "/dev/ttyUSB0", "rfid": "/dev/ttyACM0"}
 TITLES = {"csb1": "CSB1  ·  DCC-EX command station",
-          "rfid": "SENSORS  ·  Arduino Mega  (lift, elevator, fridge, BD20, IR, RFID)"}
+          "rfid": "ARDUINO MEGA  ·  sensor link"}
 SHORT = {"csb1": "CSB1", "rfid": "RFID"}
 FILTERS = ("all", "no noise", "important")
 DISCLAIMER = "NOT A SAFETY DEVICE: never use this screen to decide track power is off."
@@ -1042,11 +1042,31 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--snapshot", type=pathlib.Path, help=argparse.SUPPRESS)
     p.add_argument("--pick-route", help=argparse.SUPPRESS)                 # --snapshot: a route picked, "ROUTE:101"
     p.add_argument("--pick-loco", type=int, help=argparse.SUPPRESS)        # --snapshot: a loco picked   # --gui: save a PNG, off screen
+    # TEST ONLY, honoured only with --snapshot: a sensor picked (Monitor: its info popover; Sensors: selected, its
+    # group expanded), the Sensors tab focused on one sensor, the "Where this sensor is used" window for the picked
+    # sensor (saved as a second picture, <snapshot>-where-used.png), a Schedule job picked, and its code shown.
+    p.add_argument("--pick-sensor", help=argparse.SUPPRESS)
+    p.add_argument("--focus-sensor", help=argparse.SUPPRESS)
+    p.add_argument("--where-used", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--pick-job", help=argparse.SUPPRESS)
+    p.add_argument("--show-code", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--go-ref", type=int, help=argparse.SUPPRESS)            # with --where-used: press Go on reference N
+    # TEST ONLY, with --snapshot: the roster views in a picture. --card-loco N: N's info card on the plan, as if
+    # its ID were clicked; --roster-window: save the read-only Roster window instead of the main window;
+    # --pick-roster N: N picked in the roster views; --writeup KEY: that write-up opened in them.
+    p.add_argument("--card-loco", type=int, help=argparse.SUPPRESS)
+    p.add_argument("--roster-window", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--pick-roster", type=int, help=argparse.SUPPRESS)
+    p.add_argument("--writeup", help=argparse.SUPPRESS)
     # TEST ONLY, for screenshots: with --snapshot (off screen), draw the window as in admin mode so the admin
     # tabs can be checked. Refused without --snapshot. It never turns admin mode on: nothing can be changed.
     p.add_argument("--snapshot-admin", action="store_true", help=argparse.SUPPRESS)
     # TEST ONLY, with --snapshot: lines typed into the Console before the picture (never sudo or a password).
     p.add_argument("--console-input", action="append", default=[], help=argparse.SUPPRESS)
+    # TEST ONLY, with --snapshot --snapshot-admin: a user selected on the Users & totals tab, and with
+    # --edit-user its edit controls opened (drawn only; nothing can be changed in a snapshot).
+    p.add_argument("--pick-user", help=argparse.SUPPRESS)
+    p.add_argument("--edit-user", action="store_true", help=argparse.SUPPRESS)
     return p
 
 
