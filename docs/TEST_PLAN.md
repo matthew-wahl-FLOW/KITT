@@ -12,7 +12,7 @@ and hardware-in-the-loop (HIL) testing for microcontroller subsystems and track 
 - Service scaffolds should run without raising exceptions.
 
 ## Integration Tests
-- Simulate order flow from the web API to the orchestrator and JMRI bridge.
+- Simulate order flow from the web API to the orchestrator.
 - Inject sensor events and confirm orchestrator state updates.
 
 ## Hardware-in-the-Loop

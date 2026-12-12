@@ -139,8 +139,8 @@ KITT LINK (view only)  --click a loco-->  starts the Throttle window (its own pr
 - **KITT LINK never writes.** Clicking a loco only starts the Throttle window with that loco
   selected. The static tests that keep the viewer write-free stay as they are.
 - **One program owns the CSB1 port while driving.** The throttle service opens it through
-  `SerialTransport` with `exclusive=True`, as prog_reader does. If the WebThrottle, JMRI or a lap
-  has the port, it says who and refuses to start. Later the Pi dispatch service becomes the one
+  `SerialTransport` with `exclusive=True`, as prog_reader does. If another program (DecoderPro, a
+  lap, anything else) has the port, it says who and refuses to start. Later the Pi dispatch service becomes the one
   permanent owner, and the throttle sends through it.
 - **Allowlist.** Driving needs new commands in `ALLOWED_PATTERNS`: speed `<t cab speed dir>`,
   functions `<F cab fn state>`, turnouts `<T id 0|1>` and routes `</ START id>`. Each one is added

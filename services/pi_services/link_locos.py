@@ -61,7 +61,6 @@ ACTIVE_S = 30 * 60          # a loco reported within this long is listed as acti
 AUTOMATION_MARGIN_S = 20.0  # an EX-RAIL lap is taken as running this long past its own length
 _THROTTLE_RE = re.compile(r"^<t (?:-?\d{1,5} )?(\d{1,5}) (-?\d{1,3}) ([01])>$")
 _START_RE = re.compile(r"^</ ?START (\d{1,5})>$")
-_BROWSERS = ("chromium", "chrome", "firefox")
 
 # Control levels shown in the table.
 AUTOMATION, MANUAL, UNKNOWN_CONTROL = "automation", "manual", "unknown"
@@ -625,9 +624,8 @@ def control(seen: LocoSeen, now: float, holders: Sequence[str] = ()) -> Tuple[st
         return AUTOMATION, f"automation (EX-RAIL route {auto.route})"
     who = seen.commanded_by
     if who == "usbmon":                 # a program that opened the port itself
-        names = [h for h in holders]
-        browser = [h for h in names if h.lower().startswith(_BROWSERS)]
-        who = "WebThrottle (browser)" if browser else (", ".join(names) or "another program")
+        names = ", ".join(holders)
+        who = f"another program ({names})" if names else "another program"
     if who:
         return MANUAL, f"manual: {who}"
     return UNKNOWN_CONTROL, "unknown (not commanded since KITT LINK started)"
