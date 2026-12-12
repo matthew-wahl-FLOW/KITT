@@ -1,0 +1,35 @@
+# The Pi temperature LED bar: which LEDs light at which Raspberry Pi temperature.
+#
+# The LEDs sit in one line on the Arduino Mega, coolest first. Each [[band]] is one colour; its LEDs light
+# one by one as the Pi's temperature reaches each value in on_at_c (degrees C). The number of LEDs of a
+# colour is the length of its on_at_c list, so adding an LED means adding one temperature here. The total
+# must not exceed the bar pins the Mega firmware reports in its READY line (kitt_mega 2 reserves 12).
+#
+# Owner decisions, 2026-12-11: LEDs on the Mega; 2 blue, 2 green, 3 yellow, 3 red; these thresholds.
+# They follow the Pi 5's own fan steps (50, 60, 67.5, 75 C) and throttle points (it slows itself at
+# 80 C and throttles hard at 85 C). 0 means "always lit while the bar is running", which shows it's alive.
+#
+# Read by services/pi_services/pi_temp_bar.py. Changing this file needs no firmware change.
+
+# The top lit LED blinks at this temperature and above ("very very hot": the Pi throttles hard).
+blink_at_c = 85.0
+
+# An LED that is lit goes dark only when the temperature drops this far below its value, so the bar
+# doesn't flicker at a boundary.
+hysteresis_c = 1.0
+
+[[band]]
+colour = "blue"
+on_at_c = [0.0, 45.0]
+
+[[band]]
+colour = "green"
+on_at_c = [50.0, 55.0]
+
+[[band]]
+colour = "yellow"
+on_at_c = [60.0, 65.0, 70.0]
+
+[[band]]
+colour = "red"
+on_at_c = [75.0, 78.0, 80.0]

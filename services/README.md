@@ -46,6 +46,7 @@ and microcontrollers. DecoderPro on the Pi is used only for programming decoders
 - `pi_services/sensor_gateway.py` - Sensor normalization scaffold.
 - `pi_services/loadcell_monitor.py` - Load cell monitoring scaffold.
 - `pi_services/display_dashboard.py` - Pi display dashboard scaffold.
+- `pi_services/pi_temp_bar.py` - Pi temperature LED bar: temperature to bar level and Mega letter (never opens a port; see docs/pi-temp-bar.md).
 
 ## Running Locally
 Each module can be executed directly:
