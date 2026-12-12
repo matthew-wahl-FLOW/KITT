@@ -450,6 +450,7 @@ class Capacity:
     claimed: int = 0
     servos: int = 0
     shield_ports: int = 0
+    reader_uarts: int = 3          # Serial1-3 not taken by something other than a serial reader
 
 
 def free_pins(inv: Inventory) -> List[str]:
@@ -508,6 +509,8 @@ def capacity(inv: Inventory) -> Capacity:
     cap = Capacity()
     free = free_pins(inv)
     cap.used = len({u.pin for u in mega_uses(inv)})
+    other = {u.pin for u in mega_uses(inv) if u.role not in ("serial-rx", "serial-tx")}
+    cap.reader_uarts = sum(1 for n, (rx, tx) in MEGA_UARTS.items() if n and rx not in other and tx not in other)
     cap.claimed = len(set(claimed_pins(inv)) - {u.pin for u in mega_uses(inv)})
     cap.free = {
         "all": free,
@@ -619,8 +622,8 @@ def verdict(cap: Capacity) -> List[str]:
     else:
         lines.append("Pins: NO. Short of " + ", ".join(f"{n} {k}" for k, n in pins_short.items()) + ".")
     if "uart_rx" in short:
-        lines.append(f"RFID: NO. {short['uart_rx']} reader(s) do not fit. A reader needs a hardware UART and the "
-                     "Mega has 3 spare (Serial1-3), so one Mega reads at most 3 readers.")
+        lines.append(f"RFID: NO. {short['uart_rx']} reader(s) do not fit. A reader needs a hardware UART: the Mega "
+                     f"has 3 (Serial1-3), and {cap.reader_uarts} of them are left for readers.")
     else:
         lines.append("RFID: YES. Every planned reader has a hardware UART.")
     more = {k: n for k, n in cap.short["plus actuators"].items() if k != "uart_rx"}

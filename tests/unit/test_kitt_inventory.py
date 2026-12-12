@@ -78,7 +78,8 @@ class RealFileTests(unittest.TestCase):
 
     def test_capacity_answer_today(self):
         cap = inv.capacity(inv.load())
-        self.assertEqual(cap.short["sensors and lights"], {"uart_rx": 5})
+        self.assertEqual(cap.short["sensors and lights"], {"uart_rx": 6})   # readers 3-8; D19 is the DCC input
+        self.assertEqual(cap.reader_uarts, 2)
         self.assertNotIn("digital", cap.short["plus actuators"])
         self.assertLessEqual(cap.servos, inv.MAESTRO_CHANNELS)
 
@@ -208,6 +209,13 @@ class SketchTests(unittest.TestCase):
 
 
 class CapacityTests(unittest.TestCase):
+    def test_interrupt_on_a_uart_rx_leaves_fewer_reader_ports(self):
+        data = build(item("dcc", pins=[pin("D19", "interrupt")]), item("r", needs={"uart_rx": 3}))
+        cap = inv.capacity(data)
+        self.assertEqual((cap.reader_uarts, cap.short["sensors and lights"]), (2, {"uart_rx": 1}))
+        self.assertTrue(any("2 of them are left" in line for line in inv.verdict(cap)))
+
+
     def test_four_readers_overflow_three_uarts(self):
         data = build(item("r", needs={"uart_rx": 4}))
         self.assertEqual(inv.capacity(data).short["sensors and lights"], {"uart_rx": 1})

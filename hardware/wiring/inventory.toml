@@ -428,26 +428,26 @@ confirm = [
 
 [[items]]
 id = "rfid_2"
-title = "RFID reader 2 (Serial1)"
+title = "RFID reader 2 (Serial3)"
 kind = "sensor"
 device = "rfid"
 board = "mega"
 stage = "planned"
-pins = [{ board = "mega", pin = "D19", role = "serial-rx", item_pin = "TX", assigned = "proposed" }]
-notes = ["? Model not chosen (recommended: SparkFun ID-12LA with 16 mm 125 kHz button tags).", "occupancy.toml's direction pair DIR-1 (RFID-A, RFID-B) needs two readers on the test track."]
+pins = [{ board = "mega", pin = "D15", role = "serial-rx", item_pin = "TX", assigned = "proposed" }]
+notes = ["? Model not chosen (recommended: SparkFun ID-12LA with 16 mm 125 kHz button tags).", "occupancy.toml's direction pair DIR-1 (RFID-A, RFID-B) needs two readers on the test track.", "Moved from Serial1 (D19) to Serial3 on 2026-12-12: D19 is the DCC input's interrupt for the turnout bench test."]
 confirm = [
     "Which RFID reader model for readers 2-8: the SparkFun ID-12LA (recommended) or more Grove 125 kHz readers?",
 ]
 
 [[items]]
 id = "rfid_3"
-title = "RFID reader 3 (Serial3)"
+title = "RFID reader 3 (no hardware UART left)"
 kind = "sensor"
 device = "rfid"
 board = "mega"
 stage = "planned"
-pins = [{ board = "mega", pin = "D15", role = "serial-rx", item_pin = "TX", assigned = "proposed" }]
-notes = ["? Model not chosen (recommended: SparkFun ID-12LA with 16 mm 125 kHz button tags).", "occupancy.toml's direction pair DIR-1 (RFID-A, RFID-B) needs two readers on the test track."]
+needs = { uart_rx = 1 }
+notes = ["No pin since 2026-12-12: Serial1 is used by the DCC input (D19), Serial2 by reader 1, Serial3 by reader 2.", "? Model not chosen (recommended: SparkFun ID-12LA with 16 mm 125 kHz button tags).", "occupancy.toml's direction pair DIR-1 (RFID-A, RFID-B) needs two readers on the test track."]
 confirm = [
     "Which RFID reader model for readers 2-8: the SparkFun ID-12LA (recommended) or more Grove 125 kHz readers?",
 ]
@@ -494,6 +494,41 @@ pins = [{ board = "mega", pin = "D34", role = "digital-in", item_pin = "OUT", as
 notes = ["Owner requirement: no throw of T1 or route through it without this sensor clear.", "? Sensor model not chosen."]
 confirm = [
     "Which IR sensor for turnout foul and siding detection: a reflective module or a break-beam pair, and which model?",
+]
+
+[[items]]
+id = "dcc_in_t1"
+title = "DCC input circuit for the T1 bench test (optocoupler, read by NmraDcc)"
+kind = "board"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D19", role = "interrupt", item_pin = "OUT", pullup = true, assigned = "proposed", label = "DCC in" }]
+notes = [
+    "Owner 2026-12-12 (memory: dcc-accessory-turnouts): turnouts are thrown by DCC accessory commands decoded on the Arduino",
+    "(optocoupler + NmraDcc), with the IR foul check there and the real position reported back. Block Controller Hut leads.",
+    "Bench test: ONE test-table turnout (T1), one DCC input circuit, one IR pair. Then copied to the huts.",
+    "D19 is an external interrupt (NmraDcc needs one). D2/D3 go to the Pi temp bar and D20/D21 to I2C, so Serial1 gives up D19;",
+    "D18 (TX1) stays free while Serial1 is unused. The optocoupler isolates the Mega from the track's DCC.",
+    "Connecting it to the track is a hardware step with the owner's yes; any CSB1 accessory config change needs the owner's yes too.",
+]
+confirm = [
+    "DCC input circuit: which optocoupler and parts (the hut design uses a 6N137 with its input diode and resistor)?",
+    "DCC input bench test: on the test-table Mega (kitt_mega would add NmraDcc), or on a separate board for the bench?",
+]
+
+[[items]]
+id = "ir_t1_emitter"
+title = "IR foul pair for T1: the emitter (bench test)"
+kind = "light"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "A14", role = "digital-out", item_pin = "A", assigned = "proposed", label = "IR-T1 emitter" }]
+notes = [
+    "The receiver is ir_t1 (D34). Pulsing the emitter from a pin lets the sketch reject room light; if it is simply",
+    "always on, it needs no pin and A14 goes back to the free list.",
+]
+confirm = [
+    "IR pair for T1: which emitter and receiver, and is the emitter pulsed from a pin or always on?",
 ]
 
 [[items]]
