@@ -140,6 +140,7 @@ title = "PCA9685 turnout-signal LED driver sig1 (0x48): T1, T2"
 kind = "board"
 board = "mega"
 stage = "planned"
+i2c = ["0x48"]
 pins = [
     { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
     { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
@@ -158,6 +159,7 @@ title = "PCA9685 turnout-signal LED driver sig2 (0x49): T3, T4"
 kind = "board"
 board = "mega"
 stage = "planned"
+i2c = ["0x49"]
 pins = [
     { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
     { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
