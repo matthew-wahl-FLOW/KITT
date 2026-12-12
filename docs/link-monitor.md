@@ -65,15 +65,19 @@ python3 -m services.pi_services.link_system --write
 
 ### Monitor tab
 
-- **Top left, LAYOUT:** the track plan, with the colour key in one short line under it. The tab is a
-  grid of equal rows and columns, so the plan keeps the top-left quarter as the window is resized.
-  At its right side, **LOCOMOTIVES** lists each active loco in three short lines (ID and model; train
-  type, priority, speed and direction; who controls it, where it is and when it was last reported).
-  The bar with the vertical word LOCOMOTIVES folds the panel away and brings it back. Click, double-click
-  and Esc work as before (see "Locomotives, and the path ahead").
+- **Top left, LAYOUT:** the track plan fills the quarter (owner, 2026-12-11). The tab is a grid of
+  equal rows and columns, so the plan keeps the top-left quarter as the window is resized. On this tab
+  the drawing is cropped to the track and its labels (`link_plan.panel_svg`: the legend row is
+  dropped and the white margins trimmed), so it scales as large as the quarter allows. The colour
+  key opens from the **Key** button in the panel's title line; the "Occupancy unknown" and picked-loco
+  notes sit in that title line too, one line each (point at them for the full text), so nothing
+  covers the plan. At its right side, a tiny **LOCOS** strip lists each active loco as its number (in
+  its control colour) and speed; point at a row for the rest (model, TYPE, who controls it, where it
+  is, route, history). The bar with the vertical word LOCOS folds the strip away and brings it back.
+  Click, double-click and Esc work as before (see "Locomotives, and the path ahead").
 - **On the plan:** after each block's name, where its occupancy comes from: `[S]` sensor, `[L]` logic,
-  `[S+L]` both, `[?]` UNKNOWN (amber hatching); a key line under the plan explains them, and a line
-  "Occupancy unknown in N blocks" warns when any block is UNKNOWN. **Click a train's ID** on the plan
+  `[S+L]` both, `[?]` UNKNOWN (amber hatching); the Key button explains them, and "Occupancy unknown
+  in N blocks" in the title line warns when any block is UNKNOWN. **Click a train's ID** on the plan
   for its info card, with **View entire roster** (see "Locomotives, and the path ahead").
 - **HALT banner:** when the occupancy engine halts KITT, a red banner under the header gives the
   reason. Its **Acknowledge halt** button is shown only in admin mode. See "Occupancy and the HALT
@@ -137,6 +141,43 @@ Under the job's name, **Show code** shows the code behind it, read-only, in a mo
 Sensor and turnout ids in the code (`SENSOR_LOOP_EXIT`, `CLOSE(1)`) are underlined: click one to open
 that sensor on the Sensors tab. Changing the code means reflashing the CSB1; KITT LINK never does that.
 
+### Font
+
+KITT LINK uses **D-DIN** for everything except terminal-type views (owner, 2026-12-11), once it is
+installed on the Pi; until then it keeps the desktop font and says nothing. The Throttle window does
+the same, and the track plan, System and Wiring drawings put D-DIN first in their font list.
+
+Terminal-type views keep a monospace font, so columns still line up:
+- the CSB1 and Arduino Mega link panes (Monitor and Test & routes tabs);
+- the Console tab: its output, the `kitt>` prompt and the input line;
+- the supervised lap terminal on the Test & routes tab (JetBrains Mono);
+- the Schedule tab's code panel and the read-only file window from "Where this sensor is used";
+- the Throttle window's "would send" list and its raw DCC-EX command box.
+
+How it works: `link_admin.ui_font` finds the family `D-DIN` (only the plain family counts, not
+Condensed or Expanded); `link_admin.ui_font_css` sets it on every widget just below application
+priority and puts monospace back on anything GTK marks `.monospace` or KITT marks `kitt-mono`.
+
+**Installing D-DIN on the Pi.** D-DIN is by Datto Inc. (2017), under the SIL Open Font License 1.1:
+free to use, and it may be bundled with software, but not sold on its own. Font Squirrel hosts it
+(https://www.fontsquirrel.com/fonts/d-din, licence at https://www.fontsquirrel.com/license/d-din):
+eight OTF styles (D-DIN Regular, Italic, Bold; Condensed Regular, Bold; Expanded Regular, Italic, Bold).
+
+1. In a browser on the Pi, open https://www.fontsquirrel.com/fonts/d-din and press **Download OTF**
+   (it saves a zip, usually `~/Downloads/d-din.zip`). Font Squirrel may refuse downloads from
+   command-line tools, so use the browser.
+2. In a terminal:
+   ```bash
+   mkdir -p ~/.local/share/fonts/D-DIN
+   unzip -o ~/Downloads/d-din.zip -d ~/.local/share/fonts/D-DIN
+   fc-cache -f
+   fc-list | grep -i "d-din"
+   ```
+   The last line should list the D-DIN files. No `sudo` is needed: the font is for your user only.
+3. Close and reopen KITT LINK.
+
+To go back to the old font, delete `~/.local/share/fonts/D-DIN`, run `fc-cache -f` and reopen KITT LINK.
+
 ### Console
 
 The Console tab runs a few KITT commands. Type `help` for the list:
@@ -156,15 +197,15 @@ The Console tab runs a few KITT commands. Type `help` for the list:
 **It is not a shell.** Nothing typed there is passed to the Pi's shell or to any program. The
 Up and Down keys bring back earlier commands (never a password).
 
-**Look (2026-12-11).** A dark terminal in PyCharm's Darcula colours: background `#2B2B2B`, text
-`#A9B7C6`, prompt and keywords `#CC7832`, strings and "ok" `#6A8759`, numbers `#6897BB`, notes
-`#808080`, errors `#FF6B68`. The font is JetBrains Mono (PyCharm's default) when fontconfig has it
-(`fc-list | grep -i jetbrains`; package `fonts-jetbrains-mono`), otherwise DejaVu Sans Mono. The
-output is formatted like PyCharm's Markdown view: `# heading` is bold and coloured, `**bold**`,
-`` `code` `` spans are tinted, `- ` lines are bullets and `> ` lines are dimmed notes; the markers
-themselves are not shown. Errors are red; a successful order is green; the lines that say admin
-mode is on or off (after `sudo`, `exit` or the Leave button) are bold purple `#9876AA`, the admin
-banner's colour. What you type
+**Look.** The Console matches the rest of KITT LINK: its normal light background, the same
+monospace font as the CSB1 and Mega panes, and KITT LINK's colours: headings, commands and numbers
+in blue `#0B6E99`, "ok" in green `#1A7F37`, errors in red `#C62828`, notes in grey `#8A8A8A`, and the
+lines that say admin mode is on or off (after `sudo`, `exit` or the Leave button) in bold admin
+purple `#6A1B9A`, like the admin prompt `kitt#`. (From 2026-12-11 it was briefly a dark Darcula
+terminal; the owner asked for it back in LINK's colours the same day. The lap terminal on the Test &
+routes tab stays dark.) The output is formatted like a Markdown view: `# heading` is bold and
+coloured, `**bold**`, `` `code` `` spans are tinted, `- ` lines are bullets and `> ` lines are dimmed
+notes; the markers themselves are not shown. What you type
 is shown exactly as typed. The formatting is worked out in
 `link_admin.console_spans` (no GTK; tested) and drawn with text tags.
 
@@ -270,7 +311,7 @@ is its own program and owns the CSB1 port; KITT LINK never writes to the CSB1.
 - The lap keeps its log and the MUTE setting in KITT LINK's `--data-dir` (by default
   `services/data`, the same files as from a terminal).
 - The lap runs in a terminal on the tab (the Vte widget, `gir1.2-vte-2.91`, installed on the Pi
-  2026-12-11), in the Console's Darcula colours and font. Before a lap starts it says where the lap
+  2026-12-11), dark (Darcula text on a dark background) in JetBrains Mono when installed. Before a lap starts it says where the lap
   will appear; nothing runs in it until you press the button. If the widget is ever missing, the
   button opens the lap in an `lxterminal` window instead, with the same behaviour, and that window
   stays open after the lap ends so its last lines can be read. To check which one KITT LINK will
@@ -599,7 +640,7 @@ What it shows, from what the boards said (never from what the Pi sent):
 | `TAG <hex>` from the reader | train name beside the reader block's label | name in the block list |
 | (computed) | each **signal lamp** red, yellow or green | not shown |
 
-Under the plan is a colour key. In the quarter to the right, BLOCKS & TURNOUTS lists every block's
+The colour key opens from the Key button above the plan. In the quarter to the right, BLOCKS & TURNOUTS lists every block's
 state and age, every turnout's state and where the reader is.
 
 ### Occupancy and the HALT banner (occupancy engine)
@@ -648,7 +689,7 @@ Trains run both ways round the oval, so KITT LINK draws **no signal lamps** on i
 still marks where the real block-entrance lamps will stand (`data-signal`), for the README and the
 block signal controller.
 
-Beside the plan, **LOCOMOTIVES** lists every loco the CSB1 has reported or been told about in the
+Beside the plan, **LOCOS** lists every loco the CSB1 has reported or been told about in the
 last 30 minutes, with:
 - its picture, from `kitt/locos/roster.toml`;
 - its TYPE and priority (`PRECIOUS CARGO · 1 (highest)`); point at the row to see its model and

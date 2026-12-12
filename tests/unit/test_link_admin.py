@@ -263,11 +263,43 @@ class ConsoleLookTests(unittest.TestCase):
         self.assertEqual(lad.console_font(["DejaVu Sans Mono", "Sans"]), "DejaVu Sans Mono")
         self.assertEqual(lad.console_font(["Sans"]), lad.CONSOLE_FONT_FALLBACK)
 
-    def test_darcula_colours(self) -> None:
-        self.assertEqual((lad.DARCULA["bg"], lad.DARCULA["fg"], lad.DARCULA["keyword"], lad.DARCULA["string"],
-                          lad.DARCULA["number"], lad.DARCULA["comment"], lad.DARCULA["error"]),
-                         ("#2B2B2B", "#A9B7C6", "#CC7832", "#6A8759", "#6897BB", "#808080", "#FF6B68"))
+    def test_console_uses_link_colours(self) -> None:
+        """The Console matches the rest of KITT LINK (owner, 2026-12-11); only the lap terminal stays dark."""
+        import pathlib
+        gui = pathlib.Path(lad.__file__).with_name("link_monitor_gui.py").read_text()
+        link = {"#0B6E99", "#1A7F37", "#C62828", "#8A8A8A", "#6A1B9A"}   # KITT LINK's blue, green, red, dim, admin
+        self.assertTrue(link <= set(lad.LINK_CONSOLE.values()))
+        self.assertEqual(lad.LAP_TERMINAL, {"bg": "#2B2B2B", "fg": "#A9B7C6"})
+        self.assertNotIn("DARCULA", gui)
+        self.assertNotIn("kitt-console", gui)          # no dark styling on the Console tab
+        for colour in link:
+            self.assertIn(colour, gui)
 
+    def test_ui_font_only_when_d_din_is_installed(self) -> None:
+        self.assertEqual(lad.ui_font(["DejaVu Sans", "D-DIN", "Nunito Sans"]), "D-DIN")
+        self.assertEqual(lad.ui_font(["d-din"]), "D-DIN")
+        self.assertIsNone(lad.ui_font(["DejaVu Sans", "Nunito Sans"]))
+        self.assertIsNone(lad.ui_font(["D-DIN Condensed", "D-DIN Exp"]))   # only the plain family counts
+
+    def test_ui_font_css_keeps_terminal_views_monospace(self) -> None:
+        css = lad.ui_font_css("D-DIN").decode()
+        self.assertIn('* { font-family: "D-DIN"; }', css)
+        for selector in (".monospace", "textview.monospace text", "." + lad.MONO_CLASS):
+            self.assertIn(selector, css)
+        self.assertTrue(css.rstrip().endswith("{ font-family: monospace; }"))
+
+    def test_svg_font(self) -> None:
+        self.assertEqual(lad.svg_font_family("sans-serif"), "D-DIN, sans-serif")
+        self.assertEqual(lad.svg_font_family("DejaVu Sans, sans-serif"), "D-DIN, DejaVu Sans, sans-serif")
+        self.assertEqual(lad.svg_font_family("D-DIN, sans-serif"), "D-DIN, sans-serif")
+        self.assertEqual(lad.svg_font_family(None), "D-DIN, sans-serif")
+        svg = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" font-family="sans-serif"><text/></svg>'
+        self.assertIn('font-family="D-DIN, sans-serif"', lad.svg_with_font(svg))
+        bare = '<svg width="10"><g font-family="x"/></svg>'
+        out = lad.svg_with_font(bare)
+        self.assertTrue(out.startswith('<svg width="10" font-family="D-DIN, sans-serif">'))
+        self.assertIn('<g font-family="x"/>', out)         # only the root changes
+        self.assertEqual(lad.svg_with_font("not svg"), "not svg")
 
 if __name__ == "__main__":
     unittest.main()
