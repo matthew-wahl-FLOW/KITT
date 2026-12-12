@@ -868,7 +868,7 @@ pins = [
 ]
 notes = [
     "Addresses held for up to 4 EPICAC boards (16 lights each; the blue row on spare channels).",
-    "Kept clear of 0x40/0x41 (signal boards), 0x44/0x45 (SHT3x/SHT4x, a fridge temperature option) and 0x48/0x49 (Turnout Stop Lights).",
+    "Kept clear of 0x40/0x41 (signal boards), 0x44/0x45 (SHT3x/SHT4x, a fridge temperature option) and 0x48-0x4B (Turnout Stop Lights, one board per turnout).",
     "Every PCA9685 also answers the all-call address 0x70 at power-up (MODE1 ALLCALL). Nothing else may use 0x70 (a TCA9548A mux defaults there) unless the sketch clears ALLCALL.",
     "? Owner choice pending (docs/epicac.md 3.1). If the owner picks MAX7219 or a dedicated board, remove this item.",
 ]
