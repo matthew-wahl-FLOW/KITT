@@ -824,6 +824,79 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(written, [record])                             # logged, then cleared
         self.assertIsNone(lo.load_halt(self.dir))
 
+    def test_checks_by_eye_are_logged_first_then_applied_and_shared(self) -> None:
+        state, track = tracker(self.dir)
+        track.feed(state, 100.0)
+        written = []
+        # Admin mode only.
+        self.assertFalse(track.confirm_clear("north_main", False, "Pat Example", 101.0, log=written.append)[0])
+        self.assertFalse(track.place_train(6313, "north_main", "CW", False, "Pat Example", 101.0,
+                                           log=written.append)[0])
+        self.assertEqual(written, [])
+        ok, message, record = track.confirm_clear("north_main", True, "Pat Example", 101.0, log=written.append)
+        self.assertTrue(ok, message)
+        self.assertEqual(written, [record])
+        self.assertEqual(record["block"], "north_main")
+        self.assertEqual(track.report.blocks["north_main"].state, oc.CLEAR)
+        ok, message, record = track.place_train(6313, "north_main", "CW", True, "Pat Example", 102.0,
+                                                log=written.append)
+        self.assertTrue(ok, message)
+        self.assertEqual((record["loco"], record["block"], record["direction"]), (6313, "north_main", "CW"))
+        self.assertIn("possibly moving", message)          # the CSB1 never reported 6313's speed
+        self.assertEqual(track.report.blocks["north_main"].state, oc.OCCUPIED)
+        self.assertIn("6313", lo.read_report(self.dir, 102.5)[0].trains)          # shared with the Throttle window
+        # A block a placed loco may be in cannot be confirmed clear.
+        ok, message, _ = track.confirm_clear("north_main", True, "Pat Example", 103.0, log=written.append)
+        self.assertFalse(ok)
+        self.assertIn("6313", message)
+        self.assertEqual(len(written), 2)
+
+    def test_a_placed_loco_the_csb1_reports_stopped_stays_in_its_block(self) -> None:
+        state, track = tracker(self.dir)
+        line(state, "csb1", "<l 6313 0 128 0>", 99.0)            # speed 0, forward
+        track.feed(state, 100.0)
+        ok, message, _ = track.place_train(6313, "north_main", "CW", True, "Pat Example", 101.0)
+        self.assertTrue(ok, message)
+        self.assertNotIn("possibly moving", message)
+        for ts in (102.0, 200.0):
+            self.assertEqual(track.feed(state, ts).trains["6313"].span, ("north_main",))
+
+    def test_a_check_by_eye_that_cannot_be_logged_changes_nothing(self) -> None:
+        state, track = tracker(self.dir)
+        track.feed(state, 100.0)
+        before = track.state
+
+        def full_disk(record):
+            raise OSError(28, "No space left on device")
+
+        for ok, message, record in (
+                track.confirm_clear("north_main", True, "Pat Example", 101.0, log=full_disk),
+                track.place_train(6313, "north_main", None, True, "Pat Example", 101.0, log=full_disk)):
+            self.assertFalse(ok)
+            self.assertIn("nothing was changed", message)
+            self.assertIsNone(record)
+        self.assertIs(track.state, before)
+        self.assertNotEqual(track.report.blocks["north_main"].state, oc.CLEAR)
+        self.assertNotIn("6313", track.report.trains)
+
+    def test_an_unidentified_train_is_listed_and_removed_once_its_detector_reads_clear(self) -> None:
+        state, track = tracker(self.dir)
+        line(state, "rfid", "OCC B1 CLEAR", 100.0)
+        track.feed(state, 100.2)
+        line(state, "rfid", "OCC B1 OCCUPIED", 101.0)
+        track.feed(state, 101.2)
+        self.assertTrue(track.acknowledge(True, "Pat Example", 102.0)[0])
+        ghosts = track.unidentified()
+        self.assertEqual(len(ghosts), 1)
+        key, where = ghosts[0]
+        self.assertEqual(where, ["west_curve"])
+        written = []
+        ok, message, _ = track.drop_train(key, True, "Pat Example", 103.0, log=written.append)
+        self.assertFalse(ok)                                   # B1 still reads occupied: something is there
+        self.assertIn("still reads occupied", message)
+        self.assertEqual(written, [])
+        self.assertFalse(track.drop_train("?99", True, "Pat Example", 103.0)[0])
+
     def test_an_old_report_counts_every_block_unknown_but_keeps_the_halt(self) -> None:
         state, track = tracker(self.dir)
         line(state, "rfid", "OCC B1 CLEAR", 100.0)

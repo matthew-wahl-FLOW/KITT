@@ -82,6 +82,9 @@ python3 -m services.pi_services.link_system --write
 - **HALT banner:** when the occupancy engine halts KITT, a red banner under the header gives the
   reason. Its **Acknowledge halt** button is shown only in admin mode. See "Occupancy and the HALT
   banner".
+- **Checked by eye… (admin mode):** under BLOCKS & TURNOUTS, records a block you saw empty, a loco
+  you saw in a block, or an unidentified train that is not on the track. See "Occupancy and the HALT
+  banner".
 - **Top right:** BLOCKS & TURNOUTS (each block's state and age, the PROG track, the turnouts, whether
   the CSB1's replies are live), and **SENSORS**: every sensor with its status and reading. **Click** a
   sensor for a small popover: what it is, the board and pin it is wired to, the block or turnout it
@@ -688,6 +691,27 @@ has an **Acknowledge halt** button (logged in the admin audit before the latch i
 audit line cannot be written, the halt stays). The blocks behind it stay occupied
 until their detectors read clear. Throttle debug may override a halt for the locos it drives, with
 CONFIRM. Lines reloaded from the log when KITT LINK starts never halt.
+
+**Checked by eye (admin mode).** At the bottom of the Monitor tab's BLOCKS & TURNOUTS panel, admin
+mode shows a **Checked by eye…** button. It opens a dialog to record one thing you have just looked
+at on the layout:
+
+| Choice | What KITT does | Refused when |
+|---|---|---|
+| **This block is empty** (a block) | the block may be CLEAR (logic) from now on, until a train can have reached it or its detector reads occupied | a train KITT tracks may be in it, or its detector reads occupied |
+| **This loco is in this block** (a loco, a block, CW / CCW / direction not known) | KITT tracks that loco in that block, heading that way (both ways if not known). An unidentified train tracked there (only one) is taken to be this loco | a commissioned detector in that block reads clear |
+| **This unidentified train is not on the track** (`?1`, `?2` …) | KITT stops tracking it (a false detection, or a car lifted off) | a detector in a block it may be in still reads occupied; greyed when KITT tracks none |
+
+The loco list is the roster plus any loco the CSB1 reported lately. A placed loco stays in its block
+only while the CSB1 has reported it at speed 0: until then KITT counts it as possibly moving, and
+every block it could reach stays occupied (the result line says so). A refusal keeps the dialog open
+with the reason. Each choice is written to the admin audit log first
+(`occupancy_block_confirmed_clear`, `occupancy_train_placed`, `occupancy_unidentified_train_removed`,
+with who, the block, the loco and the direction); if that line cannot be written, nothing changes. If
+admin mode re-locked while the dialog was open, nothing changes. A refusal, for either reason, is
+logged as `admin_action_refused` with the reason. What you record is kept only until
+KITT LINK closes (like everything the engine tracks, apart from the HALT latch): after a restart,
+check again. Nothing here sends anything to a board.
 
 The latch is kept in `services/data/occupancy_halt.json`, so restarting KITT LINK does not forget it,
 and the newest report in `services/data/occupancy_report.json` for the Throttle window. Neither file
