@@ -248,13 +248,13 @@ svg text { font-family: var(--font-mono); }
     <div class="sheet">
       <h2>Fans: pin, driver and wiring</h2>
       <ul>
-        <li><b>Mega pin D44</b> (PWM on Timer 5). It is free in the device inventory and in <code>kitt_mega</code>. It stays clear of the temperature bar (D2–D13) and EPICAC's reserved D50–D53.</li>
-        <li><b>Driver</b>: one logic-level N-MOSFET for all three fans, for example an IRLZ44N. Use a 220 Ω gate resistor and a 100 kΩ pull-down from gate to GND, so the fans stay off while the Mega boots.</li>
+        <li><b>Mega pin D30</b>, a plain digital output. It is free in the device inventory and in <code>kitt_mega</code>. Every PWM pin is already used or proposed: D2–D13 for the bar and D44–D46 for the block lights. So the fans switch on and off, with no speed control.</li>
+        <li><b>Driver</b>: one logic-level N-MOSFET for all three fans, for example an IRLZ44N, with a 220 Ω gate resistor. A 10 kΩ pull-up from the gate to the Mega's 5 V keeps the fans <b>on</b> while the Mega boots or resets. The sketch turns them off only when it knows it is cool.</li>
         <li><b>Flyback diode</b> across the fans: a 1N5819 (or 1N4148), with the cathode on +12 V.</li>
         <li><b>Load</b>: 3 × 0.12 A = 0.36 A at 12 V. The fans' + goes to 12 V and their − to the MOSFET drain. The source goes to GND, shared with the Mega.</li>
         <li><b>12 V from</b>: an existing 12 V supply. Which one is for Hardware Architecture & Pin Map to settle.</li>
       </ul>
-      <p class="note">Brushless 2-wire fans often whine or stall on the Mega's default 490 Hz PWM. So the first version switches them on and off with hysteresis. Speed control can come later if the fan turns out to have a PWM wire.</p>
+      <p class="note">Unknown means fans on. That holds at power-up, while the Mega resets, and if the temperature reading stops. It is the opposite of the lights, where unknown is dark or blinking. If the Mega loses its own power, the pull-up loses power too and the fans stop. Hardware Architecture can move the pull-up to the 12 V side if that case matters.</p>
     </div>
     <div class="sheet">
       <h2>Fan control: for your approval</h2>
