@@ -1,7 +1,7 @@
 # Permission modes: ADMIN and DEVELOPER (design for review)
 
-Status: **design only, 2026-12-11. Nothing here is built.** The owner answered the nine summary
-questions on 2026-12-11 (next section). Still open: Q9 (commissioning). Code follows only after that, in the small PRs of section 7.
+Status: **design only, 2026-12-11. Nothing here is built.** The owner answered all nine summary
+questions on 2026-12-11 (next section). Code follows only after that, in the small PRs of section 7.
 
 The owner's request (2026-12-11): *"figure out how we can split the permission of admin / debug
 into an admin mode and developer mode. admin should be able to change certain things, while
@@ -19,7 +19,7 @@ developer should have full reign and ability to turn off essentially all safe gu
 | 6 | Developer motion switches on the test track only? | "both. only test track exists but allow for full track" | Allowed on both. The full layout keeps its two-person and e-stop checklist (D7, N12) |
 | 7 | Release a beer train from its order: admin? | "elaborate please"; after the explanation: "Developer" | Stays with throttle debug, now developer mode (A7 → X15, D12) |
 | 8 | Full control also needs the `sudo` group? | "yes. that fine regarding the password comment." | A10, D13 decided. The second password at `dev` (reversing "no second password" for debug) is accepted (D9) |
-| 9 | Commissioning recorded in developer mode? | "elaborate on this please" | **Open**, explained to the owner (D15) |
+| 9 | Commissioning recorded in developer mode? | "elaborate on this please"; after the explanation: "detector commissioning in developer mode" | Developer, with a strict audit line (X12, D15) |
 
 **One password per developer session for the two hard switches (Q2, Q3).** Read as: the first
 time in a developer session that someone switches off X13 or X14, the Pi password is asked; after
@@ -254,7 +254,7 @@ full-layout checklist (N12).
 | X9 | Edit layout settings from KITT LINK (speed zones and other `kitt/layouts/*` settings) | Developer, when built | not built; done by editing files today | |
 | X10 | See the Cirkitt Designer tab (wiring IDE, branch `docs/cirkitt-designer`) | Developer | not built. It commands no hardware | |
 | X11 | Edit the wiring model (`hardware/wiring/*.toml`, `hardware/parts/*.toml`), saved as a draft for a PR | Developer | not built | |
-| X12 | Record passive commissioning results: `verified = <date>` on a wire; `commissioned` and its date on a detector in `occupancy.toml` | Developer, logged strict | not built (`docs/commissioning.md` today). Not a bypass, but a commissioned detector is trusted for CLEAR, which lets automation use a block (N11), so it needs the higher level and a record | |
+| X12 | Record passive commissioning results: `verified = <date>` on a wire; `commissioned` and its date on a detector in `occupancy.toml` | Developer, logged strict | not built (`docs/commissioning.md` today). Not a bypass, but a commissioned detector is trusted for CLEAR, which lets automation use a block (N11), so it needs the higher level and a record | decided 2026-12-11 (Q9) |
 | X13 | **Enter a block known to be occupied**, for locos driven by hand in this window | Developer, switch ON by default; switching it off asks the Pi password once per developer session | refused in every mode (N9 before 2026-12-11) | decided 2026-12-11 (Q2) |
 | X14 | **Throw a turnout with no IR foul check** (hand throws from this window, the throw button and raw `<T id 0/1>`) | Developer, same as X13 | refused in every mode; no sensors fitted, so every KITT throw is refused (N10 before 2026-12-11) | decided 2026-12-11 (Q3) |
 | X15 | **Release a beer train from its order**, with the warning and typed CONFIRM (the order shows "released mid-order" in red) | Developer | throttle debug + CONFIRM (today) | decided 2026-12-11 (Q7) |
@@ -422,7 +422,7 @@ recommendation. Mark each **Keep**, **Change** or a note.
 | D12 | **Debug may release a beer train mid-order** with a warning and CONFIRM (2026-12-11) | (this split changes it) | **Change:** move it to admin (A7). It ends KITT's control of an order; it lifts no safety rule. The warning and CONFIRM stay | **Keep (Q7):** stays in developer mode (X15) |
 | D13 | **Full control password = the Pi's own login password** (2026-12-10); any Pi user today | (A10 adds a group) | **Change:** also require the Pi's `sudo` group, so a non-admin Pi account cannot drive in full control | **Change (Q8)** |
 | D14 | Debug overrides **block reservations and the dispatcher's checks** (2026-12-10) | (the split has to place them) | Raw commands never pass through the dispatcher, so its checks do not apply to the Throttle window at all; the dispatcher's own refusals stay on (nobody). Raw `</ RESERVE>` is blocked (gap 15), so there is no raw reservation to override. The Throttle window's own block protection is N9 | |
-| D15 | Commissioning is a written procedure; an **admin** wizard was planned (`docs/commissioning.md`) | (Cirkitt Designer asks for developer) | **Developer** (X12): a commissioned detector is trusted for CLEAR, which lets automation use its block, so recording it needs the higher bar and a strict audit line. Alternative: admin with a checklist | open (Q9) |
+| D15 | Commissioning is a written procedure; an **admin** wizard was planned (`docs/commissioning.md`) | (Cirkitt Designer asks for developer) | **Developer** (X12): a commissioned detector is trusted for CLEAR, which lets automation use its block, so recording it needs the higher bar and a strict audit line. Alternative: admin with a checklist | **Developer (Q9)** |
 
 ## 7. Build plan (small PRs, each ending in a pull request)
 
