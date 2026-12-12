@@ -38,6 +38,7 @@ PLAN = sd.DRIVE_PLAN
 CLEAR = list(sl.CLEAR_SEQUENCE)
 STOP = [c for c in sl.STOP_SEQUENCE if c is not None]
 T0, T4, T8, T12, T24 = (PLAN.speed(n) for n in (0, 4, 8, 12, 24))
+TO_24 = [(float(n), sd.KEY_UP) for n in range(6)]     # six Up presses, one a second: step 24 at 5 s
 
 
 def loco_line(step, forward=True, estop=False, functions=0):
@@ -233,6 +234,31 @@ class FakeTty(io.StringIO):
         return -1
 
 
+class BrokenTty(FakeTty):
+    """A terminal whose window was closed: once ``broken``, every write fails with EIO."""
+
+    broken = False
+
+    def write(self, text):
+        if self.broken:
+            raise OSError(5, "Input/output error")
+        return super().write(text)
+
+
+class StallingTty(FakeTty):
+    """A terminal that stopped reading: once ``stalled``, every write waits until released."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stalled = False
+        self.release = threading.Event()
+
+    def write(self, text):
+        if self.stalled:
+            self.release.wait()
+        return super().write(text)
+
+
 class FakeWatchdog:
     def __init__(self, *a, **k):
         self.fired = False
@@ -254,7 +280,7 @@ class CommandLineTests(unittest.TestCase):
         patcher = mock.patch.dict(os.environ)
         patcher.start()
         self.addCleanup(patcher.stop)
-        for name in ("SSH_CONNECTION", "SSH_TTY", "DISPATCH_MAP_FILE"):
+        for name in ("SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT", "TMUX", "STY", "DISPATCH_MAP_FILE"):
             os.environ.pop(name, None)
         os.environ["KITT_OPERATOR"] = "Pat Example"
         self.tmp = tempfile.TemporaryDirectory()
@@ -267,6 +293,7 @@ class CommandLineTests(unittest.TestCase):
         self.prompts = []
         self.opened_paths = []
         self.holders_called = []
+        self.remote_parent = None     # what the /proc parent-process check finds (patched: no /proc read)
 
     def run_cli(self, replies=(), extra=(), stdin=None, stdout=None, keys=(), holders=()):
         out = stdout if stdout is not None else FakeTty()
@@ -299,6 +326,8 @@ class CommandLineTests(unittest.TestCase):
             self.holders_called.append(port)
             return list(holders)
 
+        remote_parent = self.remote_parent
+
         with contextlib.ExitStack() as stack:
             stack.enter_context(contextlib.redirect_stdout(out))
             stack.enter_context(contextlib.redirect_stderr(err))
@@ -309,6 +338,7 @@ class CommandLineTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(dcc, "SerialTransport", forbidden))
             stack.enter_context(mock.patch.object(sd.os, "open", recording_open))
             stack.enter_context(mock.patch.object(sd.pr, "port_holders", fake_holders))
+            stack.enter_context(mock.patch.object(sd, "remote_ancestor", lambda: remote_parent))
             stack.enter_context(mock.patch.object(sd, "FakeCSB1", make_csb1))
             stack.enter_context(mock.patch.object(sd, "TerminalMode", lambda fd: contextlib.nullcontext()))
             stack.enter_context(mock.patch.object(sd, "TerminalKeys", lambda fd: FakeKeys(self.clock, keys)))
@@ -344,6 +374,9 @@ class CommandLineTests(unittest.TestCase):
         cases = [
             ((), {"SSH_CONNECTION": "192.0.2.1 5000 192.0.2.2 22"}, "SSH"),
             ((), {"SSH_TTY": "/dev/pts/3"}, "SSH"),
+            ((), {"SSH_CLIENT": "192.0.2.1 5000 22"}, "SSH"),
+            ((), {"TMUX": "/tmp/tmux-1000/default,1234,0"}, "inside tmux or screen (TMUX is set)"),
+            ((), {"STY": "1234.pts-0.pi"}, "inside tmux or screen (STY is set)"),
             (("--layout", "full"), {}, "--layout full is refused"),
             (("--checked",), {}, "--checked is refused"),
             (("--loco", "645"), {}, "loco 6313 only"),
@@ -355,6 +388,20 @@ class CommandLineTests(unittest.TestCase):
                         code, _, err = self.run_cli(extra=("--drive",) + mode + extra)
                     self.assertEqual(code, 2)
                     self.assertIn(expected, err)
+                    self.assertIn("Nothing was opened", err)
+                    self.assert_nothing_opened()
+        self.assertEqual(self.holders_called, [])
+
+    def test_ssh_or_tmux_parent_refused_without_ssh_variables(self) -> None:
+        # tmux started at the Pi and attached over SSH, sudo, or env -u SSH_CONNECTION: no SSH_* variables,
+        # but the parent processes show it.
+        for parent in ("sshd-session", "sshd", "tmux: server", "unknown (could not read /proc)"):
+            for mode in ((), ("--simulate",)):
+                with self.subTest(parent=parent, mode=mode):
+                    self.remote_parent = parent
+                    code, _, err = self.run_cli(extra=("--drive",) + mode)
+                    self.assertEqual(code, 2)
+                    self.assertIn(f"({parent} among this program's parent processes)", err)
                     self.assertIn("Nothing was opened", err)
                     self.assert_nothing_opened()
         self.assertEqual(self.holders_called, [])
@@ -415,6 +462,37 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(self.fakes[0].sent[-len(STOP):], STOP)
         self.assertIn("result=stopped: the CSB1 reported a track fault", self.drive_log.read_text())
 
+    def test_closed_window_still_writes_the_drive_log(self) -> None:
+        # SIGHUP: the window is gone, so every write to it fails (EIO). The log line must still be written.
+        out = BrokenTty()
+
+        def close_window():
+            out.broken = True
+            raise sl.Hangup("SIGHUP")
+
+        code, _, _ = self.run_cli(["N", "y", "y", "y", "y", "y", "ON", "GO"], extra=("--drive", "--simulate"),
+                                  stdout=out, keys=[(0.0, sd.KEY_UP), (2.0, close_window)])
+        self.assertEqual(code, 1)
+        self.assertEqual(self.fakes[0].sent[-len(STOP):], STOP)
+        line = self.drive_log.read_text()
+        self.assertIn("result=stopped by operator (Hangup: SIGHUP) power_off_confirmed=yes", line)
+
+    def test_stalled_terminal_still_writes_the_drive_log(self) -> None:
+        out = StallingTty()
+        self.addCleanup(out.release.set)
+
+        def stall():
+            out.stalled = True
+            raise KeyboardInterrupt
+
+        began = time.monotonic()
+        code, _, _ = self.run_cli(["N", "y", "y", "y", "y", "y", "ON", "GO"], extra=("--drive", "--simulate"),
+                                  stdout=out, keys=[(0.0, sd.KEY_UP), (2.0, stall)])
+        self.assertLess(time.monotonic() - began, 5.0)          # never waits on the terminal
+        self.assertEqual(code, 1)
+        self.assertIn("result=stopped by operator (KeyboardInterrupt) power_off_confirmed=yes",
+                      self.drive_log.read_text())
+
     def test_lap_wiring_unchanged(self) -> None:
         tree = ast.parse((PI / "lap_scheduler.py").read_text())
         sites = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
@@ -438,7 +516,49 @@ class RefusalFunctionTests(unittest.TestCase):
         layout, checked, loco = "test", False, 6313
 
     def test_no_refusal(self) -> None:
-        self.assertIsNone(sd.refusal(self.Args(), {}, FakeTty(), FakeTty()))
+        self.assertIsNone(sd.refusal(self.Args(), {}, FakeTty(), FakeTty(), remote=lambda: None))
+
+    def test_remote_parent_refused(self) -> None:
+        why = sd.refusal(self.Args(), {}, FakeTty(), FakeTty(), remote=lambda: "sshd")
+        self.assertIn("does not run over SSH", why)
+        self.assertIn("sshd among this program's parent processes", why)
+        # The environment is checked first: /proc is not read when it already says SSH.
+        def never():
+            raise AssertionError("/proc read")
+        self.assertIn("SSH_TTY is set", sd.refusal(self.Args(), {"SSH_TTY": "/dev/pts/1"}, FakeTty(), FakeTty(),
+                                                   remote=never))
+
+    def write_proc(self, root, procs):
+        for pid, (comm, ppid) in procs.items():
+            d = pathlib.Path(root) / str(pid)
+            d.mkdir()
+            (d / "stat").write_text(f"{pid} ({comm}) S {ppid} {pid} {pid} 34816 {pid} 4194560 0 0 0 0\n")
+
+    def test_remote_ancestor_walks_proc(self) -> None:
+        cases = {
+            "local terminal": ({500: ("python3", 400), 400: ("bash", 300), 300: ("lxterminal", 1),
+                                1: ("systemd", 0)}, None),
+            "ssh": ({500: ("python3", 400), 400: ("bash", 300), 300: ("sshd-session", 200), 200: ("sshd", 1)},
+                    "sshd-session"),
+            "sudo over ssh": ({500: ("python3", 450), 450: ("sudo", 400), 400: ("bash", 300),
+                               300: ("sshd", 1)}, "sshd"),
+            "tmux": ({500: ("python3", 400), 400: ("bash", 300), 300: ("tmux: server", 1)}, "tmux: server"),
+            "screen": ({500: ("python3", 400), 400: ("bash", 300), 300: ("SCREEN", 1)}, "SCREEN"),
+            "odd name": ({500: ("py) S 1 (x", 400), 400: ("bash", 1)}, None),
+            "parent gone": ({500: ("python3", 400)}, None),
+            "loop": ({500: ("python3", 400), 400: ("bash", 500)}, None),
+            "own entry unreadable": ({}, "unknown (could not read /proc)"),
+        }
+        for name, (procs, expected) in cases.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as root:
+                self.write_proc(root, procs)
+                self.assertEqual(sd.remote_ancestor(500, proc=root), expected)
+
+    def test_remote_ancestor_of_this_test_reads_proc_only(self) -> None:
+        if not pathlib.Path("/proc/self/stat").exists():
+            self.skipTest("no /proc")
+        result = sd.remote_ancestor()
+        self.assertTrue(result is None or isinstance(result, str))
 
     def test_port_refusal_reads_holders_only(self) -> None:
         self.assertIsNone(sd.port_refusal("/dev/ttyUSB0", lambda port: []))
@@ -472,7 +592,8 @@ class PreflightTests(unittest.TestCase):
     def test_checklist_items(self) -> None:
         text = " ".join(sd.CHECKLIST)
         self.assertEqual(len(sd.CHECKLIST), 5)
-        for words in ("forward only", "Turnouts 1 and 2 are closed", "never sets or moves a turnout",
+        for words in ("forward only", "Turnouts 1 and 2 are closed", "bypass pair matching",
+                      "never sets or moves a turnout",
                       "clear of people", "whole oval", "press Ctrl-C before you restore it"):
             self.assertIn(words, text)
 
@@ -761,6 +882,200 @@ class StopTriggerTests(DriveCase):
                 self.assert_stop_ran(t, d)
 
 
+class SignalDuringOutputTests(DriveCase):
+    """A stop signal that lands while a line is written must never be lost (the handler ignores every later
+    signal, so a dropped first one would leave Ctrl-C, STOP LAP and kill doing nothing)."""
+
+    def run_signalled(self, sig, where, swallow):
+        """Drive to step 8, then raise ``sig`` from inside say() or status(); ``swallow``: output code that
+        catches and drops even KeyboardInterrupt (as a library deep in the output path might)."""
+        fired = []
+        sends_after = []
+
+        def output(text):
+            hit = ("8/24" in text) if where == "status" else ("sent <t 6313 8 1>" in text)
+            if hit and not fired:
+                fired.append(self.clock.now)
+                if swallow:
+                    try:
+                        signal.raise_signal(sig)
+                    except BaseException:
+                        pass
+                else:
+                    signal.raise_signal(sig)
+
+        kw = {"status": output} if where == "status" else {}
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (1.0, sd.KEY_UP), (2.0, sd.KEY_UP), (9.0, sd.KEY_FINISH)], **kw)
+        if where == "say":
+            d._say_raw = lambda msg: (self.said.append(msg), output(msg))
+        orig = t.send_command
+
+        def send(command):
+            if fired:
+                sends_after.append((self.clock.now, command))
+            orig(command)
+        t.send_command = send
+        before = {x: signal.getsignal(x) for x in sd.SupervisedDrive.HANDLED_SIGNALS}
+        return d, t, fired, sends_after, before
+
+    def check(self, d, t, fired, sends_after, before):
+        self.assertEqual(len(fired), 1)
+        self.assert_stop_ran(t, d)
+        self.assertTrue(d.power_off_confirmed)
+        # Nothing but the stop sequence after the signal, and it started within one tick.
+        self.assertEqual([c for _, c in sends_after], STOP)
+        self.assertLessEqual(sends_after[0][0] - fired[0], sd.TICK_S + 1e-6)
+        self.assertNotIn(T12, t.sent)
+        self.assertEqual({x: signal.getsignal(x) for x in before}, before)   # handlers restored afterwards
+
+    def test_ctrl_c_inside_say_runs_the_stop_sequence(self) -> None:
+        for swallow in (False, True):
+            with self.subTest(swallow=swallow):
+                self.setUp()
+                d, t, fired, after, before = self.run_signalled(signal.SIGINT, "say", swallow)
+                with self.assertRaises(KeyboardInterrupt):
+                    d.run()
+                self.check(d, t, fired, after, before)
+
+    def test_stop_signals_inside_the_status_line_run_the_stop_sequence(self) -> None:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+            for swallow in (False, True):
+                with self.subTest(sig=sig, swallow=swallow):
+                    self.setUp()
+                    d, t, fired, after, before = self.run_signalled(sig, "status", swallow)
+                    expected = KeyboardInterrupt if sig == signal.SIGINT else sl.Hangup
+                    with self.assertRaises(expected):
+                        d.run()
+                    self.check(d, t, fired, after, before)
+
+    def test_a_dropped_signal_is_raised_again_on_the_next_tick(self) -> None:
+        # The backstop on its own: the handler ran but its exception went nowhere.
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (2.0, lambda: setattr(d._run_signals, "caught", signal.SIGTERM)),
+                               (9.0, sd.KEY_FINISH)])
+        self.record(t)
+        with self.assertRaisesRegex(sl.Hangup, "SIGTERM"):
+            d.run()
+        self.assert_stop_ran(t, d)
+        self.assertEqual(self.speeds(t), [T0, T4])
+
+    def test_output_queue_survives_a_put_cut_short_by_a_signal(self) -> None:
+        # A KeyboardInterrupt between Queue._put and unfinished_tasks += 1 leaves the count one short: the
+        # writer's task_done() then raises ValueError. The writer thread must keep going.
+        stream = io.StringIO()
+        out = sd.OutputQueue(stream)
+        with out._q.mutex:
+            out._q._put("cut short\n")         # in the queue, but not counted
+            out._q.not_empty.notify()
+        out.start()
+        out.say("after")
+        deadline = time.monotonic() + 2.0
+        while "after" not in stream.getvalue() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(stream.getvalue(), "cut short\nafter\n")
+        self.assertTrue(out._thread.is_alive())
+        out.close(1.0)
+
+
+class ReportRangeTests(DriveCase):
+    """Once a speed is confirmed, a report may only come down towards the speed sent, never go back up."""
+
+    def test_unrequested_speed_up_after_a_stop_runs_the_stop_sequence(self) -> None:
+        d, t = self.make(keys=TO_24 + [(6.0, sd.KEY_STOP), (8.0, lambda: t.inject(loco_line(20))),
+                                       (12.0, sd.KEY_FINISH)])
+        with self.assertRaisesRegex(sl.Aborted, "step 20, faster than anything sent"):
+            d.run()
+        self.assert_stop_ran(t, d)
+        self.assertEqual(self.speeds(t)[-1], T0)
+
+    def test_unrequested_speed_up_after_a_slow_down_runs_the_stop_sequence(self) -> None:
+        d, t = self.make(keys=TO_24 + [(6.0, sd.KEY_DOWN), (8.0, lambda: t.inject(loco_line(24))),
+                                       (12.0, sd.KEY_FINISH)])
+        with self.assertRaisesRegex(sl.Aborted, "step 24, faster than anything sent"):
+            d.run()
+        self.assert_stop_ran(t, d)
+
+    def test_ramp_reports_coming_down_are_accepted(self) -> None:
+        ramp = [loco_line(n) for n in (20, 16, 9, 4, 0)]
+        d, t = self.make(keys=TO_24 + [(5.5, lambda: t.replies.__setitem__(T0, ramp)), (6.0, sd.KEY_STOP),
+                                       (8.0, sd.KEY_FINISH)])
+        self.assertEqual(d.run(), "completed: finished with q")
+        self.assertEqual(d.step, 0)
+        self.assertEqual(d.top_step, 24)
+
+    def test_ramp_going_back_up_runs_the_stop_sequence(self) -> None:
+        ramp = [loco_line(n) for n in (20, 12, 16)]
+        d, t = self.make(keys=TO_24 + [(5.5, lambda: t.replies.__setitem__(T0, ramp)), (6.0, sd.KEY_STOP),
+                                       (8.0, sd.KEY_FINISH)])
+        with self.assertRaisesRegex(sl.Aborted, "step 16, faster than anything sent"):
+            d.run()
+        self.assert_stop_ran(t, d)
+
+    def test_report_up_to_the_speed_sent_is_accepted(self) -> None:
+        # Speeding up, a ramp report at or below the speed sent is fine at any time.
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (1.0, sd.KEY_UP), (1.2, lambda: t.inject(loco_line(6))),
+                               (1.5, lambda: t.inject(loco_line(8))), (3.0, sd.KEY_FINISH)])
+        t.replies[T8] = [loco_line(5)]
+        self.assertEqual(d.run(), "completed: finished with q")
+
+    def test_still_reported_moving_after_speed_0_counts_as_moving(self) -> None:
+        # SPACE from 24; the CSB1 reports step 20 once and never 0. No key: beep at 15 s, then the stop
+        # sequence at 25 s, not the 5 min idle finish.
+        d, t = self.make(keys=TO_24 + [(5.5, lambda: t.replies.__setitem__(T0, [loco_line(20)])),
+                                       (6.0, sd.KEY_STOP)])
+        self.record(t)
+        with self.assertRaisesRegex(sl.Aborted, "still reports loco 6313 at step 20"):
+            d.run()
+        self.assert_stop_ran(t, d)
+        space = self.sent_at(T0, 1)
+        self.assertAlmostEqual(self.sent_at(sl.KILL_ALL, 1) - space, sd.ATTENTION_ABORT_S, delta=0.3)
+        beeps = [m for m in self.said if m.startswith("\a")]
+        self.assertEqual(len(beeps), 1)
+        self.assertIn("last reported loco 6313 at step 20", beeps[0])
+
+    def test_enter_keeps_a_stale_report_from_stopping_the_drive(self) -> None:
+        d, t = self.make(keys=TO_24 + [(5.5, lambda: t.replies.__setitem__(T0, [loco_line(20)])),
+                                       (6.0, sd.KEY_STOP)] + every(sd.KEY_ENTER, 16.0, 60.0, 10.0)
+                         + [(60.0, sd.KEY_FINISH)])
+        self.assertEqual(d.run(), "completed: finished with q")
+
+
+class StopLoggingTests(DriveCase):
+    def test_default_logger_never_writes_to_the_terminal(self) -> None:
+        d = sd.SupervisedDrive(sd.FakeCSB1(PLAN.commands), ask=lambda p, default="": "", say=lambda m: None)
+        self.assertIs(d._log, sd.quiet_log)
+        self.assertFalse(sd.quiet_log.propagate)
+        self.assertTrue(all(isinstance(h, logging.NullHandler) for h in sd.quiet_log.handlers))
+
+    def test_failed_stop_command_goes_to_the_output_queue_not_stderr(self) -> None:
+        seen = []
+
+        class Recorder(logging.Handler):
+            def emit(self, record):
+                seen.append(record.getMessage())
+
+        root = logging.getLogger()
+        handler = Recorder()
+        root.addHandler(handler)
+        self.addCleanup(root.removeHandler, handler)
+
+        def fail_then_stop():
+            t.fail_on.add(sl.KILL_ALL)
+            raise KeyboardInterrupt
+
+        t = sd.FakeCSB1(PLAN.commands, wait=self.clock.advance)
+        it = iter(("ON", "GO"))
+        d = sd.SupervisedDrive(t, ask=lambda p, default="": next(it), say=self.said.append, clock=self.clock,
+                               sleep=lambda s: None, mute=False,
+                               keys=FakeKeys(self.clock, [(0.0, sd.KEY_UP), (1.0, fail_then_stop)]))
+        with self.assertRaises(KeyboardInterrupt):
+            d.run()
+        self.assertEqual(seen, [])                       # nothing reached the root logger (stderr)
+        self.assertTrue(any(m.startswith("  could not send </ KILL ALL>") for m in self.said))
+        self.assertEqual(t.sent[-len(STOP) + 1:], STOP[1:])  # the rest of the stop sequence still went out
+        self.assertTrue(d.power_off_confirmed)
+        self.assertFalse(d.stop_ok)
+
+
 class TimerTests(DriveCase):
     def test_attention_beeps_at_15_s_and_eases_to_0_at_20_s(self) -> None:
         d, t = self.make(keys=[(0.0, sd.KEY_UP), (25.0, sd.KEY_UP), (27.0, sd.KEY_FINISH)])
@@ -901,12 +1216,30 @@ class OutputTests(DriveCase):
 
     def test_status_redrawn_only_when_it_changes(self) -> None:
         drawn = []
-        d, t = self.make(keys=[(0.0, sd.KEY_UP), (5.0, sd.KEY_FINISH)], status=drawn.append)
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (5.0, sd.KEY_FINISH)], status=drawn.append, columns=lambda: 200)
         d.run()
         self.assertTrue(drawn)
         self.assertLess(len(drawn), 5 / sd.TICK_S)   # not every tick
-        self.assertTrue(all("Ctrl-C EMERGENCY" in line for line in drawn))
+        self.assertTrue(all("Enter still-watching  q finish  Ctrl-C EMERGENCY" in line for line in drawn))
         self.assertTrue(any("6313 speed 4/24 FWD" in line for line in drawn))
+
+    def test_status_line_fits_the_terminal(self) -> None:
+        # On the Pi's 80-column terminal the in-place redraw must never wrap (it would scroll every second).
+        for columns in (80, 60, 40):
+            with self.subTest(columns=columns):
+                self.setUp()
+                drawn = []
+                d, t = self.make(keys=TO_24 + [(6.0, sd.KEY_STOP), (8.0, sd.KEY_FINISH)], status=drawn.append,
+                                 columns=lambda: columns)
+                d.run()
+                self.assertTrue(drawn)
+                self.assertTrue(all(len(line) <= columns - 1 for line in drawn), max(drawn, key=len))
+                self.assertTrue(any("6313 speed 24/24 FWD" in line for line in drawn))
+        drawn = []
+        self.setUp()
+        d, t = self.make(keys=[(0.5, sd.KEY_FINISH)], status=drawn.append, columns=lambda: 80)
+        d.run()
+        self.assertTrue(all(line.endswith(" | Ctrl-C EMERGENCY") and "left" in line for line in drawn))
 
 
 class WatchdogTests(DriveCase):

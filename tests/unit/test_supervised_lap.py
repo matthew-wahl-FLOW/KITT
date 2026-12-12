@@ -371,6 +371,25 @@ class RunTests(unittest.TestCase):
             rs.restore()
         self.assertIs(signal.getsignal(signal.SIGINT), before)
 
+    def test_first_signal_is_recorded(self) -> None:
+        # The supervised drive reads this, so a stop signal whose exception was dropped still stops it.
+        rs = sl._RunSignals()
+        self.assertIsNone(rs.caught)
+        rs.install()
+        try:
+            with self.assertRaises(sl.Hangup):
+                rs._first(signal.SIGTERM, None)
+            with self.assertRaises(KeyboardInterrupt):
+                rs._first(signal.SIGINT, None)
+        finally:
+            rs.restore()
+        self.assertEqual(rs.caught, signal.SIGTERM)
+        r = runner(FakeTransport(self.clock), self.clock, "ON", "GO")
+        self.assertIsNone(r._run_signals)
+        r.run()
+        self.assertIsNotNone(r._run_signals)
+        self.assertIsNone(r._run_signals.caught)
+
 
 # What the CSB1 printed on 2026-12-10 when the lap shorted: a fault, retries, one NORMAL, more faults.
 SHORT_START = [

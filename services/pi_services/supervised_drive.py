@@ -9,9 +9,11 @@ is not enabled yet", before anything is opened.
 
 What a run does, in order:
 
-1. Refusals, before anything opens: input or output is not a terminal; an SSH session (you must be at the
-   layout); --layout full (the full-size layout needs real sensors); --checked (every answer is typed); any
-   loco but 6313; for a live drive, another program holding the CSB1 port.
+1. Refusals, before anything opens: input or output is not a terminal; an SSH session, or a tmux or screen
+   session (one can be attached from another computer), found from the environment or from this program's
+   parent processes in /proc (you must be at the layout); --layout full (the full-size layout needs real
+   sensors); --checked (every answer is typed); any loco but 6313; for a live drive, another program holding
+   the CSB1 port.
 2. Preflight: your name, the mute question and five checklist items, one at a time. Nothing is pre-typed:
    you type every answer yourself, and so for ON and GO.
 3. The same start as the supervised lap (SupervisedLap._power_on): a CSB1 restart is waited out, leftover
@@ -25,14 +27,18 @@ What a run does, in order:
    power stays on); Enter "still watching" (sends nothing); q eases to 0, waits for step 0 to be reported
    plus 1 s, then runs the stop sequence.
 7. Every <t> must be answered within 1 s by an <l 6313 ...> line that reads forward, at a step between the
-   old and the new speed. Anything else runs the stop sequence.
+   old and the new speed. Anything else runs the stop sequence. After that answer, a report may only come
+   down towards the speed sent: any report above both the speed sent and the last report runs the stop
+   sequence, so a loco that speeds up with no command from this program is stopped.
 
 The stop sequence is the lap's, and it runs on every path once the port is open: q, Ctrl-C, closing the
 window (SIGHUP), SIGTERM, KITT LINK's STOP LAP, SIGQUIT, any track fault (no grace period), any <p0 line,
 a CSB1 restart, a link error, an unanswered or wrong speed reply, the timers below, and a stalled loop.
 
-Timers: with speed above 0 and no Enter and no key that changed the speed for 15 s, the terminal beeps;
-at 20 s the train eases to 0 with power on (press Up to carry on). 5 min at speed 0 finishes the drive.
+Timers: with speed above 0 (asked for, sent, or still reported by the CSB1) and no Enter and no key that
+changed the speed for 15 s, the terminal beeps; at 20 s the train eases to 0 with power on (press Up to
+carry on). If speed 0 was sent but the CSB1 still reports a step above 0 after 25 s with no key, the stop
+sequence runs. 5 min at speed 0 finishes the drive.
 The session is capped at 10 min, with no speed-ups in its last 30 s.
 
 Limits: a terminal cannot see a key being released, so there is no hold-to-run. Nothing on the CSB1 stops a
@@ -41,6 +47,9 @@ stop. If you pull track power by hand, press Ctrl-C before you restore it, becau
 
 Output never blocks the drive: lines go through a bounded queue to a writer thread, and are dropped when the
 queue is full. A watchdog thread sends SIGINT to the main thread if the drive loop has not ticked for 2 s.
+A stop signal is never lost: output code ignores only ordinary errors, and the first stop signal is also
+recorded and checked on every tick, so the stop sequence runs even if its exception was dropped somewhere.
+The status line is cut to the terminal's width so its in-place redraw never wraps.
 
 Each run writes one line to services/data/supervised_drives.log, apart from the lap log.
 
@@ -59,6 +68,7 @@ import pathlib
 import queue
 import re
 import select
+import shutil
 import signal
 import sys
 import threading
@@ -89,6 +99,7 @@ CONFIRM_S = 1.0           # every other <t> must be answered within this
 UP_EVERY_S = 1.0          # at most one notch faster per this many seconds
 ATTENTION_WARN_S = 15.0   # moving with no Enter and no speed key: beep
 ATTENTION_STOP_S = 20.0   # ... then ease to 0, power on
+ATTENTION_ABORT_S = 25.0  # speed 0 sent but the CSB1 still reports a step above 0, no key: stop sequence
 IDLE_LIMIT_S = 300.0      # at speed 0 this long: finish
 SESSION_LIMIT_S = 600.0   # the whole drive, from GO
 NO_SPEEDUP_LAST_S = 30.0  # no Up in the session's last 30 s
@@ -98,6 +109,13 @@ STALL_LIMIT_S = 2.0       # the watchdog interrupts the main thread when the loo
 OUTPUT_QUEUE_MAX = 256    # lines waiting for the terminal; more are dropped
 
 log = logging.getLogger("kitt.supervised_drive")
+
+# The drive's own logger: it never writes to the terminal. A stop command that fails is logged here, inside
+# the stop sequence, so a stalled terminal (stderr) must not be able to block it. Failures reach the
+# operator through the non-blocking output queue, and the result goes to the drive log.
+quiet_log = logging.getLogger("kitt.supervised_drive.run")
+quiet_log.addHandler(logging.NullHandler())
+quiet_log.propagate = False
 
 
 # ---- commands ------------------------------------------------------------------------------------------
@@ -158,13 +176,57 @@ def _is_tty(stream) -> bool:
         return False
 
 
-def refusal(args, environ, stdin, stdout) -> Optional[str]:
-    """Why this drive may not run, or None. Checks only the command line and the environment: opens nothing."""
+# Parent processes that mean the keyboard may not be at the layout: an SSH or mosh login, or a tmux or screen
+# session (one started at the Pi can later be attached from another computer).
+REMOTE_PARENTS = frozenset({"sshd", "sshd-session", "sshd-auth", "dropbear", "mosh-server",
+                            "tmux", "tmux: server", "screen", "SCREEN"})
+_REMOTE_ENV = ("SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT", "TMUX", "STY")
+_MAX_ANCESTORS = 64
+
+
+def _stat(proc: pathlib.Path, pid: int) -> Tuple[str, int]:
+    """(comm, ppid) from /proc/<pid>/stat. The name is between the first "(" and the last ")"."""
+    text = (proc / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
+    comm = text[text.index("(") + 1:text.rindex(")")]
+    return comm, int(text[text.rindex(")") + 1:].split()[1])
+
+
+def remote_ancestor(pid: Optional[int] = None, proc="/proc") -> Optional[str]:
+    """The name of the first parent process in REMOTE_PARENTS (sshd, tmux, ...), or None. Walks
+    /proc/<pid>/stat up to init; reads /proc only. If this program's own entry cannot be read, the answer
+    is "unknown" (refused), because then nothing shows that the keyboard is at the layout."""
+    proc = pathlib.Path(proc)
+    pid = os.getpid() if pid is None else pid
+    seen = set()
+    first = True
+    while pid > 1 and pid not in seen and len(seen) < _MAX_ANCESTORS:
+        seen.add(pid)
+        try:
+            comm, ppid = _stat(proc, pid)
+        except (OSError, ValueError, IndexError):
+            return "unknown (could not read /proc)" if first else None   # a parent that just exited: stop
+        if comm in REMOTE_PARENTS:
+            return comm
+        first = False
+        pid = ppid
+    return None
+
+
+def refusal(args, environ, stdin, stdout, remote: Optional[Callable[[], Optional[str]]] = None) -> Optional[str]:
+    """Why this drive may not run, or None. Checks the command line, the environment and this program's
+    parent processes (remote_ancestor, from /proc): opens no device."""
     if not (_is_tty(stdin) and _is_tty(stdout)):
         return "the supervised drive needs a terminal for both input and output: a person must type every answer"
-    if environ.get("SSH_CONNECTION") or environ.get("SSH_TTY"):
-        return ("the supervised drive does not run over SSH: run it from a terminal at the layout, where you can "
-                "see the whole oval")
+    found = next((name for name in _REMOTE_ENV if environ.get(name)), None)
+    if found is None:
+        parent = (remote_ancestor if remote is None else remote)()
+        if parent:
+            found = f"{parent} among this program's parent processes"
+    else:
+        found = f"{found} is set"
+    if found:
+        return (f"the supervised drive does not run over SSH or inside tmux or screen ({found}): run it from a "
+                "terminal at the layout, where you can see the whole oval")
     if getattr(args, "layout", "test") != "test":
         return "--layout full is refused: the supervised drive is for the test track only"
     if getattr(args, "checked", False):
@@ -186,8 +248,8 @@ def port_refusal(port: str, holders: Callable[[str], List[str]] = pr.port_holder
 CHECKLIST = (
     f"Loco {DRIVE_LOCO} is on the main loop, stopped, and facing the way it should go (the drive runs forward "
     "only).",
-    "Turnouts 1 and 2 are closed, so the main loop is lined (check by eye). The drive never sets or moves a "
-    "turnout.",
+    "Turnouts 1 and 2 are closed and the main loop is lined, with both turnouts of each bypass pair matching "
+    "(check by eye). The drive never sets or moves a turnout.",
     "The main loop is clear of people, hands, tools and other trains.",
     "You can see the whole oval from this keyboard.",
     "You can reach the track power cut. If you pull track power by hand, press Ctrl-C before you restore it: "
@@ -419,7 +481,10 @@ class OutputQueue:
             except Exception:
                 pass
             finally:
-                self._q.task_done()
+                try:
+                    self._q.task_done()
+                except ValueError:   # a signal cut a put() short in the main thread: the count is off by one
+                    pass
 
     def close(self, wait_s: float = 1.0) -> None:
         """Write what is queued, waiting at most ``wait_s``. Never blocks longer."""
@@ -593,17 +658,20 @@ class SupervisedDrive(sl.SupervisedLap):
                  status: Optional[Callable[[str], None]] = None, terminal=None, watchdog=None,
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                  logger: Optional[logging.Logger] = None, mute: Optional[bool] = None, control=None,
-                 plan: Optional[DrivePlan] = None) -> None:
+                 plan: Optional[DrivePlan] = None, columns: Optional[Callable[[], int]] = None) -> None:
         """keys: an object with read() -> list of KEY_* (TerminalKeys). status: draws the status line in place
         (OutputQueue.status); default: say. terminal: a context manager for the drive's terminal mode
-        (TerminalMode), entered after GO. watchdog: a StallWatchdog, running while the drive loop runs."""
+        (TerminalMode), entered after GO. watchdog: a StallWatchdog, running while the drive loop runs.
+        logger: default quiet_log, which never writes to the terminal. columns: the terminal's width, for
+        the status line (default: shutil.get_terminal_size)."""
         self._dplan = DRIVE_PLAN if plan is None else plan
 
         def typed(prompt: str, default: str = "") -> str:
             return ask(prompt, "")     # never pre-type an answer
 
-        super().__init__(transport, 0, ask=typed, say=say, clock=clock, sleep=sleep, logger=logger or log,
+        super().__init__(transport, 0, ask=typed, say=say, clock=clock, sleep=sleep, logger=logger or quiet_log,
                          mute=mute, control=control, plan=self._dplan.lap)
+        self._columns = columns if columns is not None else (lambda: shutil.get_terminal_size((80, 24)).columns)
         self._keys = keys if keys is not None else _NoKeys()
         self._status_out = status
         self._terminal = terminal if terminal is not None else contextlib.nullcontext()
@@ -615,29 +683,63 @@ class SupervisedDrive(sl.SupervisedLap):
         self.last_report = ""         # the last <l 6313 ...> line
         self.ended_by = ""
         self._pending: Optional[_Pending] = None
-        self._range_hi = 0            # the highest step the CSB1 may report now without a stop
+        self._range_hi = 0            # with no <t> awaited: the highest step the CSB1 may report without a stop
         self._mute_quiet_until: Optional[float] = None
         self._last_status: Optional[str] = None
 
     # -- output
 
     def _say(self, msg: str) -> None:
-        super()._say(msg)
+        """Like the lap's, but a Ctrl-C or other stop signal that lands while a line is written is never
+        swallowed: only ordinary errors (a closed terminal, a broken pipe) are ignored."""
+        try:
+            self._say_raw(msg)
+        except Exception:
+            pass
         self._last_status = None      # the status line was overwritten: draw it again
+        self._raise_if_signalled()
 
-    def _draw_status(self, now: float, end: float) -> None:
+    def _raise_if_signalled(self) -> None:
+        """If a stop signal arrived but its exception was caught and dropped somewhere (output code, a
+        library), raise it again, so the stop sequence runs. Not once the stop sequence has begun."""
+        signals = self._run_signals
+        if signals is None or signals.caught is None or self._stopping:
+            return
+        if signals.caught == signal.SIGINT:
+            raise KeyboardInterrupt
+        raise sl.Hangup(signal.Signals(signals.caught).name)
+
+    _STATUS_HELP = (" | Up faster  Down slower  SPACE stop  Enter still-watching  q finish  Ctrl-C EMERGENCY",
+                    " | Ctrl-C EMERGENCY", "")
+
+    def _status_text(self, now: float, end: float) -> str:
+        """The status line, fitted to the terminal so the in-place redraw never wraps: the speed, the CSB1's
+        last report and the time left, plus as much of the key help as fits (KEYS_HELP is shown once at
+        the start)."""
         left = max(0, int(end - now + 0.999))
         to = f" (to {self.target})" if self.target != self.step else ""
-        text = (f"{self._dplan.loco} speed {self.step}/{self._dplan.cap} FWD{to} | CSB1 {self.last_report or '-'} | "
-                f"{left // 60}:{left % 60:02d} left | Up faster  Down slower  SPACE stop  Enter still-watching  "
-                "q finish  Ctrl-C EMERGENCY")
+        core = (f"{self._dplan.loco} speed {self.step}/{self._dplan.cap} FWD{to} | CSB1 {self.last_report or '-'} | "
+                f"{left // 60}:{left % 60:02d} left")
+        try:
+            width = int(self._columns()) - 1     # never the last column: some terminals wrap there
+        except Exception:
+            width = 79
+        width = max(width, 20)
+        for help_text in self._STATUS_HELP:
+            if len(core) + len(help_text) <= width:
+                return core + help_text
+        return core[:width]
+
+    def _draw_status(self, now: float, end: float) -> None:
+        text = self._status_text(now, end)
         if text == self._last_status:
             return
         try:
             (self._status_out or self._say_raw)(text)
-        except BaseException:
+        except Exception:
             pass
         self._last_status = text
+        self._raise_if_signalled()
 
     # -- checks on every CSB1 line after power-on
 
@@ -668,14 +770,20 @@ class SupervisedDrive(sl.SupervisedLap):
                 raise sl.Aborted(f"the CSB1 answered {pending.command} with step {state.speed_step}, not "
                                  f"{pending.lo} to {pending.hi} ({line})")
             self._pending = None
-            self._range_hi = pending.hi
-            self.step = state.speed_step
-            self.top_step = max(self.top_step, state.speed_step)
+            self._settle(state.speed_step)
             return
         if state.speed_step > self._range_hi:
             raise sl.Aborted(f"the CSB1 reported step {state.speed_step}, faster than anything sent ({line})")
-        self.step = state.speed_step
+        self._settle(state.speed_step)
         self._mute_quiet_until = None    # the answer to a mute change has come back
+
+    def _settle(self, step: int) -> None:
+        """Take a report of ``step`` with no <t> awaited. From now on the CSB1 may report at most this step
+        or the speed last sent, whichever is higher: a ramp may only come down towards the speed sent, never
+        go back up. So a loco that speeds up with no command from this program stops the drive."""
+        self.step = step
+        self.top_step = max(self.top_step, step)
+        self._range_hi = max(self.commanded, step)
 
     # -- the steps after power-on
 
@@ -732,7 +840,6 @@ class SupervisedDrive(sl.SupervisedLap):
         self._send(command)
         self.commanded = new
         self._pending = _Pending(command, new, lo, hi, now + CONFIRM_S)
-        self._range_hi = max(self._range_hi, hi)
 
     def _run_open(self) -> str:
         self._power_on(on_prompt(self._dplan.loco), "")
@@ -772,6 +879,7 @@ class SupervisedDrive(sl.SupervisedLap):
         self._say(KEYS_HELP)
         self._apply_mute()
         while True:
+            self._raise_if_signalled()
             if self._watchdog is not None:
                 self._watchdog.beat()
             lines = self._read_for(TICK_S)
@@ -808,18 +916,28 @@ class SupervisedDrive(sl.SupervisedLap):
                 if self.target != before:
                     last_attention, warned = now, False
 
-            moving = self.target > 0 or self.commanded > 0
+            # Moving: a speed asked for or sent, or a step above 0 still reported by the CSB1.
+            moving = self.target > 0 or self.commanded > 0 or self.step > 0
             if moving:
                 idle_since = None
                 quiet = now - last_attention
+                stale = self.target == 0 and self.commanded == 0 and self._pending is None and self.step > 0
+                if quiet >= ATTENTION_ABORT_S and stale and not finishing:
+                    raise sl.Aborted(f"no key for {ATTENTION_ABORT_S:.0f} s and the CSB1 still reports loco "
+                                     f"{self._dplan.loco} at step {self.step} after speed 0 was sent")
                 if quiet >= ATTENTION_STOP_S and self.target > 0:
                     self.target = 0
                     self._say(f"No key for {ATTENTION_STOP_S:.0f} s: easing loco {self._dplan.loco} to a stop. "
                               "Track power stays on. Press Up to carry on.")
-                elif quiet >= ATTENTION_WARN_S and not warned and self.target > 0:
+                elif quiet >= ATTENTION_WARN_S and not warned and not finishing:
                     warned = True
-                    self._say(f"\aStill watching? Press Enter. Loco {self._dplan.loco} eases to a stop in "
-                              f"{ATTENTION_STOP_S - ATTENTION_WARN_S:.0f} s.")
+                    if self.target > 0:
+                        self._say(f"\aStill watching? Press Enter. Loco {self._dplan.loco} eases to a stop in "
+                                  f"{ATTENTION_STOP_S - ATTENTION_WARN_S:.0f} s.")
+                    else:
+                        self._say(f"\aStill watching? Press Enter. The CSB1 last reported loco {self._dplan.loco} "
+                                  f"at step {self.step}, not 0. With no key, the stop sequence runs in "
+                                  f"{ATTENTION_ABORT_S - ATTENTION_WARN_S:.0f} s.")
             elif idle_since is None:
                 idle_since = now
             if not finishing:
@@ -945,17 +1063,27 @@ def _simulate(args) -> int:
             terminal.restore()
         except BaseException:
             pass
-        out.close(1.0)
+        # The drive log first, then the terminal: a closed window (EIO) or a stalled terminal must not cost
+        # the record of how the drive ended. The last lines go through the queue, which never blocks.
+        final = ""
         if drive.opened:
             if drive.stop_ok and drive.power_off_confirmed:
-                print("The CSB1 confirmed track power is off. (Simulated.)")
+                final = "The CSB1 confirmed track power is off. (Simulated.)"
             else:
                 result += "; stop not confirmed"
                 code = max(code, 2)
-                print("STOP NOT CONFIRMED: pull track power by hand and check the train. (Simulated.)")
+                final = "STOP NOT CONFIRMED: pull track power by hand and check the train. (Simulated.)"
+        log_path = getattr(args, "drive_log", DEFAULT_LOG)
+        try:
+            append_drive_log(log_path, mode="simulate", names=names, result=result, top_step=drive.top_step,
+                             duration_s=time.monotonic() - began,
+                             power_off_confirmed=drive.power_off_confirmed if drive.opened else None)
+        except OSError as exc:
+            out.say(f"Could not write the drive log {log_path}: {exc}.")
+            code = max(code, 2)
+        if final:
+            out.say(final)
         if out.dropped:
-            print(f"Note: {out.dropped} output line(s) were dropped because the terminal was not keeping up.")
-        append_drive_log(getattr(args, "drive_log", DEFAULT_LOG), mode="simulate", names=names, result=result,
-                         top_step=drive.top_step, duration_s=time.monotonic() - began,
-                         power_off_confirmed=drive.power_off_confirmed if drive.opened else None)
+            out.say(f"Note: {out.dropped} output line(s) were dropped because the terminal was not keeping up.")
+        out.close(1.0)
     return code

@@ -483,14 +483,19 @@ RUN_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 class _RunSignals:
     """Signal handling for the whole run (main thread only). The first Ctrl-C raises KeyboardInterrupt and
     the first of the other handled signals (SIGHUP, SIGTERM) raises Hangup; after that all of them are
-    ignored. Ctrl-Z is ignored throughout. ``signals``: the handled set (default RUN_SIGNALS)."""
+    ignored. Ctrl-Z is ignored throughout. ``signals``: the handled set (default RUN_SIGNALS).
+    ``caught`` records the first handled signal, so a run can still act on it if the exception it raised
+    was caught and dropped somewhere (the supervised drive checks it on every tick)."""
 
     def __init__(self, signals: Sequence[int] = RUN_SIGNALS) -> None:
         self._signals = tuple(signals)
         self._previous = {}
         self._active = threading.current_thread() is threading.main_thread()
+        self.caught: Optional[int] = None
 
     def _first(self, signum, frame) -> None:
+        if self.caught is None:
+            self.caught = signum
         self.ignore_all()
         raise KeyboardInterrupt if signum == signal.SIGINT else Hangup(signal.Signals(signum).name)
 
@@ -556,6 +561,7 @@ class SupervisedLap:
         self.stop_ok: Optional[bool] = None
         self.power_off_confirmed = False
         self.sent: List[str] = []
+        self._run_signals: Optional[_RunSignals] = None
 
     def _say(self, msg: str) -> None:
         try:  # output must never stop the run or the stop sequence (closed terminal, broken pipe)
@@ -698,6 +704,7 @@ class SupervisedLap:
         """Open, clear, power on, start, watch, stop. Returns 'completed' or 'stop not confirmed', or raises.
         The stop sequence runs on every path once the port is open."""
         signals = _RunSignals(self.HANDLED_SIGNALS)
+        self._run_signals = signals
         signals.install()
         try:
             self._t.open()
