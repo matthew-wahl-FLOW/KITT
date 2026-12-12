@@ -79,9 +79,22 @@ PR 85), stage planned:
 D2 and D3 were the last free interrupt pins and the bar takes 12 of the 15 free PWM pins; nothing planned needs
 them. D13 also drives the Mega's on-board "L" LED, which only matters if LED 12 is ever fitted.
 
-Each LED: Mega pin → 470 Ω → LED → GND. At 5 V that is about 4 mA (blue) to 6.4 mA (red) per LED; all 10
-lit is about 56 mA, plus about 13 mA for the track-power lamp. That is well under 20 mA per pin, the
-ATmega2560's per-port-group limits and its 200 mA total, and a small load on the Pi's USB port.
+**The LEDs:** the owner's own kit (Amazon ASIN B073QMYKDM), which comes with resistors (owner, 2026-12-11:
+"we have resistors"). The resistor value isn't recorded yet.
+
+Each LED: Mega pin → resistor → LED → GND. **Any resistor from 220 Ω up is safe**; under 220 Ω (for example
+100 or 150 Ω) is not, because a red LED would draw more than the 20 mA a Mega pin should give.
+
+| resistor | blue (≈3.1 V) | green | yellow (≈2.1 V) | red (≈2.0 V) | all 10 lit | with the lamp |
+|---|---|---|---|---|---|---|
+| 220 Ω | ≈ 8.6 mA | 8.6–13 mA | ≈ 13 mA | ≈ 13.6 mA | ≈ 120 mA | ≈ 133 mA |
+| 330 Ω | ≈ 5.8 mA | 5.8–9 mA | ≈ 8.8 mA | ≈ 9.1 mA | ≈ 80 mA | ≈ 93 mA |
+| 470 Ω | ≈ 4.0 mA | 4–6 mA | ≈ 6.2 mA | ≈ 6.4 mA | ≈ 56 mA | ≈ 69 mA |
+
+Even at 220 Ω: every pin stays under 20 mA, each port group stays under 100 mA (D6–D9 on port H carry
+the most, ≈ 50 mA), the chip stays under its 200 mA total, and the Mega with the RFID reader stays well
+within what the Pi's USB port supplies. Higher values only make the bar dimmer. Blue often looks brighter
+than red at the same resistor; a larger resistor on the blue LEDs evens that out.
 
 ## Not done yet
 
