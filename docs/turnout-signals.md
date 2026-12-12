@@ -125,12 +125,17 @@ at 0x70 (for example a TCA9548A I2C multiplexer) is ever added.
   drives it low only while it is running; a reset leaves the pin floating, the pull-up turns all outputs off, and
   every head goes dark. The pull-up's value depends on the board's own OE pull-down: to check against the board's
   datasheet.
-- **Load:** at most one LED lit per head, so at most 12 lit at once. At 220 ohm that is about 12 x 13 mA = about
-  160 mA, on top of the temperature bar (about 133 mA worst case). That is a large share of the Mega's USB 5 V
-  (polyfuse 500 mA), so a separate 5 V supply for the signal commons (ground shared with the PCA9685s) may be needed.
-  To be load-checked in Cirkitt before wiring.
-- **Full-size layout:** each block's own Arduino drives its turnouts' signals; the 9-channel-per-turnout order and the
-  signal's 10-pin plug stay the same.
+- **Power:** the light boards and the signal commons run from their own 5 V supply, never through the Mega (owner
+  2026-12-12: "LED driver boards and servos on their own 5 V supply"), with grounds common. At most one LED is lit
+  per head, so at most 12 at once: about 12 x 13 mA = about 160 mA at 220 ohm. The supply is sized and checked in
+  Cirkitt before wiring.
+- **Separate from the servo board:** the turnout servos also move to a PCA9685 on the Mega (owner 2026-12-12, no
+  Mini Maestro), but that board runs at 50 Hz. The light boards stay separate so they can run at a higher PWM
+  frequency (proposed about 1 kHz, no visible flicker); the servo board's address must not be 0x48-0x4B.
+- **Full-size layout ("hut 0"):** the test table works like a full-size hut (owner 2026-12-12). Each hut's Mega drives
+  its own turnouts' signals the same way: one light board per turnout, channels 0-8 in the same order, the same
+  10-pin plug. A hut with 2 turnouts has 18 turnout lamps; each board's spare channels 9-15 can carry the occupancy
+  lights (3 per block) of the blocks next to that turnout.
 
 Pin Map agreed 0x48-0x4B and A13 on 2026-12-12. They are in `hardware/wiring/inventory.toml` as proposed:
 `pca9685_sig1`-`sig4`, and one item per head (`turnout_signal_t1_p`, `_m`, `_s` ... `t4_s`) with its three
