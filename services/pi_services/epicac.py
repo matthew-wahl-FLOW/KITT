@@ -36,6 +36,8 @@ import tomllib
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from services.pi_services import beer_signal as bs
+from services.pi_services import kitt_users as ku
 from services.pi_services import link_usbmon as um
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -76,6 +78,14 @@ class Config:
     decay_s: float = 1.0
     min_bytes_per_s: float = 0.0
     board: Optional[Group] = None         # EPICAC's own board, never counted as activity
+    beer_row: Optional["BeerRow"] = None  # the blue "beer being ordered" row (beer_signal.py)
+
+
+@dataclass(frozen=True)
+class BeerRow:
+    leds: int = 8
+    colour: str = "blue"
+    whole_row: bool = False               # True: the row dims all together (one PWM pin + transistor)
 
 
 def _parse_ids(value, where: str) -> Tuple[Tuple[str, str], ...]:
@@ -121,7 +131,15 @@ def parse_config(data: dict) -> Config:
     if quiet <= 0 or decay <= 0 or floor_bps < 0:
         raise ConfigError("activity: quiet_after_s and decay_s must be above 0, min_bytes_per_s 0 or more")
     board = _parse_group({"id": "board", **data["board"]}, "board") if "board" in data else None
-    return Config(groups=groups, quiet_after_s=quiet, decay_s=decay, min_bytes_per_s=floor_bps, board=board)
+    beer_row = None
+    if "beer_row" in data:
+        raw = data["beer_row"]
+        leds = raw.get("leds", 8)
+        if not isinstance(leds, int) or isinstance(leds, bool) or not 0 <= leds <= 64:
+            raise ConfigError("beer_row: leds must be a whole number from 0 to 64")
+        beer_row = BeerRow(leds=leds, colour=str(raw.get("colour", "blue")), whole_row=bool(raw.get("whole_row", False)))
+    return Config(groups=groups, quiet_after_s=quiet, decay_s=decay, min_bytes_per_s=floor_bps, board=board,
+                  beer_row=beer_row)
 
 
 def load_config(path=DEFAULT_CONFIG) -> Config:
@@ -372,12 +390,16 @@ class Panel:
         return self.lights
 
 
-def encode_frame(config: Config, levels: Dict[str, int]) -> bytes:
+def encode_frame(config: Config, levels: Dict[str, int], beer: Optional[bs.Signal] = None) -> bytes:
     """Proposed Pi -> board line: ``E`` and one level digit per group, in the data file's order.
     With the six groups in kitt/epicac.toml, ``E520000`` = CSB1 at 5, Mega at 2, the rest quiet.
-    Final once the owner picks the board."""
+    With a blue beer row, ``B`` and the beer signal's letter follow (``E520000Bq`` = orders queued);
+    no signal yet is sent as ``Bu`` (unknown: the row stays off). Final once the owner picks the board."""
     digits = "".join(str(max(0, min(MAX_LEVEL, int(levels.get(g.id, 0))))) for g in config.groups)
-    return f"E{digits}\n".encode("ascii")
+    beer_part = ""
+    if config.beer_row is not None:
+        beer_part = "B" + (beer.letter if beer is not None else bs.LETTERS[bs.UNKNOWN])
+    return f"E{digits}{beer_part}\n".encode("ascii")
 
 
 # --------------------------------------------------------------------------------------------
@@ -403,6 +425,22 @@ def status_text(config: Config, source: UsbActivity) -> str:
         lines.append(f"  {group.id:<9} {group.leds:>3} lights  {where}")
     lines.append("usbmon: " + (source.error or f"reading {source.node}"))
     return "\n".join(lines)
+
+
+SHADES = " ░▒▓█"
+
+
+def render_beer_row(config: Config, signal: Optional[bs.Signal], t: float, colour: bool = True) -> str:
+    row = config.beer_row
+    if row is None:
+        return ""
+    sig = signal or bs.Signal(bs.UNKNOWN)
+    cells = []
+    for value in bs.row_brightness(sig, t, row.leds, row.whole_row):
+        mark = SHADES[min(len(SHADES) - 1, int(round(value * (len(SHADES) - 1))))] if value > 0 else "·"
+        cells.append(f"\x1b[{COLOURS.get(row.colour, '37')}m{mark}\x1b[0m" if colour and value > 0 else mark)
+    label = sig.state + (" + NEW ORDER" if sig.new else "")
+    return f"{'beer':<9} {' '.join(cells)}  {label}"
 
 
 def render(config: Config, lights: Dict[str, List[bool]], levels: Dict[str, int], rates: Dict[str, float],
@@ -451,6 +489,7 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--simulate", action="store_true", help="made-up traffic instead of usbmon")
     parser.add_argument("--no-colour", action="store_true")
     parser.add_argument("--duration", type=float, help="stop the preview after this many seconds")
+    parser.add_argument("--data-dir", default=str(ku.DATA_DIR), help="where beer_queue.json is (read only)")
     args = parser.parse_args(argv)
     try:
         config = load_config(args.config)
@@ -466,6 +505,9 @@ def main(argv: Optional[list] = None) -> int:
         return 0
     meters = {g.id: Meter(config.quiet_after_s, config.decay_s, config.min_bytes_per_s) for g in config.groups}
     panel = Panel(config, rng)
+    watcher = bs.Watcher(args.data_dir) if config.beer_row is not None else None
+    beer: Optional[bs.Signal] = None
+    next_beer_poll = 0.0
     end = None if args.duration is None else time.monotonic() + args.duration
     try:
         sys.stdout.write("\x1b[2J")
@@ -476,9 +518,14 @@ def main(argv: Optional[list] = None) -> int:
                 meter.add(now, counts.get(gid, 0))
             levels = {gid: m.level(now) for gid, m in meters.items()}
             rates = {gid: m.rate(now) for gid, m in meters.items()}
+            if watcher is not None and now >= next_beer_poll:
+                beer, next_beer_poll = watcher.poll(now), now + 0.5
             frame = render(config, panel.step(levels), levels, rates, colour=not args.no_colour)
+            if config.beer_row is not None:
+                frame += "\n" + render_beer_row(config, beer, now, colour=not args.no_colour) + "\x1b[K"
             note = source.error or f"source: {source.node}"
-            sys.stdout.write(f"\x1b[H EPICAC  {encode_frame(config, levels).decode().strip()}\n\n{frame}\n\n {note}\x1b[K\n")
+            sys.stdout.write(f"\x1b[H EPICAC  {encode_frame(config, levels, beer).decode().strip()}\x1b[K\n\n"
+                             f"{frame}\n\n {note}\x1b[K\n")
             sys.stdout.flush()
             time.sleep(TICK_S)
     except KeyboardInterrupt:
