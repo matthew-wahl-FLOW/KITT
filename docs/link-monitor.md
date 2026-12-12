@@ -50,7 +50,7 @@ Admin tabs, shown only in admin mode:
 | **Test & routes** | Every route and automation under a descriptive name, the last route run, ★ quick-access pins; the supervised test lap in a terminal on the tab with a STOP LAP button; and a live readout of the CSB1 link, the Mega link and every sensor. |
 | **Users & totals** | **Add user…** at the top; every user with this week's and all-time beers; select a user, then **Edit <name>** to rename, delete or correct a total (with a reason); the backups with **Backup now** and **Restore selected…**; the newest admin changes. |
 | **Roster** | The four locos: picture, ID, name, model, road, TYPE and priority; click one for its history and the write-ups. The same view as the read-only Roster window, plus the edit controls: a loco's train type, its own priority, and the priority of each type. |
-| **Cirkitt Designer** | Developer-mode tab, shown only with `--cirkitt-preview` until developer mode exists. Design: the pin-level wiring drawn with wire colours and gauges (zoom, pan, click for details) over the wire schedule. Simulate: the gauge and load checks and the electrical rules check. Build: wire list, cut list, BOM, netlist, and an export with printable labels. Edit draft: changes to the wiring as a draft (never the repository files), exported as a patch. Test and LIVE come in later steps (`docs/cirkitt-designer.md`). |
+| **Cirkitt Designer** | Developer-mode tab, shown only with `--cirkitt-preview` until developer mode exists. Design: the pin-level wiring drawn with wire colours and gauges (zoom, pan, click for details) over the wire schedule. Simulate: the gauge and load checks and the electrical rules check. Build: wire list, cut list, BOM, netlist, and an export with printable labels. Edit draft: changes to the wiring as a draft (never the repository files), exported as a patch. LIVE: the wiring coloured by what KITT LINK hears, read only. Test come in later steps (`docs/cirkitt-designer.md`). |
 
 The System and Wiring tabs both draw `hardware/wiring/kitt-system.toml`. **It is a draft.** Items
 taken from KITT's firmware and BOM notes are drawn solid, but they have not been checked against
@@ -575,6 +575,12 @@ python3 -m services.pi_services.link_monitor --gui --cirkitt-preview --tab cirki
   divisions with each channel on its own 1-2-5 scale, a trigger on channel A, and readouts (per
   division, min, max, peak-to-peak, RMS, frequency). Advice only: a simulation of the recorded
   wiring, not a measurement; the notes say what it assumed.
+- **LIVE** (read only) colours the wiring by what KITT LINK already hears: the CSB1 tap and usbmon,
+  and the mega_feed lines (OCC, READY). Nothing is opened or sent. Each part and wire is green (OK),
+  amber (stale), red (fault) or grey (no report yet, or not watched), with what was heard; a table
+  lists them worst first. Each track output's current, as the CSB1 last reported it after power-on,
+  is set beside the wiring's DC solution; where either is missing it says "not known". It refreshes
+  once a second, only while it is showing. Not a safety device.
 - **Reload files** re-reads the files after an edit.
 
 ### Roster tab
