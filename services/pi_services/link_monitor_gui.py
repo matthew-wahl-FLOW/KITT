@@ -4140,7 +4140,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         now = clock()
         lm.pump(state, source, log, now)
         if occ is not None:
-            occ.feed(state, now)
+            occ.feed(state, now, pending_blocks(state, roster, now))     # approaching: for the block lights
         mono = time.monotonic()
         if isinstance(source, lm.SocketSource) and mono >= timing["next_scan"]:
             lm.scan_holders(state, ports)

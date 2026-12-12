@@ -1,0 +1,149 @@
+# Block occupancy lights (three per block)
+
+**Status 2026-12-12: designed; the owner approved the meanings, colours and mount. Nothing is wired,
+printed or flashed yet.** The Mega pins are proposed and waiting on the Hardware Architecture & Pin Map
+session. The `kitt_mega` letters are being agreed with the Mega Firmware session.
+
+The owner asked for this on 2026-12-12:
+
+> get someone to start working on a 3 lights for each block. that should go on when the block is occupied.
+> we want a light that is connected to the bd20 as shown in its manual and one that is connected to the
+> arduino. by design the first light should go when current draw is sensed. the second light should go when
+> the pi/arduino recognised something is there. third light when the programming train logic says something
+> is there based on routes. the last two lights should blink when a block is about to be occupied by a train.
+
+Owner answers (2026-12-12): meanings as below ("Approve as written"); LEDs "white, white, white"; mount
+"track side but positioned horizontally. the colour lights should be vertical on a post", which we take to mean
+that these lights sit in a horizontal row, so they can't be mistaken for the coloured signals, which stand
+vertical on a post; power: "arduinos to have their own power supplies".
+
+## The three lights
+
+Each block gets one trackside fixture with three white LEDs in a row. Left to right, seen from the aisle,
+with the numbers engraved under them:
+
+| # | Light | Lit when | Driven by | Works with the Pi off? |
+|---|---|---|---|---|
+| 1 | current draw | the block's BD20 senses current | the BD20's own lamp driver (no software) | yes, while the BD20's supply is on |
+| 2 | sensor | the Pi/Arduino detection says occupied | a `kitt_mega` pin, from `block_lights.py` | no: winks unknown within 5 s |
+| 3 | logic | KITT's train/route logic puts a train there | a `kitt_mega` pin, from `block_lights.py` | no: winks unknown within 5 s |
+
+### Lights 2 and 3: what each pattern means
+
+| Pattern | Meaning |
+|---|---|
+| steady | occupied |
+| fast blink (0.25 s on, 0.25 s off) | a train is about to enter (the block KITT LINK's track map draws mid blue, "next block ahead") |
+| wink (0.1 s on every 2 s) | **unknown**: no detector, a detector not commissioned, a stale reading, sensor and logic disagree, KITT LINK's report missing or older than 10 s, or the Pi silent for 5 s (also the power-up state) |
+| dark | known clear, and nothing about to enter |
+
+When two apply, **occupied beats about-to-enter, which beats unknown**. Dark is shown only for a block that
+is known to be clear: occupancy is never guessed (CLAUDE.md, owner 2026-12-11).
+
+How the states come from KITT's occupancy engine (`occupancy.py`), block by block:
+
+- **Light 2 (sensor):** steady when the block reads OCCUPIED from a detector (source SENSOR or SENSOR+LOGIC);
+  dark only when a fresh, commissioned detector reads CLEAR and logic agrees; otherwise unknown.
+- **Light 3 (logic):** steady when the engine's logic says a train may be in the block (its span or tail,
+  including an unidentified train it tracks); dark only when no train may be there and the block is CLEAR;
+  otherwise unknown.
+- **About to enter:** `link_locos.next_block`: the train was placed by its RFID tag, its direction is known,
+  and no unknown or assumed turnout is on the way. KITT LINK writes these blocks into its shared report.
+
+On the test track today: B1's BD20 is unwired and uncommissioned, and B2–B6 have no detector, so light 2
+winks on every block. Light 3 winks too until an admin confirms blocks clear by eye or a train is placed.
+
+## How the Pi side works (nothing opens a port)
+
+```
+KITT LINK (view only) --writes--> services/data/occupancy_report.json (blocks, trains, approaching)
+                                         |
+                                  block_lights.py (reads it; data file kitt/layouts/oval-4x8/block_lights.toml)
+                                         |
+mega_feed (the Mega's one port owner) --"L" + 12 digits--> /dev/ttyACM0 --> kitt_mega --> 12 LEDs
+```
+
+- `services/pi_services/block_lights.py` turns the report into the 12 states. It never writes a file and
+  never opens a device. `python3 -m services.pi_services.block_lights` shows what the lights would show now.
+- KITT LINK's only change: it saves the next blocks ahead (`approaching`) in the report file it already
+  writes. That is display data, not a command path; KITT LINK still sends nothing to any board.
+- Draft line for the Mega (being agreed with the Mega Firmware session): `L` then two digits per block in the
+  data file's order (light 2, light 3), `0` dark, `1` steady, `2` fast blink, `3` unknown, then a newline. Sent
+  at most once a second, only after `READY` lists `lights <pins>`, and held during `mega_feed`'s DTR recovery
+  like the lamp letters. `kitt_mega` shows unknown for every light after 5 s with no line.
+
+## Wiring
+
+### Light 1: from the NCE BD20 manual
+
+Source: *NCE Power Pro BD-20 DCC Block Detector Manual*, last revised 07/01/02
+(`hardware/parts/nce-bd20.toml` links it). Its terminal block:
+
+| Terminal | Name | What the manual says |
+|---|---|---|
+| 1 | GND | common ground for the logic output and the LED/relay supply |
+| 2 | LOGIC | open collector to terminal 1 when occupied; 500 µA to 10 mA, 12 V max, specified with a 10 kΩ pull-up to 5 V. This is what the Mega reads on D24 for B1 |
+| 3 | relay driver | open collector; "the maximum current that can be controlled by the terminal 3 is 150mA" |
+| 4 | +V | "a DC power supply of between 5 and 12 Volts" for the onboard LED and the relay driver |
+
+The manual gives two indicator options:
+- *Optional LED indicator:* power terminals 1 (−) and 4 (+) from a 5–12 V DC supply and the **onboard LED**
+  lights when the detector activates.
+- *Optional relay driver output:* the same supply on 1 and 4, and a relay coil "or external lamp" between
+  terminals **4 and 3**.
+
+Light 1 in the fixture uses the second option (the onboard LED lights as well):
+
+```
+supply +  ──┬── BD20 terminal 4 (+V)
+            └── R1 ── LED anode (long leg) ── LED cathode ── BD20 terminal 3 (relay driver)
+supply −  ───── BD20 terminal 1 (GND) ── Mega GND (already joined for the LOGIC wire)
+```
+
+- **Supply:** the owner's decision is that the Arduinos have their own power supplies. So the Mega gets its
+  own DC adapter on its barrel jack (7–12 V), with the USB cable to the Pi kept for data, and the same adapter
+  feeds BD20 terminals 4 and 1. Light 1 then keeps working with the Pi off. Never use track power (DCC) or the
+  CSB1's supply. **The adapter's voltage is not recorded yet.**
+- **R1 is not in the manual.** It is worked out from the supply so that all three white LEDs are about equally
+  bright (about 4 mA, like lights 2 and 3), taking a white LED at about 3.2 V (to be checked against the
+  kit's data): 7.5 V → 1 kΩ, 9 V → 1.5 kΩ, 12 V → 2.2 kΩ. Any of these is far under terminal 3's 150 mA.
+- The manual does not say whether powering terminal 4 changes the LOGIC output. After wiring, redo B1's loco
+  on/off test (docs/commissioning.md) before B1 is commissioned again.
+- B2–B6 have no BD20 on the test track. Their light 1 stays unwired until a detector is fitted.
+
+### Lights 2 and 3: Mega pins
+
+Each pin → resistor → LED anode, cathode → Mega GND. Proposed pins (light 2 / light 3), **not yet agreed with
+the Pin Map session**:
+
+| Block | Light 2 | Light 3 |
+|---|---|---|
+| B1 west curve | A0 | A1 |
+| B2 east curve | A2 | A3 |
+| B3 north main | A4 | A5 |
+| B4 north bypass | A6 | A7 |
+| B5 south main | D44 | D45 |
+| B6 south bypass | D46 | D49 |
+
+These pins stay off the temperature bar (D2–D13), I2C (D20, D21), EPICAC's SPI hold (D50–D53) and every
+proposed detector, IR, fridge, lift and elevator pin.
+
+**Resistors: 470 Ω (about 4 mA per white LED at 5 V).** All 12 lit add about 47 mA. With the temperature
+bar and the lamp, that is under 120 mA at 470 Ω, inside the ATmega2560's 200 mA chip limit and its port-group
+limits. 220 Ω is not allowed on these pins: with the temperature bar also at 220 Ω the total passes 200 mA.
+If the pins are needed elsewhere later, one PCA9685 on the planned I2C bus can drive all 12.
+
+## The fixture
+
+`hardware/3d/block-lights/` (OpenSCAD): a base plate screwed to the table, a hollow post for the wires and a
+head with three LED holes in a horizontal row, numbered 1 2 3, with the block label on top. The LED diameter
+(5 mm assumed) must be checked against the owner's kit before printing. See its README.
+
+## Not done yet
+
+- Pins agreed with the Pin Map session; inventory rows; the wiring in Cirkitt (`test-track.toml`, after
+  Cirkitt PR 96 places the Mega and the BD20).
+- `kitt_mega` support (Mega Firmware session) and the `mega_feed` hook. Flashing needs the owner's yes in
+  the flashing session.
+- The Mega's own DC adapter: voltage and rating, then R1.
+- LED kit details (Amazon B073QMYKDM): diameter, forward voltage, rated current.
