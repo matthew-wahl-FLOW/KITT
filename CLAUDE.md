@@ -60,7 +60,7 @@ group), and KITT stores no password.
 
 ## Working alongside other sessions
 
-Several Claude sessions work on KITT at once. A session called **ASIAN MOM** (always use the full name) watches them and keeps the
+Several Claude sessions work on KITT at once. A session called **Mom** (sidebar title "ASIAN MOM"; call it "our Asian mom", "our mom" or "Mom", never all caps) watches them and keeps the
 shared memory current.
 
 - **Don't edit the main checkout `/home/flowtrain/KITT` directly.** Work in your own worktree on a
@@ -76,9 +76,9 @@ shared memory current.
   `vERA.MAJOR`. Era 1 = read-only Link Monitor, 2 = multi-tab app, 3 = operations/admin mode,
   4 = can drive trains. Anything that newly lets KITT LINK or its tools send commands starts a new
   era. A major change within an era bumps MAJOR; small fixes get no version.
-  **ASIAN MOM decides every version number** and makes the tag (`kitt-link-vX.Y`), the `run-vX.Y` worktree and
+  **Mom decides every version number** and makes the tag (`kitt-link-vX.Y`), the `run-vX.Y` worktree and
   the `~/Desktop/kitt-link-vX.Y.desktop` icon. Don't tag or make version icons yourself. When your
-  KITT LINK PR is merged into GitHub `main`, send ASIAN MOM (session id
+  KITT LINK PR is merged into GitHub `main`, send Mom (session id
   `local_ad9f045a-e921-45ac-859f-8dc39e5929bf`) the PR number and a line on what changed.
 - JMRI and the EX-WebThrottle are being removed from KITT. Only the DecoderPro install on the Pi
   stays, for programming decoders. Don't add anything new that uses JMRI or the WebThrottle.
