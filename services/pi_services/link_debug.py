@@ -7,7 +7,8 @@ widget is not installed), and can ask it to stop. KITT LINK never opens the CSB1
 to the CSB1: the lap owns the port, asks the person for the checklist, ON and GO, and runs the stop
 sequence itself.
 
-- ``lap_argv()`` is the one command KITT LINK can start. It is fixed: only the port is filled in.
+- ``lap_argv()`` is the one command KITT LINK can start. It is fixed: only the port and the loco (the Loco
+  selector, a roster loco; the lap itself refuses any other) are filled in.
 - ``start_check()`` refuses a second lap, a lap while another program holds the CSB1 port, and any lap
   while KITT LINK shows demo or replayed traffic.
 - ``stop_laps()`` sends SIGINT (exactly what Ctrl-C sends) to running supervised laps, and to nothing
@@ -42,19 +43,37 @@ LAP_LOG_NAME = "supervised_laps.log"         # supervised_lap.DEFAULT_LOG's name
 # What the supervised lap can mute: loco 6313, F8 (supervised_lap.LAP_LOCO, MUTE_FUNCTION and its allowlist).
 # The viewer never imports the lap, so this is repeated here; a test keeps the two equal.
 LAP_MUTE = {6313: 8}
+LAP_DEFAULT_LOCO = 6313                      # supervised_lap.LAP_LOCO: the Loco selector starts here
+CAB_MAX = 10239
 
 
-def lap_argv(port: str, data_dir: Optional[pathlib.Path] = None, python: str = sys.executable) -> List[str]:
+def lap_argv(port: str, data_dir: Optional[pathlib.Path] = None, python: str = sys.executable,
+             loco: Optional[int] = None) -> List[str]:
     """The supervised lap command, as typed in a terminal today. KITT LINK starts nothing else. With
     ``data_dir`` (KITT LINK's --data-dir), the lap keeps its log and the MUTE setting there too, so the
-    Test & routes tab and the MUTE button read the same files the lap writes."""
+    Test & routes tab and the MUTE button read the same files the lap writes. ``loco`` (a DCC address)
+    is passed as --loco; the lap refuses a loco that is not in the roster."""
     if not port.startswith("/dev/") or any(c.isspace() for c in port):
         raise ValueError(f"not a serial device path: {port!r}")
+    if loco is not None and (isinstance(loco, bool) or not isinstance(loco, int) or not 1 <= loco <= CAB_MAX):
+        raise ValueError(f"not a DCC loco address: {loco!r}")
     argv = [python, "-m", LAP_MODULE, LAP_COMMAND, "--port", port]
     if data_dir is not None:
         data_dir = pathlib.Path(data_dir)
         argv += ["--mute-state", str(data_dir / MUTE_STATE_NAME), "--log", str(data_dir / LAP_LOG_NAME)]
+    if loco is not None:
+        argv += ["--loco", str(loco)]
     return argv
+
+
+def lap_loco_choices(roster: Dict[int, object]) -> List[Tuple[int, str]]:
+    """(loco, label) for the Test & routes tab's Loco selector: every roster loco in roster order, 6313 first."""
+    cabs = sorted(roster, key=lambda cab: cab != LAP_DEFAULT_LOCO)      # stable: keeps the roster's order
+    out = []
+    for cab in cabs:
+        name = getattr(roster[cab], "name", "")
+        out.append((cab, f"{cab}  {name}" if name else str(cab)))
+    return out
 
 
 def terminal_argv(argv: Sequence[str], cwd: pathlib.Path = REPO) -> List[str]:

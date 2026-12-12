@@ -115,6 +115,51 @@ Only these exact commands can be sent (`SupervisedSerialTransport`), and the dis
 that transport. Each run is appended to `services/data/supervised_laps.log` (gitignored): time,
 layout, names, result, and whether the CSB1 restarted when the port opened.
 
+## Running the lap with another loco
+
+Added 2026-12-11 at the owner's request. The lap can run any loco in `kitt/locos/roster.toml`
+(today 6313, 3176, 645, 688), not only 6313:
+
+```bash
+python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0 --loco 3176
+```
+
+In KITT LINK, pick the loco in the **Loco** selector next to **▶ Run supervised test lap**. A loco
+that is not in the roster is refused before the port is opened, and nothing is sent.
+
+The flashed sketch's `ROUTE(101)` sends only 6313 into the lap, and the CSB1 cannot be reflashed
+now. So for any other loco the Pi starts `SEQUENCE(201)` itself, as a task driving that loco. 6313
+is unchanged: it still sends `</ START 101>`. What differs for the other locos:
+
+- **The Pi reserves the block.** After `GO` the lap sends `</ RESERVE 1>` (`BLOCK_MAIN_LOOP`), then
+  `</ START <loco> 201>`. For 6313, `ROUTE(101)` takes the block with `IFRESERVE` in the firmware.
+  DCC-EX prints nothing when the reserve works. If it answers `<X>` instead, the lap stops before
+  `START`. `</ RESERVE>` is a forced reserve: it does not check whether something already holds the
+  block. The clear step before power-on (`</ KILL ALL>`, `</ FREE 1>`) is what makes sure nothing
+  does. The sequence frees the block at its end, and the stop sequence frees it on every other path.
+- **Turnouts are checked by eye.** `ROUTE(101)` closes turnouts 1 and 2 for 6313. The lap never
+  sets a turnout for another loco: no turnout may be thrown until its IR foul sensor exists. The
+  checklist adds "Turnouts 1 and 2 are closed: the main loop is lined (check by eye; the lap does
+  not set them for this loco)". On the full-size layout it is asked as its own question.
+- **Functions are assumed.** The sequence turns on F0, F1 and F2, assuming lights, bell and horn.
+  Only 6313's map has been read from its decoder. On another decoder these functions may do
+  something else, or nothing. 688 is a cabless booster (M420B), so lights and horn may do nothing.
+- **Mute only where the roster has one.** Only a loco with a checked `mute` function in the roster
+  (today only 6313, F8) gets the Mute question and KITT LINK's MUTE button. For the others, the lap
+  says "No mute function known for <loco>", sends no mute command, and does not listen for the
+  MUTE button.
+- **Everything else is the same.** The clear step, `ON`, the 5 s fault grace, the timing and the
+  stop sequence are unchanged, with the chosen loco's number in `<m <loco> 0 0>` and the
+  bell/lights/horn-off commands. The start evidence is an `<l <loco> ...>` line for that loco. The
+  transport takes only that loco's exact commands (`supervised_lap.lap_plan`). The log line has
+  `loco=<n>` after the names (6313's lines are as before).
+- **Momentum.** The lap sets command-station momentum for the loco, as for 6313. A decoder whose
+  own momentum (CV3/CV4) is not 0 will start and stop more slowly than 6313.
+
+Safety is as before: one person on the oval test track, watching the whole lap, with an
+emergency stop (Ctrl-C, **■ STOP LAP**, or pulling track power) within reach. Scheduled laps are
+not affected: they stay route 101 with 6313.
+
 ## Serial port and track power
 
 **Why opening the port can restart the CSB1.** When a program opens a USB serial port, Linux raises

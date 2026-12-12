@@ -218,6 +218,30 @@ class LapLauncherTests(Tmp):
         self.assertEqual(argv[6:], ["--mute-state", "/data/mute_state.json", "--log", "/data/supervised_laps.log"])
         self.assertTrue(ldb.is_lap(argv))
 
+    def test_lap_argv_passes_the_loco(self) -> None:
+        argv = ldb.lap_argv("/dev/ttyUSB0", pathlib.Path("/data"), python="python3", loco=3176)
+        self.assertEqual(argv, ["python3", "-m", "services.pi_services.lap_scheduler", "supervised",
+                                "--port", "/dev/ttyUSB0", "--mute-state", "/data/mute_state.json",
+                                "--log", "/data/supervised_laps.log", "--loco", "3176"])
+        self.assertTrue(ldb.is_lap(argv))
+        self.assertEqual(ldb.lap_argv("/dev/ttyUSB0", python="python3", loco=6313)[-2:], ["--loco", "6313"])
+        self.assertNotIn("--loco", ldb.lap_argv("/dev/ttyUSB0", python="python3"))   # the lap's default, 6313
+        for bad in (0, 10240, -5, True, "3176", "3176 --checked", 3176.0):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                ldb.lap_argv("/dev/ttyUSB0", loco=bad)
+
+    def test_loco_choices_are_the_roster_with_6313_first(self) -> None:
+        from services.pi_services import supervised_lap as sl
+        self.assertEqual(ldb.LAP_DEFAULT_LOCO, sl.LAP_LOCO)
+        roster, problem = llo.load_roster()
+        self.assertEqual(problem, "")
+        choices = ldb.lap_loco_choices(roster)
+        self.assertEqual([c for c, _ in choices], [6313, 3176, 645, 688])
+        self.assertEqual(choices[1], (3176, "3176  Kokanee Express 2"))
+        self.assertEqual(set(c for c, _ in choices), set(sl.roster_locos()))   # every choice is a lap loco
+        self.assertEqual(ldb.lap_loco_choices({645: llo.RosterLoco(645), 6313: llo.RosterLoco(6313)}),
+                         [(6313, "6313"), (645, "645")])
+
     def test_terminal_fallback_quotes_and_keeps_the_window(self) -> None:
         argv = ldb.terminal_argv(["python3", "-m", "x", "--port", "/dev/ttyUSB0"], pathlib.Path("/home/a b/KITT"))
         self.assertEqual(argv[:4], ["lxterminal", "--no-remote", "--title=KITT supervised lap", "-e"])
@@ -519,7 +543,7 @@ class LaunchSafetyTests(unittest.TestCase):
         assigns = [n for n in ast.walk(fn) if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign))
                    and "argv" in ast.unparse(n.targets[0] if isinstance(n, ast.Assign) else n.target)]
         self.assertEqual([ast.unparse(a) for a in assigns],
-                         ["argv = ldb.lap_argv(ports['csb1'], pathlib.Path(args.data_dir))"])
+                         ["argv = ldb.lap_argv(ports['csb1'], pathlib.Path(args.data_dir), loco=lap_loco())"])
         for node in ast.walk(fn):
             if isinstance(node, ast.Call):
                 func = ast.unparse(node.func)
