@@ -78,7 +78,7 @@ class StartTests(unittest.TestCase):
             shutil.copytree(ls.DEFAULT_SYSTEM.parent, wiring)
             system = wiring / ls.DEFAULT_SYSTEM.name
             draft = ed.start(system)
-            draft.place_part("test-track.toml", "psu_csb1", "psu-dc", "PS1")
+            draft.place_part("test-track.toml", "psu_csb1", "psu-dc", "PS9")
             draft.add_wire("test-track.toml", "psu_csb1:V_POS", "csb1:PWR_IN_POS", colour="red", awg=16)
             draft.save(folder / "data" / "cirkitt")
             self.run_link(system, folder, "--cirkitt-preview", "--tab", "cirkitt", "--cirkitt-panel", "Edit",

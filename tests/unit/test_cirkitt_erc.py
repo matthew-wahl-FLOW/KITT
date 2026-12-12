@@ -191,7 +191,12 @@ class RealFileTests(unittest.TestCase):
         self.assertIn("test-track.toml", w.files)
         findings = ce.run_erc(w)
         self.assertFalse([f for f in findings if f.level == ce.ERROR], findings)
-        self.assertTrue(all(wire.status == ls.PLACEHOLDER for wire in w.wires))
+        # Only the track-power lamp's wires are known (confirmed working, owner 2026-12-12); the rest are drafts.
+        known = {wire.id for wire in w.wires if wire.status != ls.PLACEHOLDER}
+        lamp = {wire.id for wire in w.wires
+                if any(w.places[end[0]].of == "power_leds" for end in (wire.a, wire.b))}
+        self.assertEqual(known, lamp)
+        self.assertEqual(len(lamp), 9)
         # The Mega is placed (kitt_mega's pin map, PR 64), with the BD20's output on its pulled-up D24.
         self.assertIn("D24", w.places["mega"].pullups)
         self.assertTrue(any({w2.a, w2.b} == {("bd20", "LOGIC"), ("mega", "D24")} for w2 in w.wires))

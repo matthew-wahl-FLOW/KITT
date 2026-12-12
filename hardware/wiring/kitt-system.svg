@@ -9,6 +9,10 @@
 <circle cx="240" cy="420" r="3" fill="#9E9E9E"/>
 <polyline points="210,442 225,442 225,708 240,708" fill="none" stroke="#9E9E9E" stroke-width="2.5" stroke-dasharray="7 5" data-link="mains-psu_acc-power"/>
 <circle cx="240" cy="708" r="3" fill="#9E9E9E"/>
+<polyline points="210,398 225,398 225,292 240,292" fill="none" stroke="#9E9E9E" stroke-width="2.5" stroke-dasharray="7 5" data-link="mains-psu_mega-power"/>
+<circle cx="240" cy="292" r="3" fill="#9E9E9E"/>
+<polyline points="430,270 905,270 905,140 920,140" fill="none" stroke="#9E9E9E" stroke-width="2.5" stroke-dasharray="7 5" data-link="psu_mega-mega-power"/>
+<circle cx="920" cy="140" r="3" fill="#9E9E9E"/>
 <polyline points="430,120 555,120 680,120" fill="none" stroke="#9E9E9E" stroke-width="2.5" stroke-dasharray="7 5" data-link="psu_pi-pi-power"/>
 <circle cx="680" cy="120" r="3" fill="#9E9E9E"/>
 <polyline points="430,420 445,420 460,420" fill="none" stroke="#9E9E9E" stroke-width="2.5" stroke-dasharray="7 5" data-link="psu_csb1-estop-power"/>
@@ -39,6 +43,8 @@
 <circle cx="680" cy="675" r="3" fill="#9E9E9E"/>
 <polyline points="870,690 895,690 920,690" fill="none" stroke="#9E9E9E" stroke-width="2.5" stroke-dasharray="7 5" data-link="pca-signals-logic"/>
 <circle cx="920" cy="690" r="3" fill="#9E9E9E"/>
+<polyline points="430,745 895,745 895,600 920,600" fill="none" stroke="#9E9E9E" stroke-width="2.5" stroke-dasharray="7 5" data-link="psu_acc-turnouts-power"/>
+<circle cx="920" cy="600" r="3" fill="#9E9E9E"/>
 <polyline points="850,450 850,590 920,590" fill="none" stroke="#9E9E9E" stroke-width="2.5" stroke-dasharray="7 5" data-link="csb1-turnouts-logic"/>
 <circle cx="920" cy="590" r="3" fill="#9E9E9E"/>
 <polyline points="1110,98 1125,98 1125,96 1140,96" fill="none" stroke="#1565C0" stroke-width="2.5" data-link="mega-rfid-logic"/>
@@ -79,9 +85,15 @@
 </g>
 <g data-device="psu_acc">
 <rect x="240" y="700" width="190" height="60" rx="6" fill="#FAFAFA" stroke="#9E9E9E" stroke-width="2" stroke-dasharray="7 5"/>
-<text x="248" y="717" font-size="13" fill="#9E9E9E" font-weight="bold" text-anchor="start">Accessory supply</text>
+<text x="248" y="717" font-size="13" fill="#9E9E9E" font-weight="bold" text-anchor="start">5 V driver and servo supply</text>
 <text x="424" y="754" font-size="8" fill="#9E9E9E" font-weight="bold" text-anchor="end">PLACEHOLDER</text>
-<text x="248" y="734" font-size="11" fill="#8A8A8A" font-weight="normal" text-anchor="start" font-style="italic">signals, turnouts: ?</text>
+<text x="248" y="734" font-size="11" fill="#8A8A8A" font-weight="normal" text-anchor="start" font-style="italic">5 V (owner): LED driver boards, servos; model, amps ?</text>
+</g>
+<g data-device="psu_mega">
+<rect x="240" y="240" width="190" height="60" rx="6" fill="#FAFAFA" stroke="#9E9E9E" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="248" y="257" font-size="13" fill="#9E9E9E" font-weight="bold" text-anchor="start">Mega power supply (planned)</text>
+<text x="424" y="294" font-size="8" fill="#9E9E9E" font-weight="bold" text-anchor="end">PLACEHOLDER</text>
+<text x="248" y="274" font-size="11" fill="#8A8A8A" font-weight="normal" text-anchor="start" font-style="italic">planned, not fitted: input type, model, amps ?</text>
 </g>
 <g data-device="estop">
 <rect x="460" y="390" width="170" height="60" rx="6" fill="#FAFAFA" stroke="#9E9E9E" stroke-width="2" stroke-dasharray="7 5"/>
@@ -135,7 +147,7 @@
 <rect x="920" y="560" width="190" height="60" rx="6" fill="#FAFAFA" stroke="#9E9E9E" stroke-width="2" stroke-dasharray="7 5"/>
 <text x="928" y="577" font-size="13" fill="#9E9E9E" font-weight="bold" text-anchor="start">Turnout motors T1-T4</text>
 <text x="1104" y="614" font-size="8" fill="#9E9E9E" font-weight="bold" text-anchor="end">PLACEHOLDER</text>
-<text x="928" y="594" font-size="11" fill="#8A8A8A" font-weight="normal" text-anchor="start" font-style="italic">type not chosen</text>
+<text x="928" y="594" font-size="11" fill="#8A8A8A" font-weight="normal" text-anchor="start" font-style="italic">servos via PCA9685 on the hut Mega; servo model, count ?</text>
 </g>
 <g data-device="signals">
 <rect x="920" y="660" width="190" height="60" rx="6" fill="#FAFAFA" stroke="#9E9E9E" stroke-width="2" stroke-dasharray="7 5"/>
