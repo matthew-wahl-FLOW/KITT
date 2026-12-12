@@ -23,14 +23,13 @@ This document covers **EXRAIL firmware behavior only**.
 
 It explicitly excludes:
 - Raspberry Pi automation
-- JMRI schedules or scripts
 - Sound effects (horns, bells)
 - Time-of-day logic
 - Beer loading, elevators, or sensors
 
 All tests are performed with:
 - EXRAIL loaded on EX-CSB1
-- Manual or JMRI throttle control
+- Manual throttle control
 - No Pi automation running
 
 ---
@@ -178,7 +177,7 @@ Any failure requires immediate halt and firmware review.
 
 ## Notes
 
-- These tests must pass before enabling Pi or JMRI automation
+- These tests must pass before enabling Pi automation
 - Repeat tests after any EXRAIL changes
 - Document all failures with block and turnout states
 

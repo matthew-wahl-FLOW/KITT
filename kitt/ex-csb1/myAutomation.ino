@@ -1,5 +1,5 @@
 // Minimal production EX-RAIL skeleton for EX-CSB1.
-// Keep this file deterministic: no dynamic memory, no networking, no Pi/JMRI logic.
+// Keep this file deterministic: no dynamic memory, no networking, no Pi-side logic.
 // EX-RAIL macros compile into static tables; edit IDs to match your layout plan.
 // The IDs below align with the KITT layout scaffold (main loop, staging siding, delivery spur).
 
@@ -14,7 +14,7 @@ ALIAS(BLOCK_STAGING_SIDING, 2)
 ALIAS(BLOCK_DELIVERY_SPUR, 3)
 
 // ---- Sensors (Optional) -------------------------------------------------------
-// Sensor IDs are VPINs. Update to match your wiring/JMRI table when used.
+// Sensor IDs are VPINs. Update to match your wiring when used.
 ALIAS(SENSOR_LOOP_EXIT, 40)
 ALIAS(SENSOR_STAGING_EXIT, 41)
 ALIAS(SENSOR_DELIVERY_EXIT, 42)
@@ -52,7 +52,7 @@ DONE
 // Started by ROUTE(101). The Pi lap scheduler (services/pi_services/lap_scheduler.py)
 // asks the dispatcher to start route 101 at 08:00, 12:00 and 17:00. By hand, send
 // </ START 101> on the CSB1 serial console (WiFi is off in myConfig.h, so
-// Engine Driver / WiThrottle cannot reach it).
+// no phone throttle such as Engine Driver can reach it).
 //
 // The route takes the main-loop block with IFRESERVE, which never waits: if the
 // block is already held (another automation, a lap still running, or a lap that
