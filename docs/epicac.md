@@ -10,13 +10,13 @@ lights and colours are **the owner's choice and not decided**. Nothing is wired 
 
 ## 1. Where the activity comes from
 
-Every link the owner listed has the Pi at one end, and every one of them is USB:
+The CSB1 and the Mega links have the Pi at one end and are USB. The others are not settled yet:
 
 | Group | Link | USB device |
 |---|---|---|
 | `csb1` | Pi - EX-CSB1 (supervised lap and drive, prog_reader, DecoderPro) | CH340 `1a86:7523` |
 | `mega` | Pi - Arduino Mega (`mega_feed`: sensors, RFID, lamp letters) | Mega 2560 `2341:0042` |
-| `maestro` | Pi - Pololu Mini Maestro 12 (servos) | Pololu `1ffb:008a` (check with `lsusb`) |
+| `maestro` | Pololu Mini Maestro 12 (servos) | Pololu `1ffb:008a` if the Pi drives it over USB. **Unknown until the owner confirms**: the inventory also lists TTL serial from the Mega (D18), which usbmon would see only as Pi - Mega traffic. |
 | `fridge`, `lift`, `elevator` | not built; how they talk to the Pi is not decided | none yet |
 
 EPICAC reads the kernel's USB monitor, `/dev/usbmon0` (all buses), **read only**, through
@@ -117,8 +117,10 @@ Mom's dedicated-board figures check out. Two things to know before buying one:
 
 ### 3.3 Pi GPIO pins
 
-Also against the rule (lights live on the Mega). 3.3 V pins with little current (about 16 mA per pin,
-~50 mA for all), so ~10-15 lights directly. Through SPI (`dtparam=spi=on` in config.txt and a reboot)
+Also against the rule (lights live on the Mega). 3.3 V pins. On the Pi 5 they come from the RP1 chip,
+whose drive strength is set per pin (2, 4, 8 or 12 mA); Raspberry Pi does not publish a total for all
+pins together (the older ~50 mA figure is for earlier Pis), so plan on a few mA per light and ~10-15
+lights directly. Through SPI (`dtparam=spi=on` in config.txt and a reboot)
 to 74HC595 chips: hundreds (MAX7219 needs a 3.3 V to 5 V level shifter). Stdlib-only GPIO on the Pi 5
 means writing the kernel GPIO calls by hand. No new board and no USB traffic, but if the Pi program
 stops, the lights freeze where they are.
@@ -135,9 +137,10 @@ stops, the lights freeze where they are.
 
 ## 5. Proposed Pi-to-board messages
 
-Dedicated board: the Pi sends `E` and one level digit per group (`E5200000` = CSB1 5, Mega 2, rest
-quiet) when a level changes and at least once a second. The board answers `READY epicac 1 groups 8`
-at start and on `?`. With no message for 3 s the board goes dark except one slow blink ("the Pi is not
+Dedicated board: the Pi sends `E` and one level digit per group in the data file's order (with today's
+six groups, `E520000` = CSB1 5, Mega 2, rest quiet) when a level changes and at least once a second.
+The board answers `READY epicac 1 groups <n>` at start and on `?`; the Pi refuses to send if `<n>`
+differs from the data file's group count. With no message for 3 s the board goes dark except one slow blink ("the Pi is not
 talking"), the same convention as the Pi temperature bar. The Pi sends nothing until it has seen
 `READY epicac`.
 

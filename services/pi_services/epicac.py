@@ -125,8 +125,13 @@ def parse_config(data: dict) -> Config:
 
 
 def load_config(path=DEFAULT_CONFIG) -> Config:
+    """Read the data file. Anything under /dev, or anything that is not a regular file (a tty, a pipe),
+    is refused before it is opened: --config must never become a way to open a port."""
+    real = pathlib.Path(path).resolve()
+    if str(real) == "/dev" or str(real).startswith("/dev/") or not real.is_file():
+        raise ConfigError(f"refusing {path}: not a regular file outside /dev")
     try:
-        with open(path, "rb") as f:
+        with open(real, "rb") as f:
             return parse_config(tomllib.load(f))
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"cannot read {path}: {exc}") from exc
@@ -369,7 +374,8 @@ class Panel:
 
 def encode_frame(config: Config, levels: Dict[str, int]) -> bytes:
     """Proposed Pi -> board line: ``E`` and one level digit per group, in the data file's order.
-    ``E5200000`` = CSB1 at 5, Mega at 2, the rest quiet. Final once the owner picks the board."""
+    With the six groups in kitt/epicac.toml, ``E520000`` = CSB1 at 5, Mega at 2, the rest quiet.
+    Final once the owner picks the board."""
     digits = "".join(str(max(0, min(MAX_LEVEL, int(levels.get(g.id, 0))))) for g in config.groups)
     return f"E{digits}\n".encode("ascii")
 

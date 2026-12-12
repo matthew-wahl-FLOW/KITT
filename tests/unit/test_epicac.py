@@ -15,6 +15,7 @@ from unittest import mock
 
 from services.pi_services import epicac as ep
 from services.pi_services import link_usbmon as um
+from tests.unit import test_link_monitor as tlm
 
 PI = pathlib.Path(ep.__file__).resolve().parent
 
@@ -72,6 +73,18 @@ class ConfigTests(unittest.TestCase):
         cfg = ep.load_config()
         self.assertEqual([g.id for g in cfg.groups][:3], ["csb1", "mega", "maestro"])
         self.assertIn(("1a86", "7523"), cfg.groups[0].usb)
+
+    def test_config_path_never_opens_a_device(self) -> None:
+        opened = []
+        with mock.patch("builtins.open", lambda *a, **kw: opened.append(a) or (_ for _ in ()).throw(AssertionError)):
+            for path in ("/dev/ttyACM0", "/dev/ttyUSB0", "/dev/null", "/dev", "/tmp/../dev/ttyACM0"):
+                with self.assertRaises(ep.ConfigError):
+                    ep.load_config(path)
+            folder = tempfile.mkdtemp()
+            self.addCleanup(os.rmdir, folder)
+            with self.assertRaises(ep.ConfigError):
+                ep.load_config(folder)                 # not a regular file
+        self.assertEqual(opened, [])
 
     def test_bad_files_are_refused(self) -> None:
         import tomllib
@@ -204,10 +217,22 @@ class CommandLineTests(unittest.TestCase):
                 raise AssertionError(f"tried to open {path}")
             return real_os_open(path, *a, **kw)
 
+        usbmon = []
+
+        def fake_usbmon(path):
+            usbmon.append(path)
+            raise PermissionError(path)
+
         with mock.patch("builtins.open", guarded_open), mock.patch.object(os, "open", guarded_os_open), \
+                mock.patch.object(um, "_open_readonly", fake_usbmon), \
                 mock.patch("sys.stdout"), mock.patch.object(ep.time, "sleep"):
             self.assertEqual(ep.main(["--preview", "--simulate", "--duration", "0.01"]), 0)
             self.assertEqual(ep.main(["--simulate"]), 0)
+            self.assertEqual(ep.main(["--status"]), 0)
+            self.assertEqual(ep.main(["--preview", "--duration", "0.01"]), 0)
+            self.assertEqual(ep.main(["--status", "--config", "/dev/ttyACM0"]), 2)
+        self.assertTrue(usbmon)
+        self.assertEqual(set(usbmon), {ep.USBMON_ALL})   # the only device, and only through the read-only opener
 
 
 class StaticSafetyTests(unittest.TestCase):
@@ -231,7 +256,16 @@ class StaticSafetyTests(unittest.TestCase):
                 self.assertNotIn(node.attr, ("open", "write", "openpty"), f"epicac uses os.{node.attr}")
         devices = {node.value for node in ast.walk(tree)
                    if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("/dev")}
-        self.assertEqual(devices, {"/dev/usbmon0"})
+        self.assertEqual(devices - {"/dev", "/dev/"}, {"/dev/usbmon0"})   # "/dev" only in load_config's refusal
+
+
+class ViewerRulesTests(tlm.StaticSafetyTests):
+    """KITT LINK's viewer rules (no forbidden imports or write-path names, no os.open/os.write, no open()
+    of /dev or a port), applied to epicac.py."""
+
+    def _trees(self):
+        source = (PI / "epicac.py").read_text()
+        yield "epicac.py", source, ast.parse(source)
 
 
 if __name__ == "__main__":
