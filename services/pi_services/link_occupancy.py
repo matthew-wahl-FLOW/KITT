@@ -11,6 +11,11 @@ device and never sends anything to a board.
 - Trains: every loco the CSB1 reported lately (speed step and direction bit).
 - Turnouts: as the CSB1 reported them. A turnout shown "closed (assumed)" counts as UNKNOWN here:
   the engine never takes an assumption as a fact.
+- The CSB1 reports a sensor only when it changes, so its detectors' readings never go stale by time.
+  While KITT LINK cannot see the CSB1 link (``MonitorState.blind_reason``: no usbmon, the port held by
+  a program it does not tap, or not open), every ``csb1:<n>`` detector's reading is void (UNKNOWN). Once
+  the link is visible again, each detector counts again from its next report (a first report never
+  halts). Only for a live tap (``watch_csb1``): a demo or a replay has no link to lose.
 
 Files (both in KITT LINK's data folder, services/data, which git ignores):
 - ``occupancy_halt.json``: the HALT latch, so a restart of KITT LINK does not forget a halt nobody
@@ -138,7 +143,7 @@ class Tracker:
     """The engine, fed from KITT LINK's MonitorState. One per KITT LINK window."""
 
     def __init__(self, diagram, config: oc.Config, data_dir: Optional[pathlib.Path] = None,
-                 roster: Optional[Mapping[int, object]] = None, persist: bool = True) -> None:
+                 roster: Optional[Mapping[int, object]] = None, persist: bool = True, watch_csb1: bool = True) -> None:
         if diagram.signals is None:
             raise oc.OccupancyConfigError("the layout has no track connections (block_signals.toml)")
         self.diagram = diagram
@@ -146,6 +151,8 @@ class Tracker:
         self.topo = oc.Topo(diagram.signals, config)
         self.data_dir = pathlib.Path(data_dir) if data_dir is not None else None
         self.persist = persist and self.data_dir is not None
+        self.watch_csb1 = watch_csb1
+        self.csb1_blind = ""                      # why the CSB1 link cannot be seen now ("" while it can)
         self.state = oc.EngineState()
         saved = load_halt(self.data_dir)
         if saved is not None:                    # a halt nobody acknowledged before KITT LINK closed
@@ -180,8 +187,10 @@ class Tracker:
 
     @classmethod
     def build(cls, diagram, folder: pathlib.Path, demo: bool, data_dir: Optional[pathlib.Path],
-              roster: Optional[Mapping[int, object]] = None, persist: bool = True) -> Tuple[Optional["Tracker"], str]:
-        """(tracker, problem). ``demo``: made-up detectors on every block, as the demo wiring has."""
+              roster: Optional[Mapping[int, object]] = None, persist: bool = True,
+              watch_csb1: bool = True) -> Tuple[Optional["Tracker"], str]:
+        """(tracker, problem). ``demo``: made-up detectors on every block, as the demo wiring has.
+        ``watch_csb1``: void the CSB1 detectors while the CSB1 link cannot be seen (a live tap only)."""
         if diagram is None:
             return None, "no layout loaded"
         try:
@@ -190,7 +199,7 @@ class Tracker:
                 config = config.with_demo_detectors(
                     {b: f"csb1:{info.sensor}" for b, info in diagram.blocks.items() if info.sensor is not None},
                     diagram.rfid_block)
-            return cls(diagram, config, data_dir, roster, persist), ""
+            return cls(diagram, config, data_dir, roster, persist, watch_csb1), ""
         except oc.OccupancyConfigError as exc:
             return None, f"occupancy not tracked: {exc}"
 
@@ -277,6 +286,11 @@ class Tracker:
             chunk_d: List[oc.DetectorReading] = []
             chunk_r: List[oc.RfidRead] = []
             resets: Tuple[str, ...] = ()
+            blind = mstate.blind_reason("csb1") if self.watch_csb1 and self._csb1 else ""
+            if blind:                            # the CSB1 link is not seen: its detectors' readings are void
+                resets = tuple(self._csb1.values())
+                events = [e for e in events if e.link != "csb1"]
+            self.csb1_blind = blind
             for event in events:
                 reading, read, restart = self._parse(event)
                 if restart:                      # the CSB1 restarted: its sensors' readings are void from here
@@ -298,6 +312,10 @@ class Tracker:
     def _apply(self, detectors, reads, resets, turnouts, trains, now: float) -> None:
         inputs = oc.Inputs(tuple(detectors), tuple(reads), turnouts, trains, tuple(resets))
         self.state, self.report = oc.update(self.topo, self.state, inputs, now)
+        if self.csb1_blind and self.report is not None:
+            why = f"CSB1 link not visible ({self.csb1_blind}): its detectors count as UNKNOWN"
+            self.report = oc.Report(self.report.blocks, self.report.trains, (why,) + tuple(self.report.warnings),
+                                    self.report.halt, self.report.ts)
 
     # the latch and the shared report
     def _save(self, now: float) -> None:

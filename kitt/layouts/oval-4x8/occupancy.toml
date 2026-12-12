@@ -31,6 +31,7 @@ cw_reference = "north_main.B"
 stale_s = 5.0          # a detector that repeats its reading (the Mega, once a second) is UNKNOWN after this long without one
 coast_s = 10.0         # after speed 0 a loco may still coast (decoder momentum) this long: it can still reach the next block
 pair_window_s = 10.0   # the two readers of a direction pair must read the same tag within this many seconds
+clear_holdoff_s = 1.0  # a detector's CLEAR after OCCUPIED counts only once it has lasted this long: a short dropout under a train (dirty wheels or track) is ignored
 
 # -- block detectors ----------------------------------------------------------------------------
 # sensor: "mega:<channel>" for a BD20 read by the Arduino Mega ("OCC B1 OCCUPIED"), or "csb1:<n>" for a

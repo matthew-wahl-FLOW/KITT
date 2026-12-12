@@ -1492,9 +1492,11 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     writeups, writeups_problem = lr.load_writeups()
     # The occupancy engine (occupancy.py): fed in tick(), drawn on the plan, HALT banner above. It shares
     # its report and HALT latch through files in data_dir, but never from a demo, a replay or a snapshot.
+    # On a live tap, the CSB1's detectors count as UNKNOWN while the CSB1 link cannot be seen.
     occ, occ_problem = lo.Tracker.build(state.layout.diagram if state.layout is not None else None, args.layout,
                                         bool(args.demo), data_dir, roster,
-                                        persist=args.snapshot is None and not args.demo and args.replay is None)
+                                        persist=args.snapshot is None and not args.demo and args.replay is None,
+                                        watch_csb1=isinstance(source, lm.SocketSource))
     RosterView = lrv.roster_view_class()
     route_names: Dict[int, str] = {}      # route id -> descriptive name (filled with the Test & routes tab's routes)
     loco_toggle = Gtk.ToggleButton()

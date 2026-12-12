@@ -16,15 +16,28 @@ Rules (owner, 2026-12-11; the owner calls this logic critical):
 - **CLEAR by LOGIC** only when proven: the block was known clear before (an admin checked it by eye,
   ``confirm_clear``), no train's span or tail covers it, and no train whose location is lost may be
   moving. A train's tail may still be in the blocks behind the detector it has just reached, so they
-  stay OCCUPIED until that detector reads clear (the whole train has passed it).
+  stay OCCUPIED until that detector reads clear (the whole train has passed it). The block a train was
+  placed or read in stays in its tail too, unless a trusted detector there reads clear. A trusted
+  CLEAR takes only that block out of a tail, never the blocks beside it.
+- **Only a trusted CLEAR stops a span.** A train may enter a block whose detector already reads
+  OCCUPIED (another train is there) without any reading changing, so its span runs into and through
+  such a block.
+- **Turning round.** When the DCC direction bit changes, the old rear end leads: it may be anywhere
+  along the train's body, so every block of the body becomes a possible head position. A direction
+  change and readings that arrive in one update may have happened in either order: both count.
+- **Dropouts.** A detector's CLEAR after OCCUPIED counts only once it has lasted ``clear_holdoff_s``
+  (until then the block stays OCCUPIED); OCCUPIED again within that time is a dropout, not a new train.
 - **Uncommissioned detector:** its reading is shown and trusted when it says OCCUPIED, never when it
-  says CLEAR. A detector that repeats its reading (the Mega) is UNKNOWN once ``stale_s`` passes with no
-  report.
+  says CLEAR. Its OCCUPIED only widens where a train may be: it never pins a train there (the detector
+  is not proved to sit in that block). A detector that repeats its reading (the Mega) is UNKNOWN once
+  ``stale_s`` passes with no report; a CSB1 detector is void while KITT LINK cannot see the CSB1 link
+  (link_occupancy.py).
 - **HALT** (latched until an admin acknowledges it in admin mode, ``acknowledge_halt``): a detector
   goes occupied where no tracked train can be (and no lost train can explain it); a detector goes
   occupied where the only trains that can be there are on routes that do not use that block; a train
   can be there only by running against its known direction; a direction pair reads a train going the
-  other way; a train is read in a place it cannot be (detected in two places). The would-be action is
+  other way; a train is read in a place it cannot be (detected in two places: KITT keeps every place it
+had the train and adds the new one, and the halt lists them all). The would-be action is
   "stop every loco" (<!>); track power stays on. Throttle debug may override a halt for the locos it
   drives with CONFIRM (``override_halt``); the halt stays latched.
 - **Direction:** a direction pair (two RFID readers in a row) gives the direction a train passes in;
@@ -147,6 +160,7 @@ class Config:
     stale_s: float = 5.0
     coast_s: float = 10.0
     pair_window_s: float = 10.0
+    clear_holdoff_s: float = 1.0                       # a detector's CLEAR after OCCUPIED counts only once it has lasted this long
 
     def with_demo_detectors(self, sensors: Mapping[str, str], reader_block: str = "") -> "Config":
         """A copy for ``--demo`` only (made-up wiring): a commissioned detector on every block in
@@ -181,6 +195,13 @@ def _seconds(raw, key: str, where: str, default: float) -> float:
     value = raw.get(key, default)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
         raise OccupancyConfigError(f"{where}: {key} must be a number of seconds above 0")
+    return float(value)
+
+
+def _holdoff(raw, key: str, where: str, default: float) -> float:
+    value = raw.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        raise OccupancyConfigError(f"{where}: {key} must be a number of seconds, 0 or more")
     return float(value)
 
 
@@ -280,7 +301,8 @@ def parse_config(data: Mapping, blocks: Optional[Sequence[str]] = None,
         parking=block_name(parking.get("block", ""), "[parking]", True), parking_notes=_text(parking, "notes", "[parking]", ""),
         bypass_speed_limit=limit, bypass_limit_placeholder=_flag(bypass, "placeholder", "[bypass]", True),
         stale_s=_seconds(timing, "stale_s", "[timing]", 5.0), coast_s=_seconds(timing, "coast_s", "[timing]", 10.0),
-        pair_window_s=_seconds(timing, "pair_window_s", "[timing]", 10.0))
+        pair_window_s=_seconds(timing, "pair_window_s", "[timing]", 10.0),
+        clear_holdoff_s=_holdoff(timing, "clear_holdoff_s", "[timing]", 1.0))
 
 
 def load_config(path, blocks: Optional[Sequence[str]] = None, turnouts: Optional[Sequence[str]] = None) -> Config:
@@ -521,6 +543,7 @@ class EngineState:
     serial: int = 0
     ghosts: int = 0
     rfid_seen: Dict[Tuple[str, int], float] = field(default_factory=dict)
+    pending_clear: Dict[str, float] = field(default_factory=dict)            # block -> when it first read clear (hold-off)
 
 
 @dataclass(frozen=True)
@@ -588,6 +611,7 @@ class _Engine:
         self.clock = now                  # the time freshness is judged at: an event's own time while it is applied
         self.turnouts = {k: v for k, v in inputs.turnouts.items() if v in (STRAIGHT, DIVERGING)}
         self.notes: List[str] = []
+        self.reversed: Set[str] = set()   # trains whose DCC direction bit changed in this update
 
     # detectors
     def detector(self, block: str) -> Optional[Detector]:
@@ -641,15 +665,17 @@ class _Engine:
         return out
 
     def closure(self, seeds: Iterable[Pos]) -> Set[Pos]:
-        """Every position reachable from ``seeds`` without entering a block a trusted detector covers.
-        A seed in a trusted block that reads clear is kept but not expanded (it is only a bridge to that
-        detector's next report)."""
+        """Every position reachable from ``seeds`` without entering a block whose trusted detector reads
+        clear (entering it would show). A block whose detector already reads OCCUPIED (another train is
+        there) can be entered unseen, so positions flow into it and on through it. A seed in a trusted
+        block that reads clear is kept but not expanded (it is only a bridge to that detector's next
+        report)."""
         out: Set[Pos] = set(seeds)
         todo = [p for p in out if not self.trusted_clear(p[0])]
         while todo:
             pos = todo.pop()
             for nxt, _ in self.step(pos):
-                if self.trusted(nxt[0]) or nxt in out:
+                if self.trusted_clear(nxt[0]) or nxt in out:
                     continue
                 out.add(nxt)
                 todo.append(nxt)
@@ -668,8 +694,8 @@ class _Engine:
             tr.states = frozenset(self.closure(self.both_ways(tr, tr.states)))
 
     def leads_to(self, pos: Pos, block: str) -> bool:
-        """Whether a head at ``pos`` can reach ``block`` without passing a trusted detector: blocks on the
-        way may still hold the train's tail once its head is in ``block``."""
+        """Whether a head at ``pos`` can reach ``block`` without passing a trusted detector that reads
+        clear: blocks on the way may still hold the train's tail once its head is in ``block``."""
         seen = {pos}
         todo = [pos]
         while todo:
@@ -679,14 +705,20 @@ class _Engine:
             for nxt, _ in self.step(here):
                 if nxt[0] == block:
                     return True
-                if nxt in seen or self.trusted(nxt[0]):
+                if nxt in seen or self.trusted_clear(nxt[0]):
                     continue
                 seen.add(nxt)
                 todo.append(nxt)
         return False
 
     def reverse(self, tr: TrainState) -> None:
-        tr.states = frozenset((b, _other(l), f, opposite(c), u) for b, l, f, c, u in tr.states)
+        """The DCC direction bit changed: the train now runs the other way. Its old rear end leads now,
+        and that end may be anywhere along its body (its anchor block and its tail), so the body's
+        blocks become head positions too, heading either way."""
+        states = {(b, _other(l), f, opposite(c), u) for b, l, f, c, u in tr.states}
+        body = {b for seg in tr.tail for b in seg} | ({tr.anchor} if tr.anchor else set())
+        states |= {(b, end, False, None, False) for b in body for end in sig.BLOCK_ENDS}
+        tr.states = frozenset(states)
 
     def seeds(self, tr: TrainState, block: str) -> FrozenSet[Pos]:
         """Positions for a train known to be in ``block`` now: one heading when its direction is known
@@ -707,6 +739,16 @@ class _Engine:
         for pos in states:
             out |= {nxt for nxt, _ in self.step(pos) if nxt[0] == block}
         return out
+
+    def reach_now(self, tr: TrainState, block: str) -> Set[Pos]:
+        """``reach``, for a reading applied in this update. A train whose DCC direction bit changed in this
+        update may have reached ``block`` before it turned round (the readings and the direction bit
+        arrive together, without the order between them), so both of its directions count, and in
+        ``block`` it may head either way."""
+        if tr.key not in self.reversed:
+            return self.reach(tr, block)
+        found = self.reach(tr, block, True)
+        return found | {(b, _other(l), f, opposite(c), u) for b, l, f, c, u in found}
 
     # halts
     def halt(self, reason: str, blocks: Sequence[str], at: float) -> None:
@@ -738,8 +780,8 @@ class _Engine:
             tr.facing_how = "flipped by a reversing section"
         old_anchor = tr.anchor
         tail = list(tr.tail)
-        if old_anchor and old_anchor != block and self.s.readings.get(old_anchor, (False, 0))[0]:
-            tail.append(frozenset({old_anchor}))
+        if old_anchor and old_anchor != block and not self.trusted_clear(old_anchor):
+            tail.append(frozenset({old_anchor}))      # nothing shows its rear has left that block
         between = frozenset(p[0] for p in tr.states if p[0] not in (block, old_anchor) and self.leads_to(p, block))
         if between:
             tail.append(between)
@@ -759,10 +801,8 @@ class _Engine:
             if anchored and not seeds:
                 seeds = set(self.seeds(tr, block))
             if not anchored:
-                for i, segment in enumerate(tr.tail):
-                    if block in segment and trusted:
-                        tr.tail = tr.tail[i + 1:]
-                        break
+                if trusted:             # its tail is not in this block; the rest of its tail may still be
+                    tr.tail = tuple(seg - {block} for seg in tr.tail if seg - {block})
                 if not seeds:
                     continue
             moved: Set[Pos] = set()
@@ -789,15 +829,16 @@ class _Engine:
         if any(tr.anchor == block for tr in trains):
             return
         det = self.detector(block)
-        note = "" if det is None or det.commissioned else " (detector not commissioned)"
+        proven = det is not None and det.commissioned
+        note = "" if proven else " (detector not commissioned)"
         cands = [tr for tr in trains if (tr.states and (self.movable(tr, at) or any(p[0] == block for p in tr.states))
-                                         and self.reach(tr, block))]
+                                         and self.reach_now(tr, block))]
         if initial:                        # its first report: not a change, so never a halt
             if cands:
                 names = ", ".join(tr.label for tr in cands)
                 self.notes.append(f"{block}: first report says occupied; it may be {names}")
                 for tr in cands:
-                    tr.states = frozenset(set(tr.states) | self.reach(tr, block))
+                    tr.states = frozenset(set(tr.states) | self.reach_now(tr, block))
             else:
                 self.ghost(block, f"in {block} when its detector first reported: not identified")
             return
@@ -806,28 +847,36 @@ class _Engine:
             names = ", ".join(tr.label for tr in cands)
             self.halt(f"{block} reports a train{note}; only {names} can be there, and its route does not use "
                       f"{block}", [block], at)
-            if len(cands) == 1:
-                self.anchor(cands[0], block, self.reach(cands[0], block), "detector (off its route)")
+            if len(cands) == 1 and proven:
+                self.anchor(cands[0], block, self.reach_now(cands[0], block), "detector (off its route)")
+            elif len(cands) == 1:               # not proven to sit in this block: only widen
+                cands[0].states = frozenset(set(cands[0].states) | self.reach_now(cands[0], block))
             else:
                 self.ghost(block, f"in {block}: off-route detection, not identified")
             return
         lost = [tr for tr in trains if not tr.ghost and tr.lost and self.movable(tr, at)]
-        if len(on_route) == 1 and not lost:
+        if len(on_route) == 1 and not lost and proven:
             tr = on_route[0]                    # the only train that can be there: it is
-            self.anchor(tr, block, self.reach(tr, block), "detector")
+            self.anchor(tr, block, self.reach_now(tr, block), "detector")
+            return
+        if len(on_route) == 1 and not lost:     # a detector not commissioned may not sit in this block: only widen
+            tr = on_route[0]
+            self.notes.append(f"{block}: {tr.label} may be there (detector not commissioned, so it is not pinned "
+                              f"there)")
+            tr.states = frozenset(set(tr.states) | self.reach_now(tr, block))
             return
         if len(on_route) == 1:                  # it, or a train KITT has lost: never pick one
             tr = on_route[0]
             names = ", ".join(t.label for t in lost)
             self.notes.append(f"{block}: a train is there: {tr.label}, or {names} (KITT does not know where); "
                               f"KITT cannot tell which")
-            tr.states = frozenset(set(tr.states) | self.reach(tr, block))
+            tr.states = frozenset(set(tr.states) | self.reach_now(tr, block))
             return
         if len(on_route) > 1:
             names = ", ".join(tr.label for tr in on_route)
             self.notes.append(f"{block}: a train is there, one of {names}; KITT cannot tell which")
             for tr in on_route:
-                tr.states = frozenset(set(tr.states) | self.reach(tr, block))
+                tr.states = frozenset(set(tr.states) | self.reach_now(tr, block))
             return
         ghosts = [tr for tr in trains if tr.ghost and not tr.lost]
         if lost and len(ghosts) + 1 <= len(lost):
@@ -871,17 +920,21 @@ class _Engine:
                 tr.states, tr.anchor, tr.tail = self.seeds(tr, block), block, ()
                 tr.anchor_how = tr.how = how
         else:
-            positions = self.reach(tr, block)
+            positions = self.reach_now(tr, block)
             if not positions and tr.anchor != block:
+                # KITT cannot tell which is right (a duplicate tag, a reader in the wrong block, or a train
+                # it lost track of), so it keeps every place it had the train and adds this one.
+                before = sorted(tr.footprint())
                 if self.reach(tr, block, True) and tr.facing is not None:
                     self.halt(f"{key} was read by {read.reader} in {block}, which it can reach only by running against "
-                              f"its known direction", [block], read.ts)
+                              f"its known direction", [block] + before, read.ts)
                 else:
-                    where = tr.anchor or ", ".join(sorted(tr.footprint()))
+                    where = tr.anchor or ", ".join(before)
                     self.halt(f"{key} was read by {read.reader} in {block}, but KITT has it in {where}: a train "
-                              f"detected in two places", [block], read.ts)
-                tr.tail, tr.states, tr.anchor = (), self.seeds(tr, block), block
-                tr.anchor_how = tr.how = how + " (after a halt)"
+                              f"detected in two places", [block] + before, read.ts)
+                tr.states = frozenset(set(tr.states) | set(self.seeds(tr, block)))
+                tr.how = (f"{how}, but KITT also had it in {', '.join(before) or 'no block'}: it may be in "
+                          f"either place (halted)")
             else:
                 self.anchor(tr, block, positions or set(self.seeds(tr, block)), how)
         for other in self.s.trains.values():
@@ -933,6 +986,7 @@ class _Engine:
             if tin.forward is not None and tr.forward is not None and tin.forward != tr.forward:
                 self.advance(tr)                       # it may have moved before it turned round
                 self.reverse(tr)
+                self.reversed.add(key)
             elif tin.forward is not None and tr.forward is None and tr.facing in (CW, CCW):
                 direction = tr.facing if tin.forward else opposite(tr.facing)
                 tr.states = frozenset((b, self.t.leaving_for(b, direction) or l, f, c, u) for b, l, f, c, u in tr.states)
@@ -942,27 +996,62 @@ class _Engine:
                 tr.moving_ts = self.now
             tr.route = tin.route
 
+    def clears_due(self, until: float) -> None:
+        """Apply the CLEAR readings that have now lasted the hold-off (``clear_holdoff_s``), oldest first."""
+        holdoff = self.c.clear_holdoff_s
+        for block, since in sorted(self.s.pending_clear.items(), key=lambda kv: kv[1]):
+            due = since + holdoff
+            if due > until:
+                continue
+            del self.s.pending_clear[block]
+            self.clock = min(due, self.now)
+            for tr in self.s.trains.values():
+                self.advance(tr)
+            last = self.s.readings.get(block, (True, since))[1]
+            self.s.readings[block] = (False, max(last, since))
+            self.left(block)
+
+    def reading(self, event: DetectorReading) -> None:
+        block = event.block
+        before = self.s.readings.get(block)
+        if block in self.s.pending_clear:          # it read clear a moment ago, within the hold-off
+            self.s.readings[block] = (True, event.ts)
+            if event.occupied:
+                del self.s.pending_clear[block]
+                self.notes.append(f"{block}: its detector read clear for less than {self.c.clear_holdoff_s:g} s, then "
+                                  f"occupied again: taken as a dropout")
+            return
+        if not event.occupied and before is not None and before[0] and self.c.clear_holdoff_s > 0:
+            # Held as OCCUPIED until the CLEAR has lasted the hold-off: a dropout under a train (dirty wheels or
+            # track) is not taken as the train leaving.
+            self.s.pending_clear[block] = event.ts
+            self.s.readings[block] = (True, event.ts)
+            return
+        self.s.readings[block] = (event.occupied, event.ts)
+        if event.occupied and (before is None or not before[0]):
+            self.occupied(block, event.ts, before is None)
+        elif not event.occupied and before is not None and before[0]:
+            self.left(block)
+
     def run(self, inputs: Inputs) -> Tuple[EngineState, Report]:
         self.trains_in(inputs.trains)
         for block in inputs.resets:
             self.s.readings.pop(block, None)
+            self.s.pending_clear.pop(block, None)
         events: List[Tuple[float, int, object]] = [(r.ts, 0, r) for r in inputs.detectors]
         events += [(r.ts, 1, r) for r in inputs.rfid]
         for ts, _, event in sorted(events, key=lambda e: (e[0], e[1])):
+            self.clears_due(ts)
             self.clock = min(ts, self.now)
             for tr in self.s.trains.values():
                 self.advance(tr)
             if isinstance(event, DetectorReading):
                 if event.block not in self.t.blocks or event.block not in self.c.detectors:
                     continue
-                before = self.s.readings.get(event.block)
-                self.s.readings[event.block] = (event.occupied, event.ts)
-                if event.occupied and (before is None or not before[0]):
-                    self.occupied(event.block, event.ts, before is None)
-                elif not event.occupied and before is not None and before[0]:
-                    self.left(event.block)
+                self.reading(event)
             else:
                 self.rfid(event)
+        self.clears_due(self.now)
         self.clock = self.now
         for tr in self.s.trains.values():
             self.advance(tr)
@@ -988,6 +1077,9 @@ class _Engine:
             reading = self.s.readings.get(block)
             if det is not None and reading is not None and self.fresh(block):
                 said = f"detector {det.sensor} reads {'occupied' if reading[0] else 'clear'}"
+                if block in self.s.pending_clear:
+                    said = (f"detector {det.sensor} reads clear for less than {self.c.clear_holdoff_s:g} s: held as "
+                            f"occupied (a dropout is ignored)")
                 if not det.commissioned:
                     said += " (not commissioned)"
                 if reading[0]:
@@ -1079,7 +1171,7 @@ def acknowledge_halt(state: EngineState, admin: bool, by: str, now: float, note:
     halt = new.halt
     new.halt = None
     for block in halt.blocks:
-        if not any(tr.anchor == block for tr in new.trains.values()):
+        if not any(block in tr.footprint() for tr in new.trains.values()):
             new.ghosts += 1
             key = f"?{new.ghosts}"
             new.trains[key] = TrainState(key, None, frozenset((block, e, False, None, False) for e in sig.BLOCK_ENDS),
@@ -1121,8 +1213,9 @@ def override_active(override: Optional[Override], halt: Optional[Halt]) -> bool:
 
 def confirm_clear(topo: Topo, state: EngineState, block: str, admin: bool, by: str, now: float
                   ) -> Tuple[EngineState, bool, str, Optional[Dict[str, object]]]:
-    """An admin has checked by eye that ``block`` is empty: it may be CLEAR (LOGIC) from now on, until a
-    train's span covers it or a train KITT has lost may be moving. Admin mode only; audited."""
+    """An admin has checked by eye that ``block`` is empty: it may be CLEAR (LOGIC) from now on, while no
+    train's span or tail covers it (a train that provably passed through leaves it CLEAR again), until a
+    train KITT has lost may be moving or its detector reads occupied. Admin mode only; audited."""
     if not admin:
         return state, False, "Only in admin mode.", None
     if block not in topo.blocks:

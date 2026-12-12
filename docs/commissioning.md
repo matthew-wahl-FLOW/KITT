@@ -13,7 +13,9 @@ warning in the blocks whose occupancy is UNKNOWN).
 What an uncommissioned sensor does now:
 
 - **Detector:** its reading is shown. OCCUPIED is believed (and can halt KITT if no train can be
-  there). CLEAR is never believed: the block stays UNKNOWN, and a train's possible span runs past it.
+  there), but it only widens where a train may be: it never pins a train to that block, because the
+  detector is not yet proved to sit there. CLEAR is never believed: the block stays UNKNOWN, and a
+  train's possible span runs past it.
 - **RFID reader or direction pair marked `placeholder = true`:** not used at all.
 - **IR foul sensor (turnout):** a missing or unknown reading counts as fouled, so no turnout is
   thrown. None is fitted yet.
@@ -65,6 +67,14 @@ For each sensor, do the step's **Do**, and check the step's **Expect** on KITT L
   it away: CLEAR. A throw is refused while FOULED.
 - **Siding IR sensor** (`[[siding_ir]]`): stop a loco at that end of the bypass: ON; back it away:
   OFF.
+
+Dropouts: KITT ignores a CLEAR that lasts less than `clear_holdoff_s` (`[timing]` in
+`occupancy.toml`, 1 s on the oval) after OCCUPIED: the block stays OCCUPIED until the CLEAR has
+lasted that long. Board-side debounce is much shorter (the BD20 Mega sketch's is 50 ms), so this
+hold-off is what stops a dirty wheel or rail from showing a block CLEAR under a train (and then halting KITT
+when it reads OCCUPIED again). While checking a detector, watch for flicker with a train standing
+still: a block that drops out for longer than the hold-off fails. Clean the wheels and track, or
+raise the hold-off (every CLEAR then shows that much later).
 
 Trains must be detectable along their whole length, or the engine cannot tell when a train's tail has
 left a block. Give the last car of every train a resistor wheelset, and check it on one detector as

@@ -24,8 +24,10 @@ ALL_STRAIGHT = {"T1": oc.STRAIGHT, "T2": oc.STRAIGHT, "T3": oc.STRAIGHT, "T4": o
 
 
 def config(detected=(), uncommissioned=(), readers=None, pairs=(), reversing=(), reference="north_main.B",
-           repeats=False):
-    data = {"direction": {"cw_reference": reference},
+           repeats=False, holdoff=0.0):
+    """A made-up occupancy.toml. ``holdoff``: [timing] clear_holdoff_s (0 here, so a CLEAR counts at once;
+    the hold-off has its own tests)."""
+    data = {"direction": {"cw_reference": reference}, "timing": {"clear_holdoff_s": holdoff},
             "detectors": [{"block": b, "sensor": f"csb1:{100 + i}", "commissioned": True, "repeats": repeats}
                           for i, b in enumerate(detected)]
             + [{"block": b, "sensor": f"csb1:{200 + i}", "commissioned": False} for i, b in enumerate(uncommissioned)],
@@ -407,7 +409,9 @@ class HaltTests(unittest.TestCase):
         self.assertEqual(report.trains["6313"].block, "north_main")
         self.assertEqual(report.trains["645"].block, "east_curve")
         report = rig.step([("west_curve", False)])
-        self.assertEqual(report.trains["6313"].span, ("north_main",))
+        # east_curve already reads occupied (645), so 6313 could roll into it unseen: it may be there too.
+        self.assertEqual(report.trains["6313"].span, ("east_curve", "north_main"))   # in track order
+        self.assertEqual(report.trains["645"].span, ("east_curve",))
         self.assertIsNone(report.halt)
         report = rig.step([("north_main", False)])                    # 6313 cannot go on: 645 holds east_curve
         self.assertIn("east_curve", report.trains["6313"].span)
@@ -459,6 +463,173 @@ class SensorTrustTests(unittest.TestCase):
         report = rig.step([("west_curve", True)])                      # the lap comes round: no halt
         self.assertIsNone(report.halt)
         self.assertEqual(len(report.trains), 2)                        # 6313 (lost) and one unidentified train
+
+
+class LongTrainTests(unittest.TestCase):
+    """A train longer than one block, two trains sharing a detected block, reversing, a dropout, an RFID read
+    in a second place: no block a train may be in is reported CLEAR, and a correct run never halts."""
+
+    def test_the_block_a_train_was_placed_in_stays_occupied_when_its_head_reaches_a_detector(self) -> None:
+        rig = Rig(config(detected=["west_curve", "east_curve"]))
+        rig.turnouts = dict(ALL_STRAIGHT)
+        rig.step([("west_curve", False), ("east_curve", False)])
+        self.assertTrue(rig.confirm("south_main")[0])
+        rig.place(6313, "south_main", oc.CW)                             # no detector in south_main
+        rig.trains[6313] = (20, True, None, oc.CW)
+        rig.step()
+        report = rig.step([("west_curve", True)], dt=0.5)                # the head reaches west_curve
+        self.assertEqual(report.blocks["south_main"].state, oc.OCCUPIED)  # its tail may still be in south_main
+        self.assertIn("south_main", report.trains["6313"].span)
+        self.assertNotEqual(oc.refuse_automatic(report, ["south_main"]), "")
+        report = rig.step([("west_curve", False)])                       # the whole train has passed west_curve
+        self.assertEqual((report.blocks["south_main"].state, report.blocks["south_main"].source), (oc.CLEAR, oc.LOGIC))
+
+    def test_a_block_a_train_was_read_in_stays_occupied_when_it_is_read_further_on(self) -> None:
+        rig = Rig(config(detected=["west_curve"], readers={"R1": "south_main"}))
+        rig.turnouts = dict(ALL_STRAIGHT)
+        rig.step([("west_curve", False)])
+        for block in BLOCKS[1:]:
+            rig.confirm(block)
+        rig.place(6313, "east_curve", oc.CW)
+        rig.trains[6313] = (20, True, None, oc.CW)
+        rig.step()
+        report = rig.step(rfid=[("R1", 6313)])                           # read in south_main: the rest may be behind
+        self.assertEqual(report.blocks["east_curve"].state, oc.OCCUPIED)
+        self.assertEqual(report.blocks["south_main"].state, oc.OCCUPIED)
+        report = rig.step([("west_curve", True)], dt=0.5)
+        self.assertEqual(report.blocks["south_main"].state, oc.OCCUPIED)
+        self.assertEqual(report.blocks["east_curve"].state, oc.OCCUPIED)
+
+    def test_a_train_entering_a_block_that_already_reads_occupied_is_followed(self) -> None:
+        rig = Rig(config(detected=["west_curve", "east_curve"]))
+        rig.turnouts = dict(ALL_STRAIGHT)
+        rig.step([("west_curve", True), ("east_curve", False)])
+        self.assertTrue(rig.confirm("north_main")[0])
+        rig.place(6313, "west_curve", oc.CW)
+        rig.place(3176, "south_main", oc.CW)
+        rig.trains[6313] = (0, True, None, oc.CW)
+        rig.trains[3176] = (20, True, None, oc.CW)
+        report = rig.step()                                              # 3176 may roll into west_curve unseen
+        self.assertIn("west_curve", report.trains["3176"].span)
+        rig.trains[6313] = (20, True, None, oc.CW)
+        rig.step([("east_curve", True)])                                 # 6313 (or 3176) reaches east_curve
+        rig.step([("east_curve", False)])
+        report = rig.step([("west_curve", False)])                       # 3176 leaves west_curve too, into north_main
+        self.assertIsNone(report.halt)
+        self.assertNotEqual(report.blocks["north_main"].state, oc.CLEAR)
+        self.assertIn("north_main", report.trains["3176"].span)
+
+    def test_a_clear_in_one_leg_of_a_tail_keeps_the_other_leg(self) -> None:
+        rig = Rig(config(detected=["west_curve", "east_curve", "north_bypass"]))
+        rig.turnouts = {"T1": None, "T2": None, "T3": oc.STRAIGHT, "T4": oc.STRAIGHT}
+        rig.step([("west_curve", True), ("east_curve", False), ("north_bypass", True)])
+        for block in ("north_main", "south_main", "south_bypass"):
+            self.assertTrue(rig.confirm(block)[0])
+        rig.place(6313, "west_curve", oc.CW)
+        rig.place(3176, "north_bypass", oc.CCW)
+        rig.trains[6313] = (20, True, None, oc.CW)
+        rig.trains[3176] = (0, True, None, oc.CCW)
+        rig.step()
+        rig.step([("west_curve", False)])
+        rig.step([("east_curve", True)])                                 # 6313's body may be in north_main
+        rig.trains[3176] = (20, True, None, oc.CCW)
+        report = rig.step([("north_bypass", False)])                     # 3176 leaves the bypass
+        self.assertEqual(report.blocks["north_main"].state, oc.OCCUPIED)
+        self.assertIn("north_main", report.trains["6313"].span)
+        self.assertIsNone(report.halt)
+
+    def test_a_train_read_in_a_second_place_keeps_the_first(self) -> None:
+        rig = Rig(config(readers={"R1": "south_main"}))
+        rig.turnouts = dict(ALL_STRAIGHT)
+        rig.confirm("north_main")
+        rig.place(6313, "north_main")
+        rig.trains[6313] = (0, True, None, None)
+        report = rig.step(rfid=[("R1", 6313)], dt=30)
+        self.assertIsNotNone(report.halt)
+        self.assertIn("two places", report.halt.text)
+        self.assertEqual(set(report.halt.blocks), {"north_main", "south_main"})
+        for block in ("north_main", "south_main"):
+            self.assertEqual(report.blocks[block].state, oc.OCCUPIED, block)
+        rig.state, ok, _, _ = oc.acknowledge_halt(rig.state, True, "Pat Example", rig.t)
+        self.assertTrue(ok)
+        report = rig.step()
+        for block in ("north_main", "south_main"):
+            self.assertEqual(report.blocks[block].state, oc.OCCUPIED, block)
+
+    def test_an_uncommissioned_detector_never_narrows_a_span(self) -> None:
+        rig = Rig(config(detected=["west_curve"], uncommissioned=["north_main"]))
+        rig.turnouts = {"T1": None, "T2": oc.STRAIGHT, "T3": oc.STRAIGHT, "T4": oc.STRAIGHT}
+        rig.step([("west_curve", True), ("north_main", False)])
+        self.assertTrue(rig.confirm("north_bypass")[0])
+        rig.place(6313, "west_curve", oc.CW)
+        rig.trains[6313] = (30, True, None, oc.CW)
+        report = rig.step([("west_curve", False)])
+        self.assertEqual(report.blocks["north_bypass"].state, oc.OCCUPIED)
+        rig.trains[6313] = (0, True, None, oc.CW)
+        report = rig.step([("north_main", True)])                       # not proven to sit in north_main
+        self.assertEqual(report.blocks["north_bypass"].state, oc.OCCUPIED)
+        self.assertIn("north_bypass", report.trains["6313"].span)
+        self.assertEqual(rig.step(dt=20).blocks["north_bypass"].state, oc.OCCUPIED)
+
+    def test_a_reversal_in_the_same_update_as_a_detection_does_not_halt(self) -> None:
+        rig = Rig(config(detected=BLOCKS))
+        rig.turnouts = dict(ALL_STRAIGHT)
+        rig.step([(b, b == "north_main") for b in BLOCKS])
+        rig.place(6313, "north_main", oc.CW)
+        rig.trains[6313] = (30, True, None, oc.CW)
+        rig.step()
+        rig.trains[6313] = (30, False, None, None)                       # reversed just after entering east_curve
+        report = rig.step([("east_curve", True)])
+        self.assertIsNone(report.halt)
+        self.assertEqual(sorted(report.trains), ["6313"])                # no unidentified train
+        self.assertIn("east_curve", report.trains["6313"].span)
+
+    def test_a_long_train_backing_out_through_its_tail_does_not_halt(self) -> None:
+        rig = Rig(config(detected=BLOCKS))
+        rig.turnouts = dict(ALL_STRAIGHT)
+        rig.step([(b, b == "south_main") for b in BLOCKS])
+        rig.place(6313, "south_main", oc.CW)
+        rig.trains[6313] = (20, True, None, oc.CW)
+        rig.step()
+        rig.step([("west_curve", True)])                                 # head in west_curve, tail in south_main
+        rig.trains[6313] = (0, True, None, oc.CW)
+        rig.step(dt=2)
+        rig.trains[6313] = (0, False, None, oc.CW)
+        rig.step()
+        rig.trains[6313] = (20, False, None, oc.CW)
+        rig.step()
+        report = rig.step([("east_curve", True)])                        # the old rear end now leads
+        self.assertIsNone(report.halt)
+        self.assertEqual(report.trains["6313"].block, "east_curve")
+        for block in ("west_curve", "south_main", "east_curve"):
+            self.assertIn(block, report.trains["6313"].span)
+
+    def test_a_short_dropout_is_ignored_and_a_real_clear_counts_after_the_hold_off(self) -> None:
+        rig = Rig(config(detected=BLOCKS, holdoff=1.0))
+        rig.turnouts = dict(ALL_STRAIGHT)
+        rig.step([(b, b == "north_main") for b in BLOCKS])
+        rig.place(6313, "north_main", oc.CW)
+        rig.trains[6313] = (10, True, None, oc.CW)
+        rig.step()
+        report = rig.step([("north_main", False)], dt=0.2)              # a dropout under the train
+        self.assertEqual(report.blocks["north_main"].state, oc.OCCUPIED)
+        self.assertIn("held as occupied", report.blocks["north_main"].reason)
+        report = rig.step([("north_main", True)], dt=0.2)
+        self.assertIsNone(report.halt)
+        self.assertEqual(report.trains["6313"].block, "north_main")
+        self.assertTrue(any("dropout" in w for w in report.warnings))
+        rig.step([("east_curve", True)], dt=0.5)                          # it moves on for real
+        report = rig.step([("north_main", False)], dt=0.5)
+        self.assertEqual(report.blocks["north_main"].state, oc.OCCUPIED)  # not yet: within the hold-off
+        report = rig.step(dt=1.0)
+        self.assertEqual(report.blocks["north_main"].state, oc.CLEAR)
+        self.assertEqual(report.trains["6313"].span, ("east_curve",))
+        self.assertIsNone(report.halt)
+
+    def test_the_hold_off_is_set_in_the_file(self) -> None:
+        self.assertEqual(oc.load_config(OVAL / oc.CONFIG_FILE, BLOCKS).clear_holdoff_s, 1.0)
+        with self.assertRaises(oc.OccupancyConfigError):
+            config(holdoff=-1)
 
 
 class ReversingTests(unittest.TestCase):
@@ -574,12 +745,13 @@ class AdminCallTests(unittest.TestCase):
         self.assertFalse(oc.place_train(rig.topo, rig.state, 6313, "north_main", False, "Pat Example", rig.t)[1])
 
 
-def tracker(data_dir=None, demo=False, persist=True):
-    """KITT LINK's tracker on the oval, fed like KITT LINK feeds it."""
+def tracker(data_dir=None, demo=False, persist=True, watch_csb1=False):
+    """KITT LINK's tracker on the oval, fed like KITT LINK feeds it. ``watch_csb1``: as on a live tap
+    (the CSB1's detectors are void while the CSB1 link cannot be seen)."""
     state = lm.MonitorState()
     diagram = lay.load_layout(OVAL)
     state.layout = lay.LayoutState(diagram.with_demo_wiring() if demo else diagram)
-    found, problem = lo.Tracker.build(state.layout.diagram, OVAL, demo, data_dir, {}, persist)
+    found, problem = lo.Tracker.build(state.layout.diagram, OVAL, demo, data_dir, {}, persist, watch_csb1)
     assert found is not None, problem
     return state, found
 
@@ -664,6 +836,8 @@ class TrackerTests(unittest.TestCase):
         for when, text in ((2, "<Q 103>"), (3, "<q 101>")):
             line(state, "csb1", text, t + when)
             report = track.feed(state, t + when)
+        self.assertEqual(report.blocks["west_curve"].state, oc.OCCUPIED)   # a CLEAR counts after the hold-off
+        report = track.feed(state, t + 3 + track.config.clear_holdoff_s)
         self.assertEqual(report.trains["6313"].span, ("north_main",))
         self.assertEqual(report.trains["6313"].direction, oc.CW)
         self.assertIsNone(report.halt)
@@ -678,6 +852,25 @@ class TrackerTests(unittest.TestCase):
         line(state, "csb1", "<iDCC-EX V-5.6.6 / MEGA / EX-CSB1 G-c389fe9>", 101.0)
         report = track.feed(state, 101.0)
         self.assertEqual(report.blocks["west_curve"].state, oc.UNKNOWN)
+
+    def test_csb1_detectors_are_unknown_while_the_csb1_link_cannot_be_seen(self) -> None:
+        state, track = tracker(None, demo=True, watch_csb1=True)
+        state.ingest(lm.Event(ts=99.0, link="csb1", dir="open", line=""))     # a tapped program opened the port
+        for text in ["<q 101>", "<q 102>"]:
+            line(state, "csb1", text, 100.0)
+        report = track.feed(state, 100.0)
+        self.assertEqual(report.blocks["west_curve"].state, oc.CLEAR)
+        state.untapped["csb1"] = ["a program KITT does not tap"]            # the port is taken: the link is not seen
+        report = track.feed(state, 101.0)
+        self.assertEqual(report.blocks["west_curve"].state, oc.UNKNOWN)       # its CLEAR is not trusted any more
+        self.assertTrue(any("CSB1 link not visible" in w for w in report.warnings))
+        self.assertEqual(oc.refuse_automatic(report, ["west_curve"]).count("west_curve is UNKNOWN"), 1)
+        state.untapped["csb1"] = []                                          # seen again: counts from its next report
+        self.assertEqual(track.feed(state, 102.0).blocks["west_curve"].state, oc.UNKNOWN)
+        line(state, "csb1", "<q 101>", 103.0)
+        report = track.feed(state, 103.0)
+        self.assertEqual(report.blocks["west_curve"].state, oc.CLEAR)
+        self.assertIsNone(report.halt)
 
     def test_display_helpers(self) -> None:
         state, track = tracker(None)
@@ -773,9 +966,82 @@ class PropertyTests(unittest.TestCase):
                 if empty:
                     rig.confirm(rnd.choice(empty))
 
+    def simulate_long(self, seed: int, holdoff: float, steps: int = 150) -> None:
+        """Trains one or two blocks long that stop, reverse (the old rear end then leads) and run on, with
+        RFID readers here and there and an admin's clear checks before the run. Every block of every
+        train's body is never reported CLEAR, and nothing halts."""
+        rnd = random.Random(seed)
+        blocks = list(TRACK.blocks)
+        detected = [b for b in blocks if rnd.random() < 0.5]
+        readers = {f"R{i}": b for i, b in enumerate(rnd.sample(blocks, rnd.choice([0, 1, 2])))}
+        rig = Rig(config(detected=detected, readers=readers, holdoff=holdoff))
+        topo = rig.topo
+        points = {t: rnd.choice([oc.STRAIGHT, oc.DIVERGING]) for t in ALL_STRAIGHT}
+        where = rnd.sample(blocks, rnd.choice([1, 2]))
+        trains = {100 + i: {"body": [b], "len": rnd.choice([1, 2, 2]), "leaving": rnd.choice(sig.BLOCK_ENDS),
+                            "forward": True, "speed": 0} for i, b in enumerate(where)}
+        rig.turnouts = dict(points)
+        rig.step([(b, b in where) for b in detected])
+        for b in blocks:
+            if b not in where:
+                rig.confirm(b)
+        for cab, t in trains.items():
+            heading = topo.direction(t["body"][0], t["leaving"])
+            rig.place(cab, t["body"][0], heading)
+            rig.trains[cab] = (0, True, None, heading)
+        rig.step()
+        for step in range(steps):
+            if rnd.random() < 0.1:
+                points[rnd.choice(list(points))] = rnd.choice([oc.STRAIGHT, oc.DIVERGING])
+            rig.turnouts = dict(points)
+            events, reads = [], []
+            for cab, t in trains.items():
+                if rnd.random() < 0.1 and t["speed"] == 0:           # reverse: the old rear end leads now
+                    t["forward"] = not t["forward"]
+                    body = t["body"]
+                    if len(body) == 2:
+                        ends = [e for e in sig.BLOCK_ENDS if any(n == body[0] for n, _ in topo.next(body[1], e, {}))]
+                        t["body"] = [body[1], body[0]]
+                        t["leaving"] = "B" if ends[0] == "A" else "A"
+                    else:
+                        t["leaving"] = "B" if t["leaving"] == "A" else "A"
+                    continue
+                if rnd.random() < 0.3:
+                    t["speed"] = 0
+                    continue
+                t["speed"] = 30
+                ahead = topo.next(t["body"][0], t["leaving"], points)
+                if not ahead:
+                    continue
+                nxt, entered = ahead[0]
+                others = {b for c, o in trains.items() if c != cab for b in o["body"]}
+                if nxt in others or nxt in t["body"]:
+                    continue
+                old = list(t["body"])
+                t["body"] = ([nxt] + old)[: t["len"]]
+                t["leaving"] = "B" if entered == "A" else "A"
+                if nxt in detected:
+                    events.append((nxt, True))
+                events += [(b, False) for b in old if b not in t["body"] and b in detected and b not in others]
+                reads += [(rid, cab) for rid, rb in readers.items() if rb == nxt and rnd.random() < 0.8]
+            for cab, t in trains.items():
+                rig.trains[cab] = (t["speed"], t["forward"], None, None)
+            report = rig.step(events, reads)
+            for cab, t in trains.items():
+                for b in t["body"]:
+                    self.assertNotEqual(report.blocks[b].state, oc.CLEAR,
+                                        f"seed {seed} step {step}: {cab} is in {b}: {report.blocks[b]}")
+            self.assertIsNone(report.halt, f"seed {seed} step {step}: {report.halt.text if report.halt else ''}")
+
     def test_oval(self) -> None:
         for seed in range(60):
             self.simulate(seed)
+
+    def test_oval_long_trains_that_reverse(self) -> None:
+        for seed in range(80):
+            self.simulate_long(3000 + seed, holdoff=0.0)
+        for seed in range(80):
+            self.simulate_long(4000 + seed, holdoff=0.5)       # a CLEAR counts half a step later
 
     def test_oval_with_trains_kitt_has_lost(self) -> None:
         for seed in range(40):
