@@ -14,7 +14,10 @@ README. Its track pieces carry ``data-block``; turnout legs also carry ``data-tu
   (``data-signal``), but trains run both ways, so KITT LINK leaves them off its map;
 - each active loco's ID on its block (``LocoMark``);
 - with a ``Focus`` (a loco picked in the loco table): its block outlined in magenta, the clear blocks on its path ahead in green, and the first block that is not clear in
-  amber.
+  amber;
+- with ``occupancy`` (the occupancy engine's view, occupancy.py): after each block's label, where its
+  state comes from ([S] sensor, [L] logic, [S+L] both, [?] unknown); a block OCCUPIED by logic only drawn
+  red and dashed; a block whose occupancy is UNKNOWN hatched in amber (``OCCUPANCY_KEY`` explains them).
 
 Text only: no GUI toolkit, no device. Python 3.11 compatible. Standard library only.
 """
@@ -24,7 +27,7 @@ from __future__ import annotations
 import pathlib
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 from services.pi_services import link_layout as lay
 from services.pi_services import link_signals as sig
@@ -32,20 +35,25 @@ from services.pi_services import link_signals as sig
 SVG_NS = "http://www.w3.org/2000/svg"
 ET.register_namespace("", SVG_NS)
 
-OCCUPIED_RED = "#D62728"
-CLOSED_BLUE = "#1565C0"
-THROWN_AMBER = "#E69500"
-UNSET_GREY = "#C9C7BF"
+# Track colours (owner, 2026-12-11): every block one washed-out Flow Engineering blue; an occupied block
+# solid Flow blue (#0000DD, flowengineering.ca); the next block ahead of a train mid blue; the leg a
+# turnout is not set for thin and dashed. Turnout labels are plain text. Colour is kept for meaning.
+OCCUPIED_BLUE = "#0000DD"
+TRACK_WASHED = "#C4C4F4"
+PENDING_BLUE = "#7070EA"
+UNSET_GREY = "#B9B7AF"
 UNKNOWN_GREY = "#9A9890"
+TURNOUT_TEXT = "#202020"
+GAP_BLACK = "#111111"
 TRAIN_MAGENTA = "#8E24AA"
 PATH_GREEN = "#2E9E44"
 STOP_AMBER = "#E69500"
 FOCUS_MAGENTA = TRAIN_MAGENTA
 # For the key beside the plan when a loco is picked.
 FOCUS_KEY: Tuple[Tuple[str, str], ...] = (
-    (FOCUS_MAGENTA, "picked loco's block"),
-    (PATH_GREEN, "clear block on its path ahead"),
-    (STOP_AMBER, "first block ahead not clear"),
+    (FOCUS_MAGENTA, "picked loco"),
+    (PATH_GREEN, "clear path ahead"),
+    (STOP_AMBER, "ahead not clear"),
 )
 
 
@@ -91,10 +99,24 @@ class Focus:
 
 # For the key beside the plan: (colour, meaning).
 KEY: Tuple[Tuple[str, str], ...] = (
-    (OCCUPIED_RED, "block occupied (thick)"),
-    (CLOSED_BLUE, "turnout set closed (main)"),
-    (THROWN_AMBER, "turnout set thrown (bypass)"),
-    (UNSET_GREY, "turnout leg not set"),
+    (OCCUPIED_BLUE, "occupied"),
+    (PENDING_BLUE, "next block ahead of a train"),
+    (TRACK_WASHED, "track (not occupied, or not known)"),
+    (UNSET_GREY, "turnout leg not set (dashed)"),
+    (GAP_BLACK, "block boundary (gap)"),
+)
+
+
+# The occupancy engine's marks (occupancy.py): source tag colours, and the key beside the plan.
+SOURCE_COLOURS = {"SENSOR": "#1B5E20", "LOGIC": "#1565C0", "SENSOR+LOGIC": "#00695C", "UNKNOWN": "#B45309"}
+SOURCE_TAGS = {"SENSOR": "S", "LOGIC": "L", "SENSOR+LOGIC": "S+L", "UNKNOWN": "?"}
+HATCH_AMBER = "#E69500"
+HATCH_ID = "kitt-unknown-hatch"
+OCCUPANCY_KEY: Tuple[Tuple[str, str, str], ...] = (
+    ("[S]", SOURCE_COLOURS["SENSOR"], "detector"),
+    ("[L]", SOURCE_COLOURS["LOGIC"], "logic (blue dashed: a train may be here)"),
+    ("[S+L]", SOURCE_COLOURS["SENSOR+LOGIC"], "both"),
+    ("[?]", SOURCE_COLOURS["UNKNOWN"], "UNKNOWN (amber hatching)"),
 )
 
 
@@ -146,23 +168,29 @@ def load_plan(path: pathlib.Path, diagram: lay.Diagram) -> str:
     return text
 
 
-def _style_track(el: ET.Element, state: lay.LayoutState) -> None:
+def _style_track(el: ET.Element, state: lay.LayoutState, pending: Sequence[str] = ()) -> None:
+    """One piece of track: washed blue; the leg a turnout is not set for thin and dashed; an occupied
+    block solid Flow blue; the next block ahead of a train (``pending``) mid blue; UNKNOWN faded."""
     block = el.get("data-block")
     turnout = el.get("data-turnout")
     block_state = state.block_state(block)
+    el.set("stroke", TRACK_WASHED)
+    el.set("stroke-width", "5")
     if turnout is not None:
         seen = state.turnouts.get(turnout)
-        if seen is not None:
-            if (el.get("data-leg") == "thrown") != seen.thrown:
-                el.set("stroke", UNSET_GREY)
-                return
-            if block_state != lay.OCCUPIED:
-                el.set("stroke", THROWN_AMBER if seen.thrown else CLOSED_BLUE)
-                el.set("stroke-width", "4")
-                return
+        if seen is not None and (el.get("data-leg") == "thrown") != seen.thrown:
+            el.set("stroke", UNSET_GREY)
+            el.set("stroke-width", "2")
+            el.set("stroke-dasharray", "4 3")
+            return
     if block_state == lay.OCCUPIED:
-        el.set("stroke", OCCUPIED_RED)
-        el.set("stroke-width", "5")
+        el.set("stroke", OCCUPIED_BLUE)
+        el.set("stroke-width", "7")
+    elif block in pending:
+        el.set("stroke", PENDING_BLUE)
+        el.set("stroke-width", "6")
+        if block_state == lay.UNKNOWN:
+            el.set("stroke-opacity", "0.6")
     elif block_state == lay.UNKNOWN:
         el.set("stroke-opacity", "0.35")
 
@@ -197,36 +225,177 @@ def _style_focus(el: ET.Element, state: lay.LayoutState, focus: Focus) -> None:
         el.set("stroke-opacity", "1")
 
 
+def _placements(root: ET.Element, locos: Tuple[LocoMark, ...]) -> List[Tuple[LocoMark, float, float, str]]:
+    """(mark, x, y, text side) for each loco drawn: at its block's ``data-loco-anchor``; a second loco
+    in the same block sits 40 units beside the first."""
+    anchors = {el.get("data-loco-anchor"): el for el in root.iter() if el.get("data-loco-anchor")}
+    placed: Dict[str, int] = {}
+    out = []
+    for mark in locos:
+        anchor = anchors.get(mark.block)
+        if anchor is None:
+            continue
+        n = placed.get(mark.block, 0)
+        placed[mark.block] = n + 1
+        side = anchor.get("data-text-side", "right")
+        x = float(anchor.get("cx")) + (40 * n if side == "left" else -40 * n)
+        out.append((mark, x, float(anchor.get("cy")), side))
+    return out
+
+
+MARK_HIT = 22.0         # a click this close (drawing units) to a loco's ID picks it
+
+
+def mark_positions(svg_text: str, locos: Tuple[LocoMark, ...]) -> Dict[str, Tuple[float, float]]:
+    """Where each loco's ID is drawn on the plan (drawing units), by its label, as styled_svg draws it."""
+    try:
+        root = ET.fromstring(svg_text)
+    except ET.ParseError:
+        return {}
+    return {mark.label: (x, y) for mark, x, y, _side in _placements(root, locos)}
+
+
+def hit_mark(positions: Dict[str, Tuple[float, float]], x: float, y: float, radius: float = MARK_HIT) -> Optional[str]:
+    """The label of the loco whose ID is nearest a click at (x, y), within ``radius``; None if none."""
+    best: Optional[Tuple[float, str]] = None
+    for label, (mx, my) in positions.items():
+        d = ((mx - x) ** 2 + (my - y) ** 2) ** 0.5
+        if d <= radius and (best is None or d < best[0]):
+            best = (d, label)
+    return best[1] if best else None
+
+
+def _set_leg(el: ET.Element, state: lay.LayoutState) -> bool:
+    """False for a turnout leg the points are not set to (drawn grey, left alone)."""
+    turnout = el.get("data-turnout")
+    seen = state.turnouts.get(turnout) if turnout is not None else None
+    return seen is None or (el.get("data-leg") == "thrown") == seen.thrown
+
+
+def _occupancy_layer(root: ET.Element, occupancy: Mapping[str, Tuple[str, str]], state: lay.LayoutState) -> None:
+    """Amber hatching under every block whose occupancy is UNKNOWN (only the legs a turnout is set to)."""
+    unknown = {b for b, (st, _) in occupancy.items() if st == "UNKNOWN"}
+    if not unknown:
+        return
+    defs = ET.Element(_tag("defs"))
+    pattern = ET.SubElement(defs, _tag("pattern"), {"id": HATCH_ID, "patternUnits": "userSpaceOnUse", "width": "6",
+                                                    "height": "6", "patternTransform": "rotate(45)"})
+    ET.SubElement(pattern, _tag("rect"), {"width": "3", "height": "6", "fill": HATCH_AMBER})
+    layer = ET.Element(_tag("g"), {"data-occupancy-hatch": "true", "fill": "none"})
+    for el in list(root.iter()):
+        if el.get("data-block") in unknown and el.get("d") is not None and _set_leg(el, state):
+            ET.SubElement(layer, _tag("path"), {"d": el.get("d"), "stroke": f"url(#{HATCH_ID})",
+                                                "stroke-width": "11", "stroke-opacity": "0.8"})
+    tracks = next((i for i, child in enumerate(root) if child.tag == _tag("g")), len(root))
+    root.insert(tracks, layer)                 # under the track, so the rails stay on top
+    root.insert(0, defs)
+
+
+def _style_occupancy(el: ET.Element, occupancy: Mapping[str, Tuple[str, str]], state: lay.LayoutState) -> None:
+    """A block the engine says is OCCUPIED, but no detector shows, is drawn Flow blue; dashed when only logic
+    says so."""
+    block = el.get("data-block")
+    found = occupancy.get(block)
+    if found is None or found[0] != "OCCUPIED" or state.block_state(block) == lay.OCCUPIED or not _set_leg(el, state):
+        return
+    el.set("stroke", OCCUPIED_BLUE)
+    el.set("stroke-width", "5")
+    el.set("stroke-opacity", "1")
+    if found[1] == "LOGIC":
+        el.set("stroke-dasharray", "9 5")
+
+
+def _source_tag(el: ET.Element, source: str) -> None:
+    """[S] / [L] / [S+L] / [?] after a block's label: where its occupancy comes from."""
+    tag = ET.SubElement(el, _tag("tspan"))
+    tag.set("data-occupancy-source", source)
+    tag.set("fill", SOURCE_COLOURS.get(source, UNKNOWN_GREY))
+    tag.set("font-weight", "bold")
+    tag.set("font-size", "11")
+    tag.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    tag.text = f" [{SOURCE_TAGS.get(source, '?')}]"
+
+
+def _num(value: Optional[str]) -> Optional[float]:
+    try:
+        return float(value) if value is not None else None
+    except ValueError:
+        return None
+
+
+def panel_svg(svg_text: str, pad: float = 12.0) -> str:
+    """The plan cropped for KITT LINK's Monitor panel, so the track fills it: the legend row is dropped (the
+    panel's Key button says the same) and the viewBox shrinks to the drawn track and its labels (the
+    board's rectangles across, the topmost label to the bottom of the drawing above the legend). The
+    viewBox keeps drawing units, so click positions only need its origin added (PlanView does)."""
+    try:
+        root = ET.fromstring(svg_text)
+    except ET.ParseError:
+        return svg_text
+    box = [_num(v) for v in (root.get("viewBox") or "").replace(",", " ").split()]
+    if len(box) != 4 or any(v is None for v in box):
+        return svg_text
+    vx, vy, vw, vh = box
+    legend_top = None
+    for child in list(root):
+        if child.get("data-legend") == "true":
+            ys = [_num(el.get(a)) for el in child.iter() for a in ("y", "y1", "y2", "cy")]
+            ys = [y for y in ys if y is not None]
+            if ys:
+                legend_top = min(ys) if legend_top is None else min(legend_top, min(ys))
+            root.remove(child)
+    rects = []
+    for el in root.iter(_tag("rect")):
+        x, y, w, h = (_num(el.get(a)) for a in ("x", "y", "width", "height"))
+        if w is None or h is None or (w >= vw and h >= vh):        # the white page behind everything
+            continue
+        rects.append((x or 0.0, y or 0.0, w, h))
+    tops = [_num(el.get("y")) for el in root.iter(_tag("text"))]
+    tops = [t - 14 for t in tops if t is not None]                  # a 12 px label's top is about 14 above
+    if not rects:
+        return ET.tostring(root, encoding="unicode")
+    left = max(vx, min(r[0] for r in rects) - pad)
+    right = min(vx + vw, max(r[0] + r[2] for r in rects) + pad)
+    top = max(vy, min([r[1] for r in rects] + tops) - 2)
+    bottom = vy + vh if legend_top is None else min(vy + vh, legend_top - pad)
+    if right - left < 10 or bottom - top < 10:
+        return ET.tostring(root, encoding="unicode")
+    root.set("viewBox", f"{left:g} {top:g} {right - left:g} {bottom - top:g}")
+    root.set("width", f"{right - left:g}")
+    root.set("height", f"{bottom - top:g}")
+    return ET.tostring(root, encoding="unicode")
+
+
 def styled_svg(svg_text: str, state: lay.LayoutState, focus: Optional[Focus] = None,
-               locos: Tuple[LocoMark, ...] = ()) -> str:
+               locos: Tuple[LocoMark, ...] = (), occupancy: Optional[Mapping[str, Tuple[str, str]]] = None,
+               pending: Sequence[str] = ()) -> str:
     """A copy of the plan coloured for ``state``, with ``focus`` (a picked loco) and every active
-    loco with a known block (``locos``) on top."""
+    loco with a known block (``locos``) on top. ``occupancy``: block -> (state, source) from the
+    occupancy engine (occupancy.py, link_occupancy.plan_marks): source tags, logic-only occupation and
+    UNKNOWN hatching. ``pending``: the next block ahead of each train, only where nothing is guessed
+    (link_locos.next_block)."""
     root = ET.fromstring(svg_text)
     _strip_signals(root)
-    anchors = {el.get("data-loco-anchor"): el for el in root.iter() if el.get("data-loco-anchor")}
     if locos:
         layer = ET.SubElement(root, _tag("g"))
         layer.set("data-locos", "true")
-        placed: Dict[str, int] = {}
-        for mark in locos:
-            anchor = anchors.get(mark.block)
-            if anchor is None:
-                continue
-            n = placed.get(mark.block, 0)          # a second loco in the same block sits beside the first
-            placed[mark.block] = n + 1
-            side = anchor.get("data-text-side", "right")
-            x = float(anchor.get("cx")) + (40 * n if side == "left" else -40 * n)
-            _loco_icon(layer, x, float(anchor.get("cy")), mark, side)
+        for mark, x, y, side in _placements(root, locos):
+            _loco_icon(layer, x, y, mark, side)
     trains: Dict[str, str] = {name: seen.train for name, seen in state.blocks.items() if seen.train}
     for el in root.iter():
+        if el.get("data-gaps") is not None:
+            el.set("stroke", GAP_BLACK)
+            el.set("stroke-width", "3")
         if el.get("data-block") is not None:
-            _style_track(el, state)
+            _style_track(el, state, pending)
+            if occupancy:
+                _style_occupancy(el, occupancy, state)
             if focus is not None:
                 _style_focus(el, state, focus)
         label = el.get("data-label")
         if label is not None and label in state.diagram.blocks:
             if state.block_state(label) == lay.OCCUPIED:
-                el.set("fill", OCCUPIED_RED)
+                el.set("fill", OCCUPIED_BLUE)
                 el.set("font-weight", "bold")
             if focus is not None and label == focus.block:
                 el.set("fill", FOCUS_MAGENTA)          # the picked loco's ID is drawn on the block itself
@@ -237,17 +406,19 @@ def styled_svg(svg_text: str, state: lay.LayoutState, focus: Optional[Focus] = N
                 train.set("font-weight", "bold")
                 train.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
                 train.text = f" · {trains[label]}"
+            if occupancy and label in occupancy:
+                _source_tag(el, occupancy[label][1])
         if el.get("data-prog") == "track":
             state_prog = state.prog_state() if state.diagram.prog else None
             if state_prog == lay.PROG_LOCO:
-                el.set("stroke", OCCUPIED_RED)
+                el.set("stroke", OCCUPIED_BLUE)
                 el.set("stroke-width", "5")
             elif state_prog == lay.PROG_UNKNOWN:
                 el.set("stroke-opacity", "0.35")
         if el.get("data-prog-state") is not None and state.diagram.prog is not None:
             prog = state.prog_state()
             el.text = {lay.PROG_LOCO: state.prog_text(), lay.PROG_EMPTY: "empty"}.get(prog, "?")
-            el.set("fill", OCCUPIED_RED if prog == lay.PROG_LOCO else UNKNOWN_GREY)
+            el.set("fill", OCCUPIED_BLUE if prog == lay.PROG_LOCO else UNKNOWN_GREY)
             el.set("font-weight", "bold" if prog == lay.PROG_LOCO else "normal")
         turnout_label = el.get("data-turnout-label")
         if turnout_label is not None and turnout_label in state.turnouts:
@@ -257,8 +428,10 @@ def styled_svg(svg_text: str, state: lay.LayoutState, focus: Optional[Focus] = N
                 el.set("fill", UNKNOWN_GREY)
                 el.text = f"{turnout_label} ?"
             else:
-                el.set("fill", THROWN_AMBER if seen.thrown else CLOSED_BLUE)
+                el.set("fill", TURNOUT_TEXT)
                 el.text = f"{turnout_label} {'thrown' if seen.thrown else 'closed'}{'*' if seen.assumed else ''}"
+    if occupancy:
+        _occupancy_layer(root, occupancy, state)
     return ET.tostring(root, encoding="unicode")
 
 
@@ -267,7 +440,7 @@ def info_lines(state: lay.LayoutState, now: float, fmt_age) -> List[Tuple[str, O
     out: List[Tuple[str, Optional[str], bool]] = [("BLOCKS", None, True)]
     for title, block_state, ts, train in state.block_lines():
         age = f"  {fmt_age(now - ts)}" if ts is not None else ""
-        colour = OCCUPIED_RED if block_state == lay.OCCUPIED else UNKNOWN_GREY if block_state != lay.FREE else None
+        colour = OCCUPIED_BLUE if block_state == lay.OCCUPIED else UNKNOWN_GREY if block_state != lay.FREE else None
         out.append((f"{title:<16} {block_state}{'  ' + train if train else ''}{age}", colour,
                     block_state == lay.OCCUPIED))
     if state.diagram.prog is not None:
@@ -276,7 +449,7 @@ def info_lines(state: lay.LayoutState, now: float, fmt_age) -> List[Tuple[str, O
         prog, seen = state.prog_state(), state.prog
         age = f"  {fmt_age(now - seen.ts)}" if seen.ts is not None else ""
         if prog == lay.PROG_LOCO:
-            out.append((f"{state.prog_text()} on it ({seen.how}){age}", OCCUPIED_RED, True))
+            out.append((f"{state.prog_text()} on it ({seen.how}){age}", OCCUPIED_BLUE, True))
         elif prog == lay.PROG_EMPTY:
             out.append((f"empty ({seen.how}){age}", None, False))
         else:
@@ -285,7 +458,7 @@ def info_lines(state: lay.LayoutState, now: float, fmt_age) -> List[Tuple[str, O
     out.append(("TURNOUTS", None, True))
     for name in state.turnouts:
         seen = state.turnouts[name]
-        colour = UNKNOWN_GREY if seen is None else THROWN_AMBER if seen.thrown else CLOSED_BLUE
+        colour = UNKNOWN_GREY if seen is None else TURNOUT_TEXT
         out.append((state.turnout_word(name), colour, True))
     if not state.diagram.turnouts_reported:
         out.append(("* assumed: no turnout servos yet", UNKNOWN_GREY, False))

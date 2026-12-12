@@ -47,8 +47,11 @@ class FakeTransport:
     to START. read_line advances the fake clock when nothing is queued."""
 
     def __init__(self, clock, *, power_reply=True, start_reply="<l 6313 0 128 1>", off_reply=True, boot=(),
-                 fail_on=(), interrupt_after=None, after_power=(), during_lap=()):
+                 fail_on=(), interrupt_after=None, after_power=(), during_lap=(), start_command=sl.START,
+                 reserve_reply=None):
         self.clock = clock
+        self.start_command = start_command      # what GO sends for the lap's loco
+        self.reserve_reply = reserve_reply      # a line the CSB1 prints after </ RESERVE 1> (None: nothing)
         self.power_reply = power_reply
         self.start_reply = start_reply
         self.off_reply = off_reply
@@ -73,7 +76,9 @@ class FakeTransport:
             self.queue.extend(self.after_power)
         if command == sl.POWER_OFF and self.off_reply:
             self.queue.append("<p0>")
-        if command == sl.START:
+        if command == sl.RESERVE_BLOCK and self.reserve_reply:
+            self.queue.append(self.reserve_reply)
+        if command == self.start_command:
             self.started_at = self.clock.now
             if self.start_reply:
                 self.queue.append(self.start_reply)
@@ -365,6 +370,25 @@ class RunTests(unittest.TestCase):
         finally:
             rs.restore()
         self.assertIs(signal.getsignal(signal.SIGINT), before)
+
+    def test_first_signal_is_recorded(self) -> None:
+        # The supervised drive reads this, so a stop signal whose exception was dropped still stops it.
+        rs = sl._RunSignals()
+        self.assertIsNone(rs.caught)
+        rs.install()
+        try:
+            with self.assertRaises(sl.Hangup):
+                rs._first(signal.SIGTERM, None)
+            with self.assertRaises(KeyboardInterrupt):
+                rs._first(signal.SIGINT, None)
+        finally:
+            rs.restore()
+        self.assertEqual(rs.caught, signal.SIGTERM)
+        r = runner(FakeTransport(self.clock), self.clock, "ON", "GO")
+        self.assertIsNone(r._run_signals)
+        r.run()
+        self.assertIsNotNone(r._run_signals)
+        self.assertIsNone(r._run_signals.caught)
 
 
 # What the CSB1 printed on 2026-12-10 when the lap shorted: a fault, retries, one NORMAL, more faults.
@@ -693,6 +717,302 @@ class TargetAndLogTests(unittest.TestCase):
         self.assertIn("csb1_restart_on_open=unknown", lines[1])
 
 
+class OtherLocoPlanTests(unittest.TestCase):
+    """The lap with any roster loco (owner request 2026-12-11): exact per-loco commands, 6313 unchanged."""
+
+    def test_6313_is_unchanged_byte_for_byte(self) -> None:
+        plan = sl.lap_plan(6313, 8)
+        self.assertEqual(plan, sl.DEFAULT_PLAN)
+        self.assertEqual(plan.commands, sl.SUPERVISED_COMMANDS)
+        self.assertEqual(sl.supervised_commands(6313, 8), frozenset({
+            "<1 MAIN>", "</ START 101>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>",
+            "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<m 6313 0 0>", "<F 6313 8 1>", "<F 6313 8 0>"}))
+        self.assertEqual((plan.reserve, plan.start), (None, "</ START 101>"))
+        self.assertTrue(plan.via_route)
+        self.assertEqual(sl.CLEAR_SEQUENCE, ("<0>", "</ KILL ALL>", "<!>", "<m 6313 0 0>", "</ FREE 1>"))
+        self.assertEqual(sl.STOP_SEQUENCE, ("</ KILL ALL>", "<!>", None, "<0>", "</ FREE 1>", "<m 6313 0 0>",
+                                            "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>"))
+        self.assertEqual((sl.MUTE_ON, sl.MUTE_OFF, sl.START), ("<F 6313 8 1>", "<F 6313 8 0>", "</ START 101>"))
+        # The roster's checked mute for 6313 is the F8 the lap has always sent.
+        self.assertEqual(sl.plan_for(6313, sl.roster_locos()), sl.DEFAULT_PLAN)
+
+    def test_other_locos_get_exact_commands_for_their_cab(self) -> None:
+        roster = sl.roster_locos()
+        self.assertEqual(sorted(roster), [645, 688, 3176, 6313])
+        for cab in (3176, 645, 688):
+            with self.subTest(cab=cab):
+                plan = sl.plan_for(cab, roster)
+                self.assertEqual(plan.commands, frozenset({
+                    "<1 MAIN>", "</ RESERVE 1>", f"</ START {cab} 201>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>",
+                    f"<F {cab} 1 0>", f"<F {cab} 0 0>", f"<F {cab} 2 0>", f"<m {cab} 0 0>"}))
+                self.assertEqual((plan.reserve, plan.start), ("</ RESERVE 1>", f"</ START {cab} 201>"))
+                self.assertFalse(plan.via_route)
+                self.assertIsNone(plan.mute_on)
+                self.assertNotIn("</ START 101>", plan.commands)       # never route 101 (it sends 6313)
+                # The stop and clear sequences are 6313's, in the same order, with this cab.
+                swap = lambda c: c if c is None else c.replace("6313", str(cab))
+                self.assertEqual(plan.stop_sequence, tuple(swap(c) for c in sl.STOP_SEQUENCE))
+                self.assertEqual(plan.clear_sequence, tuple(swap(c) for c in sl.CLEAR_SEQUENCE))
+                self.assertFalse(any("6313" in c for c in plan.commands))
+
+    def test_no_turnout_or_throttle_command_in_any_plan(self) -> None:
+        roster = sl.roster_locos()
+        for cab in roster:
+            for command in sl.plan_for(cab, roster).commands:
+                with self.subTest(cab=cab, command=command):
+                    self.assertFalse(command.startswith(("<T", "<t", "</ THROW", "</ CLOSE")))
+
+    def test_mute_only_where_the_roster_has_one(self) -> None:
+        plan = sl.lap_plan(645, 7)
+        self.assertEqual((plan.mute_on, plan.mute_off), ("<F 645 7 1>", "<F 645 7 0>"))
+        self.assertIn("<F 645 7 1>", plan.commands)
+        self.assertFalse(any(c.startswith("<F 6313 8") for c in sl.lap_plan(6313, None).commands))
+
+    def test_bad_cabs_refused(self) -> None:
+        for bad in (0, 10240, -1, True, "3176", 3176.0):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                sl.lap_plan(bad)
+        for bad in (-1, 69, True, "8"):
+            with self.subTest(mute=bad), self.assertRaises(ValueError):
+                sl.lap_plan(3176, bad)
+
+    def test_loco_not_in_the_roster_is_refused(self) -> None:
+        roster = sl.roster_locos()
+        for bad in (1234, 3, 10239, True, "3176", None):
+            with self.subTest(bad=bad), self.assertRaisesRegex(sl.Aborted, "not in kitt/locos/roster.toml"):
+                sl.plan_for(bad, roster)
+
+    def test_unusable_roster_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = pathlib.Path(tmp) / "roster.toml"
+            with self.assertRaisesRegex(sl.Aborted, "no locos"):
+                sl.roster_locos(missing)
+            missing.write_text('[[locos]]\nid = 3176\nmute = "F8"\n', encoding="utf-8")
+            with self.assertRaisesRegex(sl.Aborted, "cannot be used"):
+                sl.roster_locos(missing)
+
+    def test_supervised_transport_takes_only_the_chosen_locos_commands(self) -> None:
+        plan = sl.plan_for(3176, sl.roster_locos())
+        t = dcc.SupervisedSerialTransport("/nonexistent/port", allowed_commands=plan.commands, arm_live=True)
+        for command in ["</ START 101>", "</ START 201>", "</ START 645 201>", "</ START 3176 202>",
+                        "<F 6313 8 1>", "<F 3176 8 1>", "<F 3176 1 1>", "<t 1 3176 25 1>", "</ RESERVE 2>",
+                        "<T 1 1>", "</ START 3176 201> ", "</ RESERVE 1 >"]:
+            with self.subTest(command=command), self.assertRaises(dcc.CommandRefused):
+                t.send_command(command)
+        for command in ("</ RESERVE 1>", "</ START 3176 201>"):
+            with self.subTest(command=command), self.assertRaises(dcc.LinkDown):   # past the check, port closed
+                t.send_command(command)
+
+    def test_the_serial_allowlist_is_not_used_or_changed(self) -> None:
+        # SupervisedSerialTransport checks only its exact commands, so ALLOWED_PATTERNS needs nothing new.
+        self.assertEqual([p.pattern for p in dcc.ALLOWED_PATTERNS],
+                         [r"^</ START [0-9]{1,5}>$", r"^<Q>$", r"^<S>$", r"^<R>$"])
+        for command in ("</ RESERVE 1>", "</ START 3176 201>"):
+            with self.subTest(command=command), self.assertRaises(dcc.CommandRefused):
+                dcc.check_allowed(command)
+
+
+class OtherLocoRunTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.clock = FakeClock(100.0)
+        self.plan = sl.plan_for(3176, sl.roster_locos())
+        self.stop = [c for c in self.plan.stop_sequence if c is not None]
+
+    def transport(self, **kw):
+        kw.setdefault("start_reply", "<l 3176 0 128 1>")
+        return FakeTransport(self.clock, start_command=self.plan.start, **kw)
+
+    def lap(self, t, *replies, **kw):
+        return sl.SupervisedLap(t, LAP_MS, ask=answers(*replies), say=kw.pop("say", lambda m: None),
+                                clock=self.clock, sleep=lambda s: None, logger=QUIET, plan=self.plan, **kw)
+
+    def test_start_is_reserve_then_start_cab_201(self) -> None:
+        t = self.transport()
+        self.assertEqual(self.lap(t, "ON", "GO").run(), "completed")
+        self.assertEqual(t.sent, list(self.plan.clear_sequence) + ["<1 MAIN>", "</ RESERVE 1>", "</ START 3176 201>"]
+                         + self.stop)
+        self.assertGreaterEqual(self.clock.now - t.started_at, sl.expected_run_s(LAP_MS) + sl.MARGIN_S)
+
+    def test_start_evidence_is_the_chosen_cab(self) -> None:
+        # A report for another loco (6313) is not the sign that 3176's lap started.
+        t = self.transport(start_reply="<l 6313 0 128 1>")
+        with self.assertRaisesRegex(sl.Aborted, "no <l 3176"):
+            self.lap(t, "ON", "GO").run()
+        self.assertEqual(t.sent[-len(self.stop):], self.stop)
+
+    def test_refused_reserve_means_no_start(self) -> None:
+        t = self.transport(reserve_reply="<X>")
+        with self.assertRaisesRegex(sl.Aborted, r"refused </ RESERVE 1>"):
+            self.lap(t, "ON", "GO").run()
+        self.assertNotIn(self.plan.start, t.sent)
+        self.assertEqual(t.sent[-len(self.stop):], self.stop)          # FREE 1 and power off on the way out
+        self.assertIn("</ FREE 1>", t.sent[-len(self.stop):])
+
+    def test_rejected_start(self) -> None:
+        t = self.transport(start_reply="<X>")
+        with self.assertRaisesRegex(sl.Aborted, "SEQUENCE 201"):
+            self.lap(t, "ON", "GO").run()
+        self.assertEqual(t.sent[-len(self.stop):], self.stop)
+
+    def test_ctrl_c_runs_this_locos_stop_sequence(self) -> None:
+        t = self.transport(interrupt_after=10.0)
+        with self.assertRaises(KeyboardInterrupt):
+            self.lap(t, "ON", "GO").run()
+        self.assertEqual(t.sent[-len(self.stop):], self.stop)
+        self.assertIn("<m 3176 0 0>", self.stop)
+
+    def test_no_mute_function_means_no_mute_commands(self) -> None:
+        with self.assertRaises(ValueError):
+            self.lap(self.transport(), "ON", "GO", mute=True)
+        control = FakeControl(self.clock, [(0.0, True), (150.0, False), (170.0, True)])
+        t = self.transport()
+        r = self.lap(t, "ON", "GO", control=control)
+        self.assertEqual(r.run(), "completed")
+        self.assertFalse(any(c.startswith("<F 3176 8") or c.startswith("<F 6313") for c in t.sent))
+        self.assertIsNone(r.mute)
+
+    def test_preflight_has_no_mute_question_and_checks_turnouts(self) -> None:
+        said, muted = [], []
+        layout, names, mute = sl.preflight(answers("Y"), said.append, layout="test", name="Matt",
+                                           on_mute=muted.append, plan=self.plan)
+        self.assertEqual((layout, names, mute, muted), ("test", ["Matt"], None, []))
+        self.assertIn(sl.no_mute_note(3176), said)
+        self.assertIn("No mute function known for 3176", sl.no_mute_note(3176))
+        checklist = sl.checklist_text(3176)
+        self.assertIn(checklist, said)
+        self.assertIn("Loco 3176 is on the main loop", checklist)
+        self.assertIn("Turnouts 1 and 2 are closed", checklist)
+        self.assertNotIn("Turnouts", sl.TEST_CHECKLIST)                   # 6313: ROUTE 101 closes them
+
+    def test_full_layout_asks_the_turnout_check(self) -> None:
+        asked = []
+
+        def ask(prompt, default=""):
+            asked.append(prompt)
+            return {"Second person's name: ": "Sam"}.get(prompt, default or "y")
+
+        self.assertEqual(sl.preflight(ask, lambda m: None, layout="full", name="Matt", plan=self.plan),
+                         ("full", ["Matt", "Sam"], None))
+        self.assertTrue(any("turnouts 1 and 2 closed" in p for p in asked))
+        self.assertFalse(any("Mute" in p for p in asked))
+        self.assertEqual(len(asked), 7)   # second name, e-stop, loco, turnouts, loop clear, watching, open port
+        with self.assertRaises(sl.Aborted):
+            sl.preflight(answers("Sam", "y", "y", "n"), lambda m: None, layout="full", name="Matt", plan=self.plan)
+
+
+class LapLocoWordingTests(unittest.TestCase):
+    """The lap terminal names the loco it drives, and says that another loco's <l N ...> report is ignored."""
+
+    def test_first_line(self) -> None:
+        self.assertEqual(sl.lap_loco_line(645, "BC Rail 645"), "LAP LOCO: 645 (BC Rail 645)")
+        self.assertEqual(sl.lap_loco_line(645), "LAP LOCO: 645")
+
+    def test_roster_names(self) -> None:
+        self.assertEqual(sl.roster_name(645), "BC Rail 645")
+        self.assertEqual(sl.roster_name(6313), "Kokanee Express 1")
+        self.assertEqual(sl.roster_name(1234), "")
+        self.assertEqual(sl.roster_name(645, path=REPO / "no-such-roster.toml"), "")
+
+    def test_on_and_go_prompts_name_the_loco(self) -> None:
+        self.assertIn("Type ON to switch on track power for the lap with loco 645", sl.on_prompt(645))
+        self.assertIn("Type GO to start the lap with loco 645", sl.go_prompt(645))
+        self.assertNotIn("GO", sl.on_prompt(645))       # tests and people tell the two prompts apart
+
+    def test_other_locos_reports_are_marked_ignored(self) -> None:
+        self.assertIn("not the lap loco 645: ignored", sl.other_loco_note("<l 6313 0 128 1>", 645))
+        self.assertEqual(sl.other_loco_note("<l 645 0 128 1>", 645), "")
+        self.assertEqual(sl.other_loco_note("<p1 MAIN>", 645), "")
+
+    def test_run_asks_with_the_plans_loco(self) -> None:
+        clock = FakeClock(100.0)
+        plan = sl.plan_for(645, sl.roster_locos())
+        t = FakeTransport(clock, start_command=plan.start, start_reply="<l 645 0 128 1>")
+        asked = []
+
+        def ask(prompt, default=""):
+            asked.append(prompt)
+            return default
+        r = sl.SupervisedLap(t, LAP_MS, ask=ask, say=lambda m: None, clock=clock, sleep=lambda s: None,
+                             logger=QUIET, plan=plan)
+        self.assertEqual(r.run(), "completed")
+        self.assertEqual(asked, [sl.on_prompt(645), sl.go_prompt(645)])
+
+
+class SharedStartTests(unittest.TestCase):
+    """The boot/restart-wait/clear/ON block moved into SupervisedLap._power_on (shared with the supervised drive,
+    2026-12-11). The lap must send exactly the same bytes, at the same times, as before the move."""
+
+    def run_lap(self, transport_kw=None, replies=("ON", "GO"), **kw):
+        clock = FakeClock(100.0)
+        t = FakeTransport(clock, **(transport_kw or {}))
+        asked = []
+        it = iter(replies)
+
+        def ask(prompt, default=""):
+            asked.append((prompt, default))
+            return next(it)
+        r = sl.SupervisedLap(t, LAP_MS, ask=ask, say=lambda m: None, clock=clock, sleep=lambda s: None,
+                             logger=QUIET, **kw)
+        return r, t, clock, asked
+
+    def test_lap_sent_sequence_is_byte_identical(self) -> None:
+        r, t, clock, asked = self.run_lap(mute=True)
+        self.assertEqual(r.run(), "completed")
+        self.assertEqual(t.sent, [
+            "<0>", "</ KILL ALL>", "<!>", "<m 6313 0 0>", "</ FREE 1>", "<1 MAIN>", "<F 6313 8 1>", "</ START 101>",
+            "</ KILL ALL>", "<!>", "<0>", "</ FREE 1>", "<m 6313 0 0>", "<F 6313 1 0>", "<F 6313 0 0>",
+            "<F 6313 2 0>"])
+        self.assertEqual("".join(t.sent).encode("ascii"),
+                         b"<0></ KILL ALL><!><m 6313 0 0></ FREE 1><1 MAIN><F 6313 8 1></ START 101></ KILL ALL>"
+                         b"<!><0></ FREE 1><m 6313 0 0><F 6313 1 0><F 6313 0 0><F 6313 2 0>")
+        self.assertAlmostEqual(clock.now, 169.5)    # same timing as before the move
+        self.assertEqual(asked, [(sl.on_prompt(6313), "ON"), (sl.go_prompt(6313), "GO")])   # same prompts
+
+    def test_restart_and_other_loco_sequences_are_byte_identical(self) -> None:
+        r, t, clock, _ = self.run_lap({"boot": ["<* License GPLv3 fsf.org (c) dcc-ex.com *>", "<p0>"]})
+        self.assertEqual(r.run(), "completed")
+        self.assertTrue(r.restarted_on_open)
+        self.assertEqual(t.sent, [
+            "<0>", "</ KILL ALL>", "<!>", "<m 6313 0 0>", "</ FREE 1>", "<1 MAIN>", "</ START 101>",
+            "</ KILL ALL>", "<!>", "<0>", "</ FREE 1>", "<m 6313 0 0>", "<F 6313 1 0>", "<F 6313 0 0>",
+            "<F 6313 2 0>"])
+        self.assertAlmostEqual(clock.now, 168.5)
+        plan = sl.lap_plan(645, None)
+        r, t, clock, _ = self.run_lap({"start_command": plan.start, "start_reply": "<l 645 0 128 1>"}, plan=plan)
+        self.assertEqual(r.run(), "completed")
+        self.assertEqual(t.sent, [
+            "<0>", "</ KILL ALL>", "<!>", "<m 645 0 0>", "</ FREE 1>", "<1 MAIN>", "</ RESERVE 1>", "</ START 645 201>",
+            "</ KILL ALL>", "<!>", "<0>", "</ FREE 1>", "<m 645 0 0>", "<F 645 1 0>", "<F 645 0 0>", "<F 645 2 0>"])
+        self.assertAlmostEqual(clock.now, 169.5)
+
+    def test_cancel_and_overload_at_power_on_unchanged(self) -> None:
+        r, t, clock, _ = self.run_lap(replies=("no",))
+        with self.assertRaisesRegex(sl.Aborted, "power-on not confirmed"):
+            r.run()
+        self.assertEqual(t.sent, CLEAR + STOP)
+        self.assertAlmostEqual(clock.now, 104.0)
+        r, t, clock, _ = self.run_lap({"after_power": ["<* TRACK A POWER OVERLOAD *>"]})
+        with self.assertRaisesRegex(sl.Aborted, "overload or fault after power-on"):
+            r.run()
+        self.assertEqual(t.sent, CLEAR + [sl.POWER_ON] + STOP)
+        self.assertAlmostEqual(clock.now, 105.0)
+
+    def test_lap_handles_the_same_signals(self) -> None:
+        self.assertEqual(sl.RUN_SIGNALS, (signal.SIGINT, signal.SIGTERM, signal.SIGHUP))
+        self.assertEqual(sl.SupervisedLap.HANDLED_SIGNALS, sl.RUN_SIGNALS)
+        self.assertNotIn(signal.SIGQUIT, sl.SupervisedLap.HANDLED_SIGNALS)
+
+    def test_exclusive_defaults_to_false(self) -> None:
+        import inspect
+
+        self.assertIs(inspect.signature(dcc.SupervisedSerialTransport).parameters["exclusive"].default, False)
+        t = dcc.SupervisedSerialTransport("/nonexistent/ttyKITT", allowed_commands=sl.SUPERVISED_COMMANDS)
+        self.assertIs(t._exclusive, False)      # nothing is opened: the transport is not armed
+        t = dcc.SupervisedSerialTransport("/nonexistent/ttyKITT", allowed_commands=sl.SUPERVISED_COMMANDS,
+                                          exclusive=True)
+        self.assertIs(t._exclusive, True)
+
+
 class FakeTty(io.StringIO):
     def isatty(self):
         return True
@@ -886,6 +1206,84 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(self.transport.sent, CLEAR + STOP)
         self.assertIn("result=cancelled", self.log.read_text())
+
+    def test_other_loco_from_the_command_line(self) -> None:
+        from services.pi_services import kitt_mute as km
+        from services.pi_services import link_schedule as lsc
+        plan = sl.plan_for(3176, sl.roster_locos())
+        stop = [c for c in plan.stop_sequence if c is not None]
+        self.transport = FakeTransport(self.clock, start_command=plan.start, start_reply="<l 3176 0 128 1>")
+        listening = []
+        original = self.transport.send_command
+
+        def send(command):
+            original(command)
+            if command == plan.start:           # KITT LINK's MUTE button, pressed while the lap runs
+                listening.append(km.send_request(True))
+        self.transport.send_command = send
+        code, out, _, made = self.run_cli(["y", "ON", "GO"], extra=["--loco", "3176"])   # no Mute question
+        self.assertEqual(code, 0)
+        self.assertEqual(made[0][2]["allowed_commands"], plan.commands)
+        self.assertEqual(self.transport.sent, list(plan.clear_sequence)
+                         + ["<1 MAIN>", "</ RESERVE 1>", "</ START 3176 201>"] + stop)
+        self.assertEqual(listening, [False])     # no MUTE button listener: 3176 has no checked mute function
+        self.assertIn("No mute function known for 3176", out)
+        self.assertIn("Turnouts 1 and 2 are closed", out)
+        self.assertIn("started for loco 3176 after the Pi reserves block 1", out)
+        self.assertFalse(self.mute_state.exists())
+        self.assertIn("operators=Matt loco=3176 checklist=typed mute=unknown result=completed", self.log.read_text())
+        runs = lsc.read_supervised(self.log)     # KITT LINK still reads the line
+        self.assertEqual((len(runs), runs[0].completed, runs[0].operators), (1, True, "Matt"))
+
+    def test_loco_not_in_the_roster_is_refused_before_anything_opens(self) -> None:
+        for loco in ("1234", "0"):
+            with self.subTest(loco=loco):
+                code, out, err, made = self.run_cli([], extra=["--loco", loco])
+                self.assertEqual(code, 2)
+                self.assertEqual(made, [])
+                self.assertFalse(self.transport.opened)
+                self.assertEqual(self.transport.sent, [])
+                self.assertIn("not in kitt/locos/roster.toml", err)
+                self.assertIn("Nothing was opened or sent", err)
+                self.assertFalse(self.log.exists())
+                self.assertFalse(os.path.exists(os.environ["KITT_LAP_CONTROL_SOCKET"]))
+
+    def test_lap_loco_is_the_first_line_and_named_in_on_and_go(self) -> None:
+        # The owner chose 645 and only 645 was on the track: the terminal must say 645 before anything else.
+        plan = sl.plan_for(645, sl.roster_locos())
+        self.transport = FakeTransport(self.clock, start_command=plan.start, start_reply="<l 645 0 128 1>")
+        original = self.transport.send_command
+
+        def send(command):
+            original(command)
+            if command == sl.ESTOP_ALL:         # the CSB1 reports the locos it already knows after <!>
+                self.transport.queue.extend(["<l 6313 0 128 1>", "<l 645 0 128 0>"])
+        self.transport.send_command = send
+        seen = []
+
+        def fake_ask(prompt, default=""):
+            seen.append(prompt)
+            return default or "Matt"
+
+        with mock.patch.object(ls, "ask_with_default", fake_ask):
+            code, out, _, made = self.run_cli([], extra=["--loco", "645"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[0], "LAP LOCO: 645 (BC Rail 645)")
+        self.assertLess(out.index("LAP LOCO: 645"), out.index("Route Overview"))
+        self.assertEqual(made[0][2]["allowed_commands"], plan.commands)
+        self.assertEqual(self.transport.sent, list(plan.clear_sequence)
+                         + ["<1 MAIN>", "</ RESERVE 1>", "</ START 645 201>"] + [c for c in plan.stop_sequence if c])
+        self.assertNotIn("6313", " ".join(self.transport.sent))
+        self.assertIn(sl.on_prompt(645), seen)
+        self.assertIn(sl.go_prompt(645), seen)
+        self.assertIn("CSB1: <l 6313 0 128 1>  (the CSB1's status of loco 6313, not the lap loco 645: ignored)", out)
+        self.assertIn("CSB1: <l 645 0 128 0>\n", out)              # the lap loco's own report: no note
+        self.assertIn("loco=645 ", self.log.read_text())
+
+    def test_default_lap_names_6313_first(self) -> None:
+        code, out, _, _ = self.run_cli(["N", "y", "ON", "GO"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[0], "LAP LOCO: 6313 (Kokanee Express 1)")
 
     def test_needs_a_terminal(self) -> None:
         code, _, err, made = self.run_cli([], stdin=io.StringIO())

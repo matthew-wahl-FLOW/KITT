@@ -78,10 +78,11 @@ class AssumedTurnoutTests(unittest.TestCase):
             self.assertEqual(state.turnout_word(name), f"{name} closed (assumed)")
         svg = lp.styled_svg(plan_text(diagram), state)
         for name in diagram.turnouts:
-            self.assertEqual(element(svg, turnout=name, leg="closed").get("stroke"), lp.CLOSED_BLUE)
-            self.assertEqual(element(svg, turnout=name, leg="thrown").get("stroke"), lp.UNSET_GREY)
+            self.assertEqual(element(svg, turnout=name, leg="closed").get("stroke"), lp.TRACK_WASHED)
+            unset = element(svg, turnout=name, leg="thrown")
+            self.assertEqual((unset.get("stroke"), unset.get("stroke-dasharray")), (lp.UNSET_GREY, "4 3"))
             label = element(svg, turnout_label=name)
-            self.assertEqual(label.get("fill"), lp.CLOSED_BLUE)
+            self.assertEqual(label.get("fill"), lp.TURNOUT_TEXT)
             self.assertEqual(label.text, f"{name} closed*")
         lines = [text for text, _, _ in lp.info_lines(state, 3.0, lambda s: f"{s:.0f} s ago")]
         self.assertIn("* assumed: no turnout servos yet", lines)
@@ -116,17 +117,19 @@ class ReportedTurnoutTests(unittest.TestCase):
         label = element(svg, turnout_label="T1")
         self.assertEqual(label.get("fill"), lp.UNKNOWN_GREY)
         self.assertEqual(label.text, "T1 ?")
-        self.assertEqual(element(svg, turnout="T1", leg="closed").get("stroke"), "#534AB7")
+        self.assertEqual(element(svg, turnout="T1", leg="closed").get("stroke"), lp.TRACK_WASHED)
+        self.assertIsNone(element(svg, turnout="T1", leg="thrown").get("stroke-dasharray"))   # unknown: not dashed
 
     def test_colour_follows_the_reported_direction(self) -> None:
         self.state.update("csb1", "rx", "<H 1 1>", 1.0)
         svg = lp.styled_svg(self.plan, self.state)
-        self.assertEqual(element(svg, turnout="T1", leg="thrown").get("stroke"), lp.THROWN_AMBER)
+        self.assertEqual(element(svg, turnout="T1", leg="thrown").get("stroke"), lp.TRACK_WASHED)
         self.assertEqual(element(svg, turnout="T1", leg="closed").get("stroke"), lp.UNSET_GREY)
+        self.assertEqual(element(svg, turnout="T1", leg="closed").get("stroke-dasharray"), "4 3")
         self.assertEqual(element(svg, turnout_label="T1").text, "T1 thrown")
         self.state.update("csb1", "rx", "<H 1 0>", 2.0)
         svg = lp.styled_svg(self.plan, self.state)
-        self.assertEqual(element(svg, turnout="T1", leg="closed").get("stroke"), lp.CLOSED_BLUE)
+        self.assertEqual(element(svg, turnout="T1", leg="closed").get("stroke"), lp.TRACK_WASHED)
         self.assertEqual(element(svg, turnout="T1", leg="thrown").get("stroke"), lp.UNSET_GREY)
 
     def test_commands_sent_do_not_move_a_turnout(self) -> None:
@@ -141,15 +144,15 @@ class OccupancyColourTests(unittest.TestCase):
         demo.update("csb1", "rx", "<q 105>", 1.0)
         svg = lp.styled_svg(plan_text(demo.diagram), demo)
         occupied = element(svg, block="north_main")
-        self.assertEqual((occupied.get("stroke"), occupied.get("stroke-width")), (lp.OCCUPIED_RED, "5"))
-        self.assertEqual(element(svg, label="north_main").get("fill"), lp.OCCUPIED_RED)
-        self.assertEqual(element(svg, block="south_main").get("stroke"), "#0F6E56")       # free: as drawn
+        self.assertEqual((occupied.get("stroke"), occupied.get("stroke-width")), (lp.OCCUPIED_BLUE, "7"))
+        self.assertEqual(element(svg, label="north_main").get("fill"), lp.OCCUPIED_BLUE)
+        self.assertEqual(element(svg, block="south_main").get("stroke"), lp.TRACK_WASHED)  # free: washed blue
         self.assertEqual(element(svg, block="north_bypass").get("stroke-opacity"), "0.35")  # unknown: faded
 
         real = lay.LayoutState(lay.load_layout(OVAL))
         real.update("csb1", "rx", "<Q 103>", 1.0)
         svg = lp.styled_svg(plan_text(real.diagram), real)
-        self.assertEqual(element(svg, block="north_main").get("stroke"), "#0F6E56")   # no detector: as drawn
+        self.assertEqual(element(svg, block="north_main").get("stroke"), lp.TRACK_WASHED)   # no detector
         self.assertIsNone(element(svg, block="north_main").get("stroke-opacity"))
 
     def test_train_name_on_the_label(self) -> None:
@@ -173,6 +176,33 @@ class OccupancyColourTests(unittest.TestCase):
         self.assertTrue(svg.startswith("<svg"))
 
 
+class OccupancySourceTests(unittest.TestCase):
+    """The occupancy engine's view on the plan: where each block's state comes from."""
+
+    def test_source_tags_logic_dashes_and_unknown_hatching(self) -> None:
+        real = lay.LayoutState(lay.load_layout(OVAL))
+        marks = {"west_curve": ("CLEAR", "SENSOR"), "north_main": ("OCCUPIED", "LOGIC"),
+                 "east_curve": ("OCCUPIED", "SENSOR+LOGIC"), "north_bypass": ("UNKNOWN", "UNKNOWN"),
+                 "south_main": ("UNKNOWN", "UNKNOWN"), "south_bypass": ("UNKNOWN", "UNKNOWN")}
+        svg = lp.styled_svg(plan_text(real.diagram), real, occupancy=marks)
+        self.assertTrue("".join(element(svg, label="west_curve").itertext()).endswith("[S]"))
+        self.assertTrue("".join(element(svg, label="north_main").itertext()).endswith("[L]"))
+        self.assertTrue("".join(element(svg, label="east_curve").itertext()).endswith("[S+L]"))
+        self.assertTrue("".join(element(svg, label="north_bypass").itertext()).endswith("[?]"))
+        logic = element(svg, block="north_main")
+        self.assertEqual((logic.get("stroke"), logic.get("stroke-dasharray")), (lp.OCCUPIED_BLUE, "9 5"))
+        root = ET.fromstring(svg)
+        hatch = root.find(".//svg:g[@data-occupancy-hatch='true']", NS)
+        self.assertEqual(len(hatch), 3)                                   # the three UNKNOWN blocks
+        self.assertIsNotNone(root.find(f".//svg:pattern[@id='{lp.HATCH_ID}']", NS))
+        self.assertEqual([t for t, _, _ in lp.OCCUPANCY_KEY], ["[S]", "[L]", "[S+L]", "[?]"])
+
+    def test_without_the_engine_nothing_changes(self) -> None:
+        real = lay.LayoutState(lay.load_layout(OVAL))
+        text = plan_text(real.diagram)
+        self.assertEqual(lp.styled_svg(text, real), lp.styled_svg(text, real, occupancy={}))
+
+
 class SignalLampTests(unittest.TestCase):
     """Trains run both ways, so the owner asked for no signal lamps on KITT LINK's map (2026-12-10).
     The plan file still marks where the real lamps will stand."""
@@ -188,7 +218,23 @@ class SignalLampTests(unittest.TestCase):
         lines = [text for text, _, _ in lp.info_lines(demo, 3.0, lambda s: f"{s:.0f} s ago")]
         self.assertNotIn("SIGNALS", lines)
         self.assertFalse(any("lamps:" in line for line in lines))
-        self.assertEqual(element(svg, block="east_curve").get("stroke-width"), "5")   # occupied: bold
+        self.assertEqual(element(svg, block="east_curve").get("stroke-width"), "7")   # occupied: bold
+
+
+class TrackColourTests(unittest.TestCase):
+    """Owner, 2026-12-11: washed Flow blue track, occupied solid Flow blue, next block mid blue."""
+
+    def test_pending_block_and_gaps(self) -> None:
+        demo = lay.LayoutState(lay.load_layout(OVAL).with_demo_wiring())
+        demo.update("csb1", "rx", "<Q 101>", 1.0)
+        svg = lp.styled_svg(plan_text(demo.diagram), demo, pending=("north_main", "west_curve"))
+        nxt = element(svg, block="north_main")
+        self.assertEqual((nxt.get("stroke"), nxt.get("stroke-width")), (lp.PENDING_BLUE, "6"))
+        self.assertEqual(element(svg, block="west_curve").get("stroke"), lp.OCCUPIED_BLUE)   # occupied wins
+        root = ET.fromstring(svg)
+        gaps = root.find(".//svg:path[@data-gaps='true']", NS)
+        self.assertEqual(gaps.get("stroke"), lp.GAP_BLACK)
+        self.assertEqual(lp.OCCUPIED_BLUE, "#0000DD")                    # flowengineering.ca
 
 
 class ProgTrackTests(unittest.TestCase):
@@ -214,7 +260,7 @@ class ProgTrackTests(unittest.TestCase):
         self.feed("<r 6313>")
         self.assertEqual((self.state.prog_state(), self.state.prog_text()), (lay.PROG_LOCO, "6313"))
         svg = lp.styled_svg(self.plan, self.state)
-        self.assertEqual(element(svg, prog="track").get("stroke"), lp.OCCUPIED_RED)
+        self.assertEqual(element(svg, prog="track").get("stroke"), lp.OCCUPIED_BLUE)
         self.assertEqual(element(svg, prog_state="true").text, "6313")
         lines = [t for t, _, _ in lp.info_lines(self.state, 4.0, lambda s: f"{s:.0f} s ago")]
         self.assertIn("6313 on it (address read)  3 s ago", lines)
@@ -256,8 +302,8 @@ class ProgTrackTests(unittest.TestCase):
                 lp.load_plan(bad, self.diagram)
 
 
-class KeyColumnTests(unittest.TestCase):
-    def test_key_is_its_own_column_not_under_the_list(self) -> None:
+class KeyTests(unittest.TestCase):
+    def test_key_is_under_the_plan_not_in_the_list(self) -> None:
         from services.pi_services import link_monitor as lm
         from services.pi_services import link_monitor_gui as gui
 
@@ -266,10 +312,10 @@ class KeyColumnTests(unittest.TestCase):
         side, key = gui.side_markup(state, 1.0), gui.key_markup(state)
         self.assertIn("BLOCKS", side)
         self.assertNotIn("KEY", side)
-        self.assertTrue(key.startswith("<span weight=\"bold\">KEY"))
+        self.assertIn(">KEY<", key)
         self.assertNotIn("signal", key)
         for _, meaning in lp.KEY + lp.FOCUS_KEY:
-            self.assertIn(meaning, key)
+            self.assertIn(meaning.replace(" ", "\u00a0"), key)      # no line break inside an entry
         state.layout = None
         self.assertEqual(gui.key_markup(state), "")
 
@@ -324,6 +370,33 @@ class GuiSnapshotTests(unittest.TestCase):
             self.assertNotIn("TypeError", proc.stderr)
             self.assertGreater(png.stat().st_size, 20_000)
 
+
+class PanelCropTest(unittest.TestCase):
+    """The Monitor panel's plan: legend dropped, viewBox cropped to the track and its labels."""
+
+    def test_oval_plan_is_cropped_and_keeps_its_drawing_units(self) -> None:
+        import pathlib
+        import xml.etree.ElementTree as ET
+
+        from services.pi_services import link_plan as lp
+
+        text = (pathlib.Path(lp.__file__).resolve().parents[2] / "kitt/layouts/oval-4x8/track-plan.svg").read_text()
+        out = lp.panel_svg(text)
+        root = ET.fromstring(out)
+        x, y, w, h = (float(v) for v in root.get("viewBox").split())
+        self.assertEqual((x, y), (40.0, 22.0))                  # board 52..628 less 12; top label 38 less 16
+        self.assertEqual(x + w, 640.0)
+        self.assertLess(y + h, 390.0)                           # above the legend row (y 390-402)
+        self.assertGreater(y + h, 366.0)                        # below the south labels (y 366)
+        self.assertNotIn('data-legend="true"', out)
+        self.assertIn('data-block="west_curve"', out)
+
+    def test_bad_or_plain_svg_is_left_alone(self) -> None:
+        from services.pi_services import link_plan as lp
+
+        self.assertEqual(lp.panel_svg("not svg"), "not svg")
+        plain = '<svg xmlns="http://www.w3.org/2000/svg"><text y="5">x</text></svg>'
+        self.assertEqual(lp.panel_svg(plain), plain)            # no viewBox: unchanged
 
 if __name__ == "__main__":
     unittest.main()

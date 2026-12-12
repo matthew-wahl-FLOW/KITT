@@ -169,6 +169,14 @@ class SessionTests(AdminBase):
         self.assertTrue(s.leave())
         self.assertFalse(s.is_admin())
 
+    def test_a_strict_audit_reports_a_write_error_and_a_plain_one_ignores_it(self) -> None:
+        s = self.session()
+        self.audit.parent.mkdir(parents=True, exist_ok=True)
+        self.audit.mkdir()                                 # the audit file cannot be written
+        s.audit("admin_on")                                # ignored
+        with self.assertRaises(OSError):
+            s.audit("occupancy_halt_acknowledged", strict=True, blocks=["east_curve"])
+
     def test_audit_never_contains_the_password(self) -> None:
         s = self.session()
         for _ in range(ta.MAX_FAILURES):
@@ -209,7 +217,40 @@ class ConsoleTests(AdminBase):
         self.c = ka.Console(self.s, data)
 
     def text(self, result: ka.ConsoleResult) -> str:
-        return "\n".join(result.lines)
+        """The lines as the Console shows them (Markdown-style markers rendered, not shown)."""
+        from services.pi_services import link_admin as lad
+
+        return "\n".join(lad.console_plain(line) for line in result.lines)
+
+    def test_output_uses_markdown_markers_and_kinds(self) -> None:
+        help_lines = self.c.feed("help").lines
+        self.assertEqual(help_lines[0], "# Commands")
+        self.assertTrue(any(line.startswith("- `status`") for line in help_lines))
+        self.assertIn("**not a shell**", help_lines[-1])
+        self.assertEqual(self.c.feed("help").kind, "")
+        self.assertEqual(self.c.feed("nonsense").kind, ka.KIND_ERROR)
+        self.assertEqual(self.c.feed("order 0 Sam Lee").kind, ka.KIND_ERROR)
+        self.c.feed("sudo")
+        self.assertEqual(self.c.feed("fake-wrong").kind, ka.KIND_ERROR)
+        self.assertEqual(self.c.feed(GOOD).kind, ka.KIND_OK)
+        self.assertEqual(self.c.feed("exit").kind, ka.KIND_OK)
+
+    def test_an_order_reply_with_ok_is_coloured(self) -> None:
+        """KITT LINK's order callback answers (ok, text): the Console colours it green or red."""
+        replies = iter([(True, "Order 7 queued."), (False, "Not ordered: the queue file is damaged.")])
+        self.c.data.order = lambda qty, name, new: next(replies)
+        first = self.c.feed("order 2 Sam Lee")
+        self.assertEqual((first.lines, first.kind), (["Order 7 queued."], ka.KIND_OK))
+        second = self.c.feed("order 2 Sam Lee")
+        self.assertEqual((second.lines, second.kind), (["Not ordered: the queue file is damaged."], ka.KIND_ERROR))
+
+    def test_names_are_escaped_so_they_show_as_typed(self) -> None:
+        from services.pi_services import link_admin as lad
+
+        for name in ("**Sam**", "`Pat`", "# Example", "- Sam", "back\\slash", "> quote", "a*b*c"):
+            self.assertEqual(lad.console_plain(ka.md_escape(name)), name)
+        self.names.append("**Sam Sample**")
+        self.assertIn("**Sam Sample**", self.text(self.c.feed("users")))
 
     def test_help_does_not_list_sudo(self) -> None:
         for line in self.c.feed("help").lines:

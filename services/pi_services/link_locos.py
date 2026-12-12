@@ -10,10 +10,16 @@ an automation drives them, who controls them, where they are and the clear track
 - ``path_ahead()`` follows the track from the loco's block, through turnouts as they are set, and
   lists the blocks ahead until the first one that is not clear.
 - ``load_roster()`` reads kitt/locos/roster.toml: names, models, pictures, train types and each
-  loco's history, with the train types an admin changed (services/data/roster_overrides.json).
-- ``priority()`` gives a loco's right of way from its train type; ``history_lines()`` its history
-  as lines of text; ``set_type()`` changes its type (admin only) and logs the change to
-  services/data/admin_audit.jsonl.
+  loco's history, with what an admin changed (services/data/roster_overrides.json): train types,
+  the priority of each type, and a loco's own priority.
+- ``priority()`` gives a loco's right of way: its own priority if an admin gave it one, else its
+  type's priority; ``row_priority()`` the same for right_of_way.Train (None = no type, last);
+  ``history_lines()`` its history as lines of text (the source only in admin mode);
+  ``set_type()``, ``set_type_priority()`` and ``set_loco_priority()`` change them (admin only) and
+  log the change to services/data/admin_audit.jsonl (who, when, before, after).
+- Types are shown in capitals (``TYPE_NAMES``): the beer type is PRECIOUS CARGO (its key stays
+  "beer"), then FREIGHT, PASSENGER and NO TYPE. Priorities are shown as "1 (highest)", "2",
+  "3 (lowest)", with the key ``PRIORITY_KEY``.
 
 Nothing here opens a device or sends anything. Python 3.11 compatible. Standard library only.
 """
@@ -38,14 +44,19 @@ from services.pi_services import link_signals as sig
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 ROSTER = REPO / "kitt" / "locos" / "roster.toml"
-OVERRIDES = lsc.DATA_DIR / "roster_overrides.json"   # train types changed by an admin (on the Pi, not in git)
+OVERRIDES = lsc.DATA_DIR / "roster_overrides.json"   # types and priorities an admin changed (on the Pi, not in git)
 AUDIT = lsc.DATA_DIR / "admin_audit.jsonl"           # every admin edit: who, when, before, after
 
-# Train types and their right of way: 1 is the highest. A loco with no type comes last.
+# Train types and their default right of way: 1 is the highest. A loco with no type comes last. In
+# admin mode each type can get another priority, and one loco its own (roster_overrides.json).
 TYPES: Dict[str, int] = {"beer": 1, "freight": 2, "passenger": 3}
+PRIORITIES: Tuple[int, ...] = (1, 2, 3)      # the priorities an admin can give: 1 highest, 3 lowest
 NO_TYPE_PRIORITY = 9
-TYPE_LABELS = {"beer": "beer train", "freight": "freight", "passenger": "passenger", "": "no type"}
-_HISTORY_KEYS = ("owner", "serial", "built", "built_as", "other_numbers", "notes", "decoder", "source")
+# What KITT LINK shows for each type, always in capitals. The beer type's key stays "beer".
+TYPE_NAMES = {"beer": "PRECIOUS CARGO", "freight": "FREIGHT", "passenger": "PASSENGER", "": "NO TYPE"}
+TYPE_LABELS = TYPE_NAMES                     # the old name, kept for callers
+PRIORITY_KEY = "Priority: 1 is highest"
+_HISTORY_KEYS = ("marks", "owner", "serial", "built", "built_as", "other_numbers", "notes", "decoder", "source")
 ACTIVE_S = 30 * 60          # a loco reported within this long is listed as active
 AUTOMATION_MARGIN_S = 20.0  # an EX-RAIL lap is taken as running this long past its own length
 _THROTTLE_RE = re.compile(r"^<t (?:-?\d{1,5} )?(\d{1,5}) (-?\d{1,3}) ([01])>$")
@@ -72,6 +83,11 @@ class RosterLoco:
     history: Optional["LocoHistory"] = None
     roster_type: str = ""    # the type in roster.toml, before any admin change
     type_changed_by: str = ""    # who changed the type (roster_overrides.json); "" = roster.toml's type
+    picture_note: str = ""   # what the picture does and does not show
+    loco_priority: Optional[int] = None    # this loco's own priority (admin); None = its type's
+    type_priority: Optional[int] = None    # its type's priority if an admin changed it; None = TYPES
+    priority_changed_by: str = ""          # who gave the loco its own priority
+    type_priority_changed_by: str = ""     # who changed its type's priority
 
     @property
     def label(self) -> str:
@@ -89,33 +105,79 @@ class LocoHistory:
     notes: str = ""
     decoder: str = ""
     source: str = ""
+    marks: str = ""          # reporting marks and number, "EMDX 6313"
+
+
+def type_name(kind: Optional[str]) -> str:
+    """What KITT LINK shows for a type key: 'PRECIOUS CARGO' for "beer", 'NO TYPE' for none."""
+    kind = kind or ""
+    return TYPE_NAMES.get(kind, kind.upper())
 
 
 def priority(entry: Optional[RosterLoco]) -> int:
-    """Right of way from the train type: beer 1 (highest), freight 2, passenger 3, none 9 (lowest)."""
+    """Right of way, 1 highest: the loco's own priority if an admin gave it one, else its type's (by
+    default beer 1, freight 2, passenger 3). No type and no own priority: NO_TYPE_PRIORITY, last."""
     if entry is None:
         return NO_TYPE_PRIORITY
-    return TYPES.get(entry.type, NO_TYPE_PRIORITY)
+    if entry.loco_priority is not None:
+        return entry.loco_priority
+    if entry.type not in TYPES:
+        return NO_TYPE_PRIORITY
+    return entry.type_priority if entry.type_priority is not None else TYPES[entry.type]
+
+
+def row_priority(entry: Optional[RosterLoco]) -> Optional[int]:
+    """The priority to give right_of_way.Train: as priority(), but None for a loco with none (last)."""
+    rank = priority(entry)
+    return None if rank == NO_TYPE_PRIORITY else rank
+
+
+def priority_text(rank: Optional[int]) -> str:
+    """'1 (highest)', '2', '3 (lowest)'; 'none (last)' for no priority. Shown with PRIORITY_KEY."""
+    if rank is None or rank == NO_TYPE_PRIORITY:
+        return "none (last)"
+    if rank == min(PRIORITIES):
+        return f"{rank} (highest)"
+    if rank == max(PRIORITIES):
+        return f"{rank} (lowest)"
+    return str(rank)
+
+
+def priority_source(entry: Optional[RosterLoco]) -> str:
+    """Where the loco's priority comes from, in words."""
+    if entry is None:
+        return "not on the roster"
+    if entry.loco_priority is not None:
+        return "its own priority" + (f", set by {entry.priority_changed_by}" if entry.priority_changed_by else "")
+    if entry.type not in TYPES:
+        return "no type"
+    text = f"from its type {type_name(entry.type)}"
+    if entry.type_priority is not None and entry.type_priority_changed_by:
+        text += f" (type priority changed by {entry.type_priority_changed_by})"
+    return text
 
 
 def type_text(entry: Optional[RosterLoco]) -> str:
-    """'beer train (priority 1)', or 'no type (priority 9, lowest)'."""
+    """'PRECIOUS CARGO · priority 1 (highest)', or 'NO TYPE · priority none (last)'."""
     kind = entry.type if entry is not None else ""
-    rank = priority(entry)
-    return f"{TYPE_LABELS.get(kind, kind)} (priority {rank}{', lowest' if rank == NO_TYPE_PRIORITY else ''})"
+    return f"{type_name(kind)} · priority {priority_text(priority(entry))}"
 
 
-def history_lines(entry: Optional[RosterLoco]) -> List[str]:
-    """The loco's model and history as lines of text, for KITT LINK. Says so when nothing is known."""
+def history_lines(entry: Optional[RosterLoco], admin: bool = False) -> List[str]:
+    """The loco's model and history as lines of text, for KITT LINK. Says so when nothing is known.
+    The source (where the facts came from: a web address) is listed only in admin mode."""
     if entry is None:
         return ["Not in kitt/locos/roster.toml: model and history not known."]
+    h = entry.history
     out = [f"{entry.id}" + (f" · {entry.name}" if entry.name else "")]
+    if h is not None and h.marks:
+        out.append(f"Marks: {h.marks}")
     out.append(f"Model: {entry.model}" if entry.model else "Model: not known yet")
     if entry.road:
         out.append(f"Road: {entry.road}")
-    out.append(f"Train type: {type_text(entry)}"
+    out.append(f"Train type: {type_name(entry.type)}"
                + (f", changed by {entry.type_changed_by}" if entry.type_changed_by else ""))
-    h = entry.history
+    out.append(f"Priority: {priority_text(priority(entry))}, {priority_source(entry)}")
     if h is None or not any((h.owner, h.serial, h.built, h.built_as, h.other_numbers, h.notes, h.decoder)):
         out.append("History: not known yet.")
     else:
@@ -124,7 +186,9 @@ def history_lines(entry: Optional[RosterLoco]) -> List[str]:
                              ("Decoder", h.decoder), ("Notes", h.notes)):
             if value:
                 out.append(f"{label}: {value}")
-    if h is not None and h.source:
+    if entry.picture_note:
+        out.append(f"Picture: {entry.picture_note}")
+    if admin and h is not None and h.source:
         out.append(f"Source: {h.source}")
     return out
 
@@ -144,7 +208,7 @@ def _history(raw) -> Optional[LocoHistory]:
         raise ValueError("history other_numbers must be a list of strings")
     return LocoHistory(*(str(raw.get(k, "")) for k in ("owner", "serial", "built", "built_as")),
                        tuple(str(n) for n in others),
-                       *(str(raw.get(k, "")) for k in ("notes", "decoder", "source")))
+                       *(str(raw.get(k, "")) for k in ("notes", "decoder", "source", "marks")))
 
 
 def _check_type(kind) -> str:
@@ -154,27 +218,88 @@ def _check_type(kind) -> str:
     return kind
 
 
+def _check_priority(rank) -> int:
+    if isinstance(rank, bool) or not isinstance(rank, int) or rank not in PRIORITIES:
+        raise ValueError(f"priority must be one of {', '.join(str(p) for p in PRIORITIES)}, not {rank!r}")
+    return rank
+
+
+# roster_overrides.json, written only by the set_* functions below:
+#   {"types":         {"<loco id>": {"type": "freight", "by": ..., "when": ...}},
+#    "type_priority": {"<type>":    {"priority": 2, "by": ..., "when": ...}},
+#    "loco_priority": {"<loco id>": {"priority": 1, "by": ..., "when": ...}}}
+# Every section is optional. A damaged file changes nothing and is reported as a problem.
+_SECTIONS = ("types", "type_priority", "loco_priority")
+
+
+def _read_raw(path: pathlib.Path) -> Tuple[Optional[dict], str]:
+    """(the file's data, or None if there is no file; problem)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, ""
+    except (OSError, ValueError) as exc:
+        return None, f"cannot read {path.name}: {exc}"
+    if not isinstance(data, dict):
+        return None, f"{path.name}: must be a table"
+    for section in _SECTIONS:
+        if not isinstance(data.get(section, {}), dict):
+            return None, f"{path.name}: '{section}' must be a table"
+    return data, ""
+
+
 def read_overrides(path=OVERRIDES) -> Tuple[Dict[int, Tuple[str, str]], str]:
     """({loco id: (type, changed by)}, problem). No file means no changes; a damaged file means no
     changes and a problem to show."""
     path = pathlib.Path(path)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}, ""
-    except (OSError, ValueError) as exc:
-        return {}, f"cannot read {path.name}: {exc}"
-    types = data.get("types") if isinstance(data, dict) else None
-    if not isinstance(types, dict):
-        return {}, f"{path.name}: 'types' must be a table of loco id -> type"
+    data, problem = _read_raw(path)
+    if data is None:
+        return {}, problem
     out: Dict[int, Tuple[str, str]] = {}
-    for key, value in types.items():
+    for key, value in data.get("types", {}).items():
         try:
             kind = value.get("type") if isinstance(value, dict) else value
             out[int(key)] = (_check_type(kind), str(value.get("by", "")) if isinstance(value, dict) else "")
         except (TypeError, ValueError) as exc:
             return {}, f"{path.name}: loco {key}: {exc}"
     return out, ""
+
+
+@dataclass(frozen=True)
+class PriorityOverrides:
+    """Priorities an admin changed: per type, and per loco. Each value is (priority, changed by)."""
+    types: Dict[str, Tuple[int, str]] = field(default_factory=dict)
+    locos: Dict[int, Tuple[int, str]] = field(default_factory=dict)
+
+
+def read_priorities(path=OVERRIDES) -> Tuple[PriorityOverrides, str]:
+    """(the priorities an admin changed, problem). No file: none; a damaged file: none, and a problem."""
+    path = pathlib.Path(path)
+    data, problem = _read_raw(path)
+    if data is None:
+        return PriorityOverrides(), problem
+    types: Dict[str, Tuple[int, str]] = {}
+    locos: Dict[int, Tuple[int, str]] = {}
+    try:
+        for key, value in data.get("type_priority", {}).items():
+            if key not in TYPES:
+                raise ValueError(f"type_priority: {key!r} is not a type")
+            if not isinstance(value, dict):
+                raise ValueError(f"type_priority {key}: must be a table")
+            types[key] = (_check_priority(value.get("priority")), str(value.get("by", "")))
+        for key, value in data.get("loco_priority", {}).items():
+            if not isinstance(value, dict):
+                raise ValueError(f"loco_priority {key}: must be a table")
+            locos[int(key)] = (_check_priority(value.get("priority")), str(value.get("by", "")))
+    except (TypeError, ValueError) as exc:
+        return PriorityOverrides(), f"{path.name}: {exc}"
+    return PriorityOverrides(types, locos), ""
+
+
+def type_priorities(path=OVERRIDES) -> Dict[str, int]:
+    """Each type's priority in force: the admin's change, else the default (TYPES)."""
+    changed, _ = read_priorities(path)
+    return {kind: changed.types.get(kind, (default, ""))[0] for kind, default in TYPES.items()}
 
 
 def _write_json_atomic(path: pathlib.Path, data) -> None:
@@ -226,43 +351,132 @@ def set_type(loco: int, kind: str, by: str, roster_path=ROSTER, overrides_path=O
         return False, f"{loco} is not in {pathlib.Path(roster_path).name}"
     before = entry.type
     if kind == before:
-        return True, f"{loco} is already {TYPE_LABELS[kind]}: nothing changed"
-    overrides_path = pathlib.Path(overrides_path)
+        return True, f"{loco} is already {type_name(kind)}: nothing changed"
+    value = None if kind == entry.roster_type else {"type": kind, "by": by}
+    ok, problem = _change(pathlib.Path(overrides_path), "types", str(entry.id), value,
+                          {"what": "roster type", "loco": entry.id, "before": before, "after": kind},
+                          by, audit_path, clock)
+    if not ok:
+        return False, problem
+    return True, f"{entry.id} is now {type_name(kind)} (was {type_name(before)})"
+
+
+def _change(path: pathlib.Path, section: str, key: str, value: Optional[dict], record: Dict[str, object],
+            by: str, audit_path, clock: Callable[[], float]) -> Tuple[bool, str]:
+    """Set (``value``) or remove (None) one entry of roster_overrides.json, keeping every other entry
+    exactly as saved (its "when" included), with an atomic write; then log ``record`` to the audit log
+    with who and when. If the audit line cannot be written, the change is undone. (ok, problem)."""
     try:
-        old_text: Optional[str] = overrides_path.read_text(encoding="utf-8")
+        old_text: Optional[str] = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         old_text = None
     except OSError as exc:
-        return False, f"not changed: cannot read {overrides_path.name}: {exc}"
-    current, _ = read_overrides(overrides_path)
+        return False, f"not changed: cannot read {path.name}: {exc}"
+    data, problem = _read_raw(path)
+    if problem:
+        return False, f"not changed: {problem}"
+    data = dict(data or {})
+    entries = dict(data.get(section, {}))
     now = clock()
     stamp = dt.datetime.fromtimestamp(now).isoformat(timespec="seconds")
-    # Keep every other loco's entry exactly as saved (its "when" included); only this loco's changes.
-    raw = json.loads(old_text).get("types") if old_text is not None else None
-    types = {str(k): (dict(raw[str(k)]) if isinstance(raw, dict) and isinstance(raw.get(str(k)), dict)
-                      else {"type": t, "by": b})
-             for k, (t, b) in current.items()}
-    if kind == entry.roster_type:
-        types.pop(str(entry.id), None)
+    if value is None:
+        entries.pop(key, None)
     else:
-        types[str(entry.id)] = {"type": kind, "by": by, "when": stamp}
+        entries[key] = dict(value, when=stamp)
+    data[section] = entries
     try:
-        _write_json_atomic(overrides_path, {"types": types})
+        _write_json_atomic(path, data)
     except OSError as exc:
-        return False, f"not changed: cannot write {overrides_path.name}: {exc}"
+        return False, f"not changed: cannot write {path.name}: {exc}"
     try:
-        append_audit({"ts": now, "when": stamp, "by": by, "what": "roster type", "loco": entry.id,
-                      "before": before, "after": kind}, audit_path)
+        append_audit(dict(record, ts=now, when=stamp, by=by), audit_path)
     except OSError as exc:              # every admin edit is logged: undo the change if it cannot be
         try:
             if old_text is None:
-                overrides_path.unlink()
+                path.unlink()
             else:
-                _write_json_atomic(overrides_path, json.loads(old_text))
+                _write_json_atomic(path, json.loads(old_text))
         except (OSError, ValueError):
             pass
         return False, f"not changed: cannot write the audit log: {exc}"
-    return True, f"{entry.id} is now {TYPE_LABELS[kind]} (was {TYPE_LABELS.get(before, before)})"
+    return True, ""
+
+
+NEXT_DECISION = ("It applies to the next right-of-way decision; a meet already being resolved keeps its "
+                 "decision until both trains are clear, and no turnout is thrown because of it.")
+
+
+def _who(by) -> str:
+    return str(by).strip()[:80]
+
+
+def set_type_priority(kind: str, rank: Optional[int], by: str, roster_path=ROSTER, overrides_path=OVERRIDES,
+                      audit_path=AUDIT, clock: Callable[[], float] = time.time) -> Tuple[bool, str]:
+    """Give a train type another priority (admin only: the caller checks admin mode). ``rank`` None,
+    or the type's default, removes the change. Saved in roster_overrides.json and logged with who,
+    when, before and after. (ok, message)."""
+    by = _who(by)
+    if not by:
+        return False, "who made the change is required"
+    if kind not in TYPES:
+        return False, f"{kind!r} is not a type ({', '.join(TYPES)})"
+    try:
+        if rank is not None:
+            _check_priority(rank)
+    except ValueError as exc:
+        return False, str(exc)
+    _, problem = load_roster(roster_path, overrides_path)
+    if problem:
+        return False, f"not changed: {problem}"
+    before = type_priorities(overrides_path)[kind]
+    after = TYPES[kind] if rank is None else rank
+    if after == before:
+        return True, f"{type_name(kind)} already has priority {priority_text(after)}: nothing changed"
+    value = None if after == TYPES[kind] else {"priority": after, "by": by}
+    ok, problem = _change(pathlib.Path(overrides_path), "type_priority", kind, value,
+                          {"what": "type priority", "type": kind, "before": before, "after": after},
+                          by, audit_path, clock)
+    if not ok:
+        return False, problem
+    return True, (f"{type_name(kind)} now has priority {priority_text(after)} (was {priority_text(before)}). "
+                  + NEXT_DECISION)
+
+
+def set_loco_priority(loco: int, rank: Optional[int], by: str, roster_path=ROSTER, overrides_path=OVERRIDES,
+                      audit_path=AUDIT, clock: Callable[[], float] = time.time) -> Tuple[bool, str]:
+    """Give one loco its own priority, or (``rank`` None) take it away so the loco follows its type
+    again (admin only: the caller checks admin mode). Saved in roster_overrides.json and logged with
+    who, when, before and after (the priority in force, and the loco's own priority). (ok, message)."""
+    by = _who(by)
+    if not by:
+        return False, "who made the change is required"
+    try:
+        if rank is not None:
+            _check_priority(rank)
+    except ValueError as exc:
+        return False, str(exc)
+    roster, problem = load_roster(roster_path, overrides_path)
+    if problem:
+        return False, f"not changed: {problem}"
+    entry = roster.get(int(loco))
+    if entry is None:
+        return False, f"{loco} is not in {pathlib.Path(roster_path).name}"
+    if rank == entry.loco_priority:
+        return True, f"{entry.id} already has {'that priority' if rank is not None else 'no priority of its own'}: " \
+                     "nothing changed"
+    before = priority(entry)
+    after_entry = replace(entry, loco_priority=rank)
+    after = priority(after_entry)
+    value = None if rank is None else {"priority": rank, "by": by}
+    ok, problem = _change(pathlib.Path(overrides_path), "loco_priority", str(entry.id), value,
+                          {"what": "loco priority", "loco": entry.id, "before": before, "after": after,
+                           "own_before": entry.loco_priority, "own_after": rank},
+                          by, audit_path, clock)
+    if not ok:
+        return False, problem
+    how = "its own priority" if rank is not None else f"its type's priority again ({type_name(entry.type)})"
+    return True, (f"{entry.id} now has priority {priority_text(after)}, {how} (was {priority_text(before)}). "
+                  + NEXT_DECISION)
 
 
 @dataclass
@@ -321,7 +535,8 @@ def load_roster(path=ROSTER, overrides=OVERRIDES) -> Tuple[Dict[int, RosterLoco]
             kind = _check_type(raw.get("type"))
             out[ident] = RosterLoco(ident, str(raw.get("name", "")), str(raw.get("model", "")),
                                     str(raw.get("road", "")), pic, str(raw.get("tag", "")).upper(), colour, mute,
-                                    kind, _history(raw.get("history")), kind)
+                                    kind, _history(raw.get("history")), kind,
+                                    picture_note=str(raw.get("picture_note", "")))
         except (KeyError, TypeError, ValueError) as exc:
             return out, f"{path.name} locos[{i}]: {exc}"
     if overrides is None:
@@ -330,7 +545,15 @@ def load_roster(path=ROSTER, overrides=OVERRIDES) -> Tuple[Dict[int, RosterLoco]
     for ident, (kind, by) in changed.items():
         if ident in out:
             out[ident] = replace(out[ident], type=kind, type_changed_by=by or "an admin")
-    return out, problem
+    ranks, rank_problem = read_priorities(overrides)
+    for ident, entry in out.items():
+        type_rank = ranks.types.get(entry.type)
+        own = ranks.locos.get(ident)
+        out[ident] = replace(entry, type_priority=type_rank[0] if type_rank else None,
+                             type_priority_changed_by=(type_rank[1] or "an admin") if type_rank else "",
+                             loco_priority=own[0] if own else None,
+                             priority_changed_by=(own[1] or "an admin") if own else "")
+    return out, problem or rank_problem
 
 
 class LocoBook:
@@ -498,6 +721,36 @@ def paths(layout: lay.LayoutState, location: Location) -> Dict[str, List[Tuple[s
                 return {leaving: path_ahead(layout, location.block, leaving)}
     return {end: path_ahead(layout, location.block, end) for end in sig.BLOCK_ENDS
             if sig.Port(location.block, end) in track.peers}
+
+
+def reported_turnouts(layout: lay.LayoutState) -> Dict[str, Optional[str]]:
+    """Turnout positions as reported by the CSB1; one only assumed (no servos yet) counts as unknown."""
+    return {name: None if seen is None or seen.assumed else sig.DIVERGING if seen.thrown else sig.STRAIGHT
+            for name, seen in layout.turnouts.items()}
+
+
+def next_block(layout: lay.LayoutState, location: Location) -> Optional[str]:
+    """The block a train enters next, for the plan's "next block ahead" colour, but only when nothing is
+    guessed: the train was placed by its RFID tag, the block it came from (its direction of travel) is
+    known, and the way into the next block does not depend on a turnout that is unknown or only assumed.
+    None otherwise, and when the next block is already occupied (it is drawn as occupied)."""
+    track = layout.diagram.signals
+    if (track is None or location.block is None or location.how != "RFID tag"
+            or location.heading_from is None):
+        return None
+    turnouts = reported_turnouts(layout)
+    leaving = None
+    for end in sig.BLOCK_ENDS:
+        if location.heading_from in _reached(track, location.block, end, turnouts)[0]:
+            leaving = "B" if end == "A" else "A"
+            break
+    if leaving is None:
+        return None
+    found, blocked = _reached(track, location.block, leaving, turnouts)
+    if blocked or len(found) != 1:
+        return None
+    nxt = found.pop()
+    return None if nxt == location.block or layout.block_state(nxt) == lay.OCCUPIED else nxt
 
 
 RIGHT, LEFT = "right", "left"

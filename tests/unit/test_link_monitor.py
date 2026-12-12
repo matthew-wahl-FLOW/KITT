@@ -314,6 +314,14 @@ class LapSchedulerWiringTests(unittest.TestCase):
         self.assertEqual(sl.SUPERVISED_COMMANDS, frozenset({
             "<1 MAIN>", "</ START 101>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>",
             "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<m 6313 0 0>", "<F 6313 8 1>", "<F 6313 8 0>"}))
+        # Owner-authorised 2026-12-11: the supervised lap for any roster loco. Another loco gets the same
+        # commands with its own cab, and "</ RESERVE 1>" + "</ START <cab> 201>" instead of "</ START 101>".
+        # Exact strings, no patterns; ALLOWED_PATTERNS above is not used by the supervised transport.
+        roster = sl.roster_locos()
+        for cab in (3176, 645, 688):
+            self.assertEqual(sl.plan_for(cab, roster).commands, frozenset({
+                "<1 MAIN>", "</ RESERVE 1>", f"</ START {cab} 201>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>",
+                f"<F {cab} 1 0>", f"<F {cab} 0 0>", f"<F {cab} 2 0>", f"<m {cab} 0 0>"}))
 
 
 # --------------------------------------------------------------------------------------------
@@ -329,10 +337,12 @@ class DecodeTableTests(unittest.TestCase):
         ("csb1", "rx", "<p0 PROG>", "track power OFF: PROG", ld.POWER, False),
         ("csb1", "tx", "<1 MAIN>", "turn track power ON (MAIN)", ld.POWER, False),
         ("csb1", "tx", "<0>", "turn track power OFF (all tracks)", ld.POWER, False),
-        ("csb1", "rx", "<l 6313 0 128 1>", "loco 6313: FWD stopped, F0", ld.LOCO, False),
-        ("csb1", "rx", "<l 6313 0 0 0>", "loco 6313: REV stopped, no functions", ld.LOCO, False),
-        ("csb1", "rx", "<l 6313 0 129 5>", "loco 6313: FWD EMERGENCY STOPPED, F0 F2", ld.LOCO, False),
-        ("csb1", "rx", "<l 6313 0 151 0>", "loco 6313: FWD speed 22/126", ld.LOCO, False),
+        ("csb1", "rx", "<l 6313 0 128 1>", "status of loco 6313 (CSB1 report): FWD stopped, F0", ld.LOCO, False),
+        ("csb1", "rx", "<l 6313 0 0 0>", "status of loco 6313 (CSB1 report): REV stopped, no functions",
+         ld.LOCO, False),
+        ("csb1", "rx", "<l 6313 0 129 5>", "status of loco 6313 (CSB1 report): FWD EMERGENCY STOPPED, F0 F2",
+         ld.LOCO, False),
+        ("csb1", "rx", "<l 6313 0 151 0>", "status of loco 6313 (CSB1 report): FWD speed 22/126", ld.LOCO, False),
         ("csb1", "tx", "<!>", "EMERGENCY STOP all locos", ld.ESTOP, False),
         ("csb1", "tx", "</ KILL ALL>", "kill all running tasks", ld.EXRAIL, False),
         ("csb1", "tx", "</ START 101>", "start route/sequence 101", ld.EXRAIL, False),
@@ -424,7 +434,8 @@ VIEWER_MODULES = ("link_monitor.py", "link_decode.py", "link_tap.py", "link_layo
                   "link_monitor_gui.py", "link_signals.py", "link_usbmon.py", "link_sensors.py", "link_system.py",
                   "link_schedule.py", "link_stats.py", "link_locos.py", "link_routes.py", "link_debug.py",
                   "kitt_mute.py", "kitt_admin.py", "throttle_auth.py", "kitt_users.py", "kitt_backup.py",
-                  "link_admin.py")
+                  "link_admin.py", "link_xref.py", "admin_token.py", "link_roster.py", "link_roster_view.py",
+                  "beer_orders.py", "link_occupancy.py", "occupancy.py", "dispatch_map.py")
 # The one device the viewer may open: a usbmon node, read-only, in this one function.
 USBMON_OPEN = ("link_usbmon.py", "_open_readonly")
 FORBIDDEN_IMPORTS = {"serial", "pty", "services.pi_services.lap_scheduler", "services.pi_services.supervised_lap",
@@ -750,7 +761,7 @@ class RichRenderTests(unittest.TestCase):
             if not compact:
                 self.assertIn("TRACK POWER (last seen)", text)
                 self.assertIn("NOT A SAFETY DEVICE", text)
-                self.assertIn("SENSORS  ·  Arduino Mega  (lift, elevator, fridge, BD20, IR, RFID)", text)
+                self.assertIn("ARDUINO MEGA  ·  sensor link", text)
 
     def test_track_power_colours_in_terminal(self) -> None:
         """Terminal header: ON green, OFF red, unknown yellow (the same rule as the GUI)."""

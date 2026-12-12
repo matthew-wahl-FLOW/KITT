@@ -18,18 +18,39 @@ changing direction is refused when the plan does not let the loco go (giving way
 both holding). A loco giving way shows a YIELDING banner and may only go into the bypass the plan
 sends it to; slowing down and STOP always work. Only debug shows the "Right-of-way rules" switch,
 which turns them off for the locos driven here only. Block protection checks the block the loco would
-really enter, the one behind it when it is reversed. Turnout throws, and debug's raw commands that can
-move points, also need the turnout's IR foul sensor to confirm it clear; none is fitted yet, so every
-throw is refused.
+really enter, the one behind it when it is reversed: a block known to be occupied is refused in every
+mode; a block whose occupancy is UNKNOWN is allowed (driving by hand) with a warning. Turnout throws,
+and debug's raw commands that can move points, also need the turnout's IR foul sensor to confirm it
+clear; none is fitted yet, so every throw is refused.
 
-KITT LINK starts it when a loco is double-clicked. Modes and rules: throttle_modes.py. Password:
-throttle_auth.py (the Pi login password). Python 3.11 compatible.
+HALT: KITT LINK runs the occupancy engine (occupancy.py) and shares its report and HALT latch in
+services/data/occupancy_report.json (link_occupancy.py); this window reads it every tick. While KITT is
+halted (a detector reports a train no train accounts for, a route or a direction is contradicted) a red
+banner shows and every speed-up is refused in every mode, debug with the rules off included. Only an
+admin acknowledgement in KITT LINK's admin mode clears it; throttle debug may override it for the locos
+driven here by typing CONFIRM (audited), and the override ends when debug ends or a new reason halts
+again. The blocks ahead take their occupancy from the same report: KNOWN occupied is refused in every
+mode, UNKNOWN is allowed by hand with a warning. Without a report (KITT LINK not running) the
+right-of-way plan's own check of unaccounted detections stands in; a report older than 10 s counts every
+block as UNKNOWN and keeps its HALT.
+
+Throttle debug opens only from KITT LINK in admin mode (owner, 2026-12-11). KITT LINK hands the window a
+token in its environment (admin_token.py, never on the command line); debug is offered only while the
+token matches KITT LINK's proof file, and then asks only for typed CONFIRM (no password). The window
+checks again when debug is chosen, before each debug-only action and every few seconds: when admin mode
+has ended, it stops every loco driven here (speed 0, a would-be command in dry run) and drops to full
+control (no mode if the loco is on an automated route), with a message. Opened without a valid token
+(from a terminal, or from KITT LINK outside admin mode), the debug button is greyed.
+
+KITT LINK starts it when a loco is double-clicked. Modes and rules: throttle_modes.py. Password for full
+control: throttle_auth.py (the Pi login password). Python 3.11 compatible.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
+import getpass
 import html
 import json
 import os
@@ -40,12 +61,16 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
+from services.pi_services import admin_token as at
+from services.pi_services import beer_orders as bo
 from services.pi_services import link_layout as lay
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
+from services.pi_services import link_occupancy as lo
 from services.pi_services import link_plan as lp
 from services.pi_services import link_routes as lro
 from services.pi_services import link_signals as sig
+from services.pi_services import occupancy as oc
 from services.pi_services import right_of_way as rw
 from services.pi_services import throttle_auth as ta
 from services.pi_services import throttle_modes as tm
@@ -54,9 +79,11 @@ DRY_RUN = True                    # this version can only show what it would sen
 AUDIT = lm.REPO / "services" / "data" / "throttle_audit.jsonl"
 ZONES_FILE = "automation.toml"
 TICK_MS = 200
+ORDER_CHECK_S = 2.0       # the beer queue is read again at most this often (release from order)
 FUNCTION_NAMES = {6313: {0: "Lights", 1: "Bell", 2: "Horn", 8: "Mute"}}
 DEFAULT_FUNCTIONS = (0, 1, 2, 3, 4, 5, 6, 7, 8)
 HISTORY = 400
+HALT_OVERRIDDEN = " Overridden in throttle debug for the locos driven here."
 
 
 # -- reading KITT LINK's live log -------------------------------------------------------------
@@ -136,7 +163,9 @@ class ThrottleSession:
 
     def __init__(self, cab: int, state: lm.MonitorState, roster, zones: Dict[int, tm.RouteZones],
                  gate: ta.Gate, audit: Optional[pathlib.Path] = AUDIT,
-                 clock: Callable[[], float] = time.time) -> None:
+                 clock: Callable[[], float] = time.time,
+                 admin_check: Optional[Callable[[], Tuple[bool, str]]] = None,
+                 beer_queue: Optional[bo.BeerQueue] = None) -> None:
         self.cab = cab
         self.state = state
         self.roster = roster
@@ -152,11 +181,159 @@ class ThrottleSession:
         self.sent: List[Tuple[float, str, str]] = []   # (ts, command, what)
         self.last_action = clock()
         self.password_ok = ta.available()
+        # True once the Pi login password unlocked full control in this window (until it is handed back or
+        # times out). Only then may the end of throttle debug fall back to full control: debug itself needs
+        # no password (admin mode covers it), and full control always does.
+        self.full_unlocked = False
         self.row_rules_on = True                   # right-of-way rules: only debug may switch them off
         # Each turnout's IR foul sensor: True only when it confirms the turnout clear. None are fitted
         # yet, so this stays empty and every throw is refused (unknown counts as fouled).
         self.ir_clear: Dict[str, Optional[bool]] = {}
         self.routes: Optional[Dict[int, bool]] = None   # EX-RAIL route id -> sets turnouts (read when needed)
+        self.meets: Tuple[rw.Meet, ...] = ()       # meets in progress: their decisions hold until both are clear
+        self.acknowledged: Tuple[str, ...] = ()     # detections an admin acknowledged (none wired in yet)
+        self.halt_override: Tuple[str, ...] = ()    # throttle debug: halted blocks overridden with CONFIRM
+        self._roster_checked: Optional[float] = None    # reload_roster(): when the files were last looked at
+        self._roster_stamps: Optional[list] = None       # and their (mtime, size) then
+        # Proof that KITT LINK is in admin mode (admin_token.check with the token handed over), or None when
+        # the window was not opened from KITT LINK in admin mode: then throttle debug stays greyed.
+        self.admin_check = admin_check
+        self._admin: Tuple[bool, str] = (False, "")
+        self._admin_at: Optional[float] = None     # clock() of the last check
+        # The occupancy engine's report, shared by KITT LINK (link_occupancy.read_report): the one HALT
+        # latch and the blocks' occupancy. None: no report, so the right-of-way plan's own check is used.
+        self.occupancy: Optional[oc.Report] = None
+        self.occupancy_note = ""                    # why there is no report, or why it is old
+        self.occ_override: Optional[oc.Override] = None   # throttle debug: that HALT overridden with CONFIRM
+        # The beer queue (beer_orders.py), for "Release train from its order" in throttle debug; None: no queue.
+        self.beer_queue = beer_queue
+        self._order: Optional[bo.QueuedOrder] = None
+        self._order_at: Optional[float] = None     # clock() when the queue was last read
+
+    # admin mode (throttle debug opens only from KITT LINK in admin mode)
+    def admin(self, force: bool = False) -> Tuple[bool, str]:
+        """(KITT LINK is in admin mode, why not). Checked again every admin_token.CHECK_S, or now if ``force``."""
+        if self.admin_check is None:
+            return False, ""
+        now = self.clock()
+        if force or self._admin_at is None or now - self._admin_at >= at.CHECK_S or now < self._admin_at:
+            try:
+                ok, why = self.admin_check()
+            except Exception as exc:          # a broken check never leaves debug open
+                ok, why = False, f"the admin check failed: {exc}"
+            self._admin, self._admin_at = (bool(ok), str(why)), now
+        return self._admin
+
+    def check_admin(self, force: bool = False) -> str:
+        """While in throttle debug: if admin mode has ended in KITT LINK, stop every loco driven here and drop
+        to full control (or no mode). Returns the message, or "" when nothing changed."""
+        if self.mode != tm.DEBUG:
+            return ""
+        ok, why = self.admin(force)
+        if ok:
+            return ""
+        return self._drop_debug(why or "admin mode is not on in KITT LINK")
+
+    def _drop_debug(self, why: str) -> str:
+        for cab in self._driven_cabs():
+            forward = self.wanted.get(cab, (0, True))[1]
+            self.wanted[cab] = (0, forward)
+            self._send(tm.cmd_speed(cab, 0, forward), f"{cab} stop: throttle debug ended")
+        self.mode = tm.FULL if self._full_fallback() else None
+        self.extra, self.interlock_on, self.row_rules_on = [], True, True
+        self.halt_override, self.occ_override = (), None     # a HALT override ends with the debug session
+        self.last_action = self.clock()
+        self._audit("debug ended", reason=why)
+        return (f"Throttle debug ended: {why}. Every loco driven here was stopped (speed 0)"
+                + ("; back to full control." if self.mode == tm.FULL else "; " + self._locked_text()))
+
+    def _full_fallback(self) -> bool:
+        """Whether leaving throttle debug may fall back to full control: only when the Pi login password
+        unlocked full control in this window (and full control is available)."""
+        return self.full_unlocked and any(o.mode == tm.FULL and o.available for o in self.options())
+
+    def _locked_text(self) -> str:
+        if self.password_ok and self.automation(self.cab) is None:
+            return "no mode: the controls are locked. Full control needs the Pi login password."
+        return "no mode: the controls are locked."
+
+    # beer orders (beer_orders.py): throttle debug may take a beer train off its order
+    def beer_order(self, force: bool = False) -> Optional[bo.QueuedOrder]:
+        """The open order this window's loco is working on as a beer train, or None. The queue file is read
+        again at most every ORDER_CHECK_S, or now if ``force``. A queue that cannot be read gives None."""
+        if self.beer_queue is None:
+            return None
+        now = self.clock()
+        if force or self._order_at is None or now - self._order_at >= ORDER_CHECK_S or now < self._order_at:
+            try:
+                self._order = self.beer_queue.order_for_train(self.cab)
+            except Exception:                     # a damaged queue file never breaks the throttle
+                self._order = None
+            self._order_at = now
+        return self._order
+
+    def release_from_order(self, confirm: str = "") -> Tuple[bool, str]:
+        """Throttle debug only: take this beer train off the order it is working on, after the warning and
+        typed CONFIRM. The order is marked for attention (beer may be on the train or in the elevator)."""
+        dropped = self.check_admin(force=True)
+        if dropped:
+            return False, dropped
+        if self.mode != tm.DEBUG:
+            return False, "a beer train can be released from its order only in throttle debug"
+        order = self.beer_order(force=True)
+        if order is None:
+            return False, f"{self.cab} is not working on a beer order"
+        if confirm.strip() != tm.CONFIRM_WORD:
+            return False, bo.RELEASE_WARNING
+        try:
+            text = self.beer_queue.release_mid_order(order.id, self.gate.user, confirmed=True)
+        except (bo.QueueError, OSError, ValueError) as exc:
+            return False, f"Not released: {exc}"
+        self._order, self._order_at = None, self.clock()
+        self.last_action = self.clock()
+        self._audit("release from order", order=order.id, train=self.cab)
+        return True, text
+
+    # occupancy (occupancy.py through KITT LINK; small functions so the rest reads as before)
+    def set_occupancy(self, report: Optional[oc.Report], note: str = "") -> None:
+        """The newest report KITT LINK shared (or None and why not)."""
+        self.occupancy, self.occupancy_note = report, note
+        if not oc.override_active(self.occ_override, report.halt if report is not None else None):
+            self.occ_override = None               # a new reason halts again; an acknowledged halt is gone
+
+    def _occ_halt(self) -> Optional[oc.Halt]:
+        return self.occupancy.halt if self.occupancy is not None else None
+
+    def _occ_overridden(self) -> bool:
+        return self.mode == tm.DEBUG and oc.override_active(self.occ_override, self._occ_halt())
+
+    def _block_occupancy(self, block: Optional[str]) -> Optional[str]:
+        """OCCUPIED / CLEAR / UNKNOWN for ``block`` from the engine's report; None without a report."""
+        if self.occupancy is None or block is None:
+            return None
+        return self.occupancy.state(block)
+
+    def current_halt(self) -> Tuple[str, bool]:
+        """(HALT banner text or "", overridden in throttle debug for the locos driven here)."""
+        if self.occupancy is not None:
+            halt = self._occ_halt()
+            return (halt.text if halt is not None else ""), self._occ_overridden()
+        plan = self.row_plan(self._asking(self.cab), overridden=False)
+        if plan is None or not plan.halt:
+            return "", False
+        return plan.halt, (self.mode == tm.DEBUG and bool(self.halt_override)
+                           and set(plan.unaccounted) <= set(self.halt_override))
+
+    def occupancy_warnings(self) -> List[str]:
+        """Occupancy lines for the warning list: no report or an old one, and the blocks whose occupancy
+        is UNKNOWN (driving by hand into them is allowed with a warning; nothing automatic may use them)."""
+        out = []
+        if self.occupancy_note:
+            out.append(f"Occupancy: {self.occupancy_note}")
+        line = oc.unknown_line(self.occupancy) if self.occupancy is not None else ""
+        if line:
+            out.append(line + ": by hand only, at caution")
+        return out
 
     # facts about a loco
     def seen(self, cab: int) -> llo.LocoSeen:
@@ -183,6 +360,42 @@ class ThrottleSession:
                 return value
         return ""
 
+    def reload_roster(self, roster_path=llo.ROSTER, overrides_path=llo.OVERRIDES, every_s: float = 2.0) -> bool:
+        """Read the roster again when roster.toml or roster_overrides.json changed (checked at most every
+        ``every_s``), so a type or priority an admin changed in KITT LINK applies to the next
+        right-of-way decision. A meet already being resolved keeps its decision (self.meets). True if
+        reloaded. A roster that cannot be read keeps the one in use."""
+        now = self.clock()
+        if self._roster_checked is not None and now - self._roster_checked < every_s:
+            return False
+        self._roster_checked = now
+        stamps = []
+        for path in (roster_path, overrides_path):
+            try:
+                stat = pathlib.Path(path).stat()
+                stamps.append((stat.st_mtime_ns, stat.st_size))
+            except OSError:
+                stamps.append(None)
+        first = self._roster_stamps is None
+        if stamps == self._roster_stamps:
+            return False
+        self._roster_stamps = stamps
+        if first:
+            return False                  # the roster given at start is the one these files describe
+        roster, _problem = llo.load_roster(roster_path, overrides_path)
+        if not roster:
+            return False
+        self.roster = roster
+        return True
+
+    def priority(self, cab: int) -> Optional[int]:
+        """The loco's right-of-way priority (1 highest; None = none, last): from the roster with what an
+        admin changed in KITT LINK (the type's priority, or the loco's own), else from its type word."""
+        entry = self.roster.get(cab) if self.roster else None
+        if isinstance(entry, llo.RosterLoco):
+            return llo.row_priority(entry)
+        return rw.priority_of(self.kind(cab))
+
     def travel_forward(self, cab: int) -> Optional[bool]:
         """The decoder direction the loco last reported (True: forward), which is the direction that
         moves it the way it is heading; None when it has not reported one."""
@@ -192,10 +405,13 @@ class ThrottleSession:
     def _driven_cabs(self) -> List[int]:
         return [self.cab] + self.extra
 
-    def row_plan(self, want: Optional[Tuple[int, int, bool]] = None) -> Optional[rw.Plan]:
+    def row_plan(self, want: Optional[Tuple[int, int, bool]] = None, remember: bool = False,
+                 overridden: bool = True) -> Optional[rw.Plan]:
         """The right-of-way plan for every loco KITT knows of now, or None without a track description.
         ``want``: (cab, speed, forward) to plan as if that driven loco were asked for that speed and
-        direction (a direction against the way it is heading turns it round)."""
+        direction (a direction against the way it is heading turns it round). ``remember``: keep the
+        plan's meets for the next plan (only for the plan of things as they are). ``overridden``: apply
+        a throttle-debug halt override (False shows the halt as KITT sees it)."""
         layout = self.state.layout
         track = layout.diagram.signals if layout is not None else None
         if track is None:
@@ -224,14 +440,63 @@ class ThrottleSession:
             if driven and leaving is not None and travel is not None and forward != travel:
                 leaving = "B" if leaving == "A" else "A"            # driven the other way: it turns round
             kind = self.kind(cab)
-            trains.append(rw.Train(cab, rw.priority_of(kind), where.block, leaving, moving,
-                                   not (driven and debug_off), driven and self.mode == tm.DEBUG, kind))
-        occupancy = {name: {lay.OCCUPIED: sig.OCCUPIED, lay.FREE: sig.CLEAR}.get(layout.block_state(name), sig.UNKNOWN)
-                     for name in layout.diagram.blocks}
+            trains.append(rw.Train(cab, self.priority(cab), where.block, leaving, moving,
+                                   not (driven and debug_off), driven and self.mode == tm.DEBUG, kind,
+                                   manual=driven and self.mode in tm.MODES))
+        halt: Optional[str] = None
+        if self.occupancy is not None:              # the engine's states and its HALT latch (the one source)
+            occupancy = self.occupancy.signal_states()
+            for name in layout.diagram.blocks:      # this window's own OCCUPIED reading always counts too
+                if layout.block_state(name) == lay.OCCUPIED:
+                    occupancy[name] = sig.OCCUPIED
+            latched = self._occ_halt()
+            halt = "" if latched is None or (overridden and self._occ_overridden()) else latched.text
+        else:
+            occupancy = {name: {lay.OCCUPIED: sig.OCCUPIED, lay.FREE: sig.CLEAR}.get(layout.block_state(name),
+                                                                                     sig.UNKNOWN)
+                         for name in layout.diagram.blocks}
+        acknowledged = self.acknowledged + (self.halt_override if overridden and self.mode == tm.DEBUG else ())
         # The rules are switched off per train (rules_enabled above), never for the whole plan: the locos
         # not driven here keep theirs.
-        return rw.plan(topo, trains, occupancy, self._turnout_positions(), self.ir_clear,
-                       rules_on=True, debug=self.mode == tm.DEBUG)
+        plan = rw.plan(topo, trains, occupancy, self._turnout_positions(), self.ir_clear,
+                       rules_on=True, debug=self.mode == tm.DEBUG, meets=self.meets, acknowledged=acknowledged,
+                       halt=halt)
+        if remember:
+            self.meets = plan.meets
+        return plan
+
+    def halt(self) -> str:
+        """The HALT banner text while a detector reports a train no train accounts for, else "". Shown
+        even while throttle debug overrides it: KITT stays halted until an admin acknowledges it."""
+        text, overridden = self.current_halt()
+        return (text + HALT_OVERRIDDEN) if text and overridden else text
+
+    def override_halt(self, confirm: str = "") -> Tuple[bool, str]:
+        """Throttle debug only, with CONFIRM: drive the locos here despite a halt. The halted blocks are
+        then treated as occupied (never entered). A new unaccounted detection halts again."""
+        dropped = self.check_admin(force=True)
+        if dropped:
+            return False, dropped
+        if self.mode != tm.DEBUG:
+            return False, "a halt can be overridden only in throttle debug"
+        if self.occupancy is not None:
+            override, text, record = oc.override_halt(self._occ_halt(), True, confirm, self.gate.user, self.clock())
+            if override is None:
+                return False, text
+            self.occ_override = override
+            self.last_action = self.clock()
+            self._audit("halt override", blocks=record["blocks"], reasons=record["reasons"], serial=record["serial"])
+            return True, text
+        plan = self.row_plan(self._asking(self.cab), overridden=False)
+        if plan is None or not plan.halt:
+            return False, "nothing is halted"
+        if confirm.strip() != tm.CONFIRM_WORD:
+            return False, f"Type {tm.CONFIRM_WORD} to override the halt for the locos driven here."
+        self.halt_override = tuple(plan.unaccounted)
+        self.last_action = self.clock()
+        self._audit("halt override", blocks=list(plan.unaccounted))
+        return True, (f"HALT overridden for the locos driven here: {', '.join(plan.unaccounted)} stay treated as "
+                      f"occupied. KITT stays halted until an admin acknowledges it in admin mode.")
 
     def _turnout_positions(self) -> Dict[str, Optional[str]]:
         layout = self.state.layout
@@ -250,27 +515,31 @@ class ThrottleSession:
         it were asked to move, so the banner stays while it stands."""
         if self.mode == tm.DEBUG and not self.row_rules_on:
             return ""
-        plan = self.row_plan(self._asking(cab))
+        plan = self.row_plan(self._asking(cab), remember=cab == self.cab)
         to = plan.yields_to(cab) if plan is not None else None
         if to is None:
             return ""
         kind = self.kind(to)
-        return rw.yield_banner(f"{to} ({kind})" if kind else str(to))
+        return rw.yield_banner(f"{to} ({llo.type_name(kind)})" if kind else str(to))
 
     def row_refusal(self, cab: int, speed: int, forward: bool) -> str:
         """Why the right-of-way plan does not let ``cab`` speed up (or start) in that direction, or "".
         Only the moves the plan forbids are refused: a train giving way may still go into the bypass the
         plan sends it to, and then holds there. Off for the locos driven here in debug with the rules off."""
-        if speed <= 0 or (self.mode == tm.DEBUG and not self.row_rules_on):
+        if speed <= 0:
             return ""
         plan = self.row_plan((cab, speed, forward))
+        if plan is not None and plan.halt:              # every mode, rules off included
+            return plan.halt
+        if self.mode == tm.DEBUG and not self.row_rules_on:
+            return ""
         tp = plan.get(cab) if plan is not None else None
         if tp is None:
             return ""
         banner = ""
         if tp.yields_to is not None:
             kind = self.kind(tp.yields_to)
-            banner = rw.yield_banner(f"{tp.yields_to} ({kind})" if kind else str(tp.yields_to)) + ". "
+            banner = rw.yield_banner(f"{tp.yields_to} ({llo.type_name(kind)})" if kind else str(tp.yields_to)) + ". "
         if not tp.speed_allowed:
             return banner + tp.reason
         current = self._turnout_positions()
@@ -301,23 +570,40 @@ class ThrottleSession:
         else:
             ends = [behind]
         next_block: Optional[str] = None
+        unknown: Optional[str] = None
         for end in ends:
             path = found[end] if end in found else llo.path_ahead(layout, where.block, end)
             block, clear = _first_block(path)
+            engine = self._block_occupancy(block)       # the occupancy engine, when KITT LINK shares it
+            # Known occupied, by the engine or by this window's own newest detector reading (the engine's
+            # report may be old or miss the block): never, in any mode.
+            if engine == oc.OCCUPIED or (block is not None and layout.block_state(block) == lay.OCCUPIED):
+                return tm.Driven(cab, speed, where.block, block, False)
+            if engine == oc.UNKNOWN:
+                unknown = unknown or block
+                continue
+            if engine == oc.CLEAR:
+                clear = True
+            elif clear is False and block is not None and layout.block_state(block) not in (lay.OCCUPIED, lay.FREE):
+                unknown = unknown or block          # occupancy UNKNOWN: by hand, with a warning
+                continue
             if clear is not True:
                 return tm.Driven(cab, speed, where.block, block, clear)
             next_block = next_block or block
+        if unknown is not None:
+            return tm.Driven(cab, speed, where.block, unknown, None, True)
         return tm.Driven(cab, speed, where.block, next_block, True)
 
     def options(self) -> List[tm.ModeOption]:
-        return tm.mode_options(self.automation(self.cab) is not None, self.password_ok)
+        admin, why = self.admin()
+        return tm.mode_options(self.automation(self.cab) is not None, self.password_ok, admin, why)
 
     def abilities(self) -> tm.Abilities:
         return tm.abilities(self.mode, self.zone(self.cab))
 
     def warnings(self) -> List[str]:
-        out = tm.warnings([self.driven(c) for c in [self.cab] + self.extra])
-        plan = self.row_plan(self._asking(self.cab))
+        out = tm.warnings([self.driven(c) for c in [self.cab] + self.extra]) + self.occupancy_warnings()
+        plan = self.row_plan(self._asking(self.cab), remember=True)
         if plan is not None:
             mine = {str(c) for c in [self.cab] + self.extra}
             out += [n for n in plan.notices if mine & set(n.split()[:1] + n.split()[-1:])]
@@ -325,6 +611,8 @@ class ThrottleSession:
 
     # choosing a mode
     def choose(self, mode: str, password: str = "", confirm: str = "") -> Tuple[bool, str]:
+        if mode == tm.DEBUG:
+            self.admin(force=True)               # admin mode is checked again now, not from the last look
         option = next((o for o in self.options() if o.mode == mode), None)
         if option is None or not option.available:
             return False, f"{mode} is not available: {option.reason if option else 'unknown mode'}"
@@ -335,8 +623,13 @@ class ThrottleSession:
             if not ok:
                 self._audit("unlock refused", mode=mode)
                 return False, message
+        if mode == tm.FULL:
+            self.full_unlocked = bool(option.password)
+        elif mode != tm.DEBUG:
+            self.full_unlocked = False
         self.mode = mode
         self.interlock_on = True
+        self.halt_override, self.occ_override = (), None     # a HALT override needs its own CONFIRM each time
         if mode != tm.DEBUG:
             self.extra = []
             self.row_rules_on = True
@@ -352,19 +645,27 @@ class ThrottleSession:
         """Hand back: no mode. On an automated route the automation drives again."""
         self._audit("hand back", mode=self.mode or "")
         self.mode, self.extra, self.interlock_on, self.row_rules_on = None, [], True, True
+        self.halt_override, self.occ_override = (), None
+        self.full_unlocked = False
         return "Handed back." if self.automation(self.cab) else "No mode: the controls are locked."
 
     def tick(self) -> str:
-        """Idle timeouts. Returns a message when the mode changed."""
+        """Admin mode still on for throttle debug, then the idle timeouts. Returns a message when the mode
+        changed."""
+        dropped = self.check_admin()
+        if dropped:
+            return dropped
         limit = tm.IDLE_TIMEOUT_S.get(self.mode or "")
         if limit is None or self.clock() - self.last_action < limit:
             return ""
         old = self.mode
-        if old == tm.DEBUG and any(o.mode == tm.FULL and o.available for o in self.options()):
+        if old == tm.DEBUG and self._full_fallback():
             self.mode, self.extra, self.interlock_on = tm.FULL, [], True
         else:
             self.mode, self.extra, self.interlock_on = None, [], True
+            self.full_unlocked = False
         self.row_rules_on = True
+        self.halt_override, self.occ_override = (), None
         self._audit("timed out", mode=old or "")
         return f"{old} timed out after {limit / 60:.0f} min idle" + (f": back to {self.mode}." if self.mode else ".")
 
@@ -373,6 +674,9 @@ class ThrottleSession:
         """Ask for a speed. ``forward`` None: keep the direction. Slowing down is never refused; speeding
         up, starting or changing direction is checked against block protection (every mode) and the
         right-of-way plan (every mode, unless debug has the rules off)."""
+        dropped = self.check_admin(force=speed > 0)
+        if dropped:
+            return False, dropped
         able = self.abilities()
         if not able.speed:
             return False, able.speed_note or "speed is not allowed in this mode"
@@ -391,18 +695,23 @@ class ThrottleSession:
         elif forward is None:
             forward = old_forward
         turning = forward != old_forward or (travel is not None and forward != travel)
+        caution = ""
         if speed > 0 and (speed > old_speed or turning):
             if able.block_protection:
+                halt, overridden = self.current_halt()
                 self.wanted[cab] = (speed, forward)
-                why = tm.refuse_speed(self.mode, self.driven(cab, forward))
+                ahead = self.driven(cab, forward)
+                why = tm.refuse_speed(self.mode, ahead, halt=halt, override=overridden)
                 self.wanted[cab] = (old_speed, old_forward)
                 if why:
                     return False, f"Refused: {why}."
+                caution = tm.unknown_ahead(ahead)
             why = self.row_refusal(cab, speed, forward)
             if why:
                 return False, why.rstrip(".") + "."
         self.wanted[cab] = (speed, forward)
-        return self._send(tm.cmd_speed(cab, speed, forward), f"{cab} speed {speed} {'FWD' if forward else 'REV'}")
+        ok, text = self._send(tm.cmd_speed(cab, speed, forward), f"{cab} speed {speed} {'FWD' if forward else 'REV'}")
+        return ok, text + (f"  Warning: {caution}." if caution else "")
 
     def stop(self, cab: int) -> Tuple[bool, str]:
         """Speed 0 is always allowed, in any mode."""
@@ -446,6 +755,9 @@ class ThrottleSession:
         return True, "Turnout interlock OFF: turnouts may be thrown under a train."
 
     def raw(self, command: str, confirm: str = "") -> Tuple[bool, str]:
+        dropped = self.check_admin(force=True)
+        if dropped:
+            return False, dropped
         if not self.abilities().raw:
             return False, "raw commands only in debug"
         tier, why = tm.classify_raw(command)
@@ -474,9 +786,10 @@ class ThrottleSession:
         if speed is not None and speed[1] > 0:
             cab, value, forward = speed
             old_speed, old_forward = self.wanted.get(cab, (0, True))
+            halt, overridden = self.current_halt()
             self.wanted[cab] = (value, forward)
             try:
-                why = tm.refuse_speed(self.mode, self.driven(cab, forward))
+                why = tm.refuse_speed(self.mode, self.driven(cab, forward), halt=halt, override=overridden)
             finally:
                 self.wanted[cab] = (old_speed, old_forward)
             return why or self.row_refusal(cab, value, forward)
@@ -498,6 +811,9 @@ class ThrottleSession:
             self.row_rules_on = True
             self._audit("right of way on")
             return True, "Right-of-way rules on."
+        dropped = self.check_admin(force=True)
+        if dropped:
+            return False, dropped
         if not self.abilities().row_switch:
             return False, "the right-of-way rules can be switched off only in debug"
         self.row_rules_on = False
@@ -507,6 +823,9 @@ class ThrottleSession:
                       "never enter a block that is not clear, and turnouts still need their IR sensor.")
 
     def add_loco(self, cab: int) -> Tuple[bool, str]:
+        dropped = self.check_admin(force=True)
+        if dropped:
+            return False, dropped
         if not self.abilities().several_locos:
             return False, "several locos at once only in debug"
         if cab == self.cab or cab in self.extra:
@@ -601,12 +920,22 @@ def run(args) -> int:
         state.ingest(event)
     roster, _ = llo.load_roster()
     zones, zones_problem = tm.load_zones(pathlib.Path(args.layout) / ZONES_FILE)
-    session = ThrottleSession(args.loco, state, roster, zones, ta.Gate())
+    # Proof of KITT LINK's admin mode, handed over in the environment (never argv). Taken out of the
+    # environment at once so nothing started from here inherits it.
+    token = at.take_from_environment()
+    token_path = at.default_path()
+    pi_user = getpass.getuser()
+    admin_check = (lambda: at.check(token, token_path, pi_user)) if token else None
+    session = ThrottleSession(args.loco, state, roster, zones, ta.Gate(), admin_check=admin_check,
+                              beer_queue=bo.BeerQueue(args.data_dir))   # only read for the release button
+    session.set_occupancy(*lo.read_report(args.data_dir, time.time()))
     entry = roster.get(args.loco)
 
     window = Gtk.OffscreenWindow() if args.snapshot is not None else Gtk.Window(title=f"KITT THROTTLE · {args.loco}")
     size = (1700, 1000)
     window.set_size_request(*size) if args.snapshot is not None else window.set_default_size(*size)
+    from services.pi_services import link_monitor_gui as gui_font
+    gui_font.apply_ui_font(window, Gtk)          # D-DIN like KITT LINK when the Pi has it; else unchanged
     paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
     window.add(paned)
 
@@ -640,6 +969,10 @@ def run(args) -> int:
                       + _span("Nothing is sent to the CSB1. What would be sent is listed at the bottom and logged. "
                               "Arming the throttle is a separate, reviewed change.", AMBER))
     left.pack_start(banner, False, False, 0)
+    halt_label = Gtk.Label(xalign=0)               # a detection no train accounts for: shown while halted
+    halt_label.set_line_wrap(True)
+    halt_label.set_no_show_all(True)
+    left.pack_start(halt_label, False, False, 4)
     yield_label = Gtk.Label(xalign=0)              # right of way: shown only while this loco gives way
     yield_label.set_line_wrap(True)
     yield_label.set_no_show_all(True)
@@ -736,8 +1069,32 @@ def run(args) -> int:
     left.pack_start(row_row, False, False, 0)
 
     section("DEBUG")
+    halt_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)   # shown only in debug while halted
+    halt_confirm = Gtk.Entry(placeholder_text=f"type {tm.CONFIRM_WORD}")
+    halt_button = Gtk.Button(label="Override HALT for the locos driven here")
+    halt_row.pack_start(halt_confirm, False, False, 0)
+    halt_row.pack_start(halt_button, False, False, 0)
+    halt_row.set_no_show_all(True)
+    halt_confirm.show()
+    halt_button.show()
+    left.pack_start(halt_row, False, False, 0)
+    release_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)   # debug only, beer train on an order
+    release_note = Gtk.Label(xalign=0)
+    release_note.set_line_wrap(True)
+    release_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    release_confirm = Gtk.Entry(placeholder_text=f"type {tm.CONFIRM_WORD}")
+    release_button = Gtk.Button(label="Release train from its order")
+    release_row.pack_start(release_confirm, False, False, 0)
+    release_row.pack_start(release_button, False, False, 0)
+    release_box.pack_start(release_note, False, False, 0)
+    release_box.pack_start(release_row, False, False, 0)
+    release_box.set_no_show_all(True)
+    for widget in (release_note, release_row, release_confirm, release_button):
+        widget.show()
+    left.pack_start(release_box, False, False, 0)
     raw_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     raw = Gtk.Entry(placeholder_text="raw DCC-EX command, e.g. <s>")
+    raw.get_style_context().add_class("kitt-mono")      # terminal-type: keeps monospace under D-DIN
     raw.set_width_chars(28)
     raw_confirm = Gtk.Entry(placeholder_text=f"{tm.CONFIRM_WORD} if asked")
     raw_send = Gtk.Button(label="Send")
@@ -804,11 +1161,15 @@ def run(args) -> int:
         if state.layout is None or not plan_text:
             plan_note.set_markup(_span(state.layout_error or "no plan", AMBER))
             return
+        from services.pi_services import link_admin as lad_font
         from services.pi_services import link_monitor_gui as gui
 
         now = time.time()
-        focus, note = gui.loco_focus(state, roster, args.loco, now)
-        svg = lp.styled_svg(plan_text, state.layout, focus, gui.loco_marks(state, roster, now, args.loco))
+        focus, note = gui.loco_focus(state, session.roster, args.loco, now)
+        svg = lp.styled_svg(plan_text, state.layout, focus, gui.loco_marks(state, session.roster, now, args.loco),
+                            lo.plan_marks(session.occupancy))
+        if gui.UI_FONT_ACTIVE[0]:
+            svg = lad_font.svg_with_font(svg)
         alloc = plan_box.get_allocation()
         key = (svg, (alloc.width, alloc.height))
         if key != ui["plan"] and alloc.width > 10 and alloc.height > 10:
@@ -845,9 +1206,19 @@ def run(args) -> int:
             button, note = mode_buttons[option.mode], mode_notes[option.mode]
             button.set_sensitive(option.available and not ui["busy"])
             button.set_active(session.mode == option.mode)
-            needs = (" · password" if option.password else " · no password") + (" + CONFIRM" if option.confirm else "")
+            if option.mode == tm.DEBUG:
+                needs = " · no password: type CONFIRM" if option.available else ""
+            else:
+                needs = (" · password" if option.password else " · no password") + (" + CONFIRM" if option.confirm else "")
             note.set_markup(_span(option.reason + needs, None if option.available else DIM))
         able = session.abilities()
+        halted = session.halt()
+        if halted:
+            halt_label.set_markup(_span(f" {halted} ", "#FFFFFF", True, "large", background=RED))
+            halt_label.show()
+        else:
+            halt_label.hide()
+        halt_row.set_visible(bool(halted) and able.raw and not halted.endswith(HALT_OVERRIDDEN))
         yielding = session.yielding(args.loco)
         if yielding:
             yield_label.set_markup(_span(f" {yielding} ", "#FFFFFF", True, "x-large", background=RED))
@@ -855,6 +1226,11 @@ def run(args) -> int:
         else:
             yield_label.hide()
         row_row.set_visible(able.row_switch)
+        order = session.beer_order() if session.mode == tm.DEBUG else None
+        release_box.set_visible(order is not None)
+        if order is not None:
+            release_note.set_markup(_span(f"{args.loco} is on order {order.id} for {order.name} ({order.state}). ",
+                                          AMBER, True) + _span(bo.RELEASE_WARNING, AMBER))
         row_switch.set_active(session.row_rules_on)
         # The speed control stays usable while yielding: slowing down is never refused, and the session
         # refuses any move the right-of-way plan forbids. It and the direction show what was last accepted.
@@ -929,8 +1305,17 @@ def run(args) -> int:
         if ui["updating"] or not button.get_active():
             return
         option = next(o for o in session.options() if o.mode == mode)
-        if not option.password:
+        if not option.password and not option.confirm:
             act(*session.choose(mode))
+        elif not option.password:                 # throttle debug: admin mode already proven, CONFIRM only
+            for other, b in mode_buttons.items():
+                if other != mode:
+                    ui["updating"] = True
+                    b.set_active(False)
+                    ui["updating"] = False
+            message.set_markup(_span(f"{mode}: type {tm.CONFIRM_WORD}, then Unlock (no password: KITT LINK's "
+                                     "admin mode covers it).", AMBER))
+            confirm.grab_focus()
         else:
             for other, b in mode_buttons.items():
                 if other != mode:
@@ -946,6 +1331,7 @@ def run(args) -> int:
         button.connect("toggled", mode_toggled, mode)
     unlock.connect("clicked", unlock_clicked)
     password.connect("activate", unlock_clicked)
+    confirm.connect("activate", unlock_clicked)
     hand_back.connect("clicked", lambda _b: act(True, session.leave()))
     # Without direction control (semi-auto) no direction is passed: the loco keeps its own.
     speed.connect("value-changed", lambda s: None if ui["updating"]
@@ -984,6 +1370,20 @@ def run(args) -> int:
         act(ok, text)
 
     raw_send.connect("clicked", raw_clicked)
+
+    def halt_clicked(_b) -> None:
+        ok, text = session.override_halt(halt_confirm.get_text())
+        halt_confirm.set_text("")
+        act(ok, text)
+
+    halt_button.connect("clicked", halt_clicked)
+
+    def release_clicked(_b) -> None:
+        ok, text = session.release_from_order(release_confirm.get_text())
+        release_confirm.set_text("")
+        act(ok, text)
+
+    release_button.connect("clicked", release_clicked)
     raw.connect("changed", lambda e: raw_verdict.set_markup(
         _span("{}: {}".format(*tm.classify_raw(e.get_text())), DIM) if e.get_text().strip() else ""))
     add_button.connect("clicked", lambda _b: act(*session.add_loco(int(add_combo.get_active_text())))
@@ -1026,6 +1426,8 @@ def run(args) -> int:
         events = tail.drain()
         for event in events:
             state.ingest(event)
+        session.reload_roster()           # priorities changed in KITT LINK apply to the next decision
+        session.set_occupancy(*lo.read_report(args.data_dir, time.time()))
         note = session.tick()
         if note:
             act(False, note)
@@ -1054,6 +1456,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--loco", type=int, required=True, help="DCC address of the loco to drive")
     p.add_argument("--log", type=pathlib.Path, default=lm.DEFAULT_LOG, help="KITT LINK's live JSONL log")
     p.add_argument("--layout", type=pathlib.Path, default=lay.DEFAULT_LAYOUT, help="layout folder")
+    p.add_argument("--data-dir", type=pathlib.Path, default=AUDIT.parent,
+                   help="KITT LINK's data folder: its occupancy report and HALT (default services/data)")
     p.add_argument("--duration", type=float, help=argparse.SUPPRESS)
     p.add_argument("--snapshot", type=pathlib.Path, help=argparse.SUPPRESS)
     return p

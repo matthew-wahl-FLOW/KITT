@@ -10,7 +10,7 @@ in the sketch (`kitt/ex-csb1/myAutomation.ino`). Throttles show that title. KITT
 
 | ID | Kind | KITT LINK name | Title on the CSB1 |
 |---|---|---|---|
-| 101 | route | Test lap: 6313 once round the main loop | Lap test (6313) |
+| 101 | route | Test lap: once round the main loop (the loco chosen in the Loco selector) | Lap test (6313) |
 | 1 | route | Line up the main loop | Route: Main loop |
 | 2 | route | Line up the staging siding | Route: Staging siding |
 | 3 | route | Line up the delivery spur | Route: Delivery spur |
@@ -24,7 +24,7 @@ reflash. That is deliberate:
 - A name can be as long and plain as it needs to be. The CSB1's titles are short and fixed at flash time.
 - The CSB1 and the throttles stay exactly as flashed. A wrong name can never change what a route does.
 - The number stays the key everywhere (logs, `</ START n>`, the dispatch map). KITT LINK shows
-  both: `101 · Test lap: 6313 once round the main loop`.
+  both: `101 · Test lap: once round the main loop (the loco chosen in the Loco selector)`.
 
 KITT LINK shows the names on the Test & routes tab (admin mode), on the Schedule tab and in the loco table's "Automated
 route" column. A route in the sketch with no name in the file keeps its sketch title. A name with no

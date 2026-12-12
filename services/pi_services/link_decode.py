@@ -125,7 +125,9 @@ def describe_csb1(direction: str, line: str) -> Meaning:
 
     loco = parse_loco(line)
     if loco:
-        return Meaning(f"loco {loco.cab}: {loco.describe()}", LOCO)
+        # The CSB1's report of a loco it knows (after a command to it, or after <!> for every loco it
+        # remembers). It says nothing about which loco a lap or a throttle is driving.
+        return Meaning(f"status of loco {loco.cab} (CSB1 report): {loco.describe()}", LOCO)
 
     match = _THROTTLE_RE.match(line)
     if match:

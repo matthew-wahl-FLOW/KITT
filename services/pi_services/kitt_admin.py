@@ -15,6 +15,16 @@ Console, or when the GUI's Leave button calls AdminSession.leave(). Every entry,
 exit and admin edit is appended to services/data/admin_audit.jsonl (who, when, what; never the
 password).
 
+Throttle debug opens only from admin mode (owner, 2026-12-11). With ``token_path`` set, the session
+keeps a proof of admin mode for the Throttle window (admin_token.py): a random token whose hash, user
+and expiry are written to a 0600 file under $XDG_RUNTIME_DIR on entry, refreshed on activity and
+deleted on leaving and on the idle re-lock. ``token()`` gives the token to pass in the Throttle
+window's environment; it is never written, logged or shown.
+
+Console output may use a few Markdown-style markers, which the GUI renders (link_admin.console_spans):
+``# heading``, ``**bold**``, ```code``` and ``- `` bullets. ``md_escape`` protects data (names) from
+being read as markers.
+
 The Console is NOT a shell. It is a small command interpreter: nothing typed in it is passed to the
 Pi's shell or to any program. The GUI supplies the data through callbacks (ConsoleData), shows the
 lines and acts on the actions the Console returns (ConsoleResult). This module has no GTK.
@@ -33,6 +43,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, List, Optional, Sequence, Tuple, Union
 
+from services.pi_services import admin_token as at
+from services.pi_services import kitt_users as ku
 from services.pi_services import throttle_auth as ta
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -40,7 +52,7 @@ AUDIT = REPO / "services" / "data" / "admin_audit.jsonl"
 PAM_SERVICE = "sudo"
 ADMIN_GROUP = "sudo"
 IDLE_S = 15 * 60
-MAX_ORDER_QTY = 24
+MAX_ORDER_QTY = ku.MAX_BEERS        # 24: the one limit, shared with kitt_users and beer_orders
 # An audit record never carries a key containing one of these words, whatever a caller passes.
 _SECRET_KEYS = ("password", "passwd", "secret", "token")
 TRY_AGAIN = "Sorry, try again."
@@ -83,7 +95,8 @@ class AdminSession:
                  pam: Callable[[str, str, str], bool] = ta.pam_check,
                  group: Callable[[str, str], bool] = ta.in_group,
                  clock: Callable[[], float] = time.monotonic,
-                 wall: Callable[[], float] = time.time) -> None:
+                 wall: Callable[[], float] = time.time,
+                 token_path: Optional[pathlib.Path] = None) -> None:
         self.user = user or getpass.getuser()
         self.audit_path = audit
         self._pam = pam
@@ -96,6 +109,12 @@ class AdminSession:
         self._on = False
         self.last_activity = 0.0
         self.since = 0.0
+        # Proof of admin mode for the Throttle window (admin_token.py). None: no proof is kept (tests, and
+        # snapshots), so throttle debug cannot be opened from this session.
+        self.token_path = token_path
+        self._token = ""
+        self._token_written = 0.0          # clock() when the proof file was last written
+        self.token_problem = ""            # why the proof file could not be written, if it could not
 
     def _check(self, user: str, password: str) -> bool:
         ok, message = pi_admin_check(user, password, self._pam, self._group)
@@ -122,6 +141,7 @@ class AdminSession:
         now = self._now(now)
         if self._on and now - self.last_activity >= IDLE_S:
             self._on = False
+            self._drop_token()
             self.audit("admin_off", reason=f"idle {IDLE_S // 60} min")
             return True
         return False
@@ -138,6 +158,8 @@ class AdminSession:
         now = self._now(now)
         if self.is_admin(now):
             self.last_activity = now
+            if self._token and now - self._token_written >= at.REFRESH_S:
+                self._write_token(now)
 
     def locked_for(self, now: Optional[float] = None) -> float:
         """Seconds left on the wrong-password lock (0 if not locked)."""
@@ -156,6 +178,7 @@ class AdminSession:
         if ok:
             self._on = True
             self.since = self.last_activity = now
+            self._make_token(now)
             self.audit("admin_on")
             return True, (f"Admin mode on for {self.user}. It turns off after {IDLE_S // 60} min "
                           "without activity; type exit to leave.")
@@ -174,14 +197,52 @@ class AdminSession:
         if not self._on:
             return False
         self._on = False
+        self._drop_token()
         self.audit("admin_off", reason=reason)
         return True
 
+    # -- the proof of admin mode for the Throttle window (admin_token.py) -------------------
+
+    def token(self, now: Optional[float] = None) -> str:
+        """The token to hand to a Throttle window opened now, or "" when admin mode is off or no proof file
+        is kept. Never write, log or show it."""
+        now = self._now(now)
+        if not self.is_admin(now) or not self._token:
+            return ""
+        self.touch(now)                    # opening the Throttle window counts as activity
+        self._write_token(now)
+        return self._token if not self.token_problem else ""
+
+    def _make_token(self, now: float) -> None:
+        self._drop_token()
+        if self.token_path is None:
+            return
+        self._token = at.new_token()
+        self._write_token(now)
+
+    def _write_token(self, now: float) -> None:
+        if not self._token or self.token_path is None:
+            return
+        expires = self._wall() + max(0.0, IDLE_S - (now - self.last_activity))
+        try:
+            at.write(self.token_path, self._token, self.user, expires)
+            self.token_problem = ""
+        except OSError as exc:
+            self.token_problem = f"the admin proof for the Throttle window could not be written: {exc}"
+        self._token_written = now
+
+    def _drop_token(self) -> None:
+        if self._token:
+            at.remove(self.token_path, self._token)
+        self._token = ""
+        self._token_written = 0.0
+
     # -- audit ------------------------------------------------------------------------------
 
-    def audit(self, event: str, **extra) -> None:
+    def audit(self, event: str, strict: bool = False, **extra) -> None:
         """Append one line to the admin audit: when, who, the event, and ``extra`` (for admin edits:
-        what, before, after). Keys that look like secrets are dropped. A write error is ignored."""
+        what, before, after). Keys that look like secrets are dropped. A write error is ignored, unless
+        ``strict``: then it raises OSError, for a change that must be logged or not done."""
         if self.audit_path is None:
             return
         record = {"ts": dt.datetime.fromtimestamp(self._wall()).isoformat(timespec="seconds"),
@@ -190,11 +251,10 @@ class AdminSession:
             if not any(word in key.lower() for word in _SECRET_KEYS):
                 record[key] = value
         try:
-            self.audit_path.parent.mkdir(parents=True, exist_ok=True)
-            with self.audit_path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(record, default=str) + "\n")
+            ku.append_jsonl_all(self.audit_path, [json.loads(json.dumps(record, default=str))])
         except OSError:
-            pass
+            if strict:
+                raise
 
 
 # --------------------------------------------------------------------------------------------
@@ -210,14 +270,20 @@ class ConsoleData:
 
     status, locos, stats: () -> text (one string or a list of lines).
     users: () -> the saved user names.
-    order: (qty, name, new) -> text. ``new`` is True when the name is to be added as a new user;
-    otherwise ``name`` is the saved name, spelled as saved."""
+    order: (qty, name, new) -> text, or (ok, text) to colour the reply green or red. ``new`` is True when
+    the name is to be added as a new user;
+    otherwise ``name`` is the saved name, spelled as saved. It is called only once the fridge rules
+    allow the order (or the person typed yes to a partial order).
+    order_check: (qty) -> None if the order may go ahead, else (kind, allowed, message) from the beer
+    queue's fridge rules: kind "partial" (fewer beers free than asked: yes orders them all, what is free
+    now and the rest after a restock) or "limited" (nothing free: yes orders ``allowed`` = 1 beer)."""
 
     status: Optional[Callable[[], Lines]] = None
     locos: Optional[Callable[[], Lines]] = None
     users: Optional[Callable[[], Sequence[str]]] = None
-    order: Optional[Callable[[int, str, bool], Lines]] = None
+    order: Optional[Callable[[int, str, bool], Union[Lines, Tuple[bool, Lines]]]] = None
     stats: Optional[Callable[[], Lines]] = None
+    order_check: Optional[Callable[[int], Optional[Tuple[str, int, str]]]] = None
 
 
 @dataclass
@@ -225,12 +291,27 @@ class ConsoleResult:
     """What the GUI shows and does after one line.
 
     ``lines``: output to append. ``action``: one of the ACTION_* values, or None. ``prompt``: the
-    prompt to show next. ``hidden``: read the next line without echo and keep it out of history."""
+    prompt to show next. ``hidden``: read the next line without echo and keep it out of history.
+    ``kind``: KIND_ERROR or KIND_OK colours the lines (red, green); "" leaves them plain."""
 
     lines: List[str] = field(default_factory=list)
     action: Optional[str] = None
     prompt: str = "kitt> "
     hidden: bool = False
+    kind: str = ""
+
+
+KIND_ERROR, KIND_OK = "error", "ok"
+
+
+def md_escape(text: str) -> str:
+    """``text`` with the Console's Markdown markers escaped, so a name such as ``**Sam**`` shows as typed."""
+    out = str(text).replace("\\", "\\\\")
+    for char in ("`", "*"):
+        out = out.replace(char, "\\" + char)
+    if out.startswith(("#", "- ", "> ")):
+        out = "\\" + out
+    return out
 
 
 HELP = (
@@ -266,7 +347,9 @@ class Console:
         self.session = session
         self.data = data or ConsoleData()
         self.awaiting_password = False
-        self._pending_new: Optional[Tuple[int, str]] = None
+        # What "yes" confirms: ("name", qty, name, True) adds a new name; ("fridge", qty, name, new)
+        # accepts the fridge rule's offer (a partial order, or 1 beer when nothing is free).
+        self._pending_new: Optional[Tuple[str, int, str, bool]] = None
 
     # -- helpers ----------------------------------------------------------------------------
 
@@ -282,12 +365,16 @@ class Console:
         """Like the Pi's own sudo prompt."""
         return f"[sudo] password for {self.session.user}: "
 
-    def _result(self, lines: Optional[Lines], now: float, action: Optional[str] = None) -> ConsoleResult:
-        return ConsoleResult(_as_lines(lines), action, self.prompt(now))
+    def _result(self, lines: Optional[Lines], now: float, action: Optional[str] = None,
+                kind: str = "") -> ConsoleResult:
+        return ConsoleResult(_as_lines(lines), action, self.prompt(now), kind=kind)
 
-    def _ask_password(self, lines: Optional[Lines] = None) -> ConsoleResult:
+    def _error(self, lines: Optional[Lines], now: float) -> ConsoleResult:
+        return self._result(lines, now, kind=KIND_ERROR)
+
+    def _ask_password(self, lines: Optional[Lines] = None, kind: str = "") -> ConsoleResult:
         self.awaiting_password = True
-        return ConsoleResult(_as_lines(lines), ACTION_PASSWORD, self.password_prompt(), hidden=True)
+        return ConsoleResult(_as_lines(lines), ACTION_PASSWORD, self.password_prompt(), hidden=True, kind=kind)
 
     def poll(self, now: Optional[float] = None) -> Optional[ConsoleResult]:
         """For the GUI's timer: a result with ACTION_ADMIN_OFF if admin mode just timed out."""
@@ -324,10 +411,10 @@ class Console:
             return self._result("No password given. Admin mode stays off.", now)
         ok, message = self.session.unlock(password, now)
         if ok:
-            return self._result(message, now, ACTION_ADMIN_ON)
+            return self._result(message, now, ACTION_ADMIN_ON, KIND_OK)
         if message == TRY_AGAIN:
-            return self._ask_password(message)    # like the Pi's sudo: ask again until the lock
-        return self._result(message, now)
+            return self._ask_password(message, KIND_ERROR)    # like the Pi's sudo: ask again until the lock
+        return self._error(message, now)
 
     def _command(self, line: str, now: float) -> ConsoleResult:
         words = line.strip().split()
@@ -343,7 +430,7 @@ class Console:
             "yes": self._yes, "y": self._yes,
         }.get(name)
         if handler is None:
-            return self._result(f"{words[0]}: unknown command. Type help for the list.", now)
+            return self._error(f"{md_escape(words[0])}: unknown command. Type `help` for the list.", now)
         return handler(args, now)
 
     # -- commands ---------------------------------------------------------------------------
@@ -351,26 +438,29 @@ class Console:
     def _help(self, _args: List[str], now: float) -> ConsoleResult:
         rows = list(HELP) + (list(HELP_ADMIN) if self.session.is_admin(now) else [])
         width = max(len(cmd) for cmd, _ in rows)
-        lines = ["Commands:"] + [f"  {cmd.ljust(width)}  {text}" for cmd, text in rows]
-        lines.append("This console is not a shell: it runs only these commands.")
+        lines = ["# Commands"] + [f"- `{cmd}`{' ' * (width - len(cmd))}  {text}" for cmd, text in rows]
+        lines.append("This console is **not a shell**: it runs only these commands.")
         return self._result(lines, now)
 
     def _call(self, callback: Optional[Callable[[], Lines]], what: str, now: float) -> ConsoleResult:
         if callback is None:
-            return self._result(f"{what} is not available here.", now)
+            return self._error(f"{what} is not available here.", now)
         try:
             return self._result(callback(), now)
         except Exception as exc:  # a failing data callback must not break the console
-            return self._result(f"{what} failed: {exc}", now)
+            return self._error(f"{what} failed: {md_escape(exc)}", now)
 
     def _status(self, _args: List[str], now: float) -> ConsoleResult:
         result = self._call(self.data.status, "Status", now)
         if self.session.is_admin(now):
             minutes = self.session.remaining_s(now) / 60
-            result.lines.append(f"Admin mode: on for {self.session.user}, turns off in {minutes:.0f} min "
-                                "without activity.")
+            line = (f"- Admin mode: **on** for {md_escape(self.session.user)}, turns off in {minutes:.0f} min "
+                    "without activity.")
         else:
-            result.lines.append("Admin mode: off.")
+            line = "- Admin mode: off."
+        # After the last bullet of the status (before any closing note), or at the end.
+        bullets = [i for i, text in enumerate(result.lines) if text.startswith("- ")]
+        result.lines.insert(bullets[-1] + 1 if bullets else len(result.lines), line)
         return result
 
     def _locos(self, _args: List[str], now: float) -> ConsoleResult:
@@ -384,56 +474,82 @@ class Console:
 
     def _users(self, _args: List[str], now: float) -> ConsoleResult:
         if self.data.users is None:
-            return self._result("The user list is not available here.", now)
+            return self._error("The user list is not available here.", now)
         try:
             names = sorted(self._saved_names(), key=str.lower)
         except Exception as exc:
-            return self._result(f"The user list failed: {exc}", now)
+            return self._error(f"The user list failed: {md_escape(exc)}", now)
         if not names:
             return self._result("No saved names yet. Order with a new name to add one.", now)
-        return self._result([f"{len(names)} saved names:"] + [f"  {n}" for n in names], now)
+        title = "1 saved name" if len(names) == 1 else f"{len(names)} saved names"
+        return self._result([f"# {title}"] + [f"- {md_escape(n)}" for n in names], now)
 
     def _order(self, args: List[str], now: float) -> ConsoleResult:
-        usage = "Usage: order <qty> <name>, for example: order 2 Sam Lee"
+        usage = "Usage: `order <qty> <name>`, for example: `order 2 Sam Lee`"
         if len(args) < 2:
-            return self._result(usage, now)
+            return self._error(usage, now)
         try:
             qty = int(args[0])
         except ValueError:
-            return self._result(f"{args[0]} is not a number. {usage}", now)
+            return self._error(f"{md_escape(args[0])} is not a number. {usage}", now)
         if not 1 <= qty <= MAX_ORDER_QTY:
-            return self._result(f"The quantity must be 1 to {MAX_ORDER_QTY}.", now)
+            return self._error(f"The quantity must be 1 to {MAX_ORDER_QTY}.", now)
         if self.data.order is None:
-            return self._result("Ordering is not available here.", now)
+            return self._error("Ordering is not available here.", now)
         name = " ".join(args[1:])
         try:
             saved = self._saved_names()
         except Exception as exc:
-            return self._result(f"The user list failed: {exc}", now)
-        match = next((n for n in saved if n.lower() == name.lower()), None)
+            return self._error(f"The user list failed: {md_escape(exc)}", now)
+        match = next((n for n in saved if n.casefold() == name.casefold()), None)
         if match is not None:
-            return self._place(qty, match, False, now)
-        by_lower = {n.lower(): n for n in saved}
-        similar = difflib.get_close_matches(name.lower(), list(by_lower), n=3, cutoff=0.6)
-        lines = [f"No saved name \"{name}\"."]
+            return self._after_name(qty, match, False, now)
+        by_lower = {n.casefold(): n for n in saved}
+        similar = difflib.get_close_matches(name.casefold(), list(by_lower), n=3, cutoff=0.6)
+        lines = [f"No saved name \"{md_escape(name)}\"."]
         if similar:
-            lines.append("Did you mean: " + ", ".join(by_lower[s] for s in similar) + "?")
-        lines.append(f"Type yes to add \"{name}\" and order {qty}, or type the order again with a saved name.")
-        self._pending_new = (qty, name)
+            lines.append("Did you mean: " + ", ".join(md_escape(by_lower[s]) for s in similar) + "?")
+        lines.append(f"Type `yes` to add \"{md_escape(name)}\" and order {qty}, or type the order again with a "
+                     "saved name.")
+        self._pending_new = ("name", qty, name, True)
         return self._result(lines, now)
+
+    def _after_name(self, qty: int, name: str, new: bool, now: float) -> ConsoleResult:
+        """The name is settled: apply the beer queue's fridge rules, then place the order."""
+        if self.data.order_check is not None:
+            try:
+                issue = self.data.order_check(qty)
+            except Exception as exc:
+                return self._error(f"The fridge check failed: {md_escape(exc)}", now)
+            if issue is not None:
+                kind, allowed, message = issue
+                who = md_escape(name)
+                if kind == "limited":
+                    self._pending_new = ("fridge", int(allowed), name, new)
+                    return self._result([md_escape(message),
+                                         f"Type `yes` to order {allowed} beer for {who} instead."], now)
+                self._pending_new = ("fridge", qty, name, new)
+                return self._result([md_escape(message), f"Type `yes` to order all {qty} for {who} that way, "
+                                     "or type the order again with fewer beers."], now)
+        return self._place(qty, name, new, now)
 
     def _yes(self, _args: List[str], now: float) -> ConsoleResult:
         if self._pending_new is None:
             return self._result("Nothing to confirm.", now)
-        qty, name = self._pending_new
+        stage, qty, name, new = self._pending_new
         self._pending_new = None
-        return self._place(qty, name, True, now)
+        if stage == "name":
+            return self._after_name(qty, name, True, now)
+        return self._place(qty, name, new, now)
 
     def _place(self, qty: int, name: str, new: bool, now: float) -> ConsoleResult:
         try:
-            return self._result(self.data.order(qty, name, new), now)
+            reply = self.data.order(qty, name, new)
         except Exception as exc:
-            return self._result(f"The order failed: {exc}", now)
+            return self._error(f"The order failed: {md_escape(exc)}", now)
+        if isinstance(reply, tuple) and len(reply) == 2 and isinstance(reply[0], bool):
+            return self._result(reply[1], now, kind=KIND_OK if reply[0] else KIND_ERROR)
+        return self._result(reply, now)
 
     def _clear(self, _args: List[str], now: float) -> ConsoleResult:
         return self._result(None, now, ACTION_CLEAR)
@@ -447,13 +563,13 @@ class Console:
             return self._result("Admin mode is already on.", now)
         if not self.session.allowed():
             self.session.audit("admin_refused", reason="not in the sudo group")
-            return self._result(_group_message(self.session.user), now)
+            return self._error(_group_message(self.session.user), now)
         wait = self.session.locked_for(now)
         if wait > 0:
-            return self._result(f"Locked after {ta.MAX_FAILURES} wrong passwords: try again in {wait:.0f} s.", now)
+            return self._error(f"Locked after {ta.MAX_FAILURES} wrong passwords: try again in {wait:.0f} s.", now)
         return self._ask_password()
 
     def _exit(self, _args: List[str], now: float) -> ConsoleResult:
         if self.session.leave(now, reason="exit typed"):
-            return self._result("Admin mode off.", now, ACTION_ADMIN_OFF)
+            return self._result("Admin mode off.", now, ACTION_ADMIN_OFF, KIND_OK)
         return self._result("Admin mode is not on.", now)

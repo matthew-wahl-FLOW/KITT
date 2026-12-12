@@ -218,6 +218,42 @@ class LapLauncherTests(Tmp):
         self.assertEqual(argv[6:], ["--mute-state", "/data/mute_state.json", "--log", "/data/supervised_laps.log"])
         self.assertTrue(ldb.is_lap(argv))
 
+    def test_lap_argv_passes_the_loco(self) -> None:
+        argv = ldb.lap_argv("/dev/ttyUSB0", pathlib.Path("/data"), python="python3", loco=3176)
+        self.assertEqual(argv, ["python3", "-m", "services.pi_services.lap_scheduler", "supervised",
+                                "--port", "/dev/ttyUSB0", "--mute-state", "/data/mute_state.json",
+                                "--log", "/data/supervised_laps.log", "--loco", "3176"])
+        self.assertTrue(ldb.is_lap(argv))
+        self.assertEqual(ldb.lap_argv("/dev/ttyUSB0", python="python3", loco=6313)[-2:], ["--loco", "6313"])
+        self.assertNotIn("--loco", ldb.lap_argv("/dev/ttyUSB0", python="python3"))   # the lap's default, 6313
+        for bad in (0, 10240, -5, True, "3176", "3176 --checked", 3176.0):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                ldb.lap_argv("/dev/ttyUSB0", loco=bad)
+
+    def test_selected_loco_is_the_one_the_lap_gets(self) -> None:
+        # The owner chose 645: the lap must be started with --loco 645, never switched to 6313.
+        for active_id, loco in (("645", 645), ("688", 688), ("3176", 3176), ("6313", 6313), (" 645 ", 645)):
+            with self.subTest(active_id=active_id):
+                self.assertEqual(ldb.selected_lap_loco(active_id), loco)
+                argv = ldb.lap_argv("/dev/ttyUSB0", pathlib.Path("/d"), python="python3",
+                                    loco=ldb.selected_lap_loco(active_id))
+                self.assertEqual(argv[-2:], ["--loco", str(loco)])
+        for active_id in (None, "", "  ", "abc", "0", "10240", "645 --checked"):
+            with self.subTest(active_id=active_id), self.assertRaises(ValueError):
+                ldb.selected_lap_loco(active_id)          # no choice: no lap (never the default 6313)
+
+    def test_loco_choices_are_the_roster_with_6313_first(self) -> None:
+        from services.pi_services import supervised_lap as sl
+        self.assertEqual(ldb.LAP_DEFAULT_LOCO, sl.LAP_LOCO)
+        roster, problem = llo.load_roster()
+        self.assertEqual(problem, "")
+        choices = ldb.lap_loco_choices(roster)
+        self.assertEqual([c for c, _ in choices], [6313, 3176, 645, 688])
+        self.assertEqual(choices[1], (3176, "3176  Kokanee Express 2"))
+        self.assertEqual(set(c for c, _ in choices), set(sl.roster_locos()))   # every choice is a lap loco
+        self.assertEqual(ldb.lap_loco_choices({645: llo.RosterLoco(645), 6313: llo.RosterLoco(6313)}),
+                         [(6313, "6313"), (645, "645")])
+
     def test_terminal_fallback_quotes_and_keeps_the_window(self) -> None:
         argv = ldb.terminal_argv(["python3", "-m", "x", "--port", "/dev/ttyUSB0"], pathlib.Path("/home/a b/KITT"))
         self.assertEqual(argv[:4], ["lxterminal", "--no-remote", "--title=KITT supervised lap", "-e"])
@@ -514,12 +550,21 @@ class LaunchSafetyTests(unittest.TestCase):
         tree = ast.parse((PI / "link_monitor_gui.py").read_text())
         return next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "start_lap")
 
+    def gui_function(self, name: str) -> ast.FunctionDef:
+        tree = ast.parse((PI / "link_monitor_gui.py").read_text())
+        return next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
+
     def test_the_lap_is_started_with_the_one_fixed_command(self) -> None:
         fn = self.start_lap()
         assigns = [n for n in ast.walk(fn) if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign))
                    and "argv" in ast.unparse(n.targets[0] if isinstance(n, ast.Assign) else n.target)]
         self.assertEqual([ast.unparse(a) for a in assigns],
-                         ["argv = ldb.lap_argv(ports['csb1'], pathlib.Path(args.data_dir))"])
+                         ["argv = ldb.lap_argv(ports['csb1'], pathlib.Path(args.data_dir), loco=loco)"])
+        locos = [ast.unparse(n) for n in ast.walk(fn) if isinstance(n, ast.Assign)
+                 and ast.unparse(n.targets[0]) == "loco"]
+        self.assertEqual(locos, ["loco = lap_loco()"])
+        self.assertEqual(ast.unparse(self.gui_function("lap_loco").body[-1]),
+                         "return ldb.selected_lap_loco(lap_loco_combo.get_active_id())")
         for node in ast.walk(fn):
             if isinstance(node, ast.Call):
                 func = ast.unparse(node.func)
@@ -527,6 +572,38 @@ class LaunchSafetyTests(unittest.TestCase):
                     self.assertEqual(ast.unparse(node.args[2]), "argv")
                 elif func == "subprocess.Popen":
                     self.assertEqual(ast.unparse(node.args[0]), "ldb.terminal_argv(argv)")
+
+    def test_run_this_route_is_the_start_button_with_the_selected_loco(self) -> None:
+        # The bug: "Run this route" set the selector to 6313 before starting, so a 645 lap ran 6313.
+        fn = self.gui_function("run_selected")
+        calls = [ast.unparse(n.func) for n in ast.walk(fn) if isinstance(n, ast.Call)]
+        self.assertIn("start_lap", calls)
+        self.assertEqual([ast.unparse(n) for n in ast.walk(fn) if isinstance(n, ast.Call)
+                          and ast.unparse(n.func) == "start_lap"], ["start_lap(None)"])
+        self.assertNotIn("lap_loco_combo", ast.unparse(fn))       # it never touches the Loco selector
+        self.assertNotIn("LAP_DEFAULT_LOCO", ast.unparse(fn))
+
+    def test_the_loco_selector_is_set_only_when_the_tab_is_built(self) -> None:
+        # Refreshes, roster reloads and buttons never change the person's choice: the only call that sets the
+        # selector is the one that builds it, outside every nested function (callbacks, refresh, reloads).
+        tree = ast.parse((PI / "link_monitor_gui.py").read_text())
+        setters = ("set_active_id", "set_active", "remove_all", "remove", "append", "insert", "prepend")
+        found = []
+
+        def visit(node, inside):
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, ast.FunctionDef):
+                    visit(child, inside + [child.name])
+                    continue
+                if (isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute)
+                        and ast.unparse(child.func.value) == "lap_loco_combo" and child.func.attr in setters):
+                    found.append((child.func.attr, len(inside)))
+                visit(child, inside)
+        visit(tree, [])
+        self.assertTrue(found)
+        depth = {d for _, d in found}
+        self.assertEqual(len(depth), 1, found)                  # all at the same level: the tab's builder
+        self.assertEqual(sorted(a for a, _ in found), ["append", "set_active", "set_active_id"])
 
     def test_lap_argv_is_fixed(self) -> None:
         argv = ldb.lap_argv("/dev/ttyUSB0", pathlib.Path("/d"), python="python3")

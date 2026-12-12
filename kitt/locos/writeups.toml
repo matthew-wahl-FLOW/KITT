@@ -1,0 +1,144 @@
+# Short write-ups for KITT LINK's Roster: what a railway, a leasing fleet or a locomotive type is,
+# what trains it typically pulled, and where it ran. On the Roster, the road, model, owner and
+# built-as entries of a loco are links; each opens the write-up whose `matches` it contains.
+#
+# key      a short id (unique)
+# title    the heading shown
+# kind     "railway", "lessor" (a leasing fleet) or "locomotive" (a type)
+# matches  words or marks that link a roster entry to this write-up: a roster value links here when
+#          it contains one of them as a whole word, any capitals (for example "BCOL" in
+#          "BCOL (now Canadian National)")
+# status   "draft" until the owner has checked it, then "reviewed". KITT LINK shows a draft with the
+#          marker "Draft: for review".
+# text     the paragraph shown
+# check    what the owner should check before marking it reviewed (shown under a draft)
+#
+# DRAFTS written 2026-12-11 for KITT LINK from general railway knowledge, in our own words (no text
+# copied from any source). Only well-established facts; anything less certain is named in `check`.
+
+[[writeups]]
+key = "bc-rail"
+title = "BC Rail (BCOL)"
+kind = "railway"
+matches = ["BC Rail", "BCOL", "BCR", "British Columbia Railway"]
+status = "draft"
+text = """BC Rail was the railway owned by the Province of British Columbia. It began as the Pacific \
+Great Eastern Railway and later became the British Columbia Railway; its reporting mark was BCOL. Its \
+main line ran from North Vancouver along Howe Sound to Squamish, then inland through Lillooet and the \
+Cariboo to Prince George, with lines further north into the Peace River country and to Fort Nelson. \
+Most of its traffic was freight from the interior: lumber, pulp and paper, wood chips and other forest \
+products, plus coal from the northeast and general freight. It also ran a passenger service between \
+North Vancouver and the interior until the early 2000s. Much of its fleet came from Montreal Locomotive \
+Works (MLW), including M420W cab units and M420B boosters such as KITT's 645 and 688. In 2004 \
+Canadian National took over running the railway under a long-term arrangement with the province."""
+check = """Dates not checked against a source: when the Pacific Great Eastern name changed, when the \
+BC Rail name was adopted, and the year the passenger service ended. The 2004 CN takeover is well \
+known; whether it is described as a lease or a sale of operations should be checked."""
+
+[[writeups]]
+key = "cefx"
+title = "CEFX (CIT Group/Capital Finance leasing fleet)"
+kind = "lessor"
+matches = ["CEFX", "CITX", "CIT Group"]
+status = "draft"
+text = """CEFX is the reporting mark of a locomotive and freight car leasing fleet; the roster source \
+names the owner as CIT Group/Capital Finance. A leasing company owns locomotives and rents them to \
+railways that need more power for a season, a contract or while their own units are repaired. CEFX \
+locomotives therefore work for many different railways across the United States and Canada and pull \
+whatever the lessee runs: unit trains of coal or grain, mixed freight, sometimes intermodal. Many CEFX \
+units, like KITT's 3176, are rebuilt or second-hand locomotives from large railways."""
+check = """Not checked: who owns the CEFX fleet today (CIT's rail leasing business has changed hands \
+since), and whether CITX is a mark of the same fleet."""
+
+[[writeups]]
+key = "emdx"
+title = "EMDX (EMD leasing fleet)"
+kind = "lessor"
+matches = ["EMDX"]
+status = "draft"
+text = """EMDX is the reporting mark of the leasing fleet of Electro-Motive Division (EMD), the \
+diesel locomotive builder that belonged to General Motors for most of its history. EMD kept a \
+fleet of locomotives, many of them second-hand units it had bought back, and leased them to railways \
+short of power, from large railways to small regional lines. An EMDX unit therefore pulls whatever its lessee runs, usually \
+freight. KITT's 6313 is an example: built for the Milwaukee Road, it later worked for the Soo Line and \
+was photographed in 2002-2006 as lease power on the Georgia Southwestern, a short line in Georgia."""
+check = """Not checked: who owns the EMDX fleet today (EMD became Electro-Motive Diesel and is now \
+part of Progress Rail, a Caterpillar company), and how large the fleet was."""
+
+[[writeups]]
+key = "milwaukee-road"
+title = "Milwaukee Road (MILW)"
+kind = "railway"
+matches = ["Milwaukee Road", "MILW"]
+status = "draft"
+text = """The Milwaukee Road was the Chicago, Milwaukee, St. Paul and Pacific Railroad, reporting mark \
+MILW. From Chicago and Milwaukee it served Wisconsin, Minnesota, Iowa and the Dakotas, and in the \
+early 1900s it built its own line to the Pacific Northwest (Seattle and Tacoma), long stretches of \
+which in Montana, Idaho and Washington were electrified. It carried grain, lumber, livestock and \
+general freight, and was known for its fast Hiawatha passenger trains between Chicago and the Twin \
+Cities. After a bankruptcy in the late 1970s it gave up its line to the Pacific Northwest around \
+1980, and in 1985 what was left was taken over by the Soo Line. KITT's 6313 was built for it in 1973 as MILW 29 and later \
+ran as SOO 6313."""
+check = """Dates given as approximate: the abandonment of the Pacific Extension (about 1980) and the \
+Soo Line takeover (1985) should be checked. MILW 29 as 6313's first number comes from the roster \
+source, not from a Milwaukee Road roster."""
+
+[[writeups]]
+key = "sd40-2"
+title = "EMD SD40-2"
+kind = "locomotive"
+matches = ["SD40-2"]
+status = "draft"
+text = """The SD40-2 is a six-axle, 3,000 horsepower diesel-electric road locomotive built by General \
+Motors' Electro-Motive Division from 1972 into the 1980s. It improved on the earlier SD40 with EMD's \
+modular "Dash 2" electrical equipment, and it became one of the most common and \
+dependable freight locomotives in North America: several thousand were built, and most large railways \
+in the United States and Canada had them. SD40-2s pulled heavy freight of every kind: coal and grain \
+unit trains, mixed freight and intermodal. Many later passed to leasing fleets (such as KITT's EMDX \
+6313 and CEFX 3176), regional railways and short lines, and some still work today."""
+check = """Approximate: the number built (often given as close to 4,000 for North America) and the \
+last year of production. Not checked: the exact horsepower rating of every variant."""
+
+[[writeups]]
+key = "m420w"
+title = "MLW M420W"
+kind = "locomotive"
+matches = ["M420W"]
+status = "draft"
+text = """The M420W is a four-axle, 2,000 horsepower diesel-electric road switcher built in the 1970s \
+by Montreal Locomotive Works (MLW) in Montreal, using an ALCO-design engine. The W refers to its wide \
+cab with a full-width nose, the Canadian safety cab design. Canadian National was the largest buyer, \
+and BC Rail bought a fleet for its lines in British Columbia (KITT's 645, built in 1973). M420Ws \
+mostly pulled freight trains, often several units together. After their main careers some were sold \
+to smaller railways, as 645 was."""
+check = """Not checked: the years of production, the number built, which other railways bought them \
+new, and whether any of them regularly worked passenger trains."""
+
+[[writeups]]
+key = "m420b"
+title = "MLW M420B"
+kind = "locomotive"
+matches = ["M420B"]
+status = "draft"
+text = """The M420B is the cabless booster version of the MLW M420W: the same four-axle, 2,000 \
+horsepower diesel-electric unit with no driving cab, so it always runs coupled to a locomotive that \
+has one and is controlled from there. Boosters added power to freight trains at lower cost than more \
+cab units. BC Rail used M420Bs (KITT's 688, built in 1975) behind its M420W and other MLW cab units on \
+freight trains in British Columbia."""
+check = """Not checked: whether BC Rail was the only buyer of the M420B, and how many were built."""
+
+[[writeups]]
+key = "canadian-national"
+title = "Canadian National (CN)"
+kind = "railway"
+matches = ["Canadian National", "CN"]
+status = "draft"
+text = """Canadian National is Canada's largest railway. It was formed by the federal government \
+between 1918 and the early 1920s from several railways that were in financial trouble, and it was a \
+Crown corporation until it was privatized in 1995. Its network runs from the Atlantic to the Pacific \
+and, through railways it bought in the United States, south to the Gulf of Mexico. It carries every \
+kind of freight: containers and trailers, grain, coal, potash, forest products, chemicals, cars and \
+general freight. Its passenger trains passed to VIA Rail in 1978. In 2004 CN took over the running of \
+BC Rail, which is why the roster lists BC Rail locomotives as "now Canadian National"."""
+check = """Approximate: the years CN was formed (1918-1923). Not checked: whether 645 and 688 \
+themselves ever ran for CN; the roster source says they went to other owners."""

@@ -84,16 +84,36 @@ class RosterTests(unittest.TestCase):
         self.assertEqual(roster[3176].model, "EMD SD40-2")
         self.assertEqual(roster[645].model, "MLW M420W")
         self.assertEqual(roster[688].model, "MLW M420B")
-        self.assertEqual(roster[6313].model, "")                       # not known yet
+        self.assertEqual(roster[6313].model, "EMD SD40-2")
         self.assertEqual(roster[6313].mute, 8)
         self.assertFalse((REPO / "kitt" / "locos" / "sd40-2.svg").exists())   # 6303 is dropped
+
+    def test_6313_facts(self) -> None:
+        """From https://www.rrpicturearchives.net/locomotives/emdx-6313/45012 (cited as its source)."""
+        entry = self.roster()[6313]
+        h = entry.history
+        self.assertEqual((entry.model, entry.road, entry.type), ("EMD SD40-2", "EMDX", "beer"))
+        self.assertEqual(h.marks, "EMDX 6313")
+        self.assertEqual(h.owner, "EMDX (EMD leasing fleet)")
+        self.assertEqual(h.serial, "72643-4 (order 72643)")
+        self.assertEqual(h.built, "7/1973")
+        self.assertEqual(h.built_as, "MILW 29 (Milwaukee Road)")
+        self.assertEqual(h.other_numbers, ("SOO 6313", "GSWR 6313", "GSWR 4000", "BAYL 4000", "GSWR 3309",
+                                           "GSCX 3309", "AGR 3309"))
+        self.assertIn("Georgia Southwestern at Smithville, GA", h.notes)
+        self.assertIn("2002-2006", h.notes)
+        self.assertEqual(h.source, "https://www.rrpicturearchives.net/locomotives/emdx-6313/45012")
+        for word in ("Tsunami2", "F0 lights", "F1 bell", "F2 horn", "F8 mute"):
+            self.assertIn(word, h.decoder)
+        self.assertEqual(entry.mute, 8)
+        self.assertEqual(entry.picture.name, "sd40-2-emdx-6313.svg")
+        self.assertIn("not confirmed", entry.picture_note.lower())   # the model's livery is not confirmed
 
     def test_every_picture_exists_and_is_an_svg(self) -> None:
         import xml.etree.ElementTree as ET
 
         roster = self.roster()
-        self.assertIsNone(roster[6313].picture)                       # model unknown: no picture
-        for ident in (3176, 645, 688):
+        for ident in (6313, 3176, 645, 688):
             picture = roster[ident].picture
             self.assertTrue(picture.exists(), picture)
             root = ET.parse(picture).getroot()
@@ -111,7 +131,25 @@ class RosterTests(unittest.TestCase):
         self.assertEqual(llo.priority(llo.RosterLoco(5)), llo.NO_TYPE_PRIORITY)
         self.assertEqual(llo.priority(None), llo.NO_TYPE_PRIORITY)
         self.assertGreater(llo.NO_TYPE_PRIORITY, max(llo.TYPES.values()))
-        self.assertIn("lowest", llo.type_text(llo.RosterLoco(5)))
+        self.assertEqual(llo.type_text(llo.RosterLoco(5)), "NO TYPE · priority none (last)")
+        self.assertEqual(llo.row_priority(roster[645]), 2)
+        self.assertIsNone(llo.row_priority(llo.RosterLoco(5)))
+
+    def test_type_display_names_in_capitals(self) -> None:
+        self.assertEqual(llo.TYPE_NAMES, {"beer": "PRECIOUS CARGO", "freight": "FREIGHT", "passenger": "PASSENGER",
+                                          "": "NO TYPE"})
+        self.assertEqual(set(llo.TYPES), {"beer", "freight", "passenger"})        # the key stays "beer"
+        self.assertEqual(llo.type_name("beer"), "PRECIOUS CARGO")
+        self.assertEqual(llo.type_name(None), "NO TYPE")
+        for name in llo.TYPE_NAMES.values():
+            self.assertEqual(name, name.upper())
+        self.assertEqual(llo.type_text(self.roster()[3176]), "PRECIOUS CARGO · priority 1 (highest)")
+
+    def test_priority_text_and_key(self) -> None:
+        self.assertEqual([llo.priority_text(p) for p in llo.PRIORITIES], ["1 (highest)", "2", "3 (lowest)"])
+        self.assertEqual(llo.priority_text(None), "none (last)")
+        self.assertEqual(llo.priority_text(llo.NO_TYPE_PRIORITY), "none (last)")
+        self.assertEqual(llo.PRIORITY_KEY, "Priority: 1 is highest")
 
     def test_a_bad_type_is_a_problem(self) -> None:
         path = self.dir / "roster.toml"
@@ -127,13 +165,22 @@ class RosterTests(unittest.TestCase):
         self.assertIn("Built as: BCOL 688", lines)
         self.assertIn("Later numbers: DLMX 1", lines)
         self.assertIn("Notes: Wrecked at Squamish, BC, 1/30/94, to DLMX.", lines)
-        self.assertTrue(any(line.startswith("Source: ") and "rrpicturearchives.net" in line for line in lines))
+        self.assertIn("Marks: BCOL 688", lines)
+        self.assertIn("Train type: FREIGHT", lines)
+        self.assertIn("Priority: 2, from its type FREIGHT", lines)
+        # The source (a web address) only in admin mode, everywhere.
+        self.assertFalse(any(line.startswith("Source: ") or "http" in line for line in lines))
+        admin = llo.history_lines(roster[688], admin=True)
+        self.assertTrue(any(line.startswith("Source: ") and "rrpicturearchives.net" in line for line in admin))
         self.assertIn("Later numbers: CEFX 7124, CITX 3176", llo.history_lines(roster[3176]))
         self.assertIn("Owner: BCOL (now Canadian National)", llo.history_lines(roster[645]))
         text = "\n".join(llo.history_lines(roster[6313]))
-        self.assertIn("Model: not known yet", text)
-        self.assertIn("history not known yet", text)
+        self.assertIn("Model: EMD SD40-2", text)
+        self.assertIn("Built as: MILW 29 (Milwaukee Road)", text)
         self.assertIn("Tsunami2", text)
+        self.assertIn("Picture: ", text)
+        self.assertNotIn("emdx-6313/45012", text)
+        self.assertIn("emdx-6313/45012", "\n".join(llo.history_lines(roster[6313], admin=True)))
         self.assertIn("History: not known yet.", llo.history_lines(llo.RosterLoco(5)))
         self.assertIn("not known", llo.history_lines(None)[0])
 
@@ -245,6 +292,21 @@ class PathTests(unittest.TestCase):
         self.assertEqual(list(found), ["A"])                  # leaving by the north end
         both = llo.paths(self.layout, llo.Location("west_curve", "RFID tag"))
         self.assertEqual(sorted(both), ["A", "B"])
+
+    def test_next_block_only_when_nothing_is_guessed(self) -> None:
+        """The plan's "next block ahead" (owner, 2026-12-11; never guess where trains are)."""
+        going = llo.Location("west_curve", "RFID tag", heading_from="south_main")
+        self.assertEqual(llo.next_block(self.layout, going), "north_main")       # T1 reported closed
+        self.assertIsNone(llo.next_block(self.layout, llo.Location("west_curve", "RFID tag")))   # direction?
+        assumed = llo.Location("west_curve", "assumed: the only active loco", heading_from="south_main")
+        self.assertIsNone(llo.next_block(self.layout, assumed))                  # place not known for sure
+        self.layout.update("csb1", "rx", "<Q 103>", 2.0)                          # north main occupied
+        self.assertIsNone(llo.next_block(self.layout, going))                     # drawn as occupied instead
+        self.layout.update("csb1", "rx", "<q 103>", 3.0)
+        self.layout.turnouts["T1"] = None                                         # unknown points
+        self.assertIsNone(llo.next_block(self.layout, going))
+        self.layout.turnouts["T1"] = lay.ASSUMED_CLOSED                           # assumed, not reported
+        self.assertIsNone(llo.next_block(self.layout, going))
 
 
 class LocateAndFocusTests(unittest.TestCase):
