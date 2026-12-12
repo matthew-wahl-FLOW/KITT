@@ -178,4 +178,8 @@ wiring file follows once the owner approves.
    and 3 holes per turnout.
 3. **Light order.** Top to bottom green, yellow, red (railway) is drawn. Is that right?
 4. **Meanings.** Approve section 2.
-5. **Driver boards.** Four PCA9685 boards: does KITT have any, and which board?
+5. **Lights during a Mega reset.** Proposed: every head goes dark (dark = stop). Alternative (suggested by Pi
+   Temperature Lights): every head shows red when nothing drives it. That needs the red LEDs wired the other way
+   (sinking, anode to +5 V) while yellow and green stay sourcing, so each signal needs both a +5 V and a ground
+   common (11 wires, a 2x6 plug). Wiring every LED to sink would light green and yellow too, so it is not an option.
+6. **Driver boards.** Four PCA9685 boards: does KITT have any, and which board?
