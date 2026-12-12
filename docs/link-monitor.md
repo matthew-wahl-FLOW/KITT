@@ -1104,10 +1104,13 @@ keeps its log (`journalctl --user -u kitt-mega-feed`).
 - Restarts it only if it fails (crashes), 5 s later, and gives up after 5 failures in 2 minutes. A
   `systemctl --user stop` is never undone by a restart.
 - Never starts a second one: if a `mega_feed` started by hand already serves the lamp socket, the service's
-  copy exits with status 3 (`mega_feed.EXIT_ALREADY_RUNNING`) and is not restarted.
+  copy exits with status 3 (`mega_feed.EXIT_ALREADY_RUNNING`) and is not restarted. Any other problem
+  with the lamp socket does not stop it: it keeps reading the sensors, without the lamp, and KITT LINK
+  shows *lamp socket not served*.
 - During a lap, a restart is a gap and not a fight: the Mega's 3 s watchdog flashes red, the new
-  `mega_feed` opens the port (which can reset the Mega), and the lap's lamp reconnects on its next
-  1-second heartbeat as the one lamp client. Still, restart it between laps, not during one.
+  `mega_feed` opens the port (which can reset the Mega) and holds the lap's letters until the Mega's
+  `READY` line, and the lap's lamp reconnects on its next 1-second heartbeat as the one lamp client.
+  Still, restart it between laps, not during one.
 
 **Owner: enable it** (once; the Mega must be on `/dev/ttyACM0`). Install from the checkout KITT LINK's
 menu entry runs, `run-main`, once it has this change; the unit remembers that path:
