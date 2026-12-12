@@ -1,0 +1,635 @@
+"""KITT's device inventory: every sensor, servo, light, controller and board, its stage, and its pins.
+
+Data: ``hardware/wiring/inventory.toml`` (design: docs/inventory.md). It is KITT's pin ASSIGNMENT table
+(docs/sensor-pins.md) and sits beside Cirkitt Designer's model: ``device`` names a device in
+``hardware/wiring/kitt-system.toml``, ``place`` a Cirkitt ``[[place]]``, ``part`` a parts-library file.
+
+    python3 -m services.pi_services.kitt_inventory            # the whole report
+    python3 -m services.pi_services.kitt_inventory --pins     # the Mega pin map only
+
+The report gives the count per stage, a table of every device, the Mega 2560 pin map, the checks
+(duplicate pins, a pin that cannot do the job, reserved pins, pins that disagree with the sketch) and
+the capacity answer: does everything planned fit on one Mega. Exit status 1 when a check fails.
+
+Text only: no GUI toolkit, no device, no serial port. Python 3.11 compatible. Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import pathlib
+import re
+import sys
+import tomllib
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Set, Tuple
+
+from services.pi_services import link_system as ls
+
+DEFAULT_INVENTORY = ls.REPO / "hardware" / "wiring" / "inventory.toml"
+
+# ---- stages -------------------------------------------------------------------------------------
+
+STAGES = ("planned", "acquired", "installed", "tested", "confirmed")
+STAGE_LABELS = {
+    "planned": "planned",
+    "acquired": "acquired",
+    "installed": "installed / built, not tested",
+    "tested": "tested, not confirmed working",
+    "confirmed": "confirmed working",
+}
+# The Cirkitt Designer panel where a device at this stage is worked on (docs/cirkitt-designer.md).
+STAGE_PANEL = {"planned": "Design", "acquired": "Design", "installed": "Build", "tested": "Test",
+               "confirmed": "LIVE"}
+NEEDS_EVIDENCE = ("tested", "confirmed")
+
+KINDS = ("sensor", "light", "servo", "actuator", "controller", "board", "power")
+BOARDS = ("mega", "csb1", "maestro", "pi", "none", "?")
+ROLES = ("digital-in", "digital-out", "pwm", "analog-in", "serial-rx", "serial-tx", "i2c-sda", "i2c-scl",
+         "spi-miso", "spi-mosi", "spi-sck", "spi-ss", "interrupt", "servo", "vpin")
+ASSIGNED = ("firmware", "proposed")
+NEED_KEYS = ("digital", "analog", "pwm", "uart_rx", "interrupt", "servo")
+
+# ---- Arduino Mega 2560 facts (docs.arduino.cc/hardware/mega-2560, ATmega2560 datasheet) ---------
+
+MEGA_PINS: Tuple[str, ...] = tuple(f"D{n}" for n in range(54)) + tuple(f"A{n}" for n in range(16))
+MEGA_PWM = frozenset(f"D{n}" for n in (*range(2, 14), 44, 45, 46))
+MEGA_INT = frozenset(f"D{n}" for n in (2, 3, 18, 19, 20, 21))
+MEGA_UARTS = {0: ("D0", "D1"), 1: ("D19", "D18"), 2: ("D17", "D16"), 3: ("D15", "D14")}  # (RX, TX)
+MEGA_I2C = {"i2c-sda": "D20", "i2c-scl": "D21"}
+MEGA_SPI = {"spi-miso": "D50", "spi-mosi": "D51", "spi-sck": "D52", "spi-ss": "D53"}
+MEGA_LED = "D13"
+MEGA_USB_MA = 500        # the board's resettable polyfuse on USB power
+MAESTRO_CHANNELS = 12    # Pololu Mini Maestro 12
+
+ERROR, CONFLICT, WARN, NOTE = "ERROR", "CONFLICT", "WARN", "NOTE"
+
+
+class InventoryError(ValueError):
+    """inventory.toml cannot be read or does not make sense."""
+
+
+@dataclass(frozen=True)
+class PinUse:
+    item: str
+    board: str
+    pin: str
+    role: str
+    assigned: str
+    firmware: str = ""
+    pullup: bool = False
+    label: str = ""
+
+
+@dataclass(frozen=True)
+class Item:
+    id: str
+    title: str
+    kind: str
+    stage: str
+    board: str = "?"
+    qty: Optional[int] = 1          # None when the count is not known ("?")
+    device: str = ""
+    place: str = ""
+    part: str = ""
+    stage_date: str = ""
+    evidence: str = ""
+    pins: Tuple[PinUse, ...] = ()
+    needs: Tuple[Tuple[str, int], ...] = ()
+    draw_ma: Optional[float] = None
+    notes: Tuple[str, ...] = ()
+
+    @property
+    def unsure(self) -> bool:
+        return any(note.startswith("?") for note in self.notes)
+
+
+@dataclass
+class Inventory:
+    items: List[Item]
+    sketch: str = ""
+
+    def item(self, ident: str) -> Optional[Item]:
+        return next((i for i in self.items if i.id == ident), None)
+
+
+@dataclass(frozen=True)
+class Finding:
+    level: str
+    text: str
+
+
+# ---- parsing ------------------------------------------------------------------------------------
+
+def _text(raw: dict, key: str, where: str, default: Optional[str] = None) -> str:
+    value = raw.get(key, default)
+    if not isinstance(value, str) or (default is None and not value):
+        raise InventoryError(f"{where}: {key} must be a non-empty string")
+    return value
+
+
+def _choice(raw: dict, key: str, where: str, allowed: Sequence[str], default: Optional[str] = None) -> str:
+    value = _text(raw, key, where, default)
+    if value not in allowed:
+        raise InventoryError(f"{where}: {key} {value!r} is not one of {', '.join(allowed)}")
+    return value
+
+
+def _pin(raw: dict, item: str, where: str) -> PinUse:
+    if not isinstance(raw, dict):
+        raise InventoryError(f"{where}: each pin is a table")
+    board = _choice(raw, "board", where, ("mega", "csb1", "maestro", "pi"))
+    pin = _text(raw, "pin", where)
+    if board == "mega" and pin not in MEGA_PINS:
+        raise InventoryError(f"{where}: {pin!r} is not a Mega 2560 pin (D0-D53, A0-A15)")
+    assigned = _choice(raw, "assigned", where, ASSIGNED)
+    firmware = _text(raw, "firmware", where, "")
+    if assigned == "firmware" and not firmware:
+        raise InventoryError(f"{where}: a pin assigned by firmware names its constant in `firmware`")
+    return PinUse(item=item, board=board, pin=pin, role=_choice(raw, "role", where, ROLES), assigned=assigned,
+                  firmware=firmware, pullup=bool(raw.get("pullup", False)), label=_text(raw, "label", where, ""))
+
+
+def _date(raw: dict, where: str) -> str:
+    value = raw.get("stage_date", "")
+    if isinstance(value, datetime.date):
+        return value.isoformat()
+    if not isinstance(value, str):
+        raise InventoryError(f"{where}: stage_date must be a date, YYYY-MM-DD")
+    if value:
+        try:
+            datetime.date.fromisoformat(value)
+        except ValueError as exc:
+            raise InventoryError(f"{where}: stage_date {value!r} is not YYYY-MM-DD") from exc
+    return value
+
+
+def _item(raw: dict, where: str) -> Item:
+    if not isinstance(raw, dict):
+        raise InventoryError(f"{where}: each item is a table")
+    ident = _text(raw, "id", where)
+    where = f"{where} ({ident})"
+    qty_raw = raw.get("qty", 1)
+    if qty_raw == "?":
+        qty: Optional[int] = None
+    elif isinstance(qty_raw, int) and not isinstance(qty_raw, bool) and qty_raw >= 1:
+        qty = qty_raw
+    else:
+        raise InventoryError(f"{where}: qty must be a whole number of at least 1, or \"?\"")
+    needs_raw = raw.get("needs", {})
+    if not isinstance(needs_raw, dict):
+        raise InventoryError(f"{where}: needs must be a table")
+    needs = []
+    for key, count in needs_raw.items():
+        if key not in NEED_KEYS:
+            raise InventoryError(f"{where}: needs.{key} is not one of {', '.join(NEED_KEYS)}")
+        if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+            raise InventoryError(f"{where}: needs.{key} must be a whole number of at least 1")
+        needs.append((key, count))
+    pins = tuple(_pin(p, ident, f"{where} pins[{n}]") for n, p in enumerate(raw.get("pins", ())))
+    notes = raw.get("notes", ())
+    if isinstance(notes, str) or not all(isinstance(n, str) for n in notes):
+        raise InventoryError(f"{where}: notes must be a list of strings")
+    draw = raw.get("draw_ma")
+    if draw is not None and (not isinstance(draw, (int, float)) or isinstance(draw, bool) or draw <= 0):
+        raise InventoryError(f"{where}: draw_ma must be a number above 0")
+    return Item(id=ident, title=_text(raw, "title", where), kind=_choice(raw, "kind", where, KINDS),
+                stage=_choice(raw, "stage", where, STAGES), board=_choice(raw, "board", where, BOARDS, "?"),
+                qty=qty, device=_text(raw, "device", where, ""), place=_text(raw, "place", where, ""),
+                part=_text(raw, "part", where, ""), stage_date=_date(raw, where),
+                evidence=_text(raw, "evidence", where, ""), pins=pins, needs=tuple(needs),
+                draw_ma=None if draw is None else float(draw), notes=tuple(notes))
+
+
+def parse(data: dict) -> Inventory:
+    if data.get("schema_version") != 1:
+        raise InventoryError("schema_version must be 1")
+    items: List[Item] = []
+    seen: Set[str] = set()
+    for n, raw in enumerate(data.get("items", ())):
+        item = _item(raw, f"items[{n}]")
+        if item.id in seen:
+            raise InventoryError(f"items[{n}]: id {item.id!r} is used twice")
+        seen.add(item.id)
+        items.append(item)
+    sketch = data.get("sketch", "")
+    if not isinstance(sketch, str):
+        raise InventoryError("sketch must be a repository path")
+    return Inventory(items=items, sketch=sketch)
+
+
+def load(path=DEFAULT_INVENTORY) -> Inventory:
+    try:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise InventoryError(f"cannot read {path}: {exc}") from exc
+    return parse(data)
+
+
+# ---- the sketch ---------------------------------------------------------------------------------
+
+def firmware_pin(sketch_text: str, constant: str) -> Optional[str]:
+    """The Mega pin a sketch gives `constant` ("kRedPin", or "detectors:B1" for a detector row)."""
+    if constant.startswith("detectors:"):
+        match = re.search(r'\{\s*"' + re.escape(constant.split(":", 1)[1]) + r'"\s*,\s*(\d+)', sketch_text)
+    else:
+        match = re.search(r"\b" + re.escape(constant) + r"\s*=\s*(\d+)\s*;", sketch_text)
+    return f"D{match.group(1)}" if match else None
+
+
+def ready_pins(sketch_text: str) -> List[str]:
+    """The pins a sketch's READY line names ("READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31")."""
+    match = re.search(r'"READY\s+\S+\s+\S+\s*([^"]*)"', sketch_text)
+    if not match:
+        return []
+    return [f"D{n}" for n in re.findall(r"(?<![A-Za-z\d])(\d+)", match.group(1))]
+
+
+# ---- checks -------------------------------------------------------------------------------------
+
+def mega_uses(inv: Inventory) -> List[PinUse]:
+    return [p for item in inv.items for p in item.pins if p.board == "mega"]
+
+
+def _role_problem(use: PinUse) -> Optional[str]:
+    pin, role = use.pin, use.role
+    if role == "pwm" and pin not in MEGA_PWM:
+        return "has no PWM (PWM: D2-D13, D44-D46)"
+    if role == "analog-in" and not pin.startswith("A"):
+        return "is not an analog input (A0-A15)"
+    if role == "interrupt" and pin not in MEGA_INT:
+        return "has no external interrupt (D2, D3, D18-D21)"
+    if role == "serial-rx" and pin not in [rx for rx, _ in MEGA_UARTS.values()]:
+        return "is not a hardware UART RX pin (D19, D17, D15)"
+    if role == "serial-tx" and pin not in [tx for _, tx in MEGA_UARTS.values()]:
+        return "is not a hardware UART TX pin (D18, D16, D14)"
+    if role in MEGA_I2C and pin != MEGA_I2C[role]:
+        return f"is not {role.upper()} (SDA D20, SCL D21)"
+    if role in MEGA_SPI and pin != MEGA_SPI[role]:
+        return f"is not {role.upper()} (D50-D53)"
+    if role in ("servo", "vpin"):
+        return f"is a Mega pin, but {role} is for the Maestro or the CSB1"
+    return None
+
+
+def _uart_of(pin: str) -> Optional[int]:
+    for n, (rx, tx) in MEGA_UARTS.items():
+        if pin in (rx, tx):
+            return n
+    return None
+
+
+def claimed_pins(inv: Inventory) -> Dict[str, str]:
+    """Mega pins taken by a bus a device uses, though no device is wired to them: why each is taken."""
+    uses = mega_uses(inv)
+    claimed: Dict[str, str] = {"D0": "USB serial RX0 to the Pi", "D1": "USB serial TX0 to the Pi"}
+    for use in uses:
+        if use.role in ("serial-rx", "serial-tx"):
+            n = _uart_of(use.pin)
+            if n:
+                for pin in MEGA_UARTS[n]:
+                    claimed.setdefault(pin, f"Serial{n} (in use by {use.item})")
+        if use.role in MEGA_I2C:
+            for pin in MEGA_I2C.values():
+                claimed.setdefault(pin, f"I2C bus (in use by {use.item})")
+        if use.role in MEGA_SPI:
+            for pin in MEGA_SPI.values():
+                claimed.setdefault(pin, f"SPI bus (in use by {use.item})")
+    return claimed
+
+
+def check(inv: Inventory, system: Optional[ls.System] = None, sketch_text: Optional[str] = None) -> List[Finding]:
+    out: List[Finding] = []
+    for item in inv.items:
+        if item.stage in NEEDS_EVIDENCE and not item.evidence:
+            out.append(Finding(ERROR, f"{item.id}: stage {item.stage} needs evidence (who or what showed it)"))
+        if item.stage != "planned" and not item.stage_date:
+            out.append(Finding(WARN, f"{item.id}: stage {item.stage} has no stage_date"))
+        if item.stage == "confirmed" and any(p.assigned == "proposed" for p in item.pins):
+            out.append(Finding(WARN, f"{item.id}: confirmed working, but a pin is only proposed"))
+        if system is not None and item.device and item.device not in system.devices:
+            out.append(Finding(ERROR, f"{item.id}: device {item.device!r} is not in kitt-system.toml"))
+        for use in item.pins:
+            if use.board != item.board and item.board != "?":
+                out.append(Finding(WARN, f"{item.id}: pin {use.pin} is on {use.board}, the item says {item.board}"))
+
+    uses = mega_uses(inv)
+    by_pin: Dict[str, List[PinUse]] = {}
+    for use in uses:
+        by_pin.setdefault(use.pin, []).append(use)
+        problem = _role_problem(use)
+        if problem:
+            out.append(Finding(CONFLICT, f"{use.item}: {use.pin} {problem}, but it is used as {use.role}"))
+        if use.pin in ("D0", "D1"):
+            out.append(Finding(CONFLICT, f"{use.item}: {use.pin} is the USB serial line to the Pi"))
+        if use.pin == MEGA_LED:
+            out.append(Finding(WARN, f"{use.item}: D13 also drives the on-board LED"))
+    for pin, users in by_pin.items():
+        shared_bus = all(u.role in MEGA_I2C for u in users) and len({u.role for u in users}) == 1
+        if len(users) > 1 and not shared_bus:
+            names = ", ".join(f"{u.item} ({u.role})" for u in users)
+            out.append(Finding(CONFLICT, f"{pin} is used twice: {names}"))
+    claimed = claimed_pins(inv)
+    for use in uses:
+        why = claimed.get(use.pin)
+        if why and use.pin not in ("D0", "D1"):
+            fits = (use.role in ("serial-rx", "serial-tx") and _uart_of(use.pin) is not None) or \
+                   use.role in MEGA_I2C or use.role in MEGA_SPI
+            if not fits:
+                out.append(Finding(CONFLICT, f"{use.item}: {use.pin} is taken by {why}, but used as {use.role}"))
+
+    servos = sum(1 for item in inv.items for p in item.pins if p.board == "maestro") + \
+        sum(count for item in inv.items for key, count in item.needs if key == "servo")
+    if servos > MAESTRO_CHANNELS:
+        out.append(Finding(CONFLICT, f"{servos} servos planned, the Mini Maestro 12 has {MAESTRO_CHANNELS} channels"))
+
+    fw = [u for u in uses if u.assigned == "firmware"]
+    if sketch_text is None:
+        if fw:
+            out.append(Finding(NOTE, f"sketch {inv.sketch or '(none named)'} is not in this checkout: "
+                                     f"{len(fw)} firmware pins not checked against it"))
+    else:
+        for use in fw:
+            actual = firmware_pin(sketch_text, use.firmware)
+            if actual is None:
+                out.append(Finding(ERROR, f"{use.item}: {use.firmware} is not in the sketch"))
+            elif actual != use.pin:
+                out.append(Finding(CONFLICT, f"{use.item}: inventory says {use.pin}, the sketch's "
+                                             f"{use.firmware} is {actual}"))
+        listed = {u.pin for u in fw}
+        for pin in ready_pins(sketch_text):
+            if pin not in listed:
+                out.append(Finding(WARN, f"the sketch's READY line names {pin}, which no firmware pin here lists"))
+    return out
+
+
+# ---- capacity -----------------------------------------------------------------------------------
+
+@dataclass
+class Capacity:
+    free: Dict[str, List[str]] = field(default_factory=dict)     # kind -> free pins of that kind
+    asked: Dict[str, Dict[str, int]] = field(default_factory=dict)  # scenario -> need -> count
+    short: Dict[str, Dict[str, int]] = field(default_factory=dict)  # scenario -> need -> count that does not fit
+    uncounted: List[Item] = field(default_factory=list)
+    used: int = 0
+    claimed: int = 0
+    servos: int = 0
+    shield_ports: int = 0
+
+
+def free_pins(inv: Inventory) -> List[str]:
+    taken = {u.pin for u in mega_uses(inv)} | set(claimed_pins(inv))
+    return [p for p in MEGA_PINS if p not in taken]
+
+
+def _allocate(free: List[str], needs: Dict[str, int]) -> Dict[str, int]:
+    """Give each need pins from `free`, scarcest kind first; return what does not fit."""
+    pool = list(free)
+    short: Dict[str, int] = {}
+
+    def take(count: int, ok) -> int:
+        got = 0
+        for pin in [p for p in pool if ok(p)]:
+            if got == count:
+                break
+            pool.remove(pin)
+            got += 1
+        return count - got
+
+    plain = lambda p: p not in MEGA_PWM and p not in MEGA_INT and not p.startswith("A") and p != MEGA_LED
+    order = [
+        ("uart_rx", lambda p: p in [rx for rx, _ in MEGA_UARTS.values()] and _uart_of(p) and
+         MEGA_UARTS[_uart_of(p)][1] in pool),
+        ("interrupt", lambda p: p in MEGA_INT),
+        ("analog", lambda p: p.startswith("A")),
+        ("pwm", lambda p: p in MEGA_PWM),
+    ]
+    for key, ok in order:
+        count = needs.get(key, 0)
+        if key == "uart_rx" and count:
+            missing = 0
+            for _ in range(count):
+                cand = [p for p in pool if ok(p)]
+                if not cand:
+                    missing += 1
+                    continue
+                pool.remove(cand[0])
+                pool.remove(MEGA_UARTS[_uart_of(cand[0])][1])   # the TX of that UART goes with it
+            if missing:
+                short[key] = missing
+        elif count:
+            left = take(count, ok)
+            if left:
+                short[key] = left
+    if needs.get("digital"):
+        left = take(needs["digital"], plain)
+        left = take(left, lambda p: True) if left else 0
+        if left:
+            short["digital"] = left
+    return short
+
+
+def capacity(inv: Inventory) -> Capacity:
+    cap = Capacity()
+    free = free_pins(inv)
+    cap.used = len({u.pin for u in mega_uses(inv)})
+    cap.claimed = len(set(claimed_pins(inv)) - {u.pin for u in mega_uses(inv)})
+    cap.free = {
+        "all": free,
+        "uart_rx": [rx for n, (rx, tx) in MEGA_UARTS.items() if n and rx in free and tx in free],
+        "analog": [p for p in free if p.startswith("A")],
+        "pwm": [p for p in free if p in MEGA_PWM],
+        "interrupt": [p for p in free if p in MEGA_INT],
+    }
+    sensors: Dict[str, int] = {}
+    everything: Dict[str, int] = {}
+    for item in inv.items:
+        if item.qty is None and item.board in ("mega", "?") and not item.pins and not item.needs:
+            if item.kind in ("sensor", "light"):
+                cap.uncounted.append(item)
+        for key, count in item.needs:
+            if key == "servo":
+                continue
+            if item.board == "mega":
+                sensors[key] = sensors.get(key, 0) + count
+            if item.board in ("mega", "?"):
+                everything[key] = everything.get(key, 0) + count
+    cap.asked = {"sensors and lights": sensors, "plus actuators": everything}
+    cap.short = {name: _allocate(free, needs) for name, needs in cap.asked.items()}
+    cap.servos = sum(1 for item in inv.items for p in item.pins if p.board == "maestro") + \
+        sum(count for item in inv.items for key, count in item.needs if key == "servo")
+    gvs_roles = ("digital-in", "digital-out", "pwm", "analog-in", "interrupt")
+    cap.shield_ports = sum(1 for u in mega_uses(inv) if u.role in gvs_roles) + \
+        sum(count for item in inv.items if item.board == "mega"
+            for key, count in item.needs if key in ("digital", "analog", "pwm", "interrupt"))
+    return cap
+
+
+# ---- report -------------------------------------------------------------------------------------
+
+def _units(items: Sequence[Item]) -> str:
+    known = sum(i.qty for i in items if i.qty is not None)
+    unknown = sum(1 for i in items if i.qty is None)
+    return f"{known}" + (f" + {unknown} group(s) of unknown size" if unknown else "")
+
+
+def stage_counts(inv: Inventory) -> List[Tuple[str, int, str]]:
+    return [(stage, sum(1 for i in inv.items if i.stage == stage),
+             _units([i for i in inv.items if i.stage == stage])) for stage in STAGES]
+
+
+def _pins_text(item: Item) -> str:
+    parts = []
+    for p in item.pins:
+        mark = "" if p.assigned == "firmware" else "*"
+        parts.append(f"{p.pin}{mark}" if p.board in ("mega", "maestro") else f"{p.board}:{p.pin}")
+    for key, count in item.needs:
+        parts.append(f"needs {count} {key}")
+    return " ".join(parts) or "-"
+
+
+def pin_map_rows(inv: Inventory) -> List[Tuple[str, str, str]]:
+    """(pin, what the pin can do, what uses it) for every Mega pin."""
+    users: Dict[str, List[str]] = {}
+    for use in mega_uses(inv):
+        what = f"{use.item}{' ' + use.label if use.label else ''} ({use.role}"
+        what += ", fw " + use.firmware if use.assigned == "firmware" else ", proposed"
+        users.setdefault(use.pin, []).append(what + ")")
+    claimed = claimed_pins(inv)
+    rows = []
+    for pin in MEGA_PINS:
+        caps = []
+        if pin in MEGA_PWM:
+            caps.append("PWM")
+        if pin in MEGA_INT:
+            caps.append("INT")
+        n = _uart_of(pin)
+        if n is not None:
+            caps.append(f"{'RX' if MEGA_UARTS[n][0] == pin else 'TX'}{n}")
+        caps += [r.split("-")[1].upper() for r, p in {**MEGA_I2C, **MEGA_SPI}.items() if p == pin]
+        if pin.startswith("A"):
+            caps.append(f"analog (D{54 + int(pin[1:])})")
+        if pin == MEGA_LED:
+            caps.append("LED")
+        use = "; ".join(users.get(pin, [])) or (f"taken: {claimed[pin]}" if pin in claimed else "free")
+        rows.append((pin, " ".join(caps), use))
+    return rows
+
+
+def verdict(cap: Capacity) -> List[str]:
+    lines = []
+    short = cap.short["sensors and lights"]
+    pins_short = {k: n for k, n in short.items() if k != "uart_rx"}
+    if not pins_short:
+        lines.append("Pins: YES. Every planned sensor and light that has a count fits on ONE Mega, "
+                     f"with {len(cap.free['all'])} pins still free.")
+    else:
+        lines.append("Pins: NO. Short of " + ", ".join(f"{n} {k}" for k, n in pins_short.items()) + ".")
+    if "uart_rx" in short:
+        lines.append(f"RFID: NO. {short['uart_rx']} reader(s) do not fit. A reader needs a hardware UART and the "
+                     "Mega has 3 spare (Serial1-3), so one Mega reads at most 3 readers.")
+    else:
+        lines.append("RFID: YES. Every planned reader has a hardware UART.")
+    more = {k: n for k, n in cap.short["plus actuators"].items() if k != "uart_rx"}
+    lines.append("If the actuators (lift, elevator, fridge relays) also go on the Mega: " +
+                 ("their pins fit too." if not more else "short of " + ", ".join(f"{n} {k}" for k, n in more.items()) + "."))
+    if cap.uncounted:
+        lines.append("Not counted, no number yet: " + "; ".join(i.title for i in cap.uncounted) + ".")
+    return lines
+
+
+OPTIONS = [
+    "RFID readers 4-8, keeping one Mega: an I2C-to-UART bridge (for example NXP SC16IS752, two UARTs per "
+    "chip, several addresses) on D20/D21, shared with the PCA9685s. Uses no more Mega pins. Check the "
+    "chip's datasheet and a library before buying.",
+    "A second Mega on the Pi's USB: 3 more UARTs and 70 more pins. Simple, but against the current rule.",
+    "Readers straight to the Pi with USB-serial adapters (one per reader): no Mega pins; the Pi's ports and "
+    "cable length set the limit.",
+    "RS-485 nodes (one small board per reader cluster, one bus back to the Mega's spare UART): for a large "
+    "layout with long runs. More to build.",
+    "Servos on the Mini Maestro 12: turnouts and the fridge servo use Maestro channels, not Mega pins.",
+    "ESP32 nodes for the lift, fridge and elevator (firmware/README.md): moves their pins off the Mega, but "
+    "the owner's rule keeps sensors on the Mega for now.",
+]
+
+
+def report(inv: Inventory, system: Optional[ls.System] = None, sketch_text: Optional[str] = None) -> str:
+    out: List[str] = ["KITT device inventory (hardware/wiring/inventory.toml)", ""]
+    out.append("Stages (devices / units):")
+    for stage, n, units in stage_counts(inv):
+        out.append(f"  {STAGE_LABELS[stage]:32} {n:3} / {units:6}  Cirkitt: {STAGE_PANEL[stage]}")
+    out.append(f"  {'total':32} {len(inv.items):3} / {_units(inv.items)}")
+    out += ["", "Devices (pins: * = proposed, not wired; ? = something not sure, see notes):"]
+    out.append(f"  {'id':16} {'stage':10} {'date':10} {'board':7} {'qty':3}  {'pins':28} title")
+    for item in sorted(inv.items, key=lambda i: (-STAGES.index(i.stage), i.id)):
+        qty = "?" if item.qty is None else str(item.qty)
+        flag = " ?" if item.unsure else ""
+        out.append(f"  {item.id:16} {item.stage:10} {item.stage_date or '-':10} {item.board:7} {qty:>3}  "
+                   f"{_pins_text(item):28} {item.title}{flag}")
+        if item.evidence:
+            out.append(f"  {'':16} evidence: {item.evidence}")
+    out += ["", pin_map_text(inv), ""]
+    cap = capacity(inv)
+    out.append("Capacity: does everything fit on ONE Mega?")
+    out += [f"  {line}" for line in verdict(cap)]
+    out.append(f"  Mega pins: {cap.used} used, {cap.claimed} taken by a bus or USB, {len(cap.free['all'])} free "
+               f"of {len(MEGA_PINS)} (free: {len(cap.free['analog'])} analog, {len(cap.free['pwm'])} PWM, "
+               f"{len(cap.free['interrupt'])} interrupt, {len(cap.free['uart_rx'])} hardware UART).")
+    for name, needs in cap.asked.items():
+        if needs:
+            out.append(f"  Still to place ({name}): " + ", ".join(f"{n} {k}" for k, n in needs.items()))
+    out.append(f"  Maestro: {cap.servos} servo channels planned of {MAESTRO_CHANNELS}.")
+    out.append(f"  Sensor Shield: {cap.shield_ports} 3-pin (G-V-S) ports needed; the shield's own port count "
+               f"is not recorded.")
+    on_mega = [i for i in inv.items if i.board == "mega" and i.kind in ("sensor", "light")]
+    known = [i for i in on_mega if i.draw_ma is not None]
+    out.append(f"  5 V draw on the Mega: recorded for {len(known)} of {len(on_mega)} sensors and lights "
+               f"({sum(i.draw_ma for i in known):.0f} mA). On USB power the Mega's polyfuse limits it to "
+               f"{MEGA_USB_MA} mA.")
+    out += ["", "Options when something does not fit (the owner decides):"]
+    out += [f"  - {o}" for o in OPTIONS]
+    findings = check(inv, system, sketch_text)
+    out += ["", "Checks:"]
+    out += [f"  {f.level:8} {f.text}" for f in findings] or ["  OK       no problems found"]
+    return "\n".join(out)
+
+
+def pin_map_text(inv: Inventory) -> str:
+    lines = ["Arduino Mega 2560 pin map:"]
+    for pin, caps, use in pin_map_rows(inv):
+        lines.append(f"  {pin:4} {caps:18} {use}")
+    return "\n".join(lines)
+
+
+def failed(findings: Sequence[Finding]) -> bool:
+    return any(f.level in (ERROR, CONFLICT) for f in findings)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="KITT's device inventory: stages, Mega pins and capacity.")
+    parser.add_argument("--inventory", default=str(DEFAULT_INVENTORY))
+    parser.add_argument("--system", default=str(ls.DEFAULT_SYSTEM))
+    parser.add_argument("--sketch", help="the Mega sketch to check pins against (default: the file's `sketch`)")
+    parser.add_argument("--pins", action="store_true", help="print the Mega pin map only")
+    args = parser.parse_args(argv)
+    try:
+        inv = load(args.inventory)
+        system = ls.load_system(args.system)
+    except (InventoryError, ls.SystemError_) as exc:
+        print(f"inventory: {exc}", file=sys.stderr)
+        return 2
+    if args.pins:
+        print(pin_map_text(inv))
+        return 0
+    sketch_path = pathlib.Path(args.sketch) if args.sketch else (ls.REPO / inv.sketch if inv.sketch else None)
+    sketch_text = None
+    if sketch_path is not None and sketch_path.is_file():
+        sketch_text = sketch_path.read_text(encoding="utf-8")
+    print(report(inv, system, sketch_text))
+    return 1 if failed(check(inv, system, sketch_text)) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

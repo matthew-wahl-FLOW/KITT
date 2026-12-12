@@ -1,0 +1,230 @@
+"""Tests for KITT's device inventory (services/pi_services/kitt_inventory.py, hardware/wiring/inventory.toml).
+Text only: a fake sketch string stands in for the Mega firmware; no board, no serial port."""
+
+import io
+import unittest
+from contextlib import redirect_stdout
+
+from services.pi_services import kitt_inventory as inv
+from services.pi_services import link_system as ls
+
+FAKE_SKETCH = """
+const char kHello[] = "READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31";
+Detector detectors[] = {
+  {"B1", 24, false, false, 0},
+};
+const uint8_t kRfidRxPin = 17;
+const uint8_t kGreenPin = 33;
+const uint8_t kRedPin = 32;
+const uint8_t kYellowPin = 31;
+"""
+
+
+def item(ident="x", **over) -> dict:
+    base = {"id": ident, "title": ident, "kind": "sensor", "stage": "planned", "board": "mega"}
+    base.update(over)
+    return base
+
+
+def pin(p, role="digital-in", assigned="proposed", **over) -> dict:
+    return {"board": "mega", "pin": p, "role": role, "assigned": assigned, **over}
+
+
+def build(*items) -> inv.Inventory:
+    return inv.parse({"schema_version": 1, "items": list(items)})
+
+
+def levels(findings):
+    return [(f.level, f.text) for f in findings]
+
+
+class RealFileTests(unittest.TestCase):
+    def test_loads_and_passes_checks_with_the_sketch(self):
+        data = inv.load()
+        system = ls.load_system()
+        findings = inv.check(data, system, FAKE_SKETCH)
+        self.assertFalse(inv.failed(findings), levels(findings))
+
+    def test_every_device_link_is_in_the_system_model(self):
+        system = ls.load_system()
+        for it in inv.load().items:
+            if it.device:
+                self.assertIn(it.device, system.devices, it.id)
+
+    def test_firmware_pins_match_kitt_mega(self):
+        data = inv.load()
+        fw = {u.firmware: u.pin for u in inv.mega_uses(data) if u.assigned == "firmware"}
+        self.assertEqual(fw, {"kGreenPin": "D33", "kRedPin": "D32", "kYellowPin": "D31",
+                              "detectors:B1": "D24", "kRfidRxPin": "D17"})
+
+    def test_confirmed_items_have_evidence_and_a_date(self):
+        for it in inv.load().items:
+            if it.stage in inv.NEEDS_EVIDENCE:
+                self.assertTrue(it.evidence, it.id)
+                self.assertTrue(it.stage_date, it.id)
+
+    def test_the_lamp_is_confirmed_and_bd20_is_not(self):
+        data = inv.load()
+        for ident in ("lamp_green", "lamp_red", "lamp_yellow"):
+            self.assertEqual(data.item(ident).stage, "confirmed")
+        self.assertEqual(data.item("bd20_b1").stage, "tested")
+
+    def test_report_runs_and_has_every_section(self):
+        text = inv.report(inv.load(), ls.load_system(), FAKE_SKETCH)
+        for heading in ("Stages", "Devices", "Arduino Mega 2560 pin map", "Capacity", "Options", "Checks"):
+            self.assertIn(heading, text)
+        for label in inv.STAGE_LABELS.values():
+            self.assertIn(label, text)
+
+    def test_capacity_answer_today(self):
+        cap = inv.capacity(inv.load())
+        self.assertEqual(cap.short["sensors and lights"], {"uart_rx": 5})
+        self.assertNotIn("digital", cap.short["plus actuators"])
+        self.assertLessEqual(cap.servos, inv.MAESTRO_CHANNELS)
+
+    def test_cli_exit_codes(self):
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(inv.main(["--pins"]), 0)
+        self.assertIn("D24", out.getvalue())
+
+
+class ParseTests(unittest.TestCase):
+    def test_unknown_stage_is_refused(self):
+        with self.assertRaisesRegex(inv.InventoryError, "stage"):
+            build(item(stage="working"))
+
+    def test_bad_pin_name_is_refused(self):
+        with self.assertRaisesRegex(inv.InventoryError, "not a Mega 2560 pin"):
+            build(item(pins=[pin("D54")]))
+
+    def test_firmware_pin_needs_its_constant(self):
+        with self.assertRaisesRegex(inv.InventoryError, "constant"):
+            build(item(pins=[pin("D24", assigned="firmware")]))
+
+    def test_duplicate_ids_are_refused(self):
+        with self.assertRaisesRegex(inv.InventoryError, "twice"):
+            build(item("a"), item("a"))
+
+    def test_qty_question_mark_is_unknown(self):
+        self.assertIsNone(build(item(qty="?")).items[0].qty)
+
+    def test_bad_date_is_refused(self):
+        with self.assertRaisesRegex(inv.InventoryError, "YYYY-MM-DD"):
+            build(item(stage="acquired", stage_date="12/12/2026"))
+
+    def test_unknown_need_is_refused(self):
+        with self.assertRaisesRegex(inv.InventoryError, "needs.relay"):
+            build(item(needs={"relay": 1}))
+
+
+class CheckTests(unittest.TestCase):
+    def test_confirmed_without_evidence_is_an_error(self):
+        found = inv.check(build(item(stage="confirmed", stage_date="2026-12-12")))
+        self.assertIn(inv.ERROR, [f.level for f in found])
+
+    def test_duplicate_pin_is_a_conflict(self):
+        found = inv.check(build(item("a", pins=[pin("D24")]), item("b", pins=[pin("D24")])))
+        self.assertTrue(any(f.level == inv.CONFLICT and "D24 is used twice" in f.text for f in found))
+
+    def test_shared_i2c_bus_is_fine(self):
+        found = inv.check(build(item("a", pins=[pin("D20", "i2c-sda")]), item("b", pins=[pin("D20", "i2c-sda")])))
+        self.assertFalse(inv.failed(found), levels(found))
+
+    def test_wrong_capability_is_a_conflict(self):
+        cases = [("D24", "pwm"), ("D24", "analog-in"), ("D24", "serial-rx"), ("D22", "interrupt"),
+                 ("D22", "i2c-sda")]
+        for p, role in cases:
+            with self.subTest(pin=p, role=role):
+                self.assertTrue(inv.failed(inv.check(build(item(pins=[pin(p, role)])))))
+
+    def test_usb_pins_are_reserved(self):
+        self.assertTrue(inv.failed(inv.check(build(item(pins=[pin("D0")])))))
+
+    def test_tx_of_a_used_uart_cannot_be_a_plain_pin(self):
+        found = inv.check(build(item("rfid", pins=[pin("D17", "serial-rx")]), item("led", pins=[pin("D16", "digital-out")])))
+        self.assertTrue(any("taken by Serial2" in f.text for f in found))
+
+    def test_tx_of_a_used_uart_may_send(self):
+        found = inv.check(build(item("rfid", pins=[pin("D19", "serial-rx")]),
+                                item("maestro", pins=[pin("D18", "serial-tx")])))
+        self.assertFalse(inv.failed(found), levels(found))
+
+    def test_firmware_mismatch_is_a_conflict(self):
+        data = build(item(pins=[pin("D30", assigned="firmware", firmware="kRedPin")]))
+        found = inv.check(data, sketch_text=FAKE_SKETCH)
+        self.assertTrue(any("kRedPin is D32" in f.text for f in found))
+
+    def test_missing_constant_is_an_error(self):
+        data = build(item(pins=[pin("D30", assigned="firmware", firmware="kBluePin")]))
+        self.assertTrue(inv.failed(inv.check(data, sketch_text=FAKE_SKETCH)))
+
+    def test_ready_line_pins_not_listed_are_warned(self):
+        found = inv.check(build(item()), sketch_text=FAKE_SKETCH)
+        warned = [f.text for f in found if f.level == inv.WARN]
+        self.assertEqual(len(warned), 5)
+
+    def test_no_sketch_is_only_a_note(self):
+        data = build(item(pins=[pin("D24", assigned="firmware", firmware="detectors:B1")]))
+        found = inv.check(data, sketch_text=None)
+        self.assertEqual([f.level for f in found], [inv.NOTE])
+
+    def test_unknown_system_device_is_an_error(self):
+        found = inv.check(build(item(device="no_such_device")), ls.load_system())
+        self.assertTrue(inv.failed(found))
+
+    def test_too_many_servos(self):
+        found = inv.check(build(item(board="?", kind="servo", needs={"servo": 13})))
+        self.assertTrue(any("Maestro" in f.text for f in found))
+
+
+class SketchTests(unittest.TestCase):
+    def test_firmware_pin(self):
+        self.assertEqual(inv.firmware_pin(FAKE_SKETCH, "kYellowPin"), "D31")
+        self.assertEqual(inv.firmware_pin(FAKE_SKETCH, "detectors:B1"), "D24")
+        self.assertIsNone(inv.firmware_pin(FAKE_SKETCH, "detectors:B2"))
+
+    def test_ready_pins(self):
+        self.assertEqual(inv.ready_pins(FAKE_SKETCH), ["D24", "D17", "D33", "D32", "D31"])
+
+
+class CapacityTests(unittest.TestCase):
+    def test_four_readers_overflow_three_uarts(self):
+        data = build(item("r", needs={"uart_rx": 4}))
+        self.assertEqual(inv.capacity(data).short["sensors and lights"], {"uart_rx": 1})
+
+    def test_reader_on_a_uart_leaves_two(self):
+        data = build(item("r1", pins=[pin("D17", "serial-rx")]), item("r", needs={"uart_rx": 2}))
+        cap = inv.capacity(data)
+        self.assertEqual(cap.short["sensors and lights"], {})
+        self.assertEqual(cap.free["uart_rx"], ["D19", "D15"])
+
+    def test_too_many_digital_pins(self):
+        data = build(item("lots", needs={"digital": 70}))
+        self.assertIn("digital", inv.capacity(data).short["sensors and lights"])
+
+    def test_undecided_board_counts_only_with_actuators(self):
+        data = build(item("relay", board="?", kind="actuator", needs={"digital": 70}))
+        cap = inv.capacity(data)
+        self.assertEqual(cap.short["sensors and lights"], {})
+        self.assertIn("digital", cap.short["plus actuators"])
+
+    def test_unknown_counts_are_listed_not_guessed(self):
+        data = build(item("stock", qty="?"))
+        cap = inv.capacity(data)
+        self.assertEqual([i.id for i in cap.uncounted], ["stock"])
+        self.assertTrue(any("Not counted" in line for line in inv.verdict(cap)))
+
+    def test_pin_map_covers_every_pin(self):
+        rows = inv.pin_map_rows(build(item(pins=[pin("A8")])))
+        self.assertEqual(len(rows), 70)
+        self.assertIn("x", dict((r[0], r[2]) for r in rows)["A8"])
+
+
+class ModelTests(unittest.TestCase):
+    def test_tables_cover_every_stage(self):
+        self.assertEqual(set(inv.STAGE_LABELS), set(inv.STAGES))
+        self.assertEqual(set(inv.STAGE_PANEL), set(inv.STAGES))
+
+
+if __name__ == "__main__":
+    unittest.main()
