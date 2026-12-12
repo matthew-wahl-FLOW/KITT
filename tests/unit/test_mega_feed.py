@@ -287,7 +287,9 @@ class LampRelayTests(unittest.TestCase):
         try:
             relay.port_open(self.mega.fd)
             self.assertEqual(self.mega.line(), mf.HELLO_QUERY)
-            self.assertIn(("tx", "?", "ask which firmware runs"), self.tap.events)
+            # The byte reaches the port inside the relay's lock and the tap event is emitted just after it,
+            # on the timer's thread: wait for the event rather than reading it at once.
+            self.assertTrue(wait_for(lambda: ("tx", "?", "ask which firmware runs") in self.tap.events))
         finally:
             relay.port_closed()
 
