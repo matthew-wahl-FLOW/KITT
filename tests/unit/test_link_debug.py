@@ -209,19 +209,20 @@ class LapLauncherTests(Tmp):
 
     def test_lap_argv_is_the_terminal_command(self) -> None:
         self.assertEqual(ldb.lap_argv("/dev/ttyUSB0", python="python3"),
-                         ["python3", "-m", "services.pi_services.lap_scheduler", "supervised", "--port", "/dev/ttyUSB0"])
+                         ["python3", "-m", "services.pi_services.lap_scheduler", "supervised", "--port", "/dev/ttyUSB0",
+                          "--lamp"])
         for bad in ("ttyUSB0", "/dev/tty USB0", "/dev/ttyUSB0\n--checked"):
             with self.assertRaises(ValueError):
                 ldb.lap_argv(bad)
         self.assertNotIn("--checked", ldb.lap_argv("/dev/ttyUSB0"))   # the person confirms the checklist
         argv = ldb.lap_argv("/dev/ttyUSB0", pathlib.Path("/data"), python="python3")
-        self.assertEqual(argv[6:], ["--mute-state", "/data/mute_state.json", "--log", "/data/supervised_laps.log"])
+        self.assertEqual(argv[7:], ["--mute-state", "/data/mute_state.json", "--log", "/data/supervised_laps.log"])
         self.assertTrue(ldb.is_lap(argv))
 
     def test_lap_argv_passes_the_loco(self) -> None:
         argv = ldb.lap_argv("/dev/ttyUSB0", pathlib.Path("/data"), python="python3", loco=3176)
         self.assertEqual(argv, ["python3", "-m", "services.pi_services.lap_scheduler", "supervised",
-                                "--port", "/dev/ttyUSB0", "--mute-state", "/data/mute_state.json",
+                                "--port", "/dev/ttyUSB0", "--lamp", "--mute-state", "/data/mute_state.json",
                                 "--log", "/data/supervised_laps.log", "--loco", "3176"])
         self.assertTrue(ldb.is_lap(argv))
         self.assertEqual(ldb.lap_argv("/dev/ttyUSB0", python="python3", loco=6313)[-2:], ["--loco", "6313"])
@@ -608,7 +609,7 @@ class LaunchSafetyTests(unittest.TestCase):
     def test_lap_argv_is_fixed(self) -> None:
         argv = ldb.lap_argv("/dev/ttyUSB0", pathlib.Path("/d"), python="python3")
         self.assertEqual(argv, ["python3", "-m", "services.pi_services.lap_scheduler", "supervised",
-                                "--port", "/dev/ttyUSB0", "--mute-state", "/d/mute_state.json",
+                                "--port", "/dev/ttyUSB0", "--lamp", "--mute-state", "/d/mute_state.json",
                                 "--log", "/d/supervised_laps.log"])
 
 

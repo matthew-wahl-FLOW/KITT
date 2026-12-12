@@ -54,6 +54,7 @@ from services.pi_services import dispatch_map as dm
 from services.pi_services import dispatcher as dp
 from services.pi_services import kitt_mute as km
 from services.pi_services import link_tap as lt
+from services.pi_services import power_lamp as pl
 from services.pi_services import supervised_lap as sl
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -677,11 +678,22 @@ def cmd_supervised(args) -> int:
         except (sl.Aborted, KeyboardInterrupt, EOFError) as exc:
             print(f"\nCancelled before the port was opened: {exc or 'Ctrl-C'}. Nothing was sent.")
             return 1
+        lamp = pl.NullLamp()
+        if args.lamp:
+            candidate = pl.MegaLamp(args.lamp_port)
+            try:
+                candidate.open()
+                lamp = candidate
+                print(f"Track-power lamp on {args.lamp_port}: it shows the CSB1's main-track report during this lap.")
+            except OSError as exc:
+                print(f"Track-power lamp not running ({exc}). The lap runs without it.")
+        belief = pl.PowerBelief()   # what the CSB1 last said about main-track power, and whether a train runs
         transport = dcc.SupervisedSerialTransport(port, baud, dmap.site.command_timeout_s,
                                                   allowed_commands=plan.commands, arm_live=True,
-                                                  tap=lt.LinkTap("csb1", program="lap_scheduler supervised"))
+                                                  tap=pl.LampTap(lt.LinkTap("csb1", program="lap_scheduler supervised"),
+                                                                 lamp, belief))
         runner = sl.SupervisedLap(transport, lap_ms, ask=ask_with_default, say=print, mute=mute, control=control,
-                                  plan=plan)
+                                  plan=plan, on_running=pl.running_reporter(belief, lamp))
         result, code = "error", 2
         try:
             result = runner.run()
@@ -705,6 +717,7 @@ def cmd_supervised(args) -> int:
                     print("TRACK POWER OFF WAS NOT CONFIRMED: pull track power by hand and check the train.")
             else:
                 print("The port was not opened; nothing was sent.")
+            lamp.close()
             sl.append_log(args.log, layout, names, result, runner.restarted_on_open if runner.opened else None,
                           checklist="flag" if args.checked else "typed", mute=runner.mute, loco=plan.loco)
         return code
@@ -777,6 +790,12 @@ def main(argv: Optional[list] = None) -> int:
                        help="the loco to run, from kitt/locos/roster.toml (default: %(default)s). 6313 starts ROUTE "
                             "101; any other loco: the Pi reserves block 1 and starts SEQUENCE 201 for it, and does "
                             "not set the turnouts (check turnouts 1 and 2 by eye)")
+    p_sup.add_argument("--lamp", action="store_true",
+                       help="drive the track-power lamp on the Mega (mega_io.ino) during the lap. Off by default: "
+                            "the lamp takes the Mega's port from the sensor feed for the whole lap, and opening it "
+                            "resets the Mega")
+    p_sup.add_argument("--lamp-port", default="/dev/ttyACM0",
+                       help="--lamp: the Mega's serial port (default: %(default)s)")
 
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):

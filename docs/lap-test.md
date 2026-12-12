@@ -171,6 +171,27 @@ Safety is as before: one person on the oval test track, watching the whole lap, 
 emergency stop (Ctrl-C, **■ STOP LAP**, or pulling track power) within reach. Scheduled laps are
 not affected: they stay route 101 with 6313.
 
+## Track-power lamp (`--lamp`)
+
+`--lamp` drives the track-power LEDs on the Arduino Mega during the lap, from the CSB1's main-track
+report (`<p1 MAIN>` / `<p0 MAIN>`). The Mega must run `firmware/arduino/mega_io/mega_io.ino`. Its port is
+`--lamp-port` (default `/dev/ttyACM0`). Its letters:
+
+- flashing red: unknown (the default, at power-up, and after the lap);
+- solid green: track power on, no train known to be running;
+- green blinking: track power on, the lap's train known to be running (from the start evidence until the
+  stop sequence begins);
+- solid red: track power off.
+
+Nothing is shown as on unless the CSB1 said so.
+
+On the command line it is **off by default**: the lamp holds the Mega's serial port for the whole lap, so
+the sensor feed (`mega_feed`) can't read the Mega meanwhile, and opening the port resets the Mega. KITT
+LINK's Test & routes lap always passes `--lamp`. If the lamp can't open its port, the lap prints a note
+and runs without it.
+
+Code: `services/pi_services/power_lamp.py`. Tests: `tests/unit/test_power_lamp.py`.
+
 ## Serial port and track power
 
 **Why opening the port can restart the CSB1.** When a program opens a USB serial port, Linux raises
