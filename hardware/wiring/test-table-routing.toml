@@ -125,8 +125,8 @@ title = "Low-voltage DC power (supplies to boards)"
 draw = "#7CB342"
 net = "dc"
 clip = "DC (light green clip)"
-notes = ["Owner 2026-12-12: each Arduino has its own power supply; USB is for data only. Kept with the other low-voltage",
-         "power runs and apart from DCC. Lights, servos and fans are fed from supplies sized for them, never through a board's regulator."]
+notes = ["Owner 2026-12-12: each Arduino will get its own power supply (planned; the Mega stays USB-powered until the",
+         "owner says to switch). Kept with the other low-voltage power runs and apart from DCC. Lights, servos and fans are fed from supplies sized for them, never through a board's regulator."]
 
 [[groups]]
 id = "usb"
@@ -386,7 +386,7 @@ status = "placeholder"
 [[inside]]
 id = "U-MEGA"
 group = "usb"
-title = "Pi to Arduino Mega (/dev/ttyACM0), data only"
+title = "Pi to Arduino Mega (/dev/ttyACM0), power and data"
 status = "placeholder"
 
 [[inside]]
@@ -404,10 +404,11 @@ status = "placeholder"
 [[inside]]
 id = "P-MEGA"
 group = "lvdc"
-title = "Mega's own supply (enclosure power bay) to the Mega's barrel/VIN or 5 V input"
+title = "PENDING owner go-ahead: Mega's own supply (power bay) to its barrel/VIN or 5 V input"
 status = "placeholder"
-notes = ["Owner 2026-12-12: the Arduinos get their own power supplies. Barrel/VIN or regulated 5 V is the owner's choice",
-         "before buying; neither the supply nor its gauge is known yet. Grounds common with the Pi and the Maestro."]
+notes = ["PENDING: today the Mega is USB-powered, and stays so until the owner says to switch (owner 2026-12-12:",
+         "\"usb to the mega should be power still too. dont change that until you are told\"). Planned per the owner's",
+         "own-supply decision; barrel/VIN or regulated 5 V is the owner's choice before buying. Grounds common."]
 
 [[inside]]
 id = "P-SERVO"
