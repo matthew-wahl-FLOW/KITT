@@ -47,9 +47,9 @@ Typical figures from the makers' datasheets; check the current datasheet before 
 | **DS18B20** (probe) | T only | Dallas 1-Wire, 1 pin, many on one wire | 3.0–5.5 V | ±0.5 °C (−10 to +85 °C) | Waterproof probes. Good for a second point: a can, or the Peltier hot side. Longer cables are fine. |
 
 Observations:
-- **I2C address clash.** SHT3x/SHT4x use 0x44/0x45. EPICAC asked to keep I2C **0x42–0x47** free for
-  PCA9685 boards on the planned Mega I2C (D20/D21). If both are used, choose the address ranges together;
-  BME280 (0x76/0x77) avoids the clash.
+- **I2C addresses on the Mega bus** (D20/D21, planned): 0x40/0x41 are the signal boards' PCA9685s, and
+  EPICAC's PCA9685s moved to **0x58–0x5B** (PR 102, 2026-12-12). So SHT3x/SHT4x at 0x44/0x45 is free,
+  and so is BME280 at 0x76/0x77. Whatever the fridge uses gets noted in `inventory.toml`.
 - **Cable length.** I2C is meant for short runs inside one box (about 1 m or less without help). If
   the fridge is far from the Mega, it needs an I2C extender (e.g. PCA9615 differential) or a
   long-cable sensor (DHT22, DS18B20), or a small controller at the fridge.
@@ -104,8 +104,9 @@ The owner wants a blue order-light row on the fridge that matches EPICAC's. EPIC
 
 The fridge decides the row's LED count, where it sits and any fridge-only touch (e.g. brightest while
 dispensing). That waits for the fridge's shape and controller. A row needs pins or a driver: on
-the shared Mega that's either PWM pins or the PCA9685 on I2C, whose address range already matters
-for the temperature sensor (section 3).
+the shared Mega that's either PWM pins or its own PCA9685 on I2C. That PCA9685 needs an address outside
+0x40–0x41 (signal boards), 0x58–0x5B (EPICAC) and the temperature sensor's address (e.g. 0x44/0x45),
+noted in `inventory.toml` (section 3).
 
 ## 7. Questions for the owner
 
