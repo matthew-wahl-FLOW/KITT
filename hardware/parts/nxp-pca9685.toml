@@ -1,0 +1,294 @@
+id = "nxp-pca9685"
+title = "NXP PCA9685 16-channel 12-bit PWM I2C LED controller (TSSOP28, PCA9685PW)"
+datasheet = "https://www.nxp.com/docs/en/data-sheet/PCA9685.pdf"
+sources = [
+    "NXP: https://www.nxp.com/docs/en/data-sheet/PCA9685.pdf : NXP PCA9685 product data sheet Rev. 4, 16 April 2015 (document PCA9685 v.4, latest per https://www.nxp.com/products/PCA9685, read 2026-12-12): Table 3 pp.6-7 pinout, Table 6 p.16 MODE2, Table 7 pp.20-24, 7.4 + Table 11 pp.26-27 OE, Table 13 p.38 limiting values, Table 14 p.38 static characteristics, 7.3.5 p.25 prescale",
+]
+licence = "NXP data sheet: (c) NXP Semiconductors N.V. 2015, all rights reserved. Link only."
+notes = [
+    "VDD 2.3-5.5 V; inputs and outputs 5.5 V tolerant; absolute maximum VDD 6.0 V, any I/O 5.5 V, 25 mA per LED pin, 400 mA ground current, 400 mW (NXP Tables 13, 14).",
+    "LED outputs: totem pole by default (MODE2 OUTDRV = 1), or open-drain. Features: 'sink 25 mA and source 10 mA at 5 V'. Guaranteed: sink 12 mA min, 25 mA typ at VOL 0.5 V (VDD 2.3-4.5 V); VOH >= 4.0 V at 10 mA source, VDD 4.5 V; each output max 25 mA, package 400 mA (NXP Table 14 and note 2).",
+    "Power-on: MODE1 SLEEP = 1 and ALLCALL = 1, MODE2 = 0x04 (totem pole, not inverted, OUTNE 00), every LEDn_OFF_H full-OFF bit set, so all outputs LOW (NXP Tables 5, 6, 7).",
+    "OE is active LOW. With OE high the outputs take MODE2 OUTNE: 00 = 0 (default), 01 = 1 if totem pole, 1x = high-impedance (NXP 7.4, Table 11).",
+    "Oscillator 25 MHz typical (no tolerance published). prescale = round(25 MHz / (4096 x rate)) - 1; 50 Hz gives 121 (0x79), 50.03 Hz: DERIVED from NXP 7.3.5 eq. 1. PRE_SCALE can only be written while SLEEP = 1.",
+    "I2C address 1 A5 A4 A3 A2 A1 A0 = 0x40-0x7F (DERIVED from NXP Fig 4); LED All Call 0x70 is on at power-up and must not be used as a board address (NXP 7.1.2). SCL up to 1 MHz.",
+]
+
+[ratings]
+v_in = [2.3, 5.5]
+
+[[connectors]]
+id = "TSSOP28"
+kind = "TSSOP28 (SOT361-1)"
+pins = ["A0", "A1", "A2", "A3", "A4", "LED0", "LED1", "LED2", "LED3", "LED4", "LED5", "LED6", "LED7", "VSS", "LED8", "LED9", "LED10", "LED11", "LED12", "LED13", "LED14", "LED15", "OE", "A5", "EXTCLK", "SCL", "SDA", "VDD"]
+
+[[pins]]
+name = "A0"
+number = "1"
+type = "input"
+v_max = 5.5
+connector = "TSSOP28"
+position = 1
+notes = ["Address input; no internal pull-up: tie high or low (NXP 7.1.1)."]
+
+[[pins]]
+name = "A1"
+number = "2"
+type = "input"
+v_max = 5.5
+connector = "TSSOP28"
+position = 2
+notes = ["Address input; no internal pull-up: tie high or low (NXP 7.1.1)."]
+
+[[pins]]
+name = "A2"
+number = "3"
+type = "input"
+v_max = 5.5
+connector = "TSSOP28"
+position = 3
+notes = ["Address input; no internal pull-up: tie high or low (NXP 7.1.1)."]
+
+[[pins]]
+name = "A3"
+number = "4"
+type = "input"
+v_max = 5.5
+connector = "TSSOP28"
+position = 4
+notes = ["Address input; no internal pull-up: tie high or low (NXP 7.1.1)."]
+
+[[pins]]
+name = "A4"
+number = "5"
+type = "input"
+v_max = 5.5
+connector = "TSSOP28"
+position = 5
+notes = ["Address input; no internal pull-up: tie high or low (NXP 7.1.1)."]
+
+[[pins]]
+name = "LED0"
+number = "6"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 6
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "LED1"
+number = "7"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 7
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "LED2"
+number = "8"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 8
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "LED3"
+number = "9"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 9
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "LED4"
+number = "10"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 10
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "LED5"
+number = "11"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 11
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "LED6"
+number = "12"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 12
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "LED7"
+number = "13"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 13
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "VSS"
+number = "14"
+type = "passive"
+connector = "TSSOP28"
+position = 14
+notes = ["Ground."]
+
+[[pins]]
+name = "LED8"
+number = "15"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 15
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "LED9"
+number = "16"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 16
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "LED10"
+number = "17"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 17
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "LED11"
+number = "18"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 18
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "LED12"
+number = "19"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 19
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "LED13"
+number = "20"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 20
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "LED14"
+number = "21"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 21
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "LED15"
+number = "22"
+type = "tri_state"
+i_max_a = 0.025
+v_max = 5.5
+connector = "TSSOP28"
+position = 22
+notes = ["LED driver output: totem pole (default) or open-drain; high-impedance when OE is high and OUTNE = 1x (NXP Tables 6, 11)."]
+
+[[pins]]
+name = "OE"
+number = "23"
+type = "input"
+v_max = 5.5
+connector = "TSSOP28"
+position = 23
+notes = ["Output enable, active LOW. Needs a pull-up if driven by an open-drain master (NXP Fig 26 note 2)."]
+
+[[pins]]
+name = "A5"
+number = "24"
+type = "input"
+v_max = 5.5
+connector = "TSSOP28"
+position = 24
+notes = ["Address input; no internal pull-up: tie high or low (NXP 7.1.1)."]
+
+[[pins]]
+name = "EXTCLK"
+number = "25"
+type = "input"
+v_max = 5.5
+connector = "TSSOP28"
+position = 25
+notes = ["External clock input, up to 50 MHz; must be grounded when not used (NXP Table 3 note 2)."]
+
+[[pins]]
+name = "SCL"
+number = "26"
+type = "input"
+v_max = 5.5
+connector = "TSSOP28"
+position = 26
+notes = ["I2C clock, up to 1 MHz."]
+
+[[pins]]
+name = "SDA"
+number = "27"
+type = "bidirectional"
+v_max = 5.5
+connector = "TSSOP28"
+position = 27
+notes = ["I2C data (open drain)."]
+
+[[pins]]
+name = "VDD"
+number = "28"
+type = "power_in"
+v_min = 2.3
+v_max = 5.5
+connector = "TSSOP28"
+position = 28
+notes = ["2.3-5.5 V; 6 mA typ, 10 mA max with no load (NXP Table 14)."]
+
+[footprint]
+kicad = ""

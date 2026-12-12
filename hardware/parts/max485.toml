@@ -1,0 +1,91 @@
+id = "max485"
+title = "Maxim/Analog Devices MAX485 RS-485 transceiver, DIP-8/SO-8: CANDIDATE hut bus transceiver (chip only)"
+candidate = true
+datasheet = "https://www.analog.com/media/en/technical-documentation/data-sheets/MAX1487-MAX491.pdf"
+sources = [
+    "MX: https://www.analog.com/media/en/technical-documentation/data-sheets/MAX1487-MAX491.pdf : MAX481/MAX483/MAX485/MAX487-MAX491/MAX1487, 19-0122 Rev 10, 9/14 (the analog.com page labels it Rev. 11): p.1 selection table, p.2 abs max and DC characteristics, p.3, p.7 pin description, p.8, p.11",
+]
+licence = "(c) 2014 Maxim Integrated; no licence to copy. Link only."
+notes = [
+    "CANDIDATE: the hut bus is not decided (RS-485 or CAN). This is the chip only: the common unbranded 'blue MAX485 module' has no maker datasheet, so its pin order, termination and bias resistors are unknown.",
+    "Half duplex, 2.5 Mbps, standard 12 kohm receiver input = 1 unit load, 32 transceivers per bus; fail-safe: RO high with the inputs open; cannot be shut down (MX pp.1, 8, 11).",
+    "Supply current 500 uA typ, 900 uA max with DE high; 300/500 uA with DE low (MX p.3).",
+    "Pin order is for DIP/SO; the uMAX package is different (MX p.7).",
+]
+
+[ratings]
+v_in = [4.75, 5.25]          # MX p.7
+
+[[connectors]]
+id = "DIP8"
+kind = "DIP-8 / SO-8"
+pins = ["RO", "RE_N", "DE", "DI", "GND", "A", "B", "VCC"]
+
+[[pins]]
+name = "RO"
+number = "1"
+type = "tri_state"
+connector = "DIP8"
+position = 1
+notes = ["Receiver output: high if A > B by 200 mV, low if A < B by 200 mV; high-impedance when RE is high."]
+
+[[pins]]
+name = "RE_N"
+number = "2"
+type = "input"
+connector = "DIP8"
+position = 2
+notes = ["Receiver output enable, active LOW. Max VCC + 0.5 V."]
+
+[[pins]]
+name = "DE"
+number = "3"
+type = "input"
+connector = "DIP8"
+position = 3
+notes = ["Driver output enable, active HIGH. Max VCC + 0.5 V."]
+
+[[pins]]
+name = "DI"
+number = "4"
+type = "input"
+connector = "DIP8"
+position = 4
+notes = ["Driver input. Max VCC + 0.5 V."]
+
+[[pins]]
+name = "GND"
+number = "5"
+type = "passive"
+connector = "DIP8"
+position = 5
+notes = ["Ground."]
+
+[[pins]]
+name = "A"
+number = "6"
+type = "bidirectional"
+connector = "DIP8"
+position = 6
+notes = ["Non-inverting receiver input and driver output; -8 V to +12.5 V absolute; common mode -7 to +12 V."]
+
+[[pins]]
+name = "B"
+number = "7"
+type = "bidirectional"
+connector = "DIP8"
+position = 7
+notes = ["Inverting receiver input and driver output."]
+
+[[pins]]
+name = "VCC"
+number = "8"
+type = "power_in"
+v_min = 4.75
+v_max = 5.25
+connector = "DIP8"
+position = 8
+notes = ["4.75-5.25 V; 12 V absolute maximum."]
+
+[footprint]
+kicad = ""

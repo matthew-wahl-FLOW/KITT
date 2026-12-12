@@ -1,0 +1,99 @@
+id = "optocoupler-6n137"
+title = "6N137 10 MBd logic-output optocoupler, DIP-8: CANDIDATE for the hut DCC input"
+candidate = true
+datasheet = "https://www.vishay.com/docs/84732/6n137.pdf"
+sources = [
+    "ON: https://www.onsemi.com/download/data-sheet/pdf/hcpl2631m-d.pdf : onsemi 6N137M/HCPL2601M/... HCPL2631M/D Rev. 3, October 2024: Fig.1 p.2 pinout, truth table p.2, abs max p.4, rec. operating p.4, characteristics p.5, isolation p.3/p.6",
+    "VI: https://www.vishay.com/docs/84732/6n137.pdf : Vishay 6N137/VO26xx document 84732 Rev. 2.2, 15-Mar-2023: pinout p.1, abs max p.2, rec. operating p.3, characteristics p.4",
+]
+licence = "onsemi and Vishay datasheets: no licence to copy. Link only."
+notes = [
+    "CANDIDATE: proposed for the hut DCC input (Block Controller Hut design, NmraDcc); nothing chosen or bought. Maker not chosen: onsemi and Vishay agree on pins, differ on ratings (below).",
+    "Output: open collector (ON p.1) or open-drain NMOS (VI p.1); either way it needs a pull-up. Vishay recommend RL 330 ohm to 4 kohm (VI p.3); onsemi give no range. The circuits the NmraDcc author links use 10 kohm, above Vishay's range.",
+    "A 0.1 uF bypass capacitor between pins 8 and 5: 'must' (ON p.2) / 'recommended' (VI p.1), ceramic, close to the pins.",
+    "LED input: VF 1.45 typ, 1.70 V max at 10 mA (ON p.5); 1.4 typ, 1.7 max (VI p.4). Max reverse voltage 5 V (ON p.4; VI p.2): DCC is AC, so a reverse diode across the LED is needed. Average IF max 50 mA (ON) vs 20 mA (VI): use 20 mA. Recommended on-current 6.3-20 mA (ON) vs 5-15 mA (VI); threshold 5 mA max; off below 250 uA.",
+    "Propagation delay 75 ns max at 25 C, 100 ns over temperature (ON p.5; VI p.4).",
+    "Isolation 5000 VAC rms 1 min (ON) / 5300 V rms (VI).",
+    "Truth table (both): LED on + VE high or open -> output LOW; LED off -> HIGH; VE low -> HIGH. VE has an internal pull-up (ON note 4).",
+]
+
+[ratings]
+v_in = [4.5, 5.5]            # VCC, recommended (ON p.4; VI p.3)
+
+[[connectors]]
+id = "DIP8"
+kind = "DIP-8"
+pins = ["NC1", "ANODE", "CATHODE", "NC4", "GND", "VO", "VE", "VCC"]
+
+[[pins]]
+name = "NC1"
+number = "1"
+type = "no_connect"
+connector = "DIP8"
+position = 1
+notes = ["Not connected."]
+
+[[pins]]
+name = "ANODE"
+number = "2"
+type = "passive"
+i_max_a = 0.02
+connector = "DIP8"
+position = 2
+notes = ["LED anode (ON '+', VI 'A'). IF average max 20 mA (VI; ON 50 mA)."]
+
+[[pins]]
+name = "CATHODE"
+number = "3"
+type = "passive"
+connector = "DIP8"
+position = 3
+notes = ["LED cathode (ON '-', VI 'C'). Reverse voltage max 5 V."]
+
+[[pins]]
+name = "NC4"
+number = "4"
+type = "no_connect"
+connector = "DIP8"
+position = 4
+notes = ["Not connected."]
+
+[[pins]]
+name = "GND"
+number = "5"
+type = "passive"
+connector = "DIP8"
+position = 5
+notes = ["Ground."]
+
+[[pins]]
+name = "VO"
+number = "6"
+type = "open_collector"
+i_max_a = 0.025
+v_max = 7.0
+connector = "DIP8"
+position = 6
+notes = ["Output, needs a pull-up (330 ohm-4 kohm per VI). IO average 25 mA (ON; VI 50 mA). VOL max 0.6 V at 13 mA."]
+
+[[pins]]
+name = "VE"
+number = "7"
+type = "input"
+v_max = 5.5
+connector = "DIP8"
+position = 7
+notes = ["Enable: high or open = enabled, low = output HIGH. Internal pull-up (ON). Max VCC + 0.5 V (VI), 5.5 V (ON)."]
+
+[[pins]]
+name = "VCC"
+number = "8"
+type = "power_in"
+v_min = 4.5
+v_max = 5.5
+connector = "DIP8"
+position = 8
+notes = ["4.5-5.5 V recommended, 7 V absolute maximum."]
+
+[footprint]
+kicad = ""
