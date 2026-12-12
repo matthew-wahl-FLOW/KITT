@@ -531,8 +531,14 @@ python3 -m services.pi_services.link_monitor --gui --cirkitt-preview --tab cirki
   (grey when not recorded), wider for heavier gauges, dashed while a placeholder. Mouse wheel
   zooms, drag pans, **Fit drawing** resets; click a part or a wire for its details. The wire
   schedule underneath selects the same wire.
-- **Simulate** lists the gauge and load checks (`cirkitt_checks`) and the electrical rules check
-  (`cirkitt_erc`), worst first. Advice only.
+- **Design → Devices & pins** shows the device inventory (`hardware/wiring/inventory.toml`, see
+  `docs/inventory.md`): every device with its stage (planned, acquired, installed, tested, confirmed
+  working), date and evidence, the Mega pin map, and whether everything fits on one Mega. In the
+  wiring drawing, each part the inventory knows carries a stage badge.
+- **Simulate** lists the gauge and load checks (`cirkitt_checks`), the electrical rules check
+  (`cirkitt_erc`) and the inventory cross-checks (`cirkitt_inventory`: a wire on a board pin must
+  match the inventory's assignment; a detector commissioned in `occupancy.toml` must be confirmed
+  working in the inventory), worst first. Advice only.
 - **Build** shows the wire list, the cut list (wire to buy per gauge and colour, with 15% slack),
   the BOM and the netlist, all made from the wiring files. **Export files…** writes
   `wire-list.csv`, `cut-list.csv`, `labels.svg` (a Letter sheet of 3 x 10 labels, one per wire

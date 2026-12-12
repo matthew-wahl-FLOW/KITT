@@ -177,6 +177,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"cirkitt_erc: {exc}", file=sys.stderr)
         return 2
     findings = run_erc(wiring)
+    from services.pi_services import cirkitt_inventory as cinv     # here, not at the top: it imports this module
+    inventory, problem = cinv.load()
+    if inventory is None:
+        findings.append(Finding(CANNOT, "inventory", "inventory.toml", problem))
+    else:
+        findings += cinv.run(wiring, inventory)
     sys.stdout.write(render(wiring, findings, args.nets))
     return 1 if any(f.level == ERROR for f in findings) else 0
 
