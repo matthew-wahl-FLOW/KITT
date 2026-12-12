@@ -212,7 +212,11 @@ nothing and throws nothing. The Throttle window uses it for the YIELDING banner.
   (`Plan.meets`); the caller passes them into the next `plan()` (the simulator and the Throttle
   window do). Until both trains are clear of each other, the same train gives way on the same
   track, whatever the priorities are now, so a priority change never flips a yield or re-throws a
-  turnout. The new priorities apply from the next meet, and the plan notes it.
+  turnout. The new priorities apply from the next meet, and the plan notes it. A meet is over once
+  the two trains have passed each other (seen together in the passing place heading opposite ways,
+  or the gap between them has grown), even while the train that gave way still stands in the bypass.
+  A train whose location or heading is unknown for a moment does not end a meet: it is carried
+  unchanged until both trains are placed again.
 - Speed zones in `automation.toml` still apply.
 
 With today's layout (one detector, no RFID tags, no IR sensors) nothing is known well enough for

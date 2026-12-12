@@ -59,10 +59,14 @@ Rules (owner, 2026-12-10):
   (``Plan.meets``); pass them into the next ``plan()``. While the two trains are still heading towards
   each other, or passing each other in the passing place, the same train keeps giving way on the same
   track, whatever the priorities are now, so a priority change never flips a yield or re-throws a
-  turnout. The change applies from the next meet. A meet is forgotten once the trains no longer face
-  each other (they have passed, or one has turned away), once its passing place is no longer between
-  them (meeting again round the far side of the loop is a new meet), or when the train giving way has
-  its rules switched off in debug.
+  turnout. The change applies from the next meet. A meet is over once the two trains have passed each
+  other: seen in its passing place together, heading opposite ways, and then no longer both there, or
+  the gap between them has grown (the train going first went on past). After that, meeting again round
+  the far side of the loop is a new meet, decided with the priorities in force then. A meet is also
+  forgotten once the trains no longer face each other (one has turned away), once its passing place
+  is no longer between them, or when the train giving way has its rules switched off in debug. It is
+  NOT forgotten because a train's location or heading is unknown for a while: it is carried unchanged
+  until both trains are placed again.
 
 Speed zones (automation.toml) are not handled here: the throttle still applies them.
 
@@ -72,7 +76,7 @@ library only.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple
 
 from services.pi_services import link_signals as sig
@@ -143,6 +147,8 @@ class Meet:
     yielder: int
     section: Optional[str] = None                 # Section.name; None while both hold (no free passing place)
     track: Optional[str] = None                   # the yielder's track in that section
+    gap: Optional[int] = field(default=None, compare=False)      # places between them when last planned
+    passing: bool = field(default=False, compare=False)          # seen passing each other in one passing place
 
     @property
     def pair(self) -> FrozenSet[int]:
@@ -369,6 +375,8 @@ class _Planner:
         self.meets_in: Dict[FrozenSet[int], Meet] = {m.pair: m for m in meets}
         self.meets_out: Dict[FrozenSet[int], Meet] = {}
         self.facing: Set[FrozenSet[int]] = set()  # pairs still heading towards, or passing, each other
+        self.passing_now: Set[FrozenSet[int]] = set()   # pairs in one passing place, heading opposite ways
+        self.gaps: Dict[FrozenSet[int], int] = {}         # head-on pairs: places from one to the other
         for train in self.trains:
             if not train.rules_enabled and not train.debug:
                 self.notes.append(f"Right-of-way rules stay on for {train.cab}: they can be switched off only "
@@ -467,6 +475,7 @@ class _Planner:
                     continue
                 if self.topo.gate(other.block, other.leaving) != self.topo.gate(train.block, train.leaving):
                     self.facing.add(frozenset((train.cab, other.cab)))
+                    self.passing_now.add(frozenset((train.cab, other.cab)))
                     continue                                     # passing each other in a passing place
                 pair = frozenset((train.cab, other.cab))
                 if pair in done:
@@ -488,6 +497,7 @@ class _Planner:
                     continue
                 pair = frozenset((train.cab, other.cab))
                 self.facing.add(pair)
+                self.gaps[pair] = min(len(nodes), self.gaps.get(pair, len(nodes)))
                 if not (train.moving and other.moving):
                     continue                     # a stopped train is an obstacle (block protection), not a meeting
                 if pair not in done:
@@ -572,6 +582,8 @@ class _Planner:
             winner = y if yielder is x else x
             if not self.rules(yielder):
                 record = None                        # its rules are now off in debug: it never gives way
+            elif self._over(pair, record):
+                record = None                        # they have passed each other: this is a new meet
             elif record.section is not None and record.section not in nodes:
                 record = None                        # they passed there already: this is a new meet
         if record is not None:
@@ -594,20 +606,29 @@ class _Planner:
         if found is None:
             found = self._passing(nodes, yielder, winner, yielder is x)
         if found is None:
-            self.meets_out[pair] = Meet(winner.cab, yielder.cab)
+            self.meets_out[pair] = Meet(winner.cab, yielder.cab, gap=len(nodes))
             text = (f"{yielder.cab} and {winner.cab} are heading towards each other with no free passing place "
                     f"between them: both hold until one is free")
             self.directives[yielder.cab].append(_Directive(HOLD, text, yields_to=winner.cab))
             self.directives[winner.cab].append(_Directive(HOLD, text))
             return
         _, section, ytrack, wtrack = found
-        self.meets_out[pair] = Meet(winner.cab, yielder.cab, section.name, ytrack)
+        self.meets_out[pair] = Meet(winner.cab, yielder.cab, section.name, ytrack, gap=len(nodes))
         where = (f"stays in {ytrack}" if yielder.block == ytrack else f"into {ytrack} to hold there")
         self.directives[yielder.cab].append(_Directive(
             DIVERT, f"{yielder.cab} gives way to {winner.label} ({why}): {where} until {winner.cab} has passed",
             section, ytrack, winner.cab))
         self.directives[winner.cab].append(_Directive(
             LIMIT, f"{winner.cab} passes {yielder.cab} on {wtrack}", section, wtrack))
+
+    def _over(self, pair: FrozenSet[int], record: Meet) -> bool:
+        """Whether the meet ``record`` is over: its trains were seen passing each other in one passing place
+        and are not both there now, or the gap between them has grown (the train going first went on
+        past without being seen there)."""
+        if record.passing and pair not in self.passing_now:
+            return True
+        gap = self.gaps.get(pair)
+        return record.gap is not None and gap is not None and gap > record.gap
 
     def _directive(self, cab: int) -> Optional[_Directive]:
         items = self.directives[cab]
@@ -737,10 +758,18 @@ class _Planner:
                                     lead + f"{cab} may go into {route.block}{setting}." + (f" {warning}" if warning else ""),
                                     warning)
         # A meet is kept while its two trains still face (or are passing) each other: decided again this
-        # time, or carried over unchanged while one of them stands.
+        # time, or carried over unchanged while one of them stands. While either train's location or
+        # heading is not known, it is carried unchanged: nothing shows the two are clear of each other.
         meets = dict(self.meets_out)
+        present = {t.cab for t in self.trains}
         for pair, record in self.meets_in.items():
-            if pair in self.facing and pair not in meets:
+            if pair in meets:
+                continue
+            if pair in self.passing_now:
+                meets[pair] = replace(record, passing=True)
+            elif pair in self.facing and not self._over(pair, record):
+                meets[pair] = replace(record, gap=self.gaps.get(pair, record.gap))
+            elif pair <= present and not pair <= set(self.located):
                 meets[pair] = record
         kept = tuple(meets[k] for k in sorted(meets, key=lambda k: sorted(k)))
         return Plan(result, tuple(authorised), tuple(self.notices), tuple(self.notes), meets=kept)

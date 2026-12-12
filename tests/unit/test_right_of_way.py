@@ -520,6 +520,47 @@ class MeetKeepsItsDecisionTests(SafetyChecks, unittest.TestCase):
         self.assertEqual(later.notices, ("6313 yields right of way to 688",))   # round the far side: a new meet
         self.assertEqual(later.meets[0].section, "south_main|south_bypass")
 
+    def test_a_meet_is_kept_while_a_train_is_not_located_for_a_moment(self) -> None:
+        first = [beer(6313, "west_curve", "A"), freight(688, "east_curve", "A")]
+        p1 = rw.plan(TOPO, first, ALL_CLEAR, self.T2_SET, IR_CLEAR)
+        swapped = [freight(6313, "west_curve", "A"), beer(688, "east_curve", "A")]     # an admin swaps priorities
+        p2 = rw.plan(TOPO, swapped, ALL_CLEAR, self.T2_SET, IR_CLEAR, meets=p1.meets)
+        for gap in ([freight(6313, "west_curve", None), beer(688, "east_curve", "A")],    # heading not known
+                    [freight(6313, "west_curve", "A"), beer(688, None, None)]):          # location not known
+            p3 = rw.plan(TOPO, gap, ALL_CLEAR, self.T2_SET, IR_CLEAR, meets=p2.meets)
+            self.assertEqual(p3.meets, p1.meets)
+            p4 = rw.plan(TOPO, swapped, ALL_CLEAR, self.T2_SET, IR_CLEAR, meets=p3.meets)
+            self.check_plan(p4, swapped, ALL_CLEAR, IR_CLEAR)
+            self.assertEqual(p4.yields_to(688), 6313)                     # the yield did not flip
+            self.assertIsNone(p4.yields_to(6313))
+            self.assertEqual(p4.throws, ())                               # and T2 is not re-thrown
+
+    def test_a_meet_ends_once_they_have_passed_with_the_yielder_still_in_the_bypass(self) -> None:
+        occ, points = ALL_CLEAR, dict(CLOSED, T1=rw.DIVERGING)
+        p1 = rw.plan(TOPO, [beer(6313, "east_curve", "A"), freight(688, "west_curve", "A")], occ, CLOSED, IR_CLEAR)
+        self.assertEqual(p1.yields_to(688), 6313)
+        waiting = [beer(6313, "east_curve", "A"), freight(688, "north_bypass", "B")]
+        p2 = rw.plan(TOPO, waiting, occ, points, IR_CLEAR, meets=p1.meets)
+        passing = [beer(6313, "north_main", "A"), freight(688, "north_bypass", "B")]
+        p3 = rw.plan(TOPO, passing, occ, points, IR_CLEAR, meets=p2.meets)
+        self.assertEqual(p3.meets, p1.meets)                              # still passing each other
+        # 6313 has passed; 688 is still in the bypass. An admin now makes 688 priority 1.
+        passed = [rw.Train(6313, 3, "west_curve", "B", kind="beer"), rw.Train(688, 1, "north_bypass", "B", kind="freight")]
+        p4 = rw.plan(TOPO, passed, occ, points, IR_CLEAR, meets=p3.meets)
+        fresh = rw.plan(TOPO, passed, occ, points, IR_CLEAR)
+        self.assertEqual(p4.yields_to(6313), 688)                         # a new meet, with the new priorities
+        self.assertEqual(p4.yields_to(6313), fresh.yields_to(6313))
+        self.assertNotIn("decided when this meet began", p4.trains[688].reason)
+        self.assertFalse(any("passes 6313 on north_main" in p4.trains[c].reason for c in (688, 6313)))
+
+    def test_a_meet_ends_when_the_gap_grows_even_if_the_pass_was_not_seen(self) -> None:
+        occ, points = ALL_CLEAR, dict(CLOSED, T1=rw.DIVERGING)
+        p1 = rw.plan(TOPO, [beer(6313, "east_curve", "A"), freight(688, "north_bypass", "B")], occ, points, IR_CLEAR)
+        self.assertEqual(p1.yields_to(688), 6313)
+        passed = [rw.Train(6313, 3, "west_curve", "B", kind="beer"), rw.Train(688, 1, "north_bypass", "B", kind="freight")]
+        p2 = rw.plan(TOPO, passed, occ, points, IR_CLEAR, meets=p1.meets)
+        self.assertEqual(p2.yields_to(6313), 688)
+
     def test_the_tie_break_does_not_flip_mid_meet(self) -> None:
         trains = [beer(6313, "west_curve", "A"), beer(3176, "east_curve", "A")]
         p1 = rw.plan(TOPO, trains, ALL_CLEAR, CLOSED, IR_CLEAR)
