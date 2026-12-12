@@ -410,6 +410,11 @@ RFID, PCA9685 board, SG90-class servo, generic PSU (V, A), terminal block, barri
 fuse holder, resistor (value, watts), LED (colour, Vf, If), IR emitter/receiver pair, track section
 (rail code and metal, length), feeder, insulated rail joiner, push button, e-stop switch.
 
+**Not in the library:** JMRI and the EX-WebThrottle. Both are being removed from KITT (owner,
+2026-12-11). The only part of JMRI that stays is the DecoderPro install on the Pi for programming
+decoders; if it appears at all, it is a note on the programming track ("programmed with
+DecoderPro"), not a device with wires or live readings.
+
 ### 4.4 Allowing for PCB later
 
 The PCB editor itself is a later project. What the model must carry **now** so a later export to
@@ -590,6 +595,9 @@ The design drawn with real readings, **read only**, from the same sources KITT L
 
 LIVE is not a safety device, the same as KITT LINK (CLAUDE.md): it never decides that power is off.
 
+LIVE shows no JMRI or EX-WebThrottle state: both are being removed from KITT. DecoderPro stays on
+the Pi only as a decoder programming tool and has no place in LIVE.
+
 ---
 
 ## 6. Architecture: simulation, drawing, performance
@@ -723,6 +731,20 @@ collide with the sessions restyling `link_monitor_gui.py`.
 
 The smallest useful first step is PR 1. It needs no decision except approval of this design.
 
+### 8.1 Releasing a version (owner rule, 2026-12-11)
+
+Every Cirkitt PR that changes KITT LINK's window (PRs 3 to 9, and any later GUI work such as the
+PCB view) is treated as a major KITT LINK change. After each one is **merged to
+GitHub `main`**, and only then, a new versioned desktop icon is made; the old icons stay:
+
+1. Tag the merge commit `kitt-link-vX.Y` on `main`.
+2. Create the worktree `.claude/worktrees/run-vX.Y` at that tag.
+3. Create `~/Desktop/kitt-link-vX.Y.desktop` with `Name=KITT-LINK vX.Y`, launching KITT LINK from
+   that worktree.
+
+The version number is chosen at merge time. PRs with no change to the window (1, 2, and text-only
+exports) are not KITT LINK releases on their own.
+
 ---
 
 ## 9. Decisions for the owner
@@ -731,12 +753,13 @@ Each question has a recommendation. Only 9.1 to 9.3 matter before PR 3; PR 1 nee
 of this design.
 
 **9.1 Where do Design's edits go?**
-KITT LINK runs from the `run-main` worktree, which must stay a clean copy of `main` (CLAUDE.md).
+KITT LINK runs from a clean worktree of merged code (`run-main`, or a versioned `run-vX.Y`, 8.1),
+which must stay a clean copy of what was merged (CLAUDE.md).
 *Recommendation:* Cirkitt saves edits as a **draft on the Pi** (outside git, e.g.
 `services/data/cirkitt/draft/`). LIVE, System and Wiring keep showing the committed model. A
 **Publish** button writes the draft into a separate git worktree on a new branch and shows the diff;
 the change then goes in through a PR like any other. Cirkitt never commits or pushes by itself.
-*Alternative:* edit the repository files in place (simpler, but it dirties `run-main` and mixes
+*Alternative:* edit the repository files in place (simpler, but it dirties the run worktree and mixes
 unreviewed wiring into what LIVE shows).
 
 **9.2 One pin table or two?**
