@@ -42,6 +42,10 @@ class TabTests(unittest.TestCase):
         self.assertIn("--cirkitt-preview", lad.check_tab_arg("cirkitt", False, False))
         self.assertIn("--cirkitt-preview", lad.check_tab_arg("cirkitt", True, True))
         self.assertEqual(lad.check_tab_arg("cirkitt", False, False, developer=True), "")
+        twelve = lad.visible_tabs(True, developer=True)
+        self.assertEqual(len(twelve), 12)
+        self.assertEqual(lad.keys_text(twelve), "1-9, 0, - (first 11)")      # no key for the twelfth tab
+        self.assertIsNone(lad.tab_for_key("x", twelve))
         self.assertIn("admin mode", lad.check_tab_arg("users", False, False, developer=True))
 
     def test_a_running_lap_keeps_its_stop_button_in_view(self) -> None:

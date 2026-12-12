@@ -65,17 +65,23 @@ class Model:
         self.reload()
 
     def reload(self) -> None:
+        """Read the files again. Never raises: whatever goes wrong is kept in ``error`` and shown."""
         self.error = ""
         try:
             self.system = ls.load_system(self.system_path)
         except ls.SystemError_ as exc:
             self.system, self.error = None, str(exc)
+        except Exception as exc:      # a malformed file must not take KITT LINK down
+            self.system, self.error = None, f"{type(exc).__name__}: {exc}"
         try:
             self.wiring = cm.load_wiring(self.system_path)
             self.scene = cs.build_scene(self.wiring)
         except cm.ModelError as exc:
             self.wiring, self.scene = None, None
             self.error = self.error or str(exc)
+        except Exception as exc:      # as above
+            self.wiring, self.scene = None, None
+            self.error = self.error or f"{type(exc).__name__}: {exc}"
 
 
 def render_png(scene: Optional[cs.Scene], width: int, height: int, scale: float, offset: Tuple[float, float],
@@ -262,6 +268,24 @@ class Canvas:
         self.picked = picked
         self.render()
         self.on_pick(picked)
+
+
+def safe_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
+    """build_page, but anything that goes wrong gives a page saying why instead of an exception, so the
+    Cirkitt tab can never stop KITT LINK (Monitor, HALT banner, STOP LAP) from starting."""
+    try:
+        return build_page(Gtk, Gdk, system_path)
+    except Exception as exc:
+        note = Gtk.Label(xalign=0, yalign=0)
+        note.set_line_wrap(True)
+        note.set_selectable(True)
+        note.set_text(unavailable_text(exc))
+        return note, {}
+
+
+def unavailable_text(exc: BaseException) -> str:
+    return (f"Cirkitt tab not available: {type(exc).__name__}: {exc}\n\nThe rest of KITT LINK is not affected. "
+            "Check the wiring and part files with: python3 -m services.pi_services.cirkitt_erc")
 
 
 def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):

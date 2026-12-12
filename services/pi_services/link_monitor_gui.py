@@ -3320,7 +3320,10 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     notebook.append_page(roster_page, Gtk.Label(label=TAB_TITLES["roster"]))
 
     # -- Cirkitt Designer (developer mode; read only; cirkitt_gui.py) --
-    cirkitt_page, _cirkitt = cgui.build_page(Gtk, Gdk, args.system)
+    # Built only behind the developer gate, and it can never stop KITT LINK from starting: if a wiring or
+    # part file is broken, the tab says so instead (cgui.safe_page). Without the gate an empty page keeps the
+    # notebook's page numbers in step with TABS; it is never shown.
+    cirkitt_page, _cirkitt = cgui.safe_page(Gtk, Gdk, args.system) if developer_preview else (Gtk.Box(), {})
     notebook.append_page(cirkitt_page, Gtk.Label(label=TAB_TITLES["cirkitt"]))
 
     def reload_roster() -> None:

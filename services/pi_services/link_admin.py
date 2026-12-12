@@ -81,11 +81,13 @@ def tab_for_key(key: str, shown: Sequence[str]) -> Optional[str]:
 
 
 def keys_text(shown: Sequence[str]) -> str:
-    """'1-8', '1-9, 0' or '1-9, 0, -', for the footer."""
+    """'1-8', '1-9, 0' or '1-9, 0, -', for the footer; '1-9, 0, - (first 11)' when more tabs are shown
+    than there are number keys (the Cirkitt preview tab is then the twelfth)."""
     count = min(len(shown), len(TAB_KEYS))
     if count <= 9:
         return f"1-{count}"
-    return "1-9, 0" if count == 10 else "1-9, 0, -"
+    text = "1-9, 0" if count == 10 else "1-9, 0, -"
+    return text + f" (first {len(TAB_KEYS)})" if len(shown) > len(TAB_KEYS) else text
 
 
 def check_tab_arg(tab: str, snapshot: bool, snapshot_admin: bool, developer: bool = False) -> str:
