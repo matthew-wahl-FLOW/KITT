@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="836" viewBox="0 0 1000 836" font-family="sans-serif" font-size="11">
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="870" viewBox="0 0 1000 870" font-family="sans-serif" font-size="11">
   <title>KITT test table: proposed wiring routes (draft for the owner's review)</title>
-  <rect width="1000" height="836" fill="#ffffff"/>
+  <rect width="1000" height="870" fill="#ffffff"/>
   <text x="40" y="24" font-size="15" font-weight="bold">KITT test table wiring: proposed routes</text>
   <text x="40" y="42" fill="#B03A2E" font-weight="bold">PROPOSAL, NOT MEASURED. DO NOT WIRE FROM THIS. Drawn on the 4' x 8' plan; dashed = placeholder.</text>
   <text x="40" y="58" fill="#555">Generated from hardware/wiring/test-table-routing.toml by services/pi_services/table_routing.py --write</text>
@@ -107,21 +107,24 @@
   <line x1="640.0" y1="196.0" x2="668.0" y2="196.0" stroke="#2E7D32" stroke-width="4"/>
   <text x="676.0" y="200.0">Power entry (mains cords / 12 V)</text>
   <text x="676.0" y="213.0" fill="#555" font-size="10">clip: POWER (green clip)</text>
-  <line x1="640.0" y1="230.0" x2="668.0" y2="230.0" stroke="#6C3483" stroke-width="4"/>
-  <text x="676.0" y="234.0">USB</text>
-  <text x="676.0" y="247.0" fill="#555" font-size="10">clip: USB (purple clip)</text>
-  <text x="640.0" y="270.0" font-size="10">DCC keeps 3.0 in from low-voltage runs</text>
-  <text x="640.0" y="284.0" font-size="10">and crosses them at right angles.</text>
-  <text x="640.0" y="298.0" font-size="10">4.0 in service loop at each end.</text>
-  <text x="640.0" y="312.0" font-size="10">Squares = enclosure downspouts, one group each.</text>
-  <text x="640.0" y="326.0" font-size="10">All BD20s inside the enclosure (black only</text>
-  <text x="640.0" y="340.0" font-size="10">through each sense hole): one black home</text>
-  <text x="640.0" y="354.0" font-size="10">run per block, red common per trunk.</text>
-  <text x="640.0" y="368.0" font-size="10">Separation check: OK</text>
-  <text x="640.0" y="382.0" font-size="10"></text>
-  <text x="640.0" y="396.0" font-size="10">Orange ticks = the PLAN's 16 gaps. The owner's</text>
-  <text x="640.0" y="410.0" font-size="10">table: inside rails of T1 and T4 gapped;</text>
-  <text x="640.0" y="424.0" font-size="10">the rest is not recorded.</text>
+  <line x1="640.0" y1="230.0" x2="668.0" y2="230.0" stroke="#7CB342" stroke-width="4"/>
+  <text x="676.0" y="234.0">Low-voltage DC power (supplies to boards)</text>
+  <text x="676.0" y="247.0" fill="#555" font-size="10">clip: DC (light green clip)</text>
+  <line x1="640.0" y1="264.0" x2="668.0" y2="264.0" stroke="#6C3483" stroke-width="4"/>
+  <text x="676.0" y="268.0">USB</text>
+  <text x="676.0" y="281.0" fill="#555" font-size="10">clip: USB (purple clip)</text>
+  <text x="640.0" y="304.0" font-size="10">DCC keeps 3.0 in from low-voltage runs</text>
+  <text x="640.0" y="318.0" font-size="10">and crosses them at right angles.</text>
+  <text x="640.0" y="332.0" font-size="10">4.0 in service loop at each end.</text>
+  <text x="640.0" y="346.0" font-size="10">Squares = enclosure downspouts, one group each.</text>
+  <text x="640.0" y="360.0" font-size="10">All BD20s inside the enclosure (black only</text>
+  <text x="640.0" y="374.0" font-size="10">through each sense hole): one black home</text>
+  <text x="640.0" y="388.0" font-size="10">run per block, red common per trunk.</text>
+  <text x="640.0" y="402.0" font-size="10">Separation check: OK</text>
+  <text x="640.0" y="416.0" font-size="10"></text>
+  <text x="640.0" y="430.0" font-size="10">Orange ticks = the PLAN's 16 gaps. The owner's</text>
+  <text x="640.0" y="444.0" font-size="10">table: inside rails of T1 and T4 gapped;</text>
+  <text x="640.0" y="458.0" font-size="10">the rest is not recorded.</text>
   <text x="40" y="408.0" font-weight="bold">Wire list (lengths estimated from the plan, including service loops)</text>
   <text x="40" y="426.0" font-weight="bold" font-size="10">Run</text>
   <text x="112" y="426.0" font-weight="bold" font-size="10">Group</text>
@@ -282,7 +285,7 @@
   <text x="266" y="748.0" font-size="10" fill="#555">inside</text>
   <text x="330" y="748.0" font-size="10" fill="#555"></text>
   <text x="470" y="748.0" font-size="10" fill="#555"></text>
-  <text x="560" y="748.0" font-size="10" fill="#555">Pi to Arduino Mega (/dev/ttyACM0)</text>
+  <text x="560" y="748.0" font-size="10" fill="#555">Pi to Arduino Mega (/dev/ttyACM0), data only</text>
   <text x="40" y="765.0" font-size="10" fill="#555">U-MAESTRO</text>
   <text x="112" y="765.0" font-size="10" fill="#555">usb</text>
   <text x="160" y="765.0" font-size="10" fill="#555">placeholder</text>
@@ -292,19 +295,35 @@
   <text x="470" y="765.0" font-size="10" fill="#555"></text>
   <text x="560" y="765.0" font-size="10" fill="#555">Pi to Mini Maestro 12 (optional once its startup script runs)</text>
   <text x="40" y="782.0" font-size="10" fill="#555">F-FAN</text>
-  <text x="112" y="782.0" font-size="10" fill="#555">power</text>
+  <text x="112" y="782.0" font-size="10" fill="#555">lvdc</text>
   <text x="160" y="782.0" font-size="10" fill="#555">placeholder</text>
   <text x="232" y="782.0" font-size="10" fill="#555">-</text>
   <text x="266" y="782.0" font-size="10" fill="#555">inside</text>
   <text x="330" y="782.0" font-size="10" fill="#555"></text>
   <text x="470" y="782.0" font-size="10" fill="#555"></text>
   <text x="560" y="782.0" font-size="10" fill="#555">12 V enclosure fan</text>
-  <text x="40" y="799.0" font-size="10" fill="#555">D-STRIP</text>
-  <text x="112" y="799.0" font-size="10" fill="#555">dcc</text>
+  <text x="40" y="799.0" font-size="10" fill="#555">P-MEGA</text>
+  <text x="112" y="799.0" font-size="10" fill="#555">lvdc</text>
   <text x="160" y="799.0" font-size="10" fill="#555">placeholder</text>
   <text x="232" y="799.0" font-size="10" fill="#555">-</text>
   <text x="266" y="799.0" font-size="10" fill="#555">inside</text>
   <text x="330" y="799.0" font-size="10" fill="#555"></text>
   <text x="470" y="799.0" font-size="10" fill="#555"></text>
-  <text x="560" y="799.0" font-size="10" fill="#555">CSB1 track A to the DCC strip, through BD20 B1-B6 sense holes (black only)</text>
+  <text x="560" y="799.0" font-size="10" fill="#555">Mega's own supply (enclosure power bay) to the Mega's barrel/VIN or 5 V input</text>
+  <text x="40" y="816.0" font-size="10" fill="#555">P-SERVO</text>
+  <text x="112" y="816.0" font-size="10" fill="#555">lvdc</text>
+  <text x="160" y="816.0" font-size="10" fill="#555">placeholder</text>
+  <text x="232" y="816.0" font-size="10" fill="#555">-</text>
+  <text x="266" y="816.0" font-size="10" fill="#555">inside</text>
+  <text x="330" y="816.0" font-size="10" fill="#555"></text>
+  <text x="470" y="816.0" font-size="10" fill="#555"></text>
+  <text x="560" y="816.0" font-size="10" fill="#555">Servo supply to the Mini Maestro's servo power header (corner VSRV/GND)</text>
+  <text x="40" y="833.0" font-size="10" fill="#555">D-STRIP</text>
+  <text x="112" y="833.0" font-size="10" fill="#555">dcc</text>
+  <text x="160" y="833.0" font-size="10" fill="#555">placeholder</text>
+  <text x="232" y="833.0" font-size="10" fill="#555">-</text>
+  <text x="266" y="833.0" font-size="10" fill="#555">inside</text>
+  <text x="330" y="833.0" font-size="10" fill="#555"></text>
+  <text x="470" y="833.0" font-size="10" fill="#555"></text>
+  <text x="560" y="833.0" font-size="10" fill="#555">CSB1 track A to the DCC strip, through BD20 B1-B6 sense holes (black only)</text>
 </svg>

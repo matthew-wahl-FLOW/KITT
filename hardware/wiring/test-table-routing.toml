@@ -120,6 +120,15 @@ clip = "POWER (green clip)"
 notes = ["Mains is never checked by Cirkitt. Which side of the table power enters is the owner's decision."]
 
 [[groups]]
+id = "lvdc"
+title = "Low-voltage DC power (supplies to boards)"
+draw = "#7CB342"
+net = "dc"
+clip = "DC (light green clip)"
+notes = ["Owner 2026-12-12: each Arduino has its own power supply; USB is for data only. Kept with the other low-voltage",
+         "power runs and apart from DCC. Lights, servos and fans are fed from supplies sized for them, never through a board's regulator."]
+
+[[groups]]
 id = "usb"
 title = "USB"
 draw = "#6C3483"
@@ -377,7 +386,7 @@ status = "placeholder"
 [[inside]]
 id = "U-MEGA"
 group = "usb"
-title = "Pi to Arduino Mega (/dev/ttyACM0)"
+title = "Pi to Arduino Mega (/dev/ttyACM0), data only"
 status = "placeholder"
 
 [[inside]]
@@ -388,9 +397,24 @@ status = "placeholder"
 
 [[inside]]
 id = "F-FAN"
-group = "power"
+group = "lvdc"
 title = "12 V enclosure fan"
 status = "placeholder"
+
+[[inside]]
+id = "P-MEGA"
+group = "lvdc"
+title = "Mega's own supply (enclosure power bay) to the Mega's barrel/VIN or 5 V input"
+status = "placeholder"
+notes = ["Owner 2026-12-12: the Arduinos get their own power supplies. Barrel/VIN or regulated 5 V is the owner's choice",
+         "before buying; neither the supply nor its gauge is known yet. Grounds common with the Pi and the Maestro."]
+
+[[inside]]
+id = "P-SERVO"
+group = "lvdc"
+title = "Servo supply to the Mini Maestro's servo power header (corner VSRV/GND)"
+status = "placeholder"
+notes = ["Servos are fed from a supply sized for them (hardware/wiring mini-maestro-servo-power notes). Supply and voltage not known yet."]
 
 [[inside]]
 id = "D-STRIP"

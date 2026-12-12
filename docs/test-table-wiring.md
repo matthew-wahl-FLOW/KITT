@@ -63,6 +63,11 @@ Groups, each in its own labelled clip or channel: **DCC** (red), **logic** (blue
 6. **DCC and low voltage stay 3" apart** where they run alongside, and **cross only at right angles**.
    The checker enforces both on the drawing.
 7. **4" service loop at each end** of every run. Label both ends (Equipment Tags session's labels).
+8. **Each Arduino has its own supply** (owner, 2026-12-12). The Mega's supply sits in the enclosure's power bay
+   and feeds its barrel/VIN or 5 V input (`P-MEGA`, the owner picks which before buying); USB is data only.
+   The servos get their own supply at the Maestro's servo header (`P-SERVO`). Lights and sensors on the logic
+   branches take 5 V from a supply sized for them, never through the Mega's regulator. These runs stay
+   inside the enclosure, with the other low-voltage power, apart from DCC.
 
 The checks use Cirkitt's own gauge table and thresholds (`cirkitt_wire`, `cirkitt_wirechecks`). Where a
 current is not known (logic, servos), the check says how much the run could carry instead of guessing:
