@@ -1,0 +1,1129 @@
+"""Unit tests for the supervised drive (supervised_drive.py). No hardware and no device: the in-process
+FakeCSB1 on a fake clock, scripted keys, a fake termios, and pipes for the key reader. Nothing here opens
+a serial port or a terminal device.
+"""
+
+import ast
+import contextlib
+import functools
+import io
+import logging
+import os
+import pathlib
+import signal
+import sys
+import tempfile
+import termios
+import threading
+import time
+import unittest
+from unittest import mock
+
+from services.pi_services import dccex_serial as dcc
+from services.pi_services import lap_scheduler as ls
+from services.pi_services import link_decode as ld
+from services.pi_services import supervised_drive as sd
+from services.pi_services import supervised_lap as sl
+from services.pi_services import throttle_modes as tm   # read-only import: the speed format must match
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+PI = REPO / "services" / "pi_services"
+EXAMPLE_MAP = REPO / "services" / "dispatch" / "map.example.toml"
+
+QUIET = logging.getLogger("kitt.test.supervised_drive")
+QUIET.addHandler(logging.NullHandler())
+QUIET.propagate = False
+
+PLAN = sd.DRIVE_PLAN
+CLEAR = list(sl.CLEAR_SEQUENCE)
+STOP = [c for c in sl.STOP_SEQUENCE if c is not None]
+T0, T4, T8, T12, T24 = (PLAN.speed(n) for n in (0, 4, 8, 12, 24))
+
+
+def loco_line(step, forward=True, estop=False, functions=0):
+    raw = 1 if estop else (step + 1 if step else 0)
+    return f"<l 6313 0 {(0x80 if forward else 0) | raw} {functions}>"
+
+
+class FakeClock:
+    def __init__(self, now: float = 0.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class FakeKeys:
+    """Keys at set times after the first read (the first drive tick, right after GO). A callable entry is
+    called instead (it may raise, like a signal handler would, or inject a CSB1 line)."""
+
+    def __init__(self, clock, schedule=()) -> None:
+        self.clock = clock
+        self.schedule = sorted(schedule, key=lambda item: item[0])
+        self.t0 = None
+
+    def read(self):
+        if self.t0 is None:
+            self.t0 = self.clock.now
+        keys = []
+        while self.schedule and self.schedule[0][0] <= self.clock.now - self.t0 + 1e-9:
+            _, key = self.schedule.pop(0)
+            if callable(key):
+                key()
+            else:
+                keys.append(key)
+        return keys
+
+
+def every(key, start, stop, step):
+    out, t = [], start
+    while t < stop:
+        out.append((t, key))
+        t += step
+    return out
+
+
+class RecordingTerminal:
+    """A stand-in for TerminalMode that records what had been sent when it was entered and left."""
+
+    def __init__(self, transport) -> None:
+        self.t = transport
+        self.entered_at = self.left_at = None
+
+    def __enter__(self):
+        self.entered_at = list(self.t.sent)
+        return self
+
+    def __exit__(self, *exc):
+        self.left_at = list(self.t.sent)
+
+    def restore(self):
+        pass
+
+
+class FakeControl:
+    """KITT LINK's MUTE button: poll() returns the request once ``when()`` is true."""
+
+    def __init__(self, when, request) -> None:
+        self.when, self.request = when, request
+        self.given = False
+
+    def poll(self):
+        if not self.given and self.when():
+            self.given = True
+            return self.request
+        return None
+
+
+class DriveCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.clock = FakeClock(100.0)
+        self.said = []
+        self.asked = []
+
+    def make(self, keys=(), replies=("ON", "GO"), mute=False, **kw):
+        t = sd.FakeCSB1(PLAN.commands, wait=self.clock.advance)
+        it = iter(replies)
+
+        def ask(prompt, default=""):
+            self.asked.append((prompt, default))
+            return next(it)
+
+        d = sd.SupervisedDrive(t, ask=ask, say=self.said.append, keys=FakeKeys(self.clock, keys), clock=self.clock,
+                               sleep=lambda s: None, logger=QUIET, mute=mute, **kw)
+        return d, t
+
+    def speeds(self, t):
+        return [c for c in t.sent if c.startswith("<t ")]
+
+    def record(self, t):
+        """Note (fake time, command) for every command sent, in self.times."""
+        self.times = []
+        orig = t.send_command
+
+        def send(command):
+            self.times.append((self.clock.now, command))
+            orig(command)
+        t.send_command = send
+
+    def sent_at(self, command, nth=0):
+        return [at for at, c in self.times if c == command][nth]
+
+    def assert_stop_ran(self, t, d=None):
+        self.assertEqual(t.sent[-len(STOP):], STOP)
+        if d is not None:
+            self.assertTrue(d.stop_ok)
+
+
+# ---- the command list ------------------------------------------------------------------------------------
+
+
+class DrivePlanTests(unittest.TestCase):
+    def test_exact_command_set_approved_2026_12_11(self) -> None:
+        # Approved by the owner on 2026-12-11: loco 6313 only, <t 6313 N 1> for N = 0, 4, ..., 24 and
+        # <m 6313 120 56> are new; the rest is the lap's set for 6313 without its start. Any change needs the
+        # owner's say-so.
+        self.assertEqual(sd.APPROVED, "2026-12-11")
+        self.assertEqual(PLAN.commands, frozenset({
+            "<t 6313 0 1>", "<t 6313 4 1>", "<t 6313 8 1>", "<t 6313 12 1>", "<t 6313 16 1>", "<t 6313 20 1>",
+            "<t 6313 24 1>", "<m 6313 120 56>",
+            "<1 MAIN>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>", "<m 6313 0 0>",
+            "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<F 6313 8 1>", "<F 6313 8 0>"}))
+        self.assertEqual(PLAN.lap.commands, PLAN.commands)
+        self.assertEqual((PLAN.loco, PLAN.cap, PLAN.notch, PLAN.steps), (6313, 24, 4, (0, 4, 8, 12, 16, 20, 24)))
+
+    def test_speed_format_is_throttle_modes_forward(self) -> None:
+        for step in PLAN.steps:
+            self.assertEqual(PLAN.speed(step), tm.cmd_speed(6313, step, True))
+
+    def test_never_start_reserve_turnout_reverse_or_above_24(self) -> None:
+        for command in PLAN.commands:
+            self.assertFalse(command.startswith(("</ START", "</ RESERVE", "<T")), command)
+            self.assertNotIn("-1", command)
+            if command.startswith("<t "):
+                cab, step, direction = command[3:-1].split()
+                self.assertEqual((cab, direction), ("6313", "1"))
+                self.assertLessEqual(int(step), 24)
+        self.assertEqual(PLAN.lap.start, "")
+        with self.assertRaises(ValueError):
+            PLAN.speed(5)
+        with self.assertRaises(ValueError):
+            PLAN.speed(28)
+
+    def test_step_24_is_the_laps_speed_byte(self) -> None:
+        state = ld.parse_loco("<l 6313 0 153 0>")    # 0x80 | 25
+        self.assertEqual((state.forward, state.speed_step), (True, 24))
+
+    def test_only_6313(self) -> None:
+        for loco in (645, 3176, 0, True, "6313"):
+            with self.assertRaises(ValueError):
+                sd.drive_plan(loco)
+
+    def test_lap_lists_and_serial_allowlist_unchanged(self) -> None:
+        self.assertEqual([p.pattern for p in dcc.ALLOWED_PATTERNS],
+                         [r"^</ START [0-9]{1,5}>$", r"^<Q>$", r"^<S>$", r"^<R>$"])
+        self.assertEqual(sl.SUPERVISED_COMMANDS, frozenset({
+            "<1 MAIN>", "</ START 101>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>",
+            "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<m 6313 0 0>", "<F 6313 8 1>", "<F 6313 8 0>"}))
+        self.assertEqual(PLAN.lap.stop_sequence, sl.STOP_SEQUENCE)
+        self.assertEqual(PLAN.lap.clear_sequence, sl.CLEAR_SEQUENCE)
+
+    def test_fake_csb1_takes_only_the_drive_commands(self) -> None:
+        t = sd.FakeCSB1(PLAN.commands, wait=lambda s: None)
+        t.open()
+        for bad in ("</ START 101>", "<t 6313 28 1>", "<t 6313 4 0>", "<t 6313 -1 1>", "<T 1 1>", "</ RESERVE 1>"):
+            with self.assertRaises(dcc.CommandRefused):
+                t.send_command(bad)
+        self.assertEqual(t.sent, [])
+        t.send_command(T24)
+        self.assertEqual(t.read_line(0), "<l 6313 0 153 0>")
+
+
+# ---- refusals and the command line ----------------------------------------------------------------------
+
+
+class FakeTty(io.StringIO):
+    def isatty(self):
+        return True
+
+    def fileno(self):
+        return -1
+
+
+class FakeWatchdog:
+    def __init__(self, *a, **k):
+        self.fired = False
+        self.beats = 0
+        self.started = self.stopped = 0
+
+    def start(self):
+        self.started += 1
+
+    def beat(self):
+        self.beats += 1
+
+    def stop(self):
+        self.stopped += 1
+
+
+class CommandLineTests(unittest.TestCase):
+    def setUp(self) -> None:
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name in ("SSH_CONNECTION", "SSH_TTY", "DISPATCH_MAP_FILE"):
+            os.environ.pop(name, None)
+        os.environ["KITT_OPERATOR"] = "Pat Example"
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.drive_log = pathlib.Path(self.tmp.name) / "drives.log"
+        self.lap_log = pathlib.Path(self.tmp.name) / "laps.log"
+        self.mute_state = pathlib.Path(self.tmp.name) / "mute_state.json"
+        self.clock = FakeClock(0.0)
+        self.fakes = []
+        self.prompts = []
+        self.opened_paths = []
+        self.holders_called = []
+
+    def run_cli(self, replies=(), extra=(), stdin=None, stdout=None, keys=(), holders=()):
+        out = stdout if stdout is not None else FakeTty()
+        err = io.StringIO()
+        it = iter(replies)
+
+        def fake_input(prompt=""):
+            self.prompts.append(prompt)
+            return next(it)
+
+        real_csb1 = sd.FakeCSB1
+
+        def make_csb1(allowed, **kw):
+            t = real_csb1(allowed, wait=self.clock.advance)
+            self.fakes.append(t)
+            return t
+
+        def forbidden(*a, **k):
+            raise AssertionError("a real serial transport was built")
+
+        real_os_open = os.open
+
+        def recording_open(path, *a, **k):
+            self.opened_paths.append(str(path))
+            if str(path).startswith("/dev"):
+                raise AssertionError(f"a device was opened: {path}")
+            return real_os_open(path, *a, **k)
+
+        def fake_holders(port):
+            self.holders_called.append(port)
+            return list(holders)
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(contextlib.redirect_stdout(out))
+            stack.enter_context(contextlib.redirect_stderr(err))
+            stack.enter_context(mock.patch.object(sys, "stdin", stdin if stdin is not None else FakeTty()))
+            stack.enter_context(mock.patch("builtins.input", fake_input))
+            stack.enter_context(mock.patch.object(ls, "ask_with_default", forbidden))
+            stack.enter_context(mock.patch.object(dcc, "SupervisedSerialTransport", forbidden))
+            stack.enter_context(mock.patch.object(dcc, "SerialTransport", forbidden))
+            stack.enter_context(mock.patch.object(sd.os, "open", recording_open))
+            stack.enter_context(mock.patch.object(sd.pr, "port_holders", fake_holders))
+            stack.enter_context(mock.patch.object(sd, "FakeCSB1", make_csb1))
+            stack.enter_context(mock.patch.object(sd, "TerminalMode", lambda fd: contextlib.nullcontext()))
+            stack.enter_context(mock.patch.object(sd, "TerminalKeys", lambda fd: FakeKeys(self.clock, keys)))
+            stack.enter_context(mock.patch.object(sd, "StallWatchdog", FakeWatchdog))
+            stack.enter_context(mock.patch.object(sd, "SupervisedDrive", functools.partial(
+                sd.SupervisedDrive, clock=self.clock, sleep=lambda s: None, logger=QUIET)))
+            code = ls.main(["supervised", "--map", str(EXAMPLE_MAP), "--log", str(self.lap_log),
+                            "--drive-log", str(self.drive_log), "--mute-state", str(self.mute_state), *extra])
+        return code, out.getvalue(), err.getvalue()
+
+    def assert_nothing_opened(self):
+        self.assertEqual(self.fakes, [])
+        self.assertEqual(self.prompts, [])
+        self.assertFalse(self.drive_log.exists())
+        self.assertFalse(self.lap_log.exists())
+
+    def test_live_drive_is_not_enabled_yet(self) -> None:
+        code, _, err = self.run_cli(extra=("--drive", "--port", "/dev/ttyUSB0"))
+        self.assertEqual(code, 2)
+        self.assertIn("live drive is not enabled yet", err)
+        self.assertIn("Nothing was opened", err)
+        self.assert_nothing_opened()
+        self.assertFalse(any(p.startswith("/dev") for p in self.opened_paths))
+
+    def test_port_held_by_another_program_is_refused(self) -> None:
+        code, _, err = self.run_cli(extra=("--drive", "--port", "/dev/ttyUSB0"), holders=["chromium"])
+        self.assertEqual(code, 2)
+        self.assertIn("/dev/ttyUSB0 is held by chromium", err)
+        self.assertEqual(self.holders_called, ["/dev/ttyUSB0"])
+        self.assert_nothing_opened()
+
+    def test_refusals_before_anything_opens(self) -> None:
+        cases = [
+            ((), {"SSH_CONNECTION": "192.0.2.1 5000 192.0.2.2 22"}, "SSH"),
+            ((), {"SSH_TTY": "/dev/pts/3"}, "SSH"),
+            (("--layout", "full"), {}, "--layout full is refused"),
+            (("--checked",), {}, "--checked is refused"),
+            (("--loco", "645"), {}, "loco 6313 only"),
+        ]
+        for extra, env, expected in cases:
+            for mode in ((), ("--simulate",)):
+                with self.subTest(extra=extra, env=env, mode=mode):
+                    with mock.patch.dict(os.environ, env):
+                        code, _, err = self.run_cli(extra=("--drive",) + mode + extra)
+                    self.assertEqual(code, 2)
+                    self.assertIn(expected, err)
+                    self.assertIn("Nothing was opened", err)
+                    self.assert_nothing_opened()
+        self.assertEqual(self.holders_called, [])
+
+    def test_output_must_be_a_terminal(self) -> None:
+        code, _, err = self.run_cli(extra=("--drive", "--simulate"), stdout=io.StringIO())
+        self.assertEqual(code, 2)
+        self.assertIn("needs a terminal for both input and output", err)
+        self.assert_nothing_opened()
+
+    def test_input_must_be_a_terminal(self) -> None:
+        code, _, err = self.run_cli(extra=("--drive", "--simulate"), stdin=io.StringIO())
+        self.assertEqual(code, 2)
+        self.assertIn("needs a terminal", err)
+        self.assert_nothing_opened()
+
+    def test_simulate_needs_drive(self) -> None:
+        code, _, err = self.run_cli(extra=("--simulate",))
+        self.assertEqual(code, 2)
+        self.assertIn("--simulate works only with --drive", err)
+        self.assert_nothing_opened()
+
+    def test_simulated_drive_end_to_end_opens_no_device(self) -> None:
+        answers = ["N", "y", "y", "y", "y", "y", "ON", "GO"]
+        code, out, err = self.run_cli(answers, extra=("--drive", "--simulate"),
+                                      keys=[(0.0, sd.KEY_UP), (1.0, sd.KEY_UP), (3.0, sd.KEY_FINISH)])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.fakes), 1)
+        t = self.fakes[0]
+        self.assertEqual(t.sent, CLEAR + [sl.POWER_ON, sl.MUTE_OFF, sd.MOMENTUM, T0, T4, T8, T0] + STOP)
+        self.assertTrue(t.opened and t.closed)
+        self.assertFalse(any(p.startswith("/dev") for p in self.opened_paths))
+        self.assertEqual(self.holders_called, [])     # a simulation never looks at the port
+        self.assertIn("SIMULATION", out)
+        self.assertIn("confirmed track power is off. (Simulated.)", out)
+        line = self.drive_log.read_text()
+        self.assertIn("mode=simulate operators=Pat Example loco=6313 cap=24 top_step=8", line)
+        self.assertIn("result=completed: finished with q power_off_confirmed=yes", line)
+        self.assertFalse(self.lap_log.exists())      # never in the lap log: lap statistics stay right
+        # Every prompt was answered from empty: input() directly, no pre-typed answer anywhere.
+        self.assertEqual(len(self.prompts), len(answers))
+        self.assertTrue(self.prompts[-2].startswith("Type ON") and self.prompts[-1].startswith("Type GO"))
+
+    def test_simulated_drive_cancelled_at_the_checklist_sends_nothing(self) -> None:
+        code, out, _ = self.run_cli(["N", "y", "n"], extra=("--drive", "--simulate"))
+        self.assertEqual(code, 1)
+        self.assertIn("Cancelled before the drive started: checklist item 2 not confirmed", out)
+        self.assertEqual(self.fakes, [])
+
+    def test_stop_trigger_is_logged(self) -> None:
+        def short():
+            self.fakes[0].inject("<* TRACK A POWER OVERLOAD 5668mA *>")
+
+        code, out, _ = self.run_cli(["Y", "y", "y", "y", "y", "y", "ON", "GO"], extra=("--drive", "--simulate"),
+                                    keys=[(0.0, sd.KEY_UP), (2.0, short)])
+        self.assertEqual(code, 1)
+        self.assertIn("Drive stopped: the CSB1 reported a track fault", out)
+        self.assertEqual(self.fakes[0].sent[-len(STOP):], STOP)
+        self.assertIn("result=stopped: the CSB1 reported a track fault", self.drive_log.read_text())
+
+    def test_lap_wiring_unchanged(self) -> None:
+        tree = ast.parse((PI / "lap_scheduler.py").read_text())
+        sites = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                 and isinstance(node.func, ast.Attribute) and node.func.attr == "SupervisedSerialTransport"]
+        self.assertEqual(len(sites), 1)
+        self.assertNotIn("exclusive", [k.arg for k in sites[0].keywords])   # the lap opens the port as before
+
+    def test_drive_module_builds_no_real_transport(self) -> None:
+        # In this version nothing in the drive can reach the CSB1: no serial transport is built at all.
+        source = (PI / "supervised_drive.py").read_text()
+        tree = ast.parse(source)
+        names = {node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+                 for node in ast.walk(tree) if isinstance(node, ast.Call)}
+        self.assertFalse(names & {"SerialTransport", "SupervisedSerialTransport", "open_serial_lines"})
+        self.assertIn("live drive is not enabled yet", source)
+        self.assertNotIn("/dev/tty", source)
+
+
+class RefusalFunctionTests(unittest.TestCase):
+    class Args:
+        layout, checked, loco = "test", False, 6313
+
+    def test_no_refusal(self) -> None:
+        self.assertIsNone(sd.refusal(self.Args(), {}, FakeTty(), FakeTty()))
+
+    def test_port_refusal_reads_holders_only(self) -> None:
+        self.assertIsNone(sd.port_refusal("/dev/ttyUSB0", lambda port: []))
+        self.assertIn("held by", sd.port_refusal("/dev/ttyUSB0", lambda port: ["python3", "python3"]))
+
+
+# ---- preflight ------------------------------------------------------------------------------------------
+
+
+class PreflightTests(unittest.TestCase):
+    def ask(self, *replies):
+        it = iter(replies)
+        self.asked = []
+
+        def ask(prompt, default=""):
+            self.asked.append((prompt, default))
+            return next(it)
+        return ask
+
+    def test_every_item_typed_with_nothing_pre_typed(self) -> None:
+        said = []
+        names, mute = sd.drive_preflight(self.ask("Pat Example", "Y", "y", "y", "yes", "Y", "y"), said.append,
+                                         mute_saved=True)
+        self.assertEqual((names, mute), (["Pat Example"], True))
+        self.assertEqual([d for _, d in self.asked], [""] * 7)
+        self.assertIn("(saved setting: Y)", self.asked[1][0])
+        self.assertEqual(len(self.asked), 2 + len(sd.CHECKLIST))   # one question per item, one at a time
+        for (prompt, _), item in zip(self.asked[2:], sd.CHECKLIST):
+            self.assertIn(item, prompt)
+
+    def test_checklist_items(self) -> None:
+        text = " ".join(sd.CHECKLIST)
+        self.assertEqual(len(sd.CHECKLIST), 5)
+        for words in ("forward only", "Turnouts 1 and 2 are closed", "never sets or moves a turnout",
+                      "clear of people", "whole oval", "press Ctrl-C before you restore it"):
+            self.assertIn(words, text)
+
+    def test_empty_or_no_answer_cancels(self) -> None:
+        for bad in ("", "n", "N", "maybe"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(sl.Aborted):
+                    sd.drive_preflight(self.ask("N", "y", bad), lambda m: None, name="Pat Example")
+        with self.assertRaisesRegex(sl.Aborted, "Y or N"):
+            sd.drive_preflight(self.ask(""), lambda m: None, name="Pat Example")
+
+    def test_name_from_the_command_line(self) -> None:
+        names, mute = sd.drive_preflight(self.ask("N", "y", "y", "y", "y", "y"), lambda m: None, name="Pat Example")
+        self.assertEqual((names, mute), (["Pat Example"], False))
+
+
+# ---- the run --------------------------------------------------------------------------------------------
+
+
+class StartTests(DriveCase):
+    def test_q_finishes_with_the_stop_sequence(self) -> None:
+        d, t = self.make(keys=[(0.5, sd.KEY_FINISH)])
+        self.assertEqual(d.run(), "completed: finished with q")
+        self.assertEqual(t.sent, CLEAR + [sl.POWER_ON, sl.MUTE_OFF, sd.MOMENTUM, T0] + STOP)
+        self.assertTrue(d.power_off_confirmed)
+        self.assertTrue(t.opened and t.closed)
+
+    def test_on_and_go_are_typed_from_empty(self) -> None:
+        d, t = self.make(keys=[(0.0, sd.KEY_FINISH)])
+        d.run()
+        self.assertEqual(self.asked, [(sd.on_prompt(), ""), (sd.go_prompt(), "")])
+
+    def test_typed_answer_wrapper_drops_any_default(self) -> None:
+        seen = []
+        d = sd.SupervisedDrive(sd.FakeCSB1(PLAN.commands), ask=lambda p, default="": seen.append(default) or "x",
+                               say=lambda m: None)
+        d._ask("question", "ON")
+        self.assertEqual(seen, [""])
+
+    def test_go_not_typed_sends_no_speed(self) -> None:
+        d, t = self.make(replies=("ON", "go"))
+        with self.assertRaisesRegex(sl.Aborted, "GO not typed"):
+            d.run()
+        self.assertEqual(self.speeds(t), [])
+        self.assert_stop_ran(t, d)
+
+    def test_on_not_typed_means_no_power(self) -> None:
+        d, t = self.make(replies=("on",))
+        with self.assertRaises(sl.Aborted):
+            d.run()
+        self.assertNotIn(sl.POWER_ON, t.sent)
+        self.assertNotIn(sd.MOMENTUM, t.sent)
+
+    def test_momentum_refused_stops_before_go(self) -> None:
+        d, t = self.make()
+        t.replies[sd.MOMENTUM] = ["<X>"]
+        with self.assertRaisesRegex(sl.Aborted, "refused <m 6313 120 56>"):
+            d.run()
+        self.assertEqual(len(self.asked), 1)          # GO was never asked
+        self.assertEqual(self.speeds(t), [])
+        self.assert_stop_ran(t, d)
+
+    def test_go_needs_forward_step_0_within_2_s(self) -> None:
+        cases = {"silent": None, "reverse": [loco_line(0, forward=False)], "estop": [loco_line(0, estop=True)],
+                 "moving": [loco_line(4)], "refused": ["<X>"]}
+        for name, reply in cases.items():
+            with self.subTest(name=name):
+                self.setUp()
+                d, t = self.make(keys=[(0.0, sd.KEY_UP)])
+                if reply is None:
+                    t.silent.add(T0)
+                else:
+                    t.replies[T0] = reply
+                with self.assertRaises(sl.Aborted):
+                    d.run()
+                self.assertEqual(self.speeds(t), [T0])   # nothing after GO's speed 0
+                self.assertFalse(d._live)
+                self.assert_stop_ran(t, d)
+
+    def test_the_stop_sequence_is_the_laps(self) -> None:
+        self.assertEqual(PLAN.lap.stop_sequence, sl.DEFAULT_PLAN.stop_sequence)
+
+
+class KeyTests(DriveCase):
+    def test_up_notches_one_per_second(self) -> None:
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (1.0, sd.KEY_UP), (2.0, sd.KEY_UP), (3.0, sd.KEY_FINISH)])
+        self.assertEqual(d.run(), "completed: finished with q")
+        self.assertEqual(self.speeds(t), [T0, T4, T8, T12, T0])
+        self.assertEqual(d.top_step, 12)
+
+    def test_extra_up_presses_are_dropped_not_queued(self) -> None:
+        keys = every(sd.KEY_UP, 0.0, 0.95, 0.1) + [(1.5, sd.KEY_FINISH)]   # ten presses within 1 s
+        d, t = self.make(keys=keys)
+        d.run()
+        self.assertEqual(self.speeds(t), [T0, T4, T0])
+        # A held key (autorepeat) climbs one notch a second, never faster.
+        self.setUp()
+        d, t = self.make(keys=every(sd.KEY_UP, 0.0, 3.05, 0.1) + [(3.5, sd.KEY_FINISH)])
+        d.run()
+        self.assertEqual(self.speeds(t), [T0, T4, T8, T12, PLAN.speed(16), T0])
+
+    def test_up_stops_at_24(self) -> None:
+        d, t = self.make(keys=every(sd.KEY_UP, 0.0, 9.0, 1.0) + [(9.5, sd.KEY_FINISH)])
+        d.run()
+        self.assertEqual(self.speeds(t), [PLAN.speed(n) for n in (0, 4, 8, 12, 16, 20, 24, 0)])
+        self.assertTrue(any("top speed" in m for m in self.said))
+
+    def test_down_space_and_zero(self) -> None:
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (1.0, sd.KEY_UP), (1.2, sd.KEY_DOWN), (2.0, sd.KEY_STOP),
+                               (2.5, sd.KEY_DOWN), (3.0, sd.KEY_FINISH)])
+        d.run()
+        # Down at 0 changes nothing, so nothing is sent for it.
+        self.assertEqual(self.speeds(t), [T0, T4, T8, T4, T0])
+
+    def test_enter_sends_nothing(self) -> None:
+        d, t = self.make(keys=[(0.5, sd.KEY_ENTER), (1.0, sd.KEY_ENTER), (1.5, sd.KEY_FINISH)])
+        d.run()
+        self.assertEqual(self.speeds(t), [T0])
+
+    def test_q_waits_for_step_0_plus_1_s(self) -> None:
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (2.0, sd.KEY_FINISH)])
+        self.record(t)
+        self.assertEqual(d.run(), "completed: finished with q")
+        zero = self.sent_at(T0, 1)                     # q's speed 0, answered at once with step 0
+        kill = self.sent_at(sl.KILL_ALL, 1)
+        self.assertGreaterEqual(kill - zero, sd.FINISH_SETTLE_S - 1e-9)
+        self.assertLess(kill - zero, sd.FINISH_SETTLE_S + 0.5)
+        self.assertEqual(t.sent[-len(STOP):], STOP)
+
+    def test_q_finishes_even_if_step_0_is_never_reported(self) -> None:
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (2.0, sd.KEY_FINISH)])
+        orig = t.send_command
+        count = []
+
+        def send(command):
+            if command == T0:
+                count.append(command)
+                if len(count) == 2:
+                    t.replies[T0] = [loco_line(2)]     # the CSB1 reports the ramp once, never step 0
+            orig(command)
+        t.send_command = send
+        self.record(t)
+        self.assertEqual(d.run(), "completed: finished with q")
+        wait = self.sent_at(sl.KILL_ALL, 1) - self.sent_at(T0, 1)
+        self.assertGreaterEqual(wait, sd.FINISH_WAIT_S - 1e-9)
+        self.assertLess(wait, sd.FINISH_WAIT_S + 0.5)
+
+
+class ConfirmationTests(DriveCase):
+    def run_with_reply(self, reply, keys=((0.0, sd.KEY_UP),)):
+        d, t = self.make(keys=list(keys) + [(5.0, sd.KEY_FINISH)])
+        if reply is None:
+            t.silent.add(T4)
+        else:
+            t.replies[T4] = reply
+        return d, t
+
+    def test_no_answer_within_1_s_stops(self) -> None:
+        d, t = self.run_with_reply(None)
+        with self.assertRaisesRegex(sl.Aborted, "no answer from the CSB1 to <t 6313 4 1> within 1 s"):
+            d.run()
+        self.assert_stop_ran(t, d)
+        self.assertEqual(self.speeds(t), [T0, T4])
+
+    def test_wrong_answers_stop(self) -> None:
+        cases = {"reverse": (loco_line(4, forward=False), "reverse"),
+                 "estop": (loco_line(0, estop=True), "emergency"),
+                 "too fast": (loco_line(8), "not 0 to 4"),
+                 "above the cap": (loco_line(28), "above the cap")}
+        for name, (reply, words) in cases.items():
+            with self.subTest(name=name):
+                self.setUp()
+                d, t = self.run_with_reply([reply])
+                with self.assertRaisesRegex(sl.Aborted, words):
+                    d.run()
+                self.assert_stop_ran(t, d)
+
+    def test_ramp_value_is_accepted(self) -> None:
+        d, t = self.run_with_reply([loco_line(2)])
+        self.assertEqual(d.run(), "completed: finished with q")
+
+    def test_report_faster_than_anything_sent_stops(self) -> None:
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (2.0, lambda: t.inject(loco_line(8)))])
+        with self.assertRaisesRegex(sl.Aborted, "faster than anything sent"):
+            d.run()
+        self.assert_stop_ran(t, d)
+
+    def test_one_speed_command_at_a_time(self) -> None:
+        # Up and Down in the same tick: the target is back where it was, so nothing is sent.
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (1.0, sd.KEY_UP), (1.0, sd.KEY_DOWN), (3.0, sd.KEY_FINISH)])
+        d.run()
+        self.assertEqual(self.speeds(t), [T0, T4, T0])
+        # Down while <t 6313 8 1> waits for its answer: the next <t> goes only once that answer is in.
+        self.setUp()
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (1.0, sd.KEY_UP), (1.1, sd.KEY_DOWN),
+                               (1.6, lambda: t.inject(loco_line(8))), (3.0, sd.KEY_FINISH)])
+        t.silent.add(T8)
+        self.record(t)
+        d.run()
+        self.assertEqual(self.speeds(t), [T0, T4, T8, T4, T0])
+        self.assertGreaterEqual(self.sent_at(T4, 1) - self.sent_at(T8), 0.6 - 1e-9)
+
+
+class StopTriggerTests(DriveCase):
+    def drive_then(self, action, at=2.0):
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (1.0, sd.KEY_UP), (at, lambda: action(t))])
+        return d, t
+
+    def test_faults_stop_at_once_without_grace(self) -> None:
+        for line in ("<* TRACK A POWER OVERLOAD 5668mA (max 4998mA) detected after  100msec. Pause   40msec *>",
+                     "<* TRACK A FAULT PIN (100msec ignore) *>", "<* TRACK A ALERT FAULT *>"):
+            with self.subTest(line=line):
+                self.setUp()
+                injected = []
+                d, t = self.drive_then(lambda t: (injected.append(self.clock.now), t.inject(line)))
+                self.record(t)
+                with self.assertRaisesRegex(sl.Aborted, "track fault"):
+                    d.run()
+                self.assert_stop_ran(t, d)
+                self.assertEqual(self.speeds(t), [T0, T4, T8])
+                # No grace: the stop sequence starts on the next read, not after FaultWatch's 5 s.
+                self.assertLessEqual(self.sent_at(sl.KILL_ALL, 1) - injected[0], sd.TICK_S + 1e-6)
+
+    def test_power_off_restart_and_refusal_stop(self) -> None:
+        cases = {"<p0>": "track power off", "<p0 MAIN>": "track power off",
+                 "<* License GPLv3 fsf.org (c) dcc-ex.com *>": "restarted", "<iDCC-EX V-5.6.6 / ...>": "restarted",
+                 "<X>": "refused"}
+        for line, words in cases.items():
+            with self.subTest(line=line):
+                self.setUp()
+                d, t = self.drive_then(lambda t: t.inject(line))
+                with self.assertRaisesRegex(sl.Aborted, words):
+                    d.run()
+                self.assert_stop_ran(t, d)
+
+    def test_link_down_runs_the_stop_sequence(self) -> None:
+        d, t = self.drive_then(lambda t: setattr(t, "link_down", True))
+        with self.assertRaises(dcc.LinkDown):
+            d.run()
+        self.assertEqual(t.sent[-len(STOP):], STOP)   # every stop command was still attempted
+
+    def test_ctrl_c_runs_the_stop_sequence(self) -> None:
+        def interrupt(t):
+            raise KeyboardInterrupt
+        d, t = self.drive_then(interrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            d.run()
+        self.assert_stop_ran(t, d)
+        self.assertTrue(d.power_off_confirmed)
+
+    def test_eof_on_the_terminal_runs_the_stop_sequence(self) -> None:
+        def eof(t):
+            raise EOFError("the terminal closed")
+        d, t = self.drive_then(eof)
+        with self.assertRaises(EOFError):
+            d.run()
+        self.assert_stop_ran(t, d)
+
+    def test_sigquit_is_handled_like_ctrl_c(self) -> None:
+        self.assertEqual(sl.SupervisedLap.HANDLED_SIGNALS, (signal.SIGINT, signal.SIGTERM, signal.SIGHUP))
+        self.assertEqual(sd.SupervisedDrive.HANDLED_SIGNALS,
+                         (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT))
+        before = signal.getsignal(signal.SIGQUIT)
+        during_stop = []
+        d, t = self.drive_then(lambda t: signal.raise_signal(signal.SIGQUIT))
+        orig = t.send_command
+
+        def send(command):
+            if command == sl.POWER_OFF and t.sent and t.sent[-1] == sl.ESTOP_ALL:
+                during_stop.append(signal.getsignal(signal.SIGQUIT))
+            orig(command)
+        t.send_command = send
+        with self.assertRaisesRegex(sl.Hangup, "SIGQUIT"):
+            d.run()
+        self.assert_stop_ran(t, d)
+        self.assertEqual(during_stop[-1], signal.SIG_IGN)          # ignored while the stop sequence runs
+        self.assertEqual(signal.getsignal(signal.SIGQUIT), before)  # and restored after
+
+    def test_sigterm_and_sighup_still_stop(self) -> None:
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(sig=sig):
+                self.setUp()
+                d, t = self.drive_then(lambda t, sig=sig: signal.raise_signal(sig))
+                with self.assertRaises(sl.Hangup):
+                    d.run()
+                self.assert_stop_ran(t, d)
+
+
+class TimerTests(DriveCase):
+    def test_attention_beeps_at_15_s_and_eases_to_0_at_20_s(self) -> None:
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (25.0, sd.KEY_UP), (27.0, sd.KEY_FINISH)])
+        self.record(t)
+        d.run()
+        self.assertEqual(self.speeds(t), [T0, T4, T0, T4, T0])
+        up = self.sent_at(T4)
+        self.assertAlmostEqual(self.sent_at(T0, 1) - up, sd.ATTENTION_STOP_S, delta=0.3)
+        self.assertGreater(self.sent_at(T4, 1), self.sent_at(T0, 1))       # Up carries on
+        self.assertEqual([c for at, c in self.times if c == sl.POWER_OFF and at < self.sent_at(T4, 1)], [sl.POWER_OFF])  # power stays on: only the clear step's <0>
+        beeps = [m for m in self.said if m.startswith("\a")]
+        self.assertEqual(len(beeps), 1)
+        self.assertTrue(any("Press Up to carry on" in m for m in self.said))
+
+    def test_enter_and_speed_keys_keep_it_going(self) -> None:
+        keys = [(0.0, sd.KEY_UP)] + every(sd.KEY_ENTER, 10.0, 60.0, 10.0) + [(60.0, sd.KEY_FINISH)]
+        d, t = self.make(keys=keys)
+        d.run()
+        self.assertEqual(self.speeds(t), [T0, T4, T0])
+        self.assertFalse(any(m.startswith("\a") for m in self.said))
+
+    def test_idle_5_min_at_0_finishes(self) -> None:
+        d, t = self.make()
+        self.record(t)
+        self.assertEqual(d.run(), "completed: finished after 5 min at speed 0")
+        self.assertGreaterEqual(self.sent_at(sl.KILL_ALL, 1) - self.sent_at(T0), sd.IDLE_LIMIT_S)
+        self.assertEqual(self.speeds(t), [T0])
+        self.assertEqual(t.sent[-len(STOP):], STOP)
+
+    def test_session_capped_at_10_min_with_no_speed_ups_in_the_last_30_s(self) -> None:
+        keys = [(0.0, sd.KEY_UP)] + every(sd.KEY_ENTER, 10.0, 700.0, 10.0) + [(575.0, sd.KEY_UP)]
+        d, t = self.make(keys=keys)
+        self.assertEqual(d.run(), "completed: finished: the 10 min session limit")
+        self.assertEqual(self.speeds(t), [T0, T4, T0])
+        self.assertTrue(any("No speed-ups in the last 30 s" in m for m in self.said))
+
+    def test_idle_clock_restarts_after_moving(self) -> None:
+        keys = [(200.0, sd.KEY_UP), (201.0, sd.KEY_STOP)]
+        d, t = self.make(keys=keys)
+        self.record(t)
+        d.run()
+        self.assertEqual(self.speeds(t), [T0, T4, T0])
+        self.assertTrue(d.ended_by.startswith("finished after 5 min"))
+        self.assertGreaterEqual(self.sent_at(sl.KILL_ALL, 1) - self.sent_at(T0, 1), sd.IDLE_LIMIT_S)
+
+
+class MuteTests(DriveCase):
+    def test_mute_press_waits_for_the_speed_answer(self) -> None:
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (0.5, lambda: t.inject(loco_line(4))), (3.0, sd.KEY_FINISH)])
+        t.silent.add(T4)                 # its answer comes 0.5 s later
+        d._control = FakeControl(lambda: T4 in t.sent, True)
+        order = []
+        orig_read = t.read_line
+
+        def read_line(timeout):
+            line = orig_read(timeout)
+            if line:
+                order.append(("rx", line))
+            return line
+        t.read_line = read_line
+        orig = t.send_command
+
+        def send(command):
+            order.append(("tx", command))
+            orig(command)
+        t.send_command = send
+        self.assertEqual(d.run(), "completed: finished with q")
+        t4, mute = order.index(("tx", T4)), order.index(("tx", sl.MUTE_ON))
+        answer = order.index(("rx", loco_line(4)))
+        self.assertLess(t4, answer)
+        self.assertLess(answer, mute)    # F8 only after the speed answer was read
+        self.assertTrue(d.mute)
+
+    def test_speed_change_waits_after_a_mute_change(self) -> None:
+        d, t = self.make(keys=[(0.3, sd.KEY_UP), (3.0, sd.KEY_FINISH)])
+        d._control = FakeControl(lambda: T0 in t.sent, True)
+        t.silent.add(sl.MUTE_ON)         # its answer never comes: the quiet time runs out instead
+        self.record(t)
+        self.assertEqual(d.run(), "completed: finished with q")
+        self.assertGreaterEqual(self.sent_at(T4) - self.sent_at(sl.MUTE_ON), sd.CONFIRM_S - 1e-9)
+        self.assertTrue(d.mute)
+
+
+# ---- output, watchdog and terminal ----------------------------------------------------------------------
+
+
+class BlockedStream:
+    """A terminal that stopped reading: every write waits until released."""
+
+    def __init__(self) -> None:
+        self.release = threading.Event()
+        self.written = []
+
+    def write(self, text):
+        self.release.wait()
+        self.written.append(text)
+
+    def flush(self):
+        pass
+
+
+class OutputTests(DriveCase):
+    def test_blocked_output_still_lets_the_stop_sequence_go_out(self) -> None:
+        stream = BlockedStream()
+        self.addCleanup(stream.release.set)
+        out = sd.OutputQueue(stream, maxsize=8)
+        out.start()
+
+        def interrupt(t):
+            raise KeyboardInterrupt
+        t = sd.FakeCSB1(PLAN.commands, wait=self.clock.advance)
+        it = iter(("ON", "GO"))
+        d = sd.SupervisedDrive(t, ask=lambda p, default="": next(it), say=out.say, status=out.status,
+                               keys=FakeKeys(self.clock, [(0.0, sd.KEY_UP), (1.0, sd.KEY_UP),
+                                                          (2.0, lambda: interrupt(t))]),
+                               clock=self.clock, sleep=lambda s: None, logger=QUIET, mute=False)
+        began = time.monotonic()
+        with self.assertRaises(KeyboardInterrupt):
+            d.run()
+        self.assertLess(time.monotonic() - began, 5.0)
+        self.assertEqual(t.sent[-len(STOP):], STOP)
+        self.assertTrue(d.power_off_confirmed)
+        self.assertGreater(out.dropped, 0)
+        closed = time.monotonic()
+        out.close(0.2)                     # never waits long for a stuck terminal
+        self.assertLess(time.monotonic() - closed, 1.0)
+
+    def test_output_queue_writes_in_order_and_redraws_status_in_place(self) -> None:
+        stream = io.StringIO()
+        out = sd.OutputQueue(stream)
+        out.start()
+        out.say("one")
+        out.status("6313 speed 0/24")
+        out.say("two")
+        self.assertTrue(out.wait_written(2.0))
+        out.close(1.0)
+        self.assertEqual(stream.getvalue(), f"one\n{sd.CLEAR_LINE}6313 speed 0/24{sd.CLEAR_LINE}two\n")
+
+    def test_status_redrawn_only_when_it_changes(self) -> None:
+        drawn = []
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (5.0, sd.KEY_FINISH)], status=drawn.append)
+        d.run()
+        self.assertTrue(drawn)
+        self.assertLess(len(drawn), 5 / sd.TICK_S)   # not every tick
+        self.assertTrue(all("Ctrl-C EMERGENCY" in line for line in drawn))
+        self.assertTrue(any("6313 speed 4/24 FWD" in line for line in drawn))
+
+
+class WatchdogTests(DriveCase):
+    def test_fires_once_when_beats_stop(self) -> None:
+        clock = FakeClock(0.0)
+        fired = []
+        w = sd.StallWatchdog(2.0, clock=clock, fire=lambda: fired.append(clock.now), poll_s=0.01)
+        w.start()
+        try:
+            for _ in range(20):
+                clock.now += 0.5
+                w.beat()
+                time.sleep(0.005)
+            self.assertEqual(fired, [])
+            clock.now += 2.5
+            deadline = time.monotonic() + 2.0
+            while not fired and time.monotonic() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.05)
+            self.assertEqual(len(fired), 1)
+            self.assertTrue(w.fired)
+        finally:
+            w.stop()
+
+    def test_stopped_watchdog_never_fires(self) -> None:
+        clock = FakeClock(0.0)
+        fired = []
+        w = sd.StallWatchdog(1.0, clock=clock, fire=lambda: fired.append(1), poll_s=0.01)
+        w.start()
+        w.stop()
+        clock.now += 10
+        time.sleep(0.05)
+        self.assertEqual(fired, [])
+
+    def test_stalled_loop_is_interrupted_and_the_stop_sequence_runs(self) -> None:
+        # Real thread, real SIGINT to the main thread: a read that hangs for 5 s is cut after about 0.3 s.
+        w = sd.StallWatchdog(0.3, poll_s=0.02)
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (1.0, lambda: setattr(t, "hang", True))], watchdog=w)
+        orig_read = t.read_line
+
+        def read_line(timeout):
+            if getattr(t, "hang", False):
+                t.hang = False
+                time.sleep(5.0)          # the loop is stuck here
+            return orig_read(timeout)
+        t.read_line = read_line
+        before = signal.getsignal(signal.SIGINT)
+        began = time.monotonic()
+        with self.assertRaises(KeyboardInterrupt):
+            d.run()
+        self.assertLess(time.monotonic() - began, 3.0)
+        self.assertTrue(w.fired)
+        self.assert_stop_ran(t, d)
+        self.assertIs(signal.getsignal(signal.SIGINT), before)
+
+    def test_watchdog_runs_only_while_driving(self) -> None:
+        w = FakeWatchdog()
+        d, t = self.make(keys=[(1.0, sd.KEY_FINISH)], watchdog=w)
+        d.run()
+        self.assertEqual((w.started, w.stopped), (1, 1))
+        self.assertGreater(w.beats, 5)
+
+
+class FakeTermios:
+    """Records termios calls. Constants are the real ones."""
+
+    def __init__(self, attrs=None, interrupt_restore=0, fail_flush=False, on_flush=None) -> None:
+        for name in ("IXON", "IXOFF", "ICANON", "ECHO", "ISIG", "VMIN", "VTIME", "VQUIT", "VSUSP", "TCSANOW",
+                     "TCIFLUSH", "ICRNL", "OPOST", "VINTR"):
+            setattr(self, name, getattr(termios, name))
+        cc = [b"\x03", b"\x1c", b"\x7f", b"\x15", b"\x04", 0, 1, b"\x00", b"\x11", b"\x13", b"\x1a"] + [b"\x00"] * 21
+        self.attrs = attrs or [termios.ICRNL | termios.IXON | termios.IXOFF, termios.OPOST, 0,
+                               termios.ICANON | termios.ECHO | termios.ISIG, 15, 15, cc]
+        self.calls = []
+        self.interrupt_restore = interrupt_restore
+        self.fail_flush = fail_flush
+        self.on_flush = on_flush
+
+    def tcgetattr(self, fd):
+        self.calls.append(("get", fd))
+        return [self.attrs[0], self.attrs[1], self.attrs[2], self.attrs[3], self.attrs[4], self.attrs[5],
+                list(self.attrs[6])]
+
+    def tcsetattr(self, fd, when, attrs):
+        if attrs == self.attrs and self.interrupt_restore:
+            self.interrupt_restore -= 1
+            raise KeyboardInterrupt
+        self.calls.append(("set", when, attrs))
+
+    def tcflush(self, fd, queue):
+        if self.fail_flush:
+            raise termios.error("flush failed")
+        if self.on_flush:
+            self.on_flush()
+        self.calls.append(("flush", queue))
+
+
+class TerminalTests(unittest.TestCase):
+    def test_drive_mode_flags(self) -> None:
+        t = FakeTermios()
+        new = sd.drive_termios(t.attrs, t)
+        self.assertFalse(new[0] & termios.IXON)
+        self.assertFalse(new[0] & termios.IXOFF)
+        self.assertTrue(new[0] & termios.ICRNL)              # the rest of the input flags are kept
+        self.assertFalse(new[3] & termios.ICANON)
+        self.assertFalse(new[3] & termios.ECHO)
+        self.assertTrue(new[3] & termios.ISIG)               # Ctrl-C still sends SIGINT
+        self.assertEqual(new[1], t.attrs[1])                 # output processing unchanged
+        self.assertEqual(new[6][termios.VQUIT], sd.VDISABLE)
+        self.assertEqual(new[6][termios.VSUSP], sd.VDISABLE)
+        self.assertEqual(new[6][termios.VINTR], b"\x03")
+        self.assertEqual((new[6][termios.VMIN], new[6][termios.VTIME]), (1, 0))
+        self.assertEqual(t.attrs[6][termios.VQUIT], b"\x1c")  # the saved mode is not changed
+
+    def test_mode_set_then_type_ahead_flushed_then_restored(self) -> None:
+        t = FakeTermios()
+        with sd.TerminalMode(0, t):
+            pass
+        kinds = [c[0] for c in t.calls]
+        self.assertEqual(kinds, ["get", "set", "flush", "set"])
+        self.assertEqual(t.calls[2], ("flush", termios.TCIFLUSH))
+        self.assertEqual(t.calls[1][2], sd.drive_termios(t.attrs, t))
+        self.assertEqual(t.calls[3][2], t.attrs)
+
+    def test_restored_when_the_loop_raises(self) -> None:
+        t = FakeTermios()
+        with self.assertRaises(sl.Aborted):
+            with sd.TerminalMode(0, t):
+                raise sl.Aborted("fault")
+        self.assertEqual(t.calls[-1], ("set", termios.TCSANOW, t.attrs))
+
+    def test_restore_survives_a_signal_and_passes_it_on(self) -> None:
+        t = FakeTermios(interrupt_restore=1)
+        mode = sd.TerminalMode(0, t)
+        mode.__enter__()
+        with self.assertRaises(KeyboardInterrupt):
+            mode.__exit__(None, None, None)
+        self.assertEqual(t.calls[-1], ("set", termios.TCSANOW, t.attrs))
+        mode.restore()                                          # idempotent
+        self.assertEqual(sum(1 for c in t.calls if c[0] == "set"), 2)
+
+    def test_failed_flush_restores_the_mode(self) -> None:
+        t = FakeTermios(fail_flush=True)
+        with self.assertRaises(termios.error):
+            with sd.TerminalMode(0, t):
+                self.fail("entered")
+        self.assertEqual(t.calls[-1], ("set", termios.TCSANOW, t.attrs))
+
+    def test_terminal_mode_only_while_driving(self) -> None:
+        clock = FakeClock(0.0)
+        t = sd.FakeCSB1(PLAN.commands, wait=clock.advance)
+        term = RecordingTerminal(t)
+        it = iter(("ON", "GO"))
+        d = sd.SupervisedDrive(t, ask=lambda p, default="": next(it), say=lambda m: None, terminal=term,
+                               keys=FakeKeys(clock, [(0.0, sd.KEY_UP), (1.0, lambda: t.inject("<p0>"))]),
+                               clock=clock, sleep=lambda s: None, logger=QUIET, mute=False)
+        with self.assertRaises(sl.Aborted):
+            d.run()
+        self.assertEqual(term.entered_at[-1], T0)          # after GO's speed 0 ...
+        self.assertNotIn(sl.KILL_ALL, term.left_at[len(CLEAR):])   # ... and left before the stop sequence
+
+    def test_type_ahead_is_thrown_away(self) -> None:
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        self.addCleanup(lambda: os.close(w) if w is not None else None)
+        keys = sd.TerminalKeys(r)
+
+        def drain():
+            while True:
+                import select
+                ready, _, _ = select.select([r], [], [], 0)
+                if not ready:
+                    return
+                os.read(r, 1024)
+        os.write(w, b"\x1b[A\x1b[A+++")            # typed before GO
+        with sd.TerminalMode(r, FakeTermios(on_flush=drain)):
+            self.assertEqual(keys.read(), [])
+            os.write(w, b"+")
+            self.assertEqual(keys.read(), [sd.KEY_UP])
+
+    def test_key_reader_eof(self) -> None:
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        keys = sd.TerminalKeys(r)
+        os.write(w, b"q")
+        os.close(w)
+        with self.assertRaises(EOFError):
+            keys.read()
+
+    def test_parse_keys(self) -> None:
+        keys, rest = sd.parse_keys(b"\x1b[A\x1bOA+\x1b[B\x1bOB- 0\r\nqQx\x1b[C")
+        self.assertEqual(keys, ["up", "up", "up", "down", "down", "down", "stop", "stop", "enter", "enter",
+                                "finish", "finish"])
+        self.assertEqual(rest, b"")
+        keys, rest = sd.parse_keys(b"+\x1b[")
+        self.assertEqual((keys, rest), (["up"], b"\x1b["))
+        self.assertEqual(sd.parse_keys(rest + b"A"), (["up"], b""))
+        self.assertEqual(sd.parse_keys(b"\x1b"), ([], b"\x1b"))
+        self.assertEqual(sd.parse_keys(b"\x1bx+"), (["up"], b""))
+
+
+class LogTests(unittest.TestCase):
+    def test_log_line(self) -> None:
+        import datetime as dt
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "data" / "drives.log"
+            sd.append_drive_log(path, mode="simulate", names=["Pat Example"], result="completed: finished with q",
+                                top_step=12, duration_s=95.4, power_off_confirmed=True,
+                                wall=lambda: dt.datetime(2026, 12, 11, 20, 0, 0))
+            self.assertEqual(path.read_text(), "2026-12-11T20:00:00 mode=simulate operators=Pat Example loco=6313 "
+                                               "cap=24 top_step=12 duration_s=95 result=completed: finished with q "
+                                               "power_off_confirmed=yes\n")
+
+    def test_own_log_file(self) -> None:
+        self.assertEqual(sd.DEFAULT_LOG.name, "supervised_drives.log")
+        self.assertNotEqual(sd.DEFAULT_LOG, sl.DEFAULT_LOG)
+
+
+if __name__ == "__main__":
+    unittest.main()
