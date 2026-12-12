@@ -723,6 +723,36 @@ def paths(layout: lay.LayoutState, location: Location) -> Dict[str, List[Tuple[s
             if sig.Port(location.block, end) in track.peers}
 
 
+def reported_turnouts(layout: lay.LayoutState) -> Dict[str, Optional[str]]:
+    """Turnout positions as reported by the CSB1; one only assumed (no servos yet) counts as unknown."""
+    return {name: None if seen is None or seen.assumed else sig.DIVERGING if seen.thrown else sig.STRAIGHT
+            for name, seen in layout.turnouts.items()}
+
+
+def next_block(layout: lay.LayoutState, location: Location) -> Optional[str]:
+    """The block a train enters next, for the plan's "next block ahead" colour, but only when nothing is
+    guessed: the train was placed by its RFID tag, the block it came from (its direction of travel) is
+    known, and the way into the next block does not depend on a turnout that is unknown or only assumed.
+    None otherwise, and when the next block is already occupied (it is drawn as occupied)."""
+    track = layout.diagram.signals
+    if (track is None or location.block is None or location.how != "RFID tag"
+            or location.heading_from is None):
+        return None
+    turnouts = reported_turnouts(layout)
+    leaving = None
+    for end in sig.BLOCK_ENDS:
+        if location.heading_from in _reached(track, location.block, end, turnouts)[0]:
+            leaving = "B" if end == "A" else "A"
+            break
+    if leaving is None:
+        return None
+    found, blocked = _reached(track, location.block, leaving, turnouts)
+    if blocked or len(found) != 1:
+        return None
+    nxt = found.pop()
+    return None if nxt == location.block or layout.block_state(nxt) == lay.OCCUPIED else nxt
+
+
 RIGHT, LEFT = "right", "left"
 
 

@@ -934,6 +934,8 @@ def run(args) -> int:
     window = Gtk.OffscreenWindow() if args.snapshot is not None else Gtk.Window(title=f"KITT THROTTLE · {args.loco}")
     size = (1700, 1000)
     window.set_size_request(*size) if args.snapshot is not None else window.set_default_size(*size)
+    from services.pi_services import link_monitor_gui as gui_font
+    gui_font.apply_ui_font(window, Gtk)          # D-DIN like KITT LINK when the Pi has it; else unchanged
     paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
     window.add(paned)
 
@@ -1092,6 +1094,7 @@ def run(args) -> int:
     left.pack_start(release_box, False, False, 0)
     raw_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     raw = Gtk.Entry(placeholder_text="raw DCC-EX command, e.g. <s>")
+    raw.get_style_context().add_class("kitt-mono")      # terminal-type: keeps monospace under D-DIN
     raw.set_width_chars(28)
     raw_confirm = Gtk.Entry(placeholder_text=f"{tm.CONFIRM_WORD} if asked")
     raw_send = Gtk.Button(label="Send")
@@ -1158,12 +1161,15 @@ def run(args) -> int:
         if state.layout is None or not plan_text:
             plan_note.set_markup(_span(state.layout_error or "no plan", AMBER))
             return
+        from services.pi_services import link_admin as lad_font
         from services.pi_services import link_monitor_gui as gui
 
         now = time.time()
         focus, note = gui.loco_focus(state, session.roster, args.loco, now)
         svg = lp.styled_svg(plan_text, state.layout, focus, gui.loco_marks(state, session.roster, now, args.loco),
                             lo.plan_marks(session.occupancy))
+        if gui.UI_FONT_ACTIVE[0]:
+            svg = lad_font.svg_with_font(svg)
         alloc = plan_box.get_allocation()
         key = (svg, (alloc.width, alloc.height))
         if key != ui["plan"] and alloc.width > 10 and alloc.height > 10:
