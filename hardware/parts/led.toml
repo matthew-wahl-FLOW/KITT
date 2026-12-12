@@ -1,0 +1,18 @@
+id = "led"
+title = "LED"
+notes = ["Forward voltage and current are recorded where the LED is placed, from its part number."]
+
+[[pins]]
+name = "A"
+number = "1"
+type = "passive"
+notes = ["Anode."]
+
+[[pins]]
+name = "K"
+number = "2"
+type = "passive"
+notes = ["Cathode."]
+
+[footprint]
+kicad = ""

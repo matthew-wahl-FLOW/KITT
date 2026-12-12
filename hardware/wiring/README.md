@@ -89,6 +89,31 @@ metres (the report also shows feet and inches).
 | link | `led_vf`, `led_if_a` | the LED's forward voltage and current rating |
 | link | `pin_limit_a` | the driving pin's recommended current limit |
 
+## Pin-level wiring (Cirkitt Designer, second step)
+
+`kitt-system.toml` stays the system level: devices and links, as drawn by the System and Wiring
+tabs. Its `include` lists wiring files in this folder that go down to pins and wires:
+
+- `[[place]]`: a part from `hardware/parts/` placed in the wiring, either a system device
+  (`id = "csb1"`) or a wiring-only item with its own `title` (a terminal strip, a gapped rail).
+  `ref` is a stable reference designator (U2, TB1), never reused. `pullups` lists pins with a
+  pull-up.
+- `[[wires]]`: `from = "csb1:TRACK_A_1"`, `to = "track_main:RAIL_1"`, plus `net`, `colour`, `awg`,
+  `length_m`, `status` and `link = "csb1 -> track_main"` when the wire details a system link.
+
+Which board pin each device uses (and the sketch constant behind it) and how far each device has got
+(planned, acquired, installed, tested, confirmed) are kept once, in the device inventory
+(`inventory.toml`), not in these files.
+
+Nets are worked out from the wires and never typed twice. Check everything with:
+
+```bash
+python3 -m services.pi_services.cirkitt_erc --nets
+```
+
+`test-track.toml` holds the test track's track and detector wiring, all placeholders for now. The
+Mega's pins are left out until the combined Mega sketch settles its pin map.
+
 ## Sections
 - Track power bus routes and feeder drops.
 - Accessory power bus for switches, signals, and lights.

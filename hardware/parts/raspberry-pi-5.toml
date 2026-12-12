@@ -1,0 +1,43 @@
+id = "raspberry-pi-5"
+title = "Raspberry Pi 5"
+datasheet = "https://www.raspberrypi.com/documentation/computers/raspberry-pi.html"
+sources = ["https://www.raspberrypi.com/documentation/computers/raspberry-pi.html"]
+notes = [
+    "Only the connections KITT uses so far. GPIO header pins are 3.3 V only (not 5 V tolerant); added when first wired.",
+    "How much current the USB ports may give depends on the supply; not recorded in KITT yet.",
+]
+
+[[pins]]
+name = "PWR_IN"
+number = "USB-C"
+type = "power_in"
+v_min = 5.0
+notes = ["5 V USB-C. The Pi 5 wants 5.1 V 5 A for full USB power."]
+
+[[pins]]
+name = "GND"
+number = "GND"
+type = "passive"
+
+[[pins]]
+name = "USB_1"
+number = "USB-1"
+type = "passive"
+
+[[pins]]
+name = "USB_2"
+number = "USB-2"
+type = "passive"
+
+[[pins]]
+name = "USB_3"
+number = "USB-3"
+type = "passive"
+
+[[pins]]
+name = "USB_4"
+number = "USB-4"
+type = "passive"
+
+[footprint]
+kicad = ""
