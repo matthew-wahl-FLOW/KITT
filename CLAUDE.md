@@ -75,12 +75,11 @@ shared memory current.
 - **Versions and desktop icons (era scheme, owner 2026-12-12):** KITT LINK versions are
   `vERA.MAJOR`. Era 1 = read-only Link Monitor, 2 = multi-tab app, 3 = operations/admin mode,
   4 = can drive trains. Anything that newly lets KITT LINK or its tools send commands starts a new
-  era. A major change within an era (a new tab or feature, a layout change the owner will notice)
-  bumps MAJOR; small fixes get no version. After the PR is merged into GitHub `main`, check
-  `git ls-remote --tags origin 'kitt-link-v*'` for the next free number. Push an annotated tag
-  `kitt-link-vX.Y` on that commit, create a worktree `.claude/worktrees/run-vX.Y` detached at the tag,
-  and create `~/Desktop/kitt-link-vX.Y.desktop` (`Name=KITT-LINK vX.Y`, marked trusted) running that
-  worktree's `deploy/link-monitor/run-link-monitor.sh --gui`. Leave older version icons in place.
+  era. A major change within an era bumps MAJOR; small fixes get no version.
+  **MOM decides every version number** and makes the tag (`kitt-link-vX.Y`), the `run-vX.Y` worktree and
+  the `~/Desktop/kitt-link-vX.Y.desktop` icon. Don't tag or make version icons yourself. When your
+  KITT LINK PR is merged into GitHub `main`, send MOM (session id
+  `local_ad9f045a-e921-45ac-859f-8dc39e5929bf`) the PR number and a line on what changed.
 - JMRI and the EX-WebThrottle are being removed from KITT. Only the DecoderPro install on the Pi
   stays, for programming decoders. Don't add anything new that uses JMRI or the WebThrottle.
 - Owner decisions (roster, priorities, right of way, mute, admin mode, orders) are in the shared
