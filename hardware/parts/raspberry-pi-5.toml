@@ -1,43 +1,820 @@
 id = "raspberry-pi-5"
-title = "Raspberry Pi 5"
-datasheet = "https://www.raspberrypi.com/documentation/computers/raspberry-pi.html"
-sources = ["https://www.raspberrypi.com/documentation/computers/raspberry-pi.html"]
-notes = [
-    "Only the connections KITT uses so far. GPIO header pins are 3.3 V only (not 5 V tolerant); added when first wired.",
-    "How much current the USB ports may give depends on the supply; not recorded in KITT yet.",
+title = "Raspberry Pi 5 Model B (KITT's: Rev 1.1, 16 GB, revision code e04171)"
+datasheet = "https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-product-brief.pdf"
+sources = [
+    "DOC: https://www.raspberrypi.com/documentation/computers/raspberry-pi.html : Raspberry Pi documentation (repo raspberrypi/documentation at commit 743d086, 2026-12-08): GPIO header pin table, voltage specifications, GPIO pads (safe current), power supply, USB, fan connector pinout, RTC, PCIe, revision codes; read 2026-12-12",
+    "RP1: https://datasheets.raspberrypi.com/rp1/rp1-peripherals.pdf : RP1 Peripherals, RP-008370-DS-1, build 2023-11-07 (b9b6f74): Table 4 'GPIO function selection' pp.15-16, 3.1.3 pads p.17, ch.5 USB p.62",
+    "BRIEF: https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-product-brief.pdf : Raspberry Pi 5 product brief, RP-008348-DS-10, published November 2026: specification p.2",
+    "MECH: https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-mechanical-drawing.pdf : Raspberry Pi 5 mechanical drawing, RP-008347-DS-1, PDF 2023-10-09 (no revision printed on the drawing)",
+    "PCIE: https://pip.raspberrypi.com/documents/RP-008298-DS : Raspberry Pi Connector for PCIe, release 1.1, 2024-01-15: Figure 1 FFC pinout p.3, ch.2",
+    "DBG: https://pip.raspberrypi.com/documents/RP-008189-DS : Raspberry Pi 3-pin Debug Connector Specification (RP-003139-SP-4), PDF 2024-02-05",
+    "HATP: https://pip.raspberrypi.com/documents/RP-008281-DS : Raspberry Pi HAT+ Specification, latest release 2024-12-05: 2.3 (ID pins), ch.4/6 (5V pins)",
+    "PI: read-only survey on KITT's Pi, 2026-12-12: /proc/device-tree/model, /proc/cpuinfo, /proc/device-tree/chosen/power (max_current 5000, usb_max_current_enable 1), vcgencmd pmic_read_adc EXT5V_V 5.0987 V",
 ]
+licence = "Docs repo and website: CC BY-SA 4.0. RP1, PCIe and HAT+ specifications: CC BY-ND 4.0, use only with Raspberry Pi products. Product brief and mechanical drawing: no licence stated. Link only, never commit copies."
+notes = [
+    "GPIO pins are 3.3 V and not 5 V tolerant: never apply 5 V to a GPIO pin (DOC GPIO, Inputs). VIL <= 0.8 V, VIH >= 2.0 V, VOL <= 0.4 V, VOH >= 2.9 V; internal pulls 37-86 kohm up, 35-98 kohm down, 55 typical (DOC voltage specifications, RP1 products).",
+    "Current: 50 mA total across all GPIO pins; per-pin maximum 'Not specified' for RP1 products (DOC GPIO pads, Safe current). The generic DOC text 'up to 16 mA' per pin conflicts with that; use the RP1 table. Drive strength settings 2/4/8/12 mA, default 4 mA (RP1 Table 21 p.33).",
+    "? Per-pin default pull direction at reset: not published for RP1 (RP1 Table 21: 'varies').",
+    "? 3V3 and 5V header pin current limits: not published for Pi 5.",
+    "Power: 5 V 5 A USB-C with Power Delivery (BRIEF p.2). USB ports and the fan header share one limit: 1.6 A with a 5 A supply, 600 mA otherwise (DOC power supply, USB). KITT's Pi detected a 5 A supply (PI: max_current 5000, usb_max_current_enable 1).",
+    "USB: two xHCI controllers in RP1, each with one USB 3.0 and one USB 2.0 port (RP1 ch.5 p.62; DOC io-controllers). ? Which physical port is on which controller and root-hub port is not documented: Linux shows the Mega on usb3 port 1 and the Genesys hub on usb3 port 2 (same controller), the CSB1 on usb1 port 1 (PI lsusb -t). Which socket each plug is in: ask the owner.",
+    "GPIO0/GPIO1 (ID_SD/ID_SC): only an ID EEPROM and 3.9 kohm pull-ups may connect (HATP 2.3).",
+    "Alternate functions per pin are RP1 Table 4 (a0-a8 in order; '' = reserved). The CM5 datasheet names GPIO9/10 a8 SPI4_MISO/MOSI and leaves GPIO16/17 a2 blank; RP1 is followed here.",
+]
+# The ground pins are one conductor; so are the two 3V3 and the two 5V header pins.
+bridges = [
+    ["GND", "GND_H6"],
+    ["GND_H6", "GND_H9"],
+    ["GND_H9", "GND_H14"],
+    ["GND_H14", "GND_H20"],
+    ["GND_H20", "GND_H25"],
+    ["GND_H25", "GND_H30"],
+    ["GND_H30", "GND_H34"],
+    ["GND_H34", "GND_H39"],
+    ["GND_H39", "FAN_GND"],
+    ["FAN_GND", "UART_GND"],
+    ["UART_GND", "PCIE_GND_3"],
+    ["PCIE_GND_3", "PCIE_GND_6"],
+    ["PCIE_GND_6", "PCIE_GND_9"],
+    ["PCIE_GND_9", "PCIE_GND_12"],
+    ["3V3", "3V3_2"],
+    ["5V", "5V_2"],
+    ["PCIE_5V_1", "PCIE_5V_2"],
+]
+
+[ratings]
+v_in = [5.0, 5.0]            # 5 V USB-C (BRIEF p.2); DOC power supply says supplies are 5.1 V
+
+[mechanical]
+size_mm = [85.0, 56.0]       # MECH; DOC: approximately 85 x 56 mm
+origin = "MECH orientation: GPIO header along the top edge, USB/Ethernet on the right edge, USB-C and micro-HDMI on the bottom edge; (0, 0) = bottom-left board corner"
+holes = [
+    { x = 3.5, d = 2.7 },
+    { x = 61.5, d = 2.7 },
+    { x = 3.5, d = 2.7 },
+    { x = 61.5, d = 2.7 },
+]
+hole_notes = [
+    "MECH (read from the drawing): four 2.7 mm holes, centres 3.5 mm from the left edge, 58 mm apart horizontally and 49 mm apart vertically. ? The distance from hole centres to the top and bottom edges is not dimensioned, so y is left out.",
+    "MECH: two 3 mm holes for the Active Cooler push pins, 6 mm below the top-right hole centre and 6 mm above the bottom-left hole centre.",
+    "MECH: USB-C centre 11.2 mm, micro-HDMI centres 25.8 and 39.2 mm from the left edge; Ethernet centreline 10.2 mm, USB stacks 29.1 and 47 mm from the bottom edge; ports overhang 3 mm. ? Which USB stack is 2.0 and which 3.0 is not labelled on the drawing.",
+]
+
+[[connectors]]
+id = "J8"
+kind = "40-pin GPIO header, 2x20, 2.54 mm (DOC); HAT+: 0.1 in pitch"
+pins = [
+    "3V3",
+    "5V",
+    "GPIO2",
+    "5V_2",
+    "GPIO3",
+    "GND_H6",
+    "GPIO4",
+    "GPIO14",
+    "GND_H9",
+    "GPIO15",
+    "GPIO17",
+    "GPIO18",
+    "GPIO27",
+    "GND_H14",
+    "GPIO22",
+    "GPIO23",
+    "3V3_2",
+    "GPIO24",
+    "GPIO10",
+    "GND_H20",
+    "GPIO9",
+    "GPIO25",
+    "GPIO11",
+    "GPIO8",
+    "GND_H25",
+    "GPIO7",
+    "GPIO0",
+    "GPIO1",
+    "GPIO5",
+    "GND_H30",
+    "GPIO6",
+    "GPIO12",
+    "GPIO13",
+    "GND_H34",
+    "GPIO19",
+    "GPIO16",
+    "GPIO26",
+    "GPIO20",
+    "GND_H39",
+    "GPIO21",
+]
+notes = ["Listed by physical pin 1-40 (odd pins one row, even pins the other)."]
+
+[[connectors]]
+id = "USB_C"
+kind = "USB-C power input, 5 V 5 A PD"
+pins = ["PWR_IN", "GND"]
+
+[[connectors]]
+id = "USB_A"
+kind = "4x USB-A: 2x USB 3.0 (blue), 2x USB 2.0 (black)"
+pins = ["USB_1", "USB_2", "USB_3", "USB_4"]
+
+[[connectors]]
+id = "FAN"
+kind = "4-pin JST-SH fan connector labelled FAN"
+pins = ["FAN_5V", "FAN_PWM", "FAN_GND", "FAN_TACH"]
+notes = ["? Pitch: DOC fan section says 1 mm, DOC ports table says 1.25 mm."]
+
+[[connectors]]
+id = "UART"
+kind = "3-pin JST-SH 1.0 mm debug UART (UART10, /dev/ttyAMA10), between the micro-HDMI ports"
+pins = ["UART_RX", "UART_GND", "UART_TX"]
+
+[[connectors]]
+id = "J20"
+kind = "PCIe 2.0 x1, 16-pin 0.5 mm FFC/FPC (62674-161120ALF), left edge"
+pins = ["PCIE_5V_1", "PCIE_5V_2", "PCIE_GND_3", "PCIE_CLK_P", "PCIE_CLK_N", "PCIE_GND_6", "PCIE_RX_P", "PCIE_RX_N", "PCIE_GND_9", "PCIE_TX_P", "PCIE_TX_N", "PCIE_GND_12", "PCIE_PWR_EN", "PCIE_DET_WAKE", "PCIE_CLKREQ_N", "PCIE_RST_B"]
+notes = ["Shield pins 17-20 (SH1-SH4) are GND on Figure 1; ch.2 text calls SH1-SH3 mechanical (PCIE). Not listed as pins."]
+
+[[connectors]]
+id = "OTHER"
+kind = "connectors with no published pinout here"
+pins = ["HDMI0", "HDMI1", "ETH", "CAM_DISP_0", "CAM_DISP_1", "RTC_BAT", "SD"]
+notes = ["Present on every Pi 5 (DOC ports table, BRIEF p.2). The PoE+ 4-pin header and the J2 power-button pads are not listed: no published pinout."]
 
 [[pins]]
 name = "PWR_IN"
-number = "USB-C"
+number = "USB-C VBUS"
 type = "power_in"
 v_min = 5.0
-notes = ["5 V USB-C. The Pi 5 wants 5.1 V 5 A for full USB power."]
+connector = "USB_C"
+notes = ["5 V 5 A USB-C with Power Delivery (BRIEF p.2). Needs at least 3 A at 5 V to boot (DOC USB). Low-voltage warning below 4.63 V +-5% (DOC power supply)."]
 
 [[pins]]
 name = "GND"
-number = "GND"
+number = "USB-C GND"
 type = "passive"
+connector = "USB_C"
+notes = ["Board ground."]
 
 [[pins]]
 name = "USB_1"
 number = "USB-1"
 type = "passive"
+connector = "USB_A"
+position = 1
+notes = ["USB 3.0 (blue). ? Which physical socket this is (upper or lower stack) is not documented; record it from the board."]
 
 [[pins]]
 name = "USB_2"
 number = "USB-2"
 type = "passive"
+connector = "USB_A"
+position = 2
+notes = ["USB 3.0 (blue). ? Which physical socket this is (upper or lower stack) is not documented; record it from the board."]
 
 [[pins]]
 name = "USB_3"
 number = "USB-3"
 type = "passive"
+connector = "USB_A"
+position = 3
+notes = ["USB 2.0 (black). ? Which physical socket this is (upper or lower stack) is not documented; record it from the board."]
 
 [[pins]]
 name = "USB_4"
 number = "USB-4"
 type = "passive"
+connector = "USB_A"
+position = 4
+notes = ["USB 2.0 (black). ? Which physical socket this is (upper or lower stack) is not documented; record it from the board."]
+
+[[pins]]
+name = "3V3"
+number = "1"
+type = "power_out"
+connector = "J8"
+position = 1
+notes = ["3.3 V out to peripherals (DOC). Not powered in STANDBY (HATP 2.1). ? Current limit not published."]
+
+[[pins]]
+name = "5V"
+number = "2"
+type = "power_out"
+connector = "J8"
+position = 2
+notes = ["5 V out to peripherals, or 5 V in to power the Pi (e.g. a PoE+ HAT) (DOC). ? Current limit not published."]
+
+[[pins]]
+name = "GPIO2"
+number = "3"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SPI0_CSn[3]", "DPI_VSYNC", "UART1_CTS", "I2C1_SDA", "UART0_IR_RX", "SYS_RIO[2]", "PROC_RIO[2]", "PIO[2]", "SPI2_SIO[0]"]
+bcm = 2
+connector = "J8"
+position = 3
+notes = ["Header pin 3. Typical use (DOC pin table): I2C SDA (1.8 kohm pull-up to 3.3 V on the board)."]
+
+[[pins]]
+name = "5V_2"
+number = "4"
+type = "passive"
+connector = "J8"
+position = 4
+notes = ["Second 5V pin, same rail as pin 2."]
+
+[[pins]]
+name = "GPIO3"
+number = "5"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SPI0_CSn[2]", "DPI_HSYNC", "UART1_RTS", "I2C1_SCL", "UART0_IR_TX", "SYS_RIO[3]", "PROC_RIO[3]", "PIO[3]", "SPI2_SCLK"]
+bcm = 3
+connector = "J8"
+position = 5
+notes = ["Header pin 5. Typical use (DOC pin table): I2C SCL (1.8 kohm pull-up to 3.3 V on the board)."]
+
+[[pins]]
+name = "GND_H6"
+number = "6"
+type = "passive"
+connector = "J8"
+position = 6
+notes = ["Ground."]
+
+[[pins]]
+name = "GPIO4"
+number = "7"
+type = "bidirectional"
+v_max = 3.3
+functions = ["GPCLK[0]", "DPI_D[0]", "UART2_TX", "I2C2_SDA", "UART0_RI", "SYS_RIO[4]", "PROC_RIO[4]", "PIO[4]", "SPI3_CSn[0]"]
+bcm = 4
+connector = "J8"
+position = 7
+notes = ["Header pin 7. Typical use (DOC pin table): GPCLK0."]
+
+[[pins]]
+name = "GPIO14"
+number = "8"
+type = "bidirectional"
+v_max = 3.3
+functions = ["PWM0[2]", "DPI_D[10]", "UART4_CTS", "I2C3_SDA", "UART0_TX", "SYS_RIO[14]", "PROC_RIO[14]", "PIO[14]", "SPI5_SIO[0]"]
+bcm = 14
+connector = "J8"
+position = 8
+notes = ["Header pin 8. Typical use (DOC pin table): UART TXD."]
+
+[[pins]]
+name = "GND_H9"
+number = "9"
+type = "passive"
+connector = "J8"
+position = 9
+notes = ["Ground."]
+
+[[pins]]
+name = "GPIO15"
+number = "10"
+type = "bidirectional"
+v_max = 3.3
+functions = ["PWM0[3]", "DPI_D[11]", "UART4_RTS", "I2C3_SCL", "UART0_RX", "SYS_RIO[15]", "PROC_RIO[15]", "PIO[15]", "SPI5_SCLK"]
+bcm = 15
+connector = "J8"
+position = 10
+notes = ["Header pin 10. Typical use (DOC pin table): UART RXD."]
+
+[[pins]]
+name = "GPIO17"
+number = "11"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SPI1_CSn[1]", "DPI_D[13]", "MIPI1_DSI_TE", "", "UART0_RTS", "SYS_RIO[17]", "PROC_RIO[17]", "PIO[17]", ""]
+bcm = 17
+connector = "J8"
+position = 11
+notes = ["Header pin 11. Typical use (DOC pin table): SPI CE1."]
+
+[[pins]]
+name = "GPIO18"
+number = "12"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SPI1_CSn[0]", "DPI_D[14]", "I2S0_SCLK", "PWM0[2]", "I2S1_SCLK", "SYS_RIO[18]", "PROC_RIO[18]", "PIO[18]", "GPCLK[1]"]
+bcm = 18
+connector = "J8"
+position = 12
+notes = ["Header pin 12. Typical use (DOC pin table): PCM clock or SPI CE0."]
+
+[[pins]]
+name = "GPIO27"
+number = "13"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SDIO0_DAT[3]", "DPI_D[23]", "I2S0_SDO[3]", "AUDIO_IN_DAT1", "I2S1_SDO[3]", "SYS_RIO[27]", "PROC_RIO[27]", "PIO[27]", "SPI1_CSn[1]"]
+bcm = 27
+connector = "J8"
+position = 13
+notes = ["Header pin 13."]
+
+[[pins]]
+name = "GND_H14"
+number = "14"
+type = "passive"
+connector = "J8"
+position = 14
+notes = ["Ground."]
+
+[[pins]]
+name = "GPIO22"
+number = "15"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SDIO0_CLK", "DPI_D[18]", "I2S0_SDI[1]", "I2C3_SDA", "I2S1_SDI[1]", "SYS_RIO[22]", "PROC_RIO[22]", "PIO[22]", ""]
+bcm = 22
+connector = "J8"
+position = 15
+notes = ["Header pin 15."]
+
+[[pins]]
+name = "GPIO23"
+number = "16"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SDIO0_CMD", "DPI_D[19]", "I2S0_SDO[1]", "I2C3_SCL", "I2S1_SDO[1]", "SYS_RIO[23]", "PROC_RIO[23]", "PIO[23]", ""]
+bcm = 23
+connector = "J8"
+position = 16
+notes = ["Header pin 16."]
+
+[[pins]]
+name = "3V3_2"
+number = "17"
+type = "passive"
+connector = "J8"
+position = 17
+notes = ["Second 3V3 pin, same rail as pin 1."]
+
+[[pins]]
+name = "GPIO24"
+number = "18"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SDIO0_DAT[0]", "DPI_D[20]", "I2S0_SDI[2]", "", "I2S1_SDI[2]", "SYS_RIO[24]", "PROC_RIO[24]", "PIO[24]", "SPI2_CSn[1]"]
+bcm = 24
+connector = "J8"
+position = 18
+notes = ["Header pin 18."]
+
+[[pins]]
+name = "GPIO10"
+number = "19"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SPI0_SIO[0]", "DPI_D[6]", "UART3_CTS", "I2C1_SDA", "", "SYS_RIO[10]", "PROC_RIO[10]", "PIO[10]", "SPI4_SIO[1]"]
+bcm = 10
+connector = "J8"
+position = 19
+notes = ["Header pin 19. Typical use (DOC pin table): SPI MOSI."]
+
+[[pins]]
+name = "GND_H20"
+number = "20"
+type = "passive"
+connector = "J8"
+position = 20
+notes = ["Ground."]
+
+[[pins]]
+name = "GPIO9"
+number = "21"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SPI0_SIO[1]", "DPI_D[5]", "UART3_RX", "I2C0_SCL", "", "SYS_RIO[9]", "PROC_RIO[9]", "PIO[9]", "SPI4_SIO[0]"]
+bcm = 9
+connector = "J8"
+position = 21
+notes = ["Header pin 21. Typical use (DOC pin table): SPI MISO."]
+
+[[pins]]
+name = "GPIO25"
+number = "22"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SDIO0_DAT[1]", "DPI_D[21]", "I2S0_SDO[2]", "AUDIO_IN_CLK", "I2S1_SDO[2]", "SYS_RIO[25]", "PROC_RIO[25]", "PIO[25]", "SPI3_CSn[1]"]
+bcm = 25
+connector = "J8"
+position = 22
+notes = ["Header pin 22."]
+
+[[pins]]
+name = "GPIO11"
+number = "23"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SPI0_SCLK", "DPI_D[7]", "UART3_RTS", "I2C1_SCL", "", "SYS_RIO[11]", "PROC_RIO[11]", "PIO[11]", "SPI4_SCLK"]
+bcm = 11
+connector = "J8"
+position = 23
+notes = ["Header pin 23. Typical use (DOC pin table): SPI SCLK."]
+
+[[pins]]
+name = "GPIO8"
+number = "24"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SPI0_CSn[0]", "DPI_D[4]", "UART3_TX", "I2C0_SDA", "", "SYS_RIO[8]", "PROC_RIO[8]", "PIO[8]", "SPI4_CSn[0]"]
+bcm = 8
+connector = "J8"
+position = 24
+notes = ["Header pin 24. Typical use (DOC pin table): SPI CE0."]
+
+[[pins]]
+name = "GND_H25"
+number = "25"
+type = "passive"
+connector = "J8"
+position = 25
+notes = ["Ground."]
+
+[[pins]]
+name = "GPIO7"
+number = "26"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SPI0_CSn[1]", "DPI_D[3]", "UART2_RTS", "I2C3_SCL", "UART0_DSR", "SYS_RIO[7]", "PROC_RIO[7]", "PIO[7]", "SPI3_SCLK"]
+bcm = 7
+connector = "J8"
+position = 26
+notes = ["Header pin 26. Typical use (DOC pin table): SPI CE1."]
+
+[[pins]]
+name = "GPIO0"
+number = "27"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SPI0_SIO[3]", "DPI_PCLK", "UART1_TX", "I2C0_SDA", "", "SYS_RIO[0]", "PROC_RIO[0]", "PIO[0]", "SPI2_CSn[0]"]
+bcm = 0
+connector = "J8"
+position = 27
+notes = ["Header pin 27. Typical use (DOC pin table): ID_SD (HAT ID EEPROM only)."]
+
+[[pins]]
+name = "GPIO1"
+number = "28"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SPI0_SIO[2]", "DPI_DE", "UART1_RX", "I2C0_SCL", "", "SYS_RIO[1]", "PROC_RIO[1]", "PIO[1]", "SPI2_SIO[1]"]
+bcm = 1
+connector = "J8"
+position = 28
+notes = ["Header pin 28. Typical use (DOC pin table): ID_SC (HAT ID EEPROM only)."]
+
+[[pins]]
+name = "GPIO5"
+number = "29"
+type = "bidirectional"
+v_max = 3.3
+functions = ["GPCLK[1]", "DPI_D[1]", "UART2_RX", "I2C2_SCL", "UART0_DTR", "SYS_RIO[5]", "PROC_RIO[5]", "PIO[5]", "SPI3_SIO[1]"]
+bcm = 5
+connector = "J8"
+position = 29
+notes = ["Header pin 29."]
+
+[[pins]]
+name = "GND_H30"
+number = "30"
+type = "passive"
+connector = "J8"
+position = 30
+notes = ["Ground."]
+
+[[pins]]
+name = "GPIO6"
+number = "31"
+type = "bidirectional"
+v_max = 3.3
+functions = ["GPCLK[2]", "DPI_D[2]", "UART2_CTS", "I2C3_SDA", "UART0_DCD", "SYS_RIO[6]", "PROC_RIO[6]", "PIO[6]", "SPI3_SIO[0]"]
+bcm = 6
+connector = "J8"
+position = 31
+notes = ["Header pin 31."]
+
+[[pins]]
+name = "GPIO12"
+number = "32"
+type = "bidirectional"
+v_max = 3.3
+functions = ["PWM0[0]", "DPI_D[8]", "UART4_TX", "I2C2_SDA", "AUDIO_OUT_L", "SYS_RIO[12]", "PROC_RIO[12]", "PIO[12]", "SPI5_CSn[0]"]
+bcm = 12
+connector = "J8"
+position = 32
+notes = ["Header pin 32. Typical use (DOC pin table): PWM0."]
+
+[[pins]]
+name = "GPIO13"
+number = "33"
+type = "bidirectional"
+v_max = 3.3
+functions = ["PWM0[1]", "DPI_D[9]", "UART4_RX", "I2C2_SCL", "AUDIO_OUT_R", "SYS_RIO[13]", "PROC_RIO[13]", "PIO[13]", "SPI5_SIO[1]"]
+bcm = 13
+connector = "J8"
+position = 33
+notes = ["Header pin 33. Typical use (DOC pin table): PWM1."]
+
+[[pins]]
+name = "GND_H34"
+number = "34"
+type = "passive"
+connector = "J8"
+position = 34
+notes = ["Ground."]
+
+[[pins]]
+name = "GPIO19"
+number = "35"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SPI1_SIO[1]", "DPI_D[15]", "I2S0_WS", "PWM0[3]", "I2S1_WS", "SYS_RIO[19]", "PROC_RIO[19]", "PIO[19]", ""]
+bcm = 19
+connector = "J8"
+position = 35
+notes = ["Header pin 35. Typical use (DOC pin table): PCM_FS or SPI MISO."]
+
+[[pins]]
+name = "GPIO16"
+number = "36"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SPI1_CSn[2]", "DPI_D[12]", "MIPI0_DSI_TE", "", "UART0_CTS", "SYS_RIO[16]", "PROC_RIO[16]", "PIO[16]", ""]
+bcm = 16
+connector = "J8"
+position = 36
+notes = ["Header pin 36. Typical use (DOC pin table): SPI CE2."]
+
+[[pins]]
+name = "GPIO26"
+number = "37"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SDIO0_DAT[2]", "DPI_D[22]", "I2S0_SDI[3]", "AUDIO_IN_DAT0", "I2S1_SDI[3]", "SYS_RIO[26]", "PROC_RIO[26]", "PIO[26]", "SPI5_CSn[1]"]
+bcm = 26
+connector = "J8"
+position = 37
+notes = ["Header pin 37."]
+
+[[pins]]
+name = "GPIO20"
+number = "38"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SPI1_SIO[0]", "DPI_D[16]", "I2S0_SDI[0]", "GPCLK[0]", "I2S1_SDI[0]", "SYS_RIO[20]", "PROC_RIO[20]", "PIO[20]", ""]
+bcm = 20
+connector = "J8"
+position = 38
+notes = ["Header pin 38. Typical use (DOC pin table): PCM_DIN."]
+
+[[pins]]
+name = "GND_H39"
+number = "39"
+type = "passive"
+connector = "J8"
+position = 39
+notes = ["Ground."]
+
+[[pins]]
+name = "GPIO21"
+number = "40"
+type = "bidirectional"
+v_max = 3.3
+functions = ["SPI1_SCLK", "DPI_D[17]", "I2S0_SDO[0]", "GPCLK[1]", "I2S1_SDO[0]", "SYS_RIO[21]", "PROC_RIO[21]", "PIO[21]", ""]
+bcm = 21
+connector = "J8"
+position = 40
+notes = ["Header pin 40. Typical use (DOC pin table): PCM_DOUT."]
+
+[[pins]]
+name = "FAN_5V"
+number = "1"
+type = "power_out"
+connector = "FAN"
+position = 1
+notes = ["+5V, red wire (DOC fan connector pinout). Shares the USB current limit (DOC)."]
+
+[[pins]]
+name = "FAN_PWM"
+number = "2"
+type = "output"
+connector = "FAN"
+position = 2
+notes = ["PWM, blue wire (DOC)."]
+
+[[pins]]
+name = "FAN_GND"
+number = "3"
+type = "passive"
+connector = "FAN"
+position = 3
+notes = ["GND, black wire (DOC)."]
+
+[[pins]]
+name = "FAN_TACH"
+number = "4"
+type = "input"
+connector = "FAN"
+position = 4
+notes = ["Tach, yellow wire (DOC)."]
+
+[[pins]]
+name = "UART_RX"
+number = "1"
+type = "input"
+v_max = 3.3
+connector = "UART"
+position = 1
+notes = ["RX (target view), 3.3 V +-10% (DBG)."]
+
+[[pins]]
+name = "UART_GND"
+number = "2"
+type = "passive"
+connector = "UART"
+position = 2
+
+[[pins]]
+name = "UART_TX"
+number = "3"
+type = "output"
+connector = "UART"
+position = 3
+notes = ["TX (target view), 3.3 V (DBG)."]
+
+[[pins]]
+name = "PCIE_5V_1"
+number = "1"
+type = "power_out"
+i_max_a = 0.5
+connector = "J20"
+position = 1
+notes = ["5V, 500 mA per pin, 1 A total with pin 2 (PCIE ch.2)."]
+
+[[pins]]
+name = "PCIE_5V_2"
+number = "2"
+type = "passive"
+connector = "J20"
+position = 2
+notes = ["5V, same rail as pin 1."]
+
+[[pins]]
+name = "PCIE_GND_3"
+number = "3"
+type = "passive"
+connector = "J20"
+position = 3
+
+[[pins]]
+name = "PCIE_CLK_P"
+number = "4"
+type = "output"
+connector = "J20"
+position = 4
+
+[[pins]]
+name = "PCIE_CLK_N"
+number = "5"
+type = "output"
+connector = "J20"
+position = 5
+
+[[pins]]
+name = "PCIE_GND_6"
+number = "6"
+type = "passive"
+connector = "J20"
+position = 6
+
+[[pins]]
+name = "PCIE_RX_P"
+number = "7"
+type = "input"
+connector = "J20"
+position = 7
+
+[[pins]]
+name = "PCIE_RX_N"
+number = "8"
+type = "input"
+connector = "J20"
+position = 8
+
+[[pins]]
+name = "PCIE_GND_9"
+number = "9"
+type = "passive"
+connector = "J20"
+position = 9
+
+[[pins]]
+name = "PCIE_TX_P"
+number = "10"
+type = "output"
+connector = "J20"
+position = 10
+
+[[pins]]
+name = "PCIE_TX_N"
+number = "11"
+type = "output"
+connector = "J20"
+position = 11
+
+[[pins]]
+name = "PCIE_GND_12"
+number = "12"
+type = "passive"
+connector = "J20"
+position = 12
+
+[[pins]]
+name = "PCIE_PWR_EN"
+number = "13"
+type = "output"
+connector = "J20"
+position = 13
+notes = ["3.3 V output from the Pi (PCIE 2.1.1)."]
+
+[[pins]]
+name = "PCIE_DET_WAKE"
+number = "14"
+type = "input"
+connector = "J20"
+position = 14
+notes = ["3.3 V input to the Pi; high makes the Pi probe PCIe (PCIE 2.1.2)."]
+
+[[pins]]
+name = "PCIE_CLKREQ_N"
+number = "15"
+type = "bidirectional"
+connector = "J20"
+position = 15
+notes = ["3.3 V sideband (PCIE 2.1)."]
+
+[[pins]]
+name = "PCIE_RST_B"
+number = "16"
+type = "output"
+connector = "J20"
+position = 16
+notes = ["3.3 V sideband (PCIE 2.1)."]
+
+[[pins]]
+name = "HDMI0"
+number = "HDMI0"
+type = "passive"
+connector = "OTHER"
+notes = ["micro-HDMI, labelled HDMI0 (DOC)."]
+
+[[pins]]
+name = "HDMI1"
+number = "HDMI1"
+type = "passive"
+connector = "OTHER"
+notes = ["micro-HDMI, labelled HDMI1 (DOC)."]
+
+[[pins]]
+name = "ETH"
+number = "ETH"
+type = "passive"
+connector = "OTHER"
+notes = ["Gigabit Ethernet RJ45, PoE+ capable with a separate HAT (BRIEF p.2)."]
+
+[[pins]]
+name = "CAM_DISP_0"
+number = "CAM_DISP_0"
+type = "passive"
+connector = "OTHER"
+notes = ["22-pin 0.5 mm MIPI CSI/DSI, labelled CAM/DISP 0 (DOC)."]
+
+[[pins]]
+name = "CAM_DISP_1"
+number = "CAM_DISP_1"
+type = "passive"
+connector = "OTHER"
+notes = ["22-pin 0.5 mm MIPI CSI/DSI, labelled CAM/DISP 1 (DOC)."]
+
+[[pins]]
+name = "RTC_BAT"
+number = "RTC_BAT"
+type = "passive"
+connector = "OTHER"
+notes = ["J5 'BAT', 2-pin JST, for a rechargeable lithium-manganese cell only (DOC RTC). ? Polarity shown only in a picture."]
+
+[[pins]]
+name = "SD"
+number = "SD"
+type = "passive"
+connector = "OTHER"
+notes = ["microSD slot on the underside (DOC)."]
 
 [footprint]
 kicad = ""

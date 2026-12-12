@@ -1,493 +1,1116 @@
 id = "arduino-mega-2560"
-title = "Arduino Mega 2560 (Rev3)"
-datasheet = "https://docs.arduino.cc/hardware/mega-2560/"
-sources = ["https://docs.arduino.cc/hardware/mega-2560/", "ATmega2560 datasheet (pin current limits)"]
+title = "Arduino Mega 2560 Rev3 (SKU A000067, design MEGA2560_Rev3e)"
+datasheet = "https://docs.arduino.cc/resources/datasheets/A000067-datasheet.pdf"
+sources = [
+    "DS: https://docs.arduino.cc/resources/datasheets/A000067-datasheet.pdf : Arduino Mega 2560 Rev3 user manual, SKU A000067, change log Rev 5 dated 10/12/2026 (as printed; Arduino write DD/MM/YYYY); 2.1 recommended operating conditions p.5, 5.x pin tables pp.10-13",
+    "PIN: https://docs.arduino.cc/resources/pinouts/A000067-full-pinout.pdf : full pinout, last update 2020-12-16; legend (20 mA per I/O pin, 50 mA per 3.3 V pin), pp.1-4",
+    "CAD: https://docs.arduino.cc/static/00ab83283ad8f7aae17832d0fe1b1d51/A000067-cad-files.zip : MEGA2560_Rev3e.sch/.brd, EAGLE 9.3.0, 2019-01-23 (.brd sha256 0e3be401...4549): header pads, nets, outline, holes",
+    "SCH: https://docs.arduino.cc/resources/schematics/A000067-schematics.pdf : schematic MEGA2560_Rev3e, dated 23/01/19 (2019-01-23)",
+    "DOC: https://docs.arduino.cc/hardware/mega-2560/ : Tech Specs, read 2026-12-12",
+    "MCHP: https://ww1.microchip.com/downloads/aemDocuments/documents/OTH/ProductDocuments/DataSheets/ATmega640-1280-1281-2560-2561-Datasheet-DS40002211A.pdf : ATmega640/1280/1281/2560/2561 datasheet DS40002211A (05/2020): Fig. 1-1 p.2 (TQFP-100 pins), Tables 13-3..13-33 pp.75-94 (alternate functions), 31 pp.355-356 (absolute maximum, DC characteristics)",
+    "CORE: https://github.com/arduino/ArduinoCore-avr/blob/1.8.8/variants/mega/pins_arduino.h : ArduinoCore-avr release 1.8.8 variants/mega/pins_arduino.h (the copy installed on KITT's Pi, sha256 d563f983...c8a3): Arduino pin -> port, timer, PWM, SPI, I2C",
+    "REF-INT: https://docs.arduino.cc/language-reference/en/functions/external-interrupts/attachInterrupt/ : attachInterrupt numbering for the Mega (source: arduino/reference-en master), read 2026-12-12",
+]
+licence = "Arduino design files, schematic and pinout: CC BY-SA 4.0 (License.txt in the CAD zip). Microchip datasheet: all rights reserved. Link only; nothing copied into git."
 notes = [
-    "Board pins only. Which pin KITT uses for what is in the wiring files and the Mega sketch.",
-    "I/O pins: 20 mA recommended, 40 mA absolute maximum per pin.",
-    "Pin numbers here are the Arduino pin names; a KiCad export maps them to header positions later.",
+    "Arduino pin names are the wire names (D0-D53, A0-A15). `number` is the board label; `connector` + `position` give the header pad (CAD).",
+    "I/O pins: 20 mA per pin (DOC, PIN). Absolute maximum 40 mA per pin and 200 mA per VCC/GND pin; any pin except RESET -0.5 V to VCC+0.5 V, RESET up to 13 V (MCHP 31 p.355).",
+    "Port-group sums, sink and source each (MCHP 31.1 notes 3-4 p.356): 200 mA for J0-J7, A0-A7, G2 (D14, D15, D22-D29, D39); 200 mA for C0-C7, G0-G1, D0-D7, L0-L7 (D18-D21, D30-D38, D40-D49); 200 mA for G3-G4, B0-B7, H0-H7 (D6-D13, D16, D17, D50-D53); 100 mA for E0-E7, G5 (D0-D5); 100 mA for F0-F7, K0-K7 (A0-A15). The sink note prints 'H0-B7', a typo for H0-H7.",
+    "VOL <= 0.9 V at 20 mA, VOH >= 4.2 V at -20 mA (VCC 5 V); internal pull-up 20-50 kohm (MCHP 31.1 p.355).",
+    "15 PWM pins: D2-D13 and D44-D46 (DOC, CORE digitalPinHasPWM). The pinout PDF also prints ~ on D0/D1; the datasheet gives PE0/PE1 no output compare, so they are not PWM.",
+    "Pins 20 and 21 have 10 kohm pull-ups to +5 V on the board (SCH RN1). D13's LED is driven through an LMV358 buffer, not straight from the pin (SCH).",
+    "VIN: 7-12 V recommended (DS 2.1 p.5, DOC). The 2020 pinout says 6-20 V. The VIN header pin is after the reverse-polarity diode D1, so power fed into VIN has no reverse protection (CAD nets).",
+    "USB: USB-B, resettable fuse F1 MF-MSMF050-2 500 mA on VBUS (CAD). Automatic switch-over between USB and VIN via an LMV358 comparator and a PMV48XP MOSFET (SCH); the threshold is not published.",
+    "KITT's board shows USB 2341:0042, product 'Arduino (www.arduino.cc)' (Pi lsusb 2026-12-12); CORE lists 0x2341/0x0042 among the mega IDs.",
+]
+# One conductor each: the ground pins; the +5V pins; the R3 SCL/SDA copies; the ICSP pins on the 2560's SPI and reset.
+bridges = [
+    ["GND1", "GND2"],
+    ["GND2", "GND3"],
+    ["GND3", "GND4"],
+    ["GND4", "GND5"],
+    ["GND5", "ICSP_GND"],
+    ["ICSP_GND", "ICSP1_GND"],
+    ["ICSP1_GND", "JACK_GND"],
+    ["5V", "5V_2"],
+    ["5V", "5V_3"],
+    ["5V", "IOREF"],
+    ["5V", "ICSP_5V"],
+    ["5V", "ICSP1_5V"],
+    ["D21", "SCL_R3"],
+    ["D20", "SDA_R3"],
+    ["D50", "ICSP_MISO"],
+    ["D52", "ICSP_SCK"],
+    ["D51", "ICSP_MOSI"],
+    ["RESET", "ICSP_RESET"],
 ]
 
 [ratings]
-v_in = [7.0, 12.0]           # VIN, recommended
+v_in = [7.0, 12.0]           # VIN recommended (DS 2.1 p.5)
+
+[mechanical]
+size_mm = [101.6, 53.34]     # CAD outline (DOC Tech Specs: 101.5 x 53.3)
+origin = "CAD: component side up, USB-B and DC jack on the left edge, (0, 0) = lower-left corner; y up"
+holes = [
+    { x = 13.97, y = 2.54, d = 3.2 },
+    { x = 15.24, y = 50.8, d = 3.2 },
+    { x = 66.04, y = 7.62, d = 3.2 },
+    { x = 66.04, y = 35.56, d = 3.2 },
+    { x = 90.17, y = 50.8, d = 3.2 },
+    { x = 96.52, y = 2.54, d = 3.2 },
+]
+hole_notes = ["CAD: six 3.2 mm holes. The datasheet drawing (DS 6.1 p.13) shows 'Ø3mm' and 'Ø2mm' callouts and a 99 x 53 mm outline; the CAD is followed here."]
+
+[[connectors]]
+id = "POWER"
+kind = "1x8 female header, bottom edge (FH254-108DF08500V)"
+pins = ["NC", "IOREF", "RESET", "3V3", "5V", "GND1", "GND2", "VIN"]
+
+[[connectors]]
+id = "ADCL"
+kind = "1x8 female header, bottom edge (A0-A7)"
+pins = ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7"]
+
+[[connectors]]
+id = "ADCH"
+kind = "1x8 female header, bottom edge (A8-A15)"
+pins = ["A8", "A9", "A10", "A11", "A12", "A13", "A14", "A15"]
+
+[[connectors]]
+id = "JP6"
+kind = "1x10 female header, top edge (FH254-110DF08500V)"
+pins = ["SCL_R3", "SDA_R3", "AREF", "GND3", "D13", "D12", "D11", "D10", "D9", "D8"]
+
+[[connectors]]
+id = "PWML"
+kind = "1x8 female header, top edge; pad 1 = D0 at the right end"
+pins = ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7"]
+
+[[connectors]]
+id = "COMMUNICATION"
+kind = "1x8 female header, top edge; pad 1 = D21 at the right end"
+pins = ["D21", "D20", "D19", "D18", "D17", "D16", "D15", "D14"]
+
+[[connectors]]
+id = "XIO"
+kind = "2x18 female header, right end; odd pads inner column (x 93.98), even pads outer (x 96.52); pads 1-2 +5V at the top edge, 35-36 GND"
+pins = ["5V_2", "5V_3", "D22", "D23", "D24", "D25", "D26", "D27", "D28", "D29", "D30", "D31", "D32", "D33", "D34", "D35", "D36", "D37", "D38", "D39", "D40", "D41", "D42", "D43", "D44", "D45", "D46", "D47", "D48", "D49", "D50", "D51", "D52", "D53", "GND4", "GND5"]
+
+[[connectors]]
+id = "ICSP"
+kind = "2x3 male header, ATmega2560 ICSP"
+pins = ["ICSP_MISO", "ICSP_5V", "ICSP_SCK", "ICSP_MOSI", "ICSP_RESET", "ICSP_GND"]
+
+[[connectors]]
+id = "ICSP1"
+kind = "2x3 male header, ATmega16U2 ICSP"
+pins = ["ICSP1_MISO", "ICSP1_5V", "ICSP1_SCK", "ICSP1_MOSI", "ICSP1_RESET", "ICSP1_GND"]
+
+[[connectors]]
+id = "USB"
+kind = "USB-B (X2)"
+pins = ["USB"]
+
+[[connectors]]
+id = "JACK"
+kind = "DC barrel jack (X1, 2.1 mm package)"
+pins = ["JACK_POS", "JACK_GND"]
 
 [[pins]]
 name = "D0"
 number = "D0"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["RX0 (USB serial)"]
+v_max = 5.5
+arduino = 0
+port = "PE0"
+mcu_pin = 2
+functions = ["RXD0", "PCINT8"]
+connector = "PWML"
+position = 1
+notes = ["Serial RX0 (RXD0), also wired to the ATmega16U2 USB chip through 1 kohm: in use by the USB link to the Pi"]
 
 [[pins]]
 name = "D1"
 number = "D1"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["TX0 (USB serial)"]
+v_max = 5.5
+arduino = 1
+port = "PE1"
+mcu_pin = 3
+functions = ["TXD0"]
+connector = "PWML"
+position = 2
+notes = ["Serial TX0 (TXD0), also wired to the ATmega16U2 USB chip through 1 kohm: in use by the USB link to the Pi"]
 
 [[pins]]
 name = "D2"
 number = "D2"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["INT, PWM"]
+v_max = 5.5
+arduino = 2
+port = "PE4"
+mcu_pin = 6
+functions = ["INT4", "OC3B"]
+connector = "PWML"
+position = 3
+notes = ["External interrupt INT4; attachInterrupt number 0 (REF-INT)", "PWM via TIMER3B (CORE)"]
 
 [[pins]]
 name = "D3"
 number = "D3"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["INT, PWM"]
+v_max = 5.5
+arduino = 3
+port = "PE5"
+mcu_pin = 7
+functions = ["INT5", "OC3C"]
+connector = "PWML"
+position = 4
+notes = ["External interrupt INT5; attachInterrupt number 1 (REF-INT)", "PWM via TIMER3C (CORE)"]
 
 [[pins]]
 name = "D4"
 number = "D4"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["PWM"]
+v_max = 5.5
+arduino = 4
+port = "PG5"
+mcu_pin = 1
+functions = ["OC0B"]
+connector = "PWML"
+position = 5
+notes = ["PWM via TIMER0B (CORE)"]
 
 [[pins]]
 name = "D5"
 number = "D5"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["PWM"]
+v_max = 5.5
+arduino = 5
+port = "PE3"
+mcu_pin = 5
+functions = ["AIN1", "OC3A"]
+connector = "PWML"
+position = 6
+notes = ["PWM via TIMER3A (CORE)"]
 
 [[pins]]
 name = "D6"
 number = "D6"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["PWM"]
+v_max = 5.5
+arduino = 6
+port = "PH3"
+mcu_pin = 15
+functions = ["OC4A"]
+connector = "PWML"
+position = 7
+notes = ["PWM via TIMER4A (CORE)"]
 
 [[pins]]
 name = "D7"
 number = "D7"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["PWM"]
+v_max = 5.5
+arduino = 7
+port = "PH4"
+mcu_pin = 16
+functions = ["OC4B"]
+connector = "PWML"
+position = 8
+notes = ["PWM via TIMER4B (CORE)"]
 
 [[pins]]
 name = "D8"
 number = "D8"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["PWM"]
+v_max = 5.5
+arduino = 8
+port = "PH5"
+mcu_pin = 17
+functions = ["OC4C"]
+connector = "JP6"
+position = 10
+notes = ["PWM via TIMER4C (CORE)"]
 
 [[pins]]
 name = "D9"
 number = "D9"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["PWM"]
+v_max = 5.5
+arduino = 9
+port = "PH6"
+mcu_pin = 18
+functions = ["OC2B"]
+connector = "JP6"
+position = 9
+notes = ["PWM via TIMER2B (CORE)"]
 
 [[pins]]
 name = "D10"
 number = "D10"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["PWM"]
+v_max = 5.5
+arduino = 10
+port = "PB4"
+mcu_pin = 23
+functions = ["OC2A", "PCINT4"]
+connector = "JP6"
+position = 8
+notes = ["PWM via TIMER2A (CORE)"]
 
 [[pins]]
 name = "D11"
 number = "D11"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["PWM"]
+v_max = 5.5
+arduino = 11
+port = "PB5"
+mcu_pin = 24
+functions = ["OC1A", "PCINT5"]
+connector = "JP6"
+position = 7
+notes = ["PWM via TIMER1A (CORE)"]
 
 [[pins]]
 name = "D12"
 number = "D12"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["PWM"]
+v_max = 5.5
+arduino = 12
+port = "PB6"
+mcu_pin = 25
+functions = ["OC1B", "PCINT6"]
+connector = "JP6"
+position = 6
+notes = ["PWM via TIMER1B (CORE)"]
 
 [[pins]]
 name = "D13"
 number = "D13"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["PWM"]
+v_max = 5.5
+arduino = 13
+port = "PB7"
+mcu_pin = 26
+functions = ["OC0A", "OC1C", "PCINT7"]
+connector = "JP6"
+position = 5
+notes = ["PWM via TIMER0A (CORE)", "LED_BUILTIN (L LED, through a buffer)"]
 
 [[pins]]
 name = "D14"
 number = "D14"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["TX3"]
+v_max = 5.5
+arduino = 14
+port = "PJ1"
+mcu_pin = 64
+functions = ["TXD3", "PCINT10"]
+connector = "COMMUNICATION"
+position = 8
+notes = ["Serial3 TX3"]
 
 [[pins]]
 name = "D15"
 number = "D15"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["RX3"]
+v_max = 5.5
+arduino = 15
+port = "PJ0"
+mcu_pin = 63
+functions = ["RXD3", "PCINT9"]
+connector = "COMMUNICATION"
+position = 7
+notes = ["Serial3 RX3"]
 
 [[pins]]
 name = "D16"
 number = "D16"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["TX2"]
+v_max = 5.5
+arduino = 16
+port = "PH1"
+mcu_pin = 13
+functions = ["TXD2"]
+connector = "COMMUNICATION"
+position = 6
+notes = ["Serial2 TX2"]
 
 [[pins]]
 name = "D17"
 number = "D17"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["RX2"]
+v_max = 5.5
+arduino = 17
+port = "PH0"
+mcu_pin = 12
+functions = ["RXD2"]
+connector = "COMMUNICATION"
+position = 5
+notes = ["Serial2 RX2"]
 
 [[pins]]
 name = "D18"
 number = "D18"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["TX1, INT"]
+v_max = 5.5
+arduino = 18
+port = "PD3"
+mcu_pin = 46
+functions = ["INT3", "TXD1"]
+connector = "COMMUNICATION"
+position = 4
+notes = ["Serial1 TX1", "External interrupt INT3; attachInterrupt number 5 (REF-INT)"]
 
 [[pins]]
 name = "D19"
 number = "D19"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["RX1, INT"]
+v_max = 5.5
+arduino = 19
+port = "PD2"
+mcu_pin = 45
+functions = ["INT2", "RXD1"]
+connector = "COMMUNICATION"
+position = 3
+notes = ["Serial1 RX1", "External interrupt INT2; attachInterrupt number 4 (REF-INT)"]
 
 [[pins]]
 name = "D20"
 number = "D20"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["SDA (I2C), INT"]
+v_max = 5.5
+arduino = 20
+port = "PD1"
+mcu_pin = 44
+functions = ["INT1", "SDA"]
+connector = "COMMUNICATION"
+position = 2
+notes = ["External interrupt INT1; attachInterrupt number 3 (REF-INT)", "I2C SDA; 10 kohm pull-up to +5 V on the board; also on JP6 pad 2 (SDA_R3)"]
 
 [[pins]]
 name = "D21"
 number = "D21"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["SCL (I2C), INT"]
+v_max = 5.5
+arduino = 21
+port = "PD0"
+mcu_pin = 43
+functions = ["INT0", "SCL"]
+connector = "COMMUNICATION"
+position = 1
+notes = ["External interrupt INT0; attachInterrupt number 2 (REF-INT)", "I2C SCL; 10 kohm pull-up to +5 V on the board; also on JP6 pad 1 (SCL_R3)"]
 
 [[pins]]
 name = "D22"
 number = "D22"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 22
+port = "PA0"
+mcu_pin = 78
+functions = ["AD0"]
+connector = "XIO"
+position = 3
 
 [[pins]]
 name = "D23"
 number = "D23"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 23
+port = "PA1"
+mcu_pin = 77
+functions = ["AD1"]
+connector = "XIO"
+position = 4
 
 [[pins]]
 name = "D24"
 number = "D24"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 24
+port = "PA2"
+mcu_pin = 76
+functions = ["AD2"]
+connector = "XIO"
+position = 5
 
 [[pins]]
 name = "D25"
 number = "D25"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 25
+port = "PA3"
+mcu_pin = 75
+functions = ["AD3"]
+connector = "XIO"
+position = 6
 
 [[pins]]
 name = "D26"
 number = "D26"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 26
+port = "PA4"
+mcu_pin = 74
+functions = ["AD4"]
+connector = "XIO"
+position = 7
 
 [[pins]]
 name = "D27"
 number = "D27"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 27
+port = "PA5"
+mcu_pin = 73
+functions = ["AD5"]
+connector = "XIO"
+position = 8
 
 [[pins]]
 name = "D28"
 number = "D28"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 28
+port = "PA6"
+mcu_pin = 72
+functions = ["AD6"]
+connector = "XIO"
+position = 9
 
 [[pins]]
 name = "D29"
 number = "D29"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 29
+port = "PA7"
+mcu_pin = 71
+functions = ["AD7"]
+connector = "XIO"
+position = 10
 
 [[pins]]
 name = "D30"
 number = "D30"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 30
+port = "PC7"
+mcu_pin = 60
+functions = ["A15"]
+connector = "XIO"
+position = 11
 
 [[pins]]
 name = "D31"
 number = "D31"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 31
+port = "PC6"
+mcu_pin = 59
+functions = ["A14"]
+connector = "XIO"
+position = 12
 
 [[pins]]
 name = "D32"
 number = "D32"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 32
+port = "PC5"
+mcu_pin = 58
+functions = ["A13"]
+connector = "XIO"
+position = 13
 
 [[pins]]
 name = "D33"
 number = "D33"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 33
+port = "PC4"
+mcu_pin = 57
+functions = ["A12"]
+connector = "XIO"
+position = 14
 
 [[pins]]
 name = "D34"
 number = "D34"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 34
+port = "PC3"
+mcu_pin = 56
+functions = ["A11"]
+connector = "XIO"
+position = 15
 
 [[pins]]
 name = "D35"
 number = "D35"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 35
+port = "PC2"
+mcu_pin = 55
+functions = ["A10"]
+connector = "XIO"
+position = 16
 
 [[pins]]
 name = "D36"
 number = "D36"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 36
+port = "PC1"
+mcu_pin = 54
+functions = ["A9"]
+connector = "XIO"
+position = 17
 
 [[pins]]
 name = "D37"
 number = "D37"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 37
+port = "PC0"
+mcu_pin = 53
+functions = ["A8"]
+connector = "XIO"
+position = 18
 
 [[pins]]
 name = "D38"
 number = "D38"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 38
+port = "PD7"
+mcu_pin = 50
+functions = ["T0"]
+connector = "XIO"
+position = 19
 
 [[pins]]
 name = "D39"
 number = "D39"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 39
+port = "PG2"
+mcu_pin = 70
+functions = ["ALE"]
+connector = "XIO"
+position = 20
 
 [[pins]]
 name = "D40"
 number = "D40"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 40
+port = "PG1"
+mcu_pin = 52
+functions = ["RD"]
+connector = "XIO"
+position = 21
 
 [[pins]]
 name = "D41"
 number = "D41"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 41
+port = "PG0"
+mcu_pin = 51
+functions = ["WR"]
+connector = "XIO"
+position = 22
 
 [[pins]]
 name = "D42"
 number = "D42"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 42
+port = "PL7"
+mcu_pin = 42
+functions = []
+connector = "XIO"
+position = 23
 
 [[pins]]
 name = "D43"
 number = "D43"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 43
+port = "PL6"
+mcu_pin = 41
+functions = []
+connector = "XIO"
+position = 24
 
 [[pins]]
 name = "D44"
 number = "D44"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["PWM"]
+v_max = 5.5
+arduino = 44
+port = "PL5"
+mcu_pin = 40
+functions = ["OC5C"]
+connector = "XIO"
+position = 25
+notes = ["PWM via TIMER5C (CORE)"]
 
 [[pins]]
 name = "D45"
 number = "D45"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["PWM"]
+v_max = 5.5
+arduino = 45
+port = "PL4"
+mcu_pin = 39
+functions = ["OC5B"]
+connector = "XIO"
+position = 26
+notes = ["PWM via TIMER5B (CORE)"]
 
 [[pins]]
 name = "D46"
 number = "D46"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["PWM"]
+v_max = 5.5
+arduino = 46
+port = "PL3"
+mcu_pin = 38
+functions = ["OC5A"]
+connector = "XIO"
+position = 27
+notes = ["PWM via TIMER5A (CORE)"]
 
 [[pins]]
 name = "D47"
 number = "D47"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 47
+port = "PL2"
+mcu_pin = 37
+functions = ["T5"]
+connector = "XIO"
+position = 28
 
 [[pins]]
 name = "D48"
 number = "D48"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 48
+port = "PL1"
+mcu_pin = 36
+functions = ["ICP5"]
+connector = "XIO"
+position = 29
 
 [[pins]]
 name = "D49"
 number = "D49"
 type = "bidirectional"
 i_max_a = 0.02
+v_max = 5.5
+arduino = 49
+port = "PL0"
+mcu_pin = 35
+functions = ["ICP4"]
+connector = "XIO"
+position = 30
 
 [[pins]]
 name = "D50"
 number = "D50"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["MISO (SPI)"]
+v_max = 5.5
+arduino = 50
+port = "PB3"
+mcu_pin = 22
+functions = ["MISO", "PCINT3"]
+connector = "XIO"
+position = 31
+notes = ["SPI MISO (CIPO)"]
 
 [[pins]]
 name = "D51"
 number = "D51"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["MOSI (SPI)"]
+v_max = 5.5
+arduino = 51
+port = "PB2"
+mcu_pin = 21
+functions = ["MOSI", "PCINT2"]
+connector = "XIO"
+position = 32
+notes = ["SPI MOSI (COPI)"]
 
 [[pins]]
 name = "D52"
 number = "D52"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["SCK (SPI)"]
+v_max = 5.5
+arduino = 52
+port = "PB1"
+mcu_pin = 20
+functions = ["SCK", "PCINT1"]
+connector = "XIO"
+position = 33
+notes = ["SPI SCK"]
 
 [[pins]]
 name = "D53"
 number = "D53"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["SS (SPI)"]
+v_max = 5.5
+arduino = 53
+port = "PB0"
+mcu_pin = 19
+functions = ["SS", "PCINT0"]
+connector = "XIO"
+position = 34
+notes = ["SPI SS"]
 
 [[pins]]
 name = "A0"
 number = "A0"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 54"]
+v_max = 5.5
+arduino = 54
+port = "PF0"
+mcu_pin = 97
+functions = ["ADC0"]
+connector = "ADCL"
+position = 1
+notes = ["Analog input ADC0; also digital pin 54"]
 
 [[pins]]
 name = "A1"
 number = "A1"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 55"]
+v_max = 5.5
+arduino = 55
+port = "PF1"
+mcu_pin = 96
+functions = ["ADC1"]
+connector = "ADCL"
+position = 2
+notes = ["Analog input ADC1; also digital pin 55"]
 
 [[pins]]
 name = "A2"
 number = "A2"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 56"]
+v_max = 5.5
+arduino = 56
+port = "PF2"
+mcu_pin = 95
+functions = ["ADC2"]
+connector = "ADCL"
+position = 3
+notes = ["Analog input ADC2; also digital pin 56"]
 
 [[pins]]
 name = "A3"
 number = "A3"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 57"]
+v_max = 5.5
+arduino = 57
+port = "PF3"
+mcu_pin = 94
+functions = ["ADC3"]
+connector = "ADCL"
+position = 4
+notes = ["Analog input ADC3; also digital pin 57"]
 
 [[pins]]
 name = "A4"
 number = "A4"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 58"]
+v_max = 5.5
+arduino = 58
+port = "PF4"
+mcu_pin = 93
+functions = ["ADC4", "TCK"]
+connector = "ADCL"
+position = 5
+notes = ["Analog input ADC4; also digital pin 58"]
 
 [[pins]]
 name = "A5"
 number = "A5"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 59"]
+v_max = 5.5
+arduino = 59
+port = "PF5"
+mcu_pin = 92
+functions = ["ADC5", "TMS"]
+connector = "ADCL"
+position = 6
+notes = ["Analog input ADC5; also digital pin 59"]
 
 [[pins]]
 name = "A6"
 number = "A6"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 60"]
+v_max = 5.5
+arduino = 60
+port = "PF6"
+mcu_pin = 91
+functions = ["ADC6", "TDO"]
+connector = "ADCL"
+position = 7
+notes = ["Analog input ADC6; also digital pin 60"]
 
 [[pins]]
 name = "A7"
 number = "A7"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 61"]
+v_max = 5.5
+arduino = 61
+port = "PF7"
+mcu_pin = 90
+functions = ["ADC7", "TDI"]
+connector = "ADCL"
+position = 8
+notes = ["Analog input ADC7; also digital pin 61"]
 
 [[pins]]
 name = "A8"
 number = "A8"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 62"]
+v_max = 5.5
+arduino = 62
+port = "PK0"
+mcu_pin = 89
+functions = ["ADC8", "PCINT16"]
+connector = "ADCH"
+position = 1
+notes = ["Analog input ADC8; also digital pin 62"]
 
 [[pins]]
 name = "A9"
 number = "A9"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 63"]
+v_max = 5.5
+arduino = 63
+port = "PK1"
+mcu_pin = 88
+functions = ["ADC9", "PCINT17"]
+connector = "ADCH"
+position = 2
+notes = ["Analog input ADC9; also digital pin 63"]
 
 [[pins]]
 name = "A10"
 number = "A10"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 64"]
+v_max = 5.5
+arduino = 64
+port = "PK2"
+mcu_pin = 87
+functions = ["ADC10", "PCINT18"]
+connector = "ADCH"
+position = 3
+notes = ["Analog input ADC10; also digital pin 64"]
 
 [[pins]]
 name = "A11"
 number = "A11"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 65"]
+v_max = 5.5
+arduino = 65
+port = "PK3"
+mcu_pin = 86
+functions = ["ADC11", "PCINT19"]
+connector = "ADCH"
+position = 4
+notes = ["Analog input ADC11; also digital pin 65"]
 
 [[pins]]
 name = "A12"
 number = "A12"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 66"]
+v_max = 5.5
+arduino = 66
+port = "PK4"
+mcu_pin = 85
+functions = ["ADC12", "PCINT20"]
+connector = "ADCH"
+position = 5
+notes = ["Analog input ADC12; also digital pin 66"]
 
 [[pins]]
 name = "A13"
 number = "A13"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 67"]
+v_max = 5.5
+arduino = 67
+port = "PK5"
+mcu_pin = 84
+functions = ["ADC13", "PCINT21"]
+connector = "ADCH"
+position = 6
+notes = ["Analog input ADC13; also digital pin 67"]
 
 [[pins]]
 name = "A14"
 number = "A14"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 68"]
+v_max = 5.5
+arduino = 68
+port = "PK6"
+mcu_pin = 83
+functions = ["ADC14", "PCINT22"]
+connector = "ADCH"
+position = 7
+notes = ["Analog input ADC14; also digital pin 68"]
 
 [[pins]]
 name = "A15"
 number = "A15"
 type = "bidirectional"
 i_max_a = 0.02
-notes = ["analog input; also digital pin 69"]
+v_max = 5.5
+arduino = 69
+port = "PK7"
+mcu_pin = 82
+functions = ["ADC15", "PCINT23"]
+connector = "ADCH"
+position = 8
+notes = ["Analog input ADC15; also digital pin 69"]
 
 [[pins]]
 name = "5V"
 number = "5V"
 type = "power_out"
-notes = ["5 V from USB or the on-board regulator"]
+connector = "POWER"
+position = 5
+notes = ["+5 V: from the USB fuse or the 5 V regulator (LD1117S50), whichever the switch-over picks (SCH)."]
+
+[[pins]]
+name = "5V_2"
+number = "5V"
+type = "passive"
+connector = "XIO"
+position = 1
+notes = ["+5V on the 2x18 header, same net as 5V (CAD)."]
+
+[[pins]]
+name = "5V_3"
+number = "5V"
+type = "passive"
+connector = "XIO"
+position = 2
+notes = ["+5V on the 2x18 header, same net as 5V (CAD)."]
+
+[[pins]]
+name = "IOREF"
+number = "IOREF"
+type = "passive"
+connector = "POWER"
+position = 2
+notes = ["I/O reference, on the +5V net (CAD; DS 5.1)."]
 
 [[pins]]
 name = "3V3"
-number = "3V3"
+number = "3.3V"
 type = "power_out"
 i_max_a = 0.05
-notes = ["3.3 V regulator, 50 mA"]
+connector = "POWER"
+position = 4
+notes = ["From the LP2985-33 regulator fed by +5V (SCH). 50 mA maximum (PIN legend)."]
 
 [[pins]]
 name = "VIN"
@@ -495,61 +1118,211 @@ number = "VIN"
 type = "power_in"
 v_min = 7.0
 v_max = 12.0
-notes = ["7-12 V recommended"]
+connector = "POWER"
+position = 8
+notes = ["7-12 V recommended (DS 2.1 p.5). After the reverse-polarity diode D1: no reverse protection on this pin (CAD)."]
 
 [[pins]]
 name = "GND1"
-number = "GND1"
+number = "GND"
 type = "passive"
-notes = ["ground"]
+connector = "POWER"
+position = 6
+notes = ["Ground."]
 
 [[pins]]
 name = "GND2"
-number = "GND2"
+number = "GND"
 type = "passive"
-notes = ["ground"]
+connector = "POWER"
+position = 7
+notes = ["Ground."]
 
 [[pins]]
 name = "GND3"
-number = "GND3"
+number = "GND"
 type = "passive"
-notes = ["ground"]
+connector = "JP6"
+position = 4
+notes = ["Ground."]
 
 [[pins]]
 name = "GND4"
-number = "GND4"
+number = "GND"
 type = "passive"
-notes = ["ground"]
+connector = "XIO"
+position = 35
+notes = ["Ground."]
 
 [[pins]]
 name = "GND5"
-number = "GND5"
+number = "GND"
 type = "passive"
-notes = ["ground"]
+connector = "XIO"
+position = 36
+notes = ["Ground."]
 
 [[pins]]
-name = "AREF"
-number = "AREF"
-type = "input"
-notes = ["analog reference"]
-
-[[pins]]
-name = "IOREF"
-number = "IOREF"
-type = "power_out"
-notes = ["I/O reference voltage (5 V)"]
+name = "NC"
+number = "NC"
+type = "no_connect"
+connector = "POWER"
+position = 1
+notes = ["Not connected (CAD: no net; DS 5.1)."]
 
 [[pins]]
 name = "RESET"
 number = "RESET"
 type = "input"
-notes = ["reset, active low"]
+connector = "POWER"
+position = 3
+notes = ["Reset, active low; pull-up 30-60 kohm (MCHP 31.1). Absolute maximum 13 V (MCHP 31)."]
+
+[[pins]]
+name = "AREF"
+number = "AREF"
+type = "input"
+connector = "JP6"
+position = 3
+notes = ["Analog reference voltage (DS 5.2)."]
+
+[[pins]]
+name = "SCL_R3"
+number = "SCL"
+type = "passive"
+connector = "JP6"
+position = 1
+notes = ["R3 copy of D21/SCL next to AREF, same net (CAD)."]
+
+[[pins]]
+name = "SDA_R3"
+number = "SDA"
+type = "passive"
+connector = "JP6"
+position = 2
+notes = ["R3 copy of D20/SDA next to AREF, same net (CAD)."]
+
+[[pins]]
+name = "ICSP_MISO"
+number = "1"
+type = "passive"
+connector = "ICSP"
+position = 1
+notes = ["ATmega2560 ICSP pad 1: D50 / PB3 (CAD; PIN p.4)."]
+
+[[pins]]
+name = "ICSP_5V"
+number = "2"
+type = "passive"
+connector = "ICSP"
+position = 2
+notes = ["ATmega2560 ICSP pad 2: +5V (CAD; PIN p.4)."]
+
+[[pins]]
+name = "ICSP_SCK"
+number = "3"
+type = "passive"
+connector = "ICSP"
+position = 3
+notes = ["ATmega2560 ICSP pad 3: D52 / PB1 (CAD; PIN p.4)."]
+
+[[pins]]
+name = "ICSP_MOSI"
+number = "4"
+type = "passive"
+connector = "ICSP"
+position = 4
+notes = ["ATmega2560 ICSP pad 4: D51 / PB2 (CAD; PIN p.4)."]
+
+[[pins]]
+name = "ICSP_RESET"
+number = "5"
+type = "passive"
+connector = "ICSP"
+position = 5
+notes = ["ATmega2560 ICSP pad 5: RESET (CAD; PIN p.4)."]
+
+[[pins]]
+name = "ICSP_GND"
+number = "6"
+type = "passive"
+connector = "ICSP"
+position = 6
+notes = ["ATmega2560 ICSP pad 6: GND (CAD; PIN p.4)."]
+
+[[pins]]
+name = "ICSP1_MISO"
+number = "1"
+type = "passive"
+connector = "ICSP1"
+position = 1
+notes = ["ATmega16U2 ICSP pad 1: 16U2 PB3 (CAD; PIN p.4; DS 5.4). Not connected to the ATmega2560."]
+
+[[pins]]
+name = "ICSP1_5V"
+number = "2"
+type = "passive"
+connector = "ICSP1"
+position = 2
+notes = ["ATmega16U2 ICSP pad 2: +5V (CAD; PIN p.4; DS 5.4). Not connected to the ATmega2560."]
+
+[[pins]]
+name = "ICSP1_SCK"
+number = "3"
+type = "passive"
+connector = "ICSP1"
+position = 3
+notes = ["ATmega16U2 ICSP pad 3: 16U2 PB1 (CAD; PIN p.4; DS 5.4). Not connected to the ATmega2560."]
+
+[[pins]]
+name = "ICSP1_MOSI"
+number = "4"
+type = "passive"
+connector = "ICSP1"
+position = 4
+notes = ["ATmega16U2 ICSP pad 4: 16U2 PB2 (CAD; PIN p.4; DS 5.4). Not connected to the ATmega2560."]
+
+[[pins]]
+name = "ICSP1_RESET"
+number = "5"
+type = "passive"
+connector = "ICSP1"
+position = 5
+notes = ["ATmega16U2 ICSP pad 5: 16U2 reset (PC1) (CAD; PIN p.4; DS 5.4). Not connected to the ATmega2560."]
+
+[[pins]]
+name = "ICSP1_GND"
+number = "6"
+type = "passive"
+connector = "ICSP1"
+position = 6
+notes = ["ATmega16U2 ICSP pad 6: GND (CAD; PIN p.4; DS 5.4). Not connected to the ATmega2560."]
 
 [[pins]]
 name = "USB"
-number = "USB"
+number = "X2"
 type = "passive"
-notes = ["USB-B: serial to the Pi and 5 V power from it"]
+connector = "USB"
+position = 1
+notes = ["USB-B: the serial link to the Pi (/dev/ttyACM0) and 5 V power from it, through the 500 mA fuse F1 (CAD)."]
+
+[[pins]]
+name = "JACK_POS"
+number = "X1-2"
+type = "power_in"
+v_min = 7.0
+v_max = 12.0
+connector = "JACK"
+position = 1
+notes = ["Jack contact on net PWRIN, into the reverse-polarity diode D1 (CAD). 7-12 V recommended (DS 2.1). ? Whether X1 pin 2 is the centre contact is not stated by Arduino."]
+
+[[pins]]
+name = "JACK_GND"
+number = "X1-1/3"
+type = "passive"
+connector = "JACK"
+position = 2
+notes = ["Jack contacts 1 and 3, on GND (CAD)."]
 
 [footprint]
 kicad = ""

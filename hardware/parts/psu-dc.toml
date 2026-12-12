@@ -1,5 +1,6 @@
 id = "psu-dc"
 title = "DC power supply"
+generic = true
 notes = ["Voltage and current rating are recorded on the device (supply_v, supply_a in kitt-system.toml)."]
 
 [[pins]]

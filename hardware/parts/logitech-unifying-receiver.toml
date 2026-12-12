@@ -1,0 +1,32 @@
+id = "logitech-unifying-receiver"
+title = "Logitech Unifying USB receiver (USB 046d:c52b)"
+datasheet = "https://www.logitech.com/en-us/products/mice/unifying-receiver-usb.910-005235.html"
+sources = [
+    "PI: read-only survey on KITT's Pi, 2026-12-12: lsusb 046d:c52b 'Logitech USB Receiver', bcdDevice 12.11, 12 Mb/s, bMaxPower 98 mA, on hub port 3-2.1; paired devices (HID++): 'Logitech K540/K545' (wireless id 4076) and 'Logitech Wireless Mouse' (wireless id 4055)",
+    "L4: https://www.logitech.com/en-us/products/mice/unifying-receiver-usb.910-005235.html : Logitech Unifying Receiver product page, read 2026-12-12: up to 6 compatible keyboards and mice, 2.4 GHz, up to 10 m",
+    "L1: https://support.logi.com/hc/en-us/articles/360023303954 : Logitech MK540 ADVANCED technical specifications: receiver M/N C-U0007 (keyboard M-R0050, mouse Y-R0012), read 2026-12-12",
+    "U1: http://www.linux-usb.org/usb.ids : usb.ids 2026.11.25: 046d:c52b Unifying Receiver",
+]
+licence = "Facts only; nothing copied."
+notes = [
+    "? Receiver model: Logitech's MK540 page gives C-U0007; read the label on KITT's receiver to confirm.",
+    "? Keyboard: the Pi reads its name as 'K540/K545'; Logitech's MK540 and MK545 pages contradict each other on model numbers. Read the label.",
+    "? Mouse: the Pi reads only 'Logitech Wireless Mouse' (id 4055). Solaar (not a Logitech source) maps 4055 to 'M185/M235/M310'. Read the label.",
+    "USB current is the device's declared bMaxPower (98 mA, PI); Logitech publish no figure.",
+]
+
+[[connectors]]
+id = "USB"
+kind = "USB-A plug"
+pins = ["USB"]
+
+[[pins]]
+name = "USB"
+number = "USB"
+type = "passive"
+connector = "USB"
+position = 1
+notes = ["Plugged into the Genesys hub, port 1 (PI 2026-12-12)."]
+
+[footprint]
+kicad = ""
