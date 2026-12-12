@@ -9,8 +9,8 @@ Design and wiring: [docs/block-lights.md](../../../docs/block-lights.md).
 | LED | Light | Wired to |
 |---|---|---|
 | 1 (left, from the aisle) | current draw | the block's BD20, terminals 4 (+V, through R1) and 3 |
-| 2 (middle) | sensor | its Mega pin through 470 Ω |
-| 3 (right) | logic | its Mega pin through 470 Ω |
+| 2 (middle) | sensor | its Mega pin (or PCA9685 channel) through 470 Ω–1 kΩ |
+| 3 (right) | logic | its Mega pin (or PCA9685 channel) through 470 Ω–1 kΩ |
 
 Size: head 32 × 10 × 13 mm, LED centres 28 mm above the table, base 40 × 18 mm with two screw holes and a
 6 mm wire hole under the post. The wires run down the hollow post into the table.
@@ -36,6 +36,6 @@ each other up through the walls.
 ## Fitting
 
 1. Push each LED in from the back until its rim sits in the counterbore, long leg (anode) up.
-2. LED 1: anode → R1 → BD20 terminal 4; cathode → BD20 terminal 3. LEDs 2 and 3: anode → 470 Ω → Mega pin;
+2. LED 1: anode → R1 → BD20 terminal 4; cathode → BD20 terminal 3. LEDs 2 and 3: anode → 470 Ω–1 kΩ → Mega pin (or PCA9685 channel);
    cathodes → Mega GND. Sleeve the joints.
 3. Run the wires down the post and through the table. Press the cover into the back of the head.
