@@ -8,6 +8,18 @@ Lead: Block Controller Hut session. Coordinated with Turnout Servos, Testing & A
 Architecture & Pin Map, Cirkitt Designer, Component Datasheets, Turnout Stop Lights and Full-Size
 Layout Design. Background study: `docs/full-layout-block-control.md` (branch `feature/block-hut`).
 
+## SAFETY: the existing lap route would move real points
+
+`kitt/ex-csb1/myAutomation.ino` (flashed) defines `TURNOUT(1, 100, 0, …)` and `TURNOUT(2, 101, 0, …)`,
+and 6313's lap `ROUTE(101)` runs `CLOSE(1)` and `CLOSE(2)`. **The moment any hut decodes accessory
+100/0 or 101/0 and drives a servo on real points, running that lap moves real points**, with no Pi
+involved.
+
+Rules until the owner decides how the route changes (Q7):
+- **No hut acts on 100/x or 101/x.** The hut firmware ignores them. The bench uses a separate
+  bench address (section 9).
+- Any CSB1 route or turnout edit needs the owner's yes.
+
 ## The owner's decision (2026-12-12)
 
 > Block Controller Hut's idea — CSB1 sends DCC accessory commands on the track, each hut decodes them
@@ -73,13 +85,12 @@ One optocoupler input per hut. It reads the DCC signal on the track bus next to 
   never tied to a rail.
 - **Where it connects:** the DCC bus feeders at the hut, on the same district as the turnout it
   drives. On the test table, the track bus at the turnout's block.
-- **Mega pin:** an external-interrupt pin. Two proposals are with Hardware Architecture & Pin Map:
-  - D19, as inventory PR 119 has it today;
-  - D2, if the Pi temperature bar moves off D2/D3. This frees Serial1 for RS-485, so every hut,
-    hut 0 included, has one pin map.
-
-  Either works for decoding. The choice affects only the serial ports (see the study's "Standard hut
-  pin map").
+- **Mega pin: D2** (INT4), in the standard hut pin map that Hardware Architecture & Pin Map has
+  written up as the hut-0 proposal (shared notes `hut0-pin-map-proposal.md`; flagged to Mom, owner
+  decides). NmraDcc needs an external-interrupt pin. On the Mega those are D2, D3, D18, D19, D20
+  and D21 (Arduino `attachInterrupt` reference); D20/D21 are I2C. The Pi temperature bar moves to its own PCA9685, which frees D2 and leaves D3 as a spare
+  interrupt. Serial1 is then free for RS-485 (DE on D22), and the RFID readers are on D17 and D15.
+  Until the map is approved, inventory PR 119 keeps DCC on D19; either pin decodes the same.
 - **Track power off:** no packets, so no throws. That is a safe default: points don't move while
   the power is cut.
 
@@ -133,7 +144,8 @@ The IR pair is **not chosen**. Two kinds:
 | Room light | rejected by pulsing the emitter | rejected by pulsing the emitter |
 | Notes | the beam height must catch car bodies and wheels | the range must reach car floors and not see the ceiling |
 
-Either way the emitter is pulsed: Pin Map has it on A14 as a digital output. The hut reads the
+Either way the emitter is pulsed. In the hut-0 map proposal, all the hut's IR emitters are pulsed
+together from D23 (A14 went to the enclosure fans). The hut reads the
 receiver with the emitter on and with it off:
 
 | Reading | State |
@@ -156,17 +168,24 @@ Rules:
 
 ## 4. Servo drive (with Turnout Servos)
 
-- **Board:** PCA9685 at **I2C 0x42** on the hut Mega (D20/D21). It is the same on every hut. This was
-  proposed with Turnout Servos and the reservation asked of Pin Map; 0x40/41, 0x44/45, 0x48–4B,
-  0x58–5B and 0x70 are taken or held. Which PCA9685 breakout is **not known** (owner question).
+- **Board:** PCA9685 at **I2C 0x42** on the hut Mega (D20/D21), the same on every hut. Agreed with
+  Hardware Architecture & Pin Map and recorded in its hut-0 proposal; the Pi temperature bar's board
+  on hut 0 takes 0x43. Taken or held: 0x40/41, 0x43 (hut 0), 0x44/45, 0x48–4B (turnout lights),
+  0x58–5B, 0x70 (All Call, never used). Which PCA9685 breakout is **not known** (owner question).
+  Adafruit 815 is the Datasheets session's candidate (part file `adafruit-pca9685-815.toml`).
 - **50 Hz.** The PCA9685's oscillator isn't trimmed, so the firmware calibrates each board's frequency.
 - **ALLCALL is cleared** at init (MODE1 bit 0), so an All Call write to 0x70 can't change the servo
   board. Nothing on a hut bus uses All Call.
-- **Own OE pin** (active low), separate from the light boards' OE (Stop Lights uses A13). The Mega
-  holds the servo OE high (outputs off) except during a permitted move.
+- **Own OE pin: D46** (active low, with a pull-up so a reset gives no pulses), separate from the
+  light boards' OE on A13. The Mega holds the servo OE high (outputs off) except while it is moving or
+  holding a servo.
 - **ServoEasing** for slow, realistic moves. The **end points are per turnout**, set on the bench, and
   kept in config (EEPROM), not code. They are just enough to hold the blade without stalling.
-- **After a move,** pulses stop (output off), so the servo doesn't buzz or heat.
+- **After a move,** pulses stop **only if the bench shows the turnout holds its points without the
+  servo** (its own spring or over-centre), and the owner confirms it per turnout. Otherwise the servo
+  keeps holding. A blade that creeps off the stock rail could let a train split the points. If the
+  position switch ever opens while pulses are off, the position is UNKNOWN: treat it as fouled and
+  refuse routes through it. (Turnout Servos' open question 3 to the owner.)
 - **Power-up:** after power-on the PCA9685 sleeps with every output off, and the first pulse snaps the
   servo at full speed. So:
   - the hut starts each servo at its **sensed** position (position switch), or the last confirmed one;
@@ -275,13 +294,13 @@ Rules for every step:
 |---|---|---|---|
 | B0 | Parts on hand: optocoupler + diode + resistors, one IR pair, one servo, one PCA9685, its 5 V supply, one position switch | owner confirms models | buying anything |
 | B1 | Build the DCC input on a breadboard; connect it to the test track's bus, with **no loco on the track** | scope or LED shows the DCC signal at the Mega pin | wiring to the track, track power on |
-| B2 | Flash a bench sketch (hut firmware, decode only, logging to USB under `mega_feed`'s opt-in flag). Send `<T 1 0>`, `<T 1 1>` (turnout 1 = 100/0, already in the flashed sketch) | the hut logs address 100/0 and gates 0 then 1; a different address is ignored | the flash; typing the commands |
+| B2 | Flash a bench sketch (hut firmware, decode only, logging to USB under `mega_feed`'s opt-in flag). It acts on **one bench address only** (proposed 199/0, linear 793, used by no route) and ignores 100/x and 101/x (see SAFETY). Send close/throw for the bench address | the hut logs 199/0 with gates 0 then 1; other addresses are ignored | the flash; the way the bench address is sent (a bench `TURNOUT` line in the sketch, or one approved command) |
 | B3 | Add the IR pair, pulsed. Test clear, blocked (a car), room light, unplugged | CLEAR / FOULED / UNKNOWN / UNKNOWN as in section 3 | — |
-| B4 | Add the PCA9685 and the servo (on the bench, not the points). Set end points; throw with the IR clear, then with it blocked | moves slowly when clear; refuses when fouled or unknown, with TOREFUSED logged | — |
+| B4 | Add the PCA9685 and the servo (on the bench, not the points). Set end points; throw with the IR clear, then with it blocked. Check whether a turnout holds its points with pulses off | moves slowly when clear; refuses when fouled or unknown, with TOREFUSED logged; hold-or-release decided per turnout | whether pulses stop after a move |
 | B5 | Add the position switch; jam the servo by hand mid-move; unplug the switch | NORMAL/REVERSE only from the switch; jam → UNKNOWN after the time-out; unplugged → UNKNOWN | — |
 | B6 | Power-up and reset: cut and restore the Mega's power; reset the Mega with the PCA9685 powered | no snap; it starts from the sensed position; UNKNOWN until the switch is read | — |
 | B7 | Pi offline: stop `mega_feed` and KITT; send CLOSE/THROW from the CSB1 | the hut still refuses when fouled; the servo moves only when clear | — |
-| B8 | Fit the servo and switch to real T1 | as B4–B6 on the real points; 6313 lap behaviour agreed first (section 2 warning) | fitting to the layout; any ROUTE change |
+| B8 | Fit the servo and switch to real T1, and give it its real address | as B4–B6 on the real points; only after the owner has decided ROUTE(101) (SAFETY) | fitting to the layout; the address; any ROUTE change |
 
 After B8 passes: copy the same firmware and circuit to T2–T4, then to the full-size huts.
 
@@ -295,8 +314,9 @@ After B8 passes: copy the same firmware and circuit to T2–T4, then to the full
 | Q4 | A turnout that becomes fouled mid-move: stop where it is (proposed), or finish the move? |
 | Q5 | Address plan: board address 100 + hut number, sub-addresses 0–3 per hut (needs CSB1 sketch changes for T1–T4)? |
 | Q6 | Which PCA9685 board (a photo or a link)? |
-| Q7 | The 6313 lap's `ROUTE(101)` CLOSE(1)/CLOSE(2): change the route, or require "lined" before GO? |
-| Q8 | DCC input on D2 (move the Pi temperature bar) or D19 (inventory PR 119)? |
+| Q7 | **SAFETY:** the 6313 lap's `ROUTE(101)` CLOSE(1)/CLOSE(2): change the route, or require "lined" before GO? No hut acts on 100/x or 101/x until this is decided |
+| Q9 | After a throw: release the servo (only where the turnout holds its own points) or keep holding? |
+| Q8 | Approve the standard hut pin map (DCC on D2, RS-485 on Serial1, temp bar on its own PCA9685), and hut 0 talking RS-485 instead of USB to `mega_feed`? |
 
 ## Who does what
 
@@ -305,7 +325,7 @@ After B8 passes: copy the same firmware and circuit to T2–T4, then to the full
 | Block Controller Hut | this design, hut firmware, the hut CAD |
 | Turnout Servos | servo end points and power-up behaviour, on the bench |
 | Testing & Automation | the Pi side: `<T>` strings, reading reports in link_layout, occupancy, right of way, lap/drive checks |
-| Hardware Architecture & Pin Map | pins (DCC in, IR, servo OE), I2C 0x42, inventory items |
+| Hardware Architecture & Pin Map | pins (DCC in D2, IR emitters D23, servo OE D46), I2C 0x42, the hut-0 pin map, inventory items |
 | Component Datasheets | part files: optocoupler, diode, PCA9685, IR pair and switch once chosen |
 | Cirkitt Designer | the DCC input and servo wiring in the model, ERC |
 | Turnout Stop Lights | light boards 0x48–0x4B, OE on A13, never All Call |
