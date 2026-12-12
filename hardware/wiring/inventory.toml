@@ -49,7 +49,7 @@ evidence = "runs KITT LINK and the KITT services every day; this inventory was w
 id = "csb1"
 title = "EX-CSB1 command station"
 kind = "controller"
-device = "csb1"
+place = "csb1"
 board = "csb1"
 stage = "confirmed"
 stage_date = "2026-12-10"
@@ -60,7 +60,7 @@ notes = ["USB serial through a CH340, /dev/ttyUSB0. Track A main, track B progra
 id = "mega"
 title = "Arduino Mega 2560"
 kind = "controller"
-device = "mega"
+device = "mega"                       # becomes place = "mega" once Cirkitt's wiring places the Mega (after PR 64)
 board = "mega"
 stage = "confirmed"
 stage_date = "2026-12-12"
