@@ -225,15 +225,20 @@ def key_markup(state: lm.MonitorState) -> str:
         return ""
     parts = [_span("KEY", None, True, "small")]
     for colour, meaning in lp.KEY + lp.FOCUS_KEY:
-        parts.append(_span("━━ ", colour, True, "small") + _span(meaning, DIM, size="small"))
+        parts.append(_span("━━\u00a0", colour, True, "small") + _span(_nowrap(meaning), DIM, size="small"))
     return "  ".join(parts) + "\n" + occupancy_key_markup()
+
+
+def _nowrap(text: str) -> str:
+    """No line break inside one key entry: the key wraps only between entries."""
+    return text.replace(" ", "\u00a0")
 
 
 def occupancy_key_markup() -> str:
     """The occupancy source tags drawn after each block's label (link_plan.OCCUPANCY_KEY), one short line."""
-    parts = [_span("OCCUPANCY FROM", None, True, "small")]
+    parts = [_span("OCCUPANCY\u00a0FROM", None, True, "small")]
     for tag, colour, meaning in lp.OCCUPANCY_KEY:
-        parts.append(_span(tag, colour, True, "small") + " " + _span(meaning, DIM, size="small"))
+        parts.append(_span(tag, colour, True, "small") + "\u00a0" + _span(_nowrap(meaning), DIM, size="small"))
     return "  ".join(parts)
 
 

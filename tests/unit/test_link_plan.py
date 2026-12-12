@@ -296,7 +296,7 @@ class KeyTests(unittest.TestCase):
         self.assertIn(">KEY<", key)
         self.assertNotIn("signal", key)
         for _, meaning in lp.KEY + lp.FOCUS_KEY:
-            self.assertIn(meaning, key)
+            self.assertIn(meaning.replace(" ", "\u00a0"), key)      # no line break inside an entry
         state.layout = None
         self.assertEqual(gui.key_markup(state), "")
 

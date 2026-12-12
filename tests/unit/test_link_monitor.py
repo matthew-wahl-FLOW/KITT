@@ -425,7 +425,7 @@ VIEWER_MODULES = ("link_monitor.py", "link_decode.py", "link_tap.py", "link_layo
                   "link_schedule.py", "link_stats.py", "link_locos.py", "link_routes.py", "link_debug.py",
                   "kitt_mute.py", "kitt_admin.py", "throttle_auth.py", "kitt_users.py", "kitt_backup.py",
                   "link_admin.py", "link_xref.py", "admin_token.py", "link_roster.py", "link_roster_view.py",
-                  "beer_orders.py", "link_occupancy.py", "occupancy.py")
+                  "beer_orders.py", "link_occupancy.py", "occupancy.py", "dispatch_map.py")
 # The one device the viewer may open: a usbmon node, read-only, in this one function.
 USBMON_OPEN = ("link_usbmon.py", "_open_readonly")
 FORBIDDEN_IMPORTS = {"serial", "pty", "services.pi_services.lap_scheduler", "services.pi_services.supervised_lap",
