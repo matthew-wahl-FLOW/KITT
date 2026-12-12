@@ -194,8 +194,8 @@ def place_details(wiring: cm.Wiring, ident: str) -> List[str]:
     place = wiring.places[ident]
     part = wiring.parts[place.part]
     lines = [f"{place.ref}  {place.title}", f"Part: {part.title} ({part.id})",
-             "Status: " + {"placeholder": "PLACEHOLDER (not known yet)", "known": "from notes, not checked",
-                           "verified": "verified"}.get(place.status, place.status)]
+             "Status: " + {"placeholder": "PLACEHOLDER (not known yet)",
+                           "known": "from notes, not checked"}.get(place.status, place.status)]
     if part.datasheet:
         lines.append(f"Datasheet: {part.datasheet}")
     wired = [w for w in wiring.wires if ident in (w.a[0], w.b[0])]
