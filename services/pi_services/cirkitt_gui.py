@@ -33,6 +33,7 @@ from services.pi_services import cirkitt_inventory as cinv
 from services.pi_services import kitt_inventory as ki
 from services.pi_services import cirkitt_model as cm
 from services.pi_services import cirkitt_scene as cs
+from services.pi_services import cirkitt_scope as cscope
 from services.pi_services import cirkitt_wirechecks as wc
 from services.pi_services import link_admin as lad
 from services.pi_services import link_system as ls
@@ -271,6 +272,85 @@ def build_export_allowed(model) -> Tuple[bool, str]:
         return False, ("SHOWING AN UNREVIEWED DRAFT: Export is off while editing. Switch Edit draft off to build "
                        "from the repository files.")
     return True, ""
+
+
+SCOPE_COLOURS = {"v": [(0.10, 0.60, 0.20), (0.10, 0.40, 0.80)], "i": [(0.80, 0.55, 0.0), (0.75, 0.20, 0.55)]}
+
+
+def render_scope_png(result: Optional[cscope.ScopeResult], width: int, height: int, family: str = "Sans",
+                     trigger: bool = True, message: str = "") -> bytes:
+    """The scope screen as PNG bytes (pycairo): 10 x 8 divisions, each channel on its own per-division
+    scale around the centre line (green and blue for voltages, amber and purple for currents), the
+    time base along the bottom. ``trigger``: start at the first channel's first rising crossing of its
+    mean, so a repeating wave stands still."""
+    import cairo
+    import io
+    width, height = max(1, width), max(1, height)
+    surface = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
+    cr = cairo.Context(surface)
+    cr.set_source_rgb(1, 1, 1)
+    cr.paint()
+    left, top, right, bottom = 8.0, 8.0, width - 8.0, height - 8.0
+    w, h = right - left, bottom - top
+    cr.select_font_face(family, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+    cr.set_font_size(11)
+    # Grid: 10 x 8 divisions, the centre lines darker.
+    for i in range(11):
+        x = left + w * i / 10
+        cr.set_source_rgb(*((0.70, 0.70, 0.70) if i == 5 else (0.88, 0.88, 0.88)))
+        cr.move_to(x, top)
+        cr.line_to(x, bottom)
+        cr.stroke()
+    for j in range(9):
+        y = top + h * j / 8
+        cr.set_source_rgb(*((0.70, 0.70, 0.70) if j == 4 else (0.88, 0.88, 0.88)))
+        cr.move_to(left, y)
+        cr.line_to(right, y)
+        cr.stroke()
+    if result is None or not result.t or not result.series:
+        cr.set_source_rgb(0.4, 0.4, 0.4)
+        cr.move_to(left + 6, top + 18)
+        cr.show_text(message or "Pick channels and press Run.")
+        out = io.BytesIO()
+        surface.write_to_png(out)
+        return out.getvalue()
+    first = result.channels[0].label or result.channels[0].ref
+    start = 0
+    if trigger and first in result.series:
+        values = result.series[first]
+        start = cscope.trigger_index(values, result.readouts[first].mean)
+    t0, t_end = result.t[start], result.t[-1]
+    span = max(result.t[-1] - result.t[0], 1e-12)
+    used = {"v": 0, "i": 0}
+    for ch in result.channels:
+        label = ch.label or ch.ref
+        values = result.series.get(label)
+        if values is None:
+            continue
+        colour = SCOPE_COLOURS[ch.kind][min(used[ch.kind], 1)]
+        used[ch.kind] += 1
+        per_div = result.per_div[label]
+        cr.set_source_rgb(*colour)
+        cr.set_line_width(1.6)
+        moved = False
+        for k in range(start, len(values)):
+            x = left + w * (result.t[k] - t0) / span
+            if x > right:
+                break
+            y = top + h / 2 - (values[k] / per_div) * (h / 8)
+            y = min(max(y, top), bottom)
+            if moved:
+                cr.line_to(x, y)
+            else:
+                cr.move_to(x, y)
+                moved = True
+        cr.stroke()
+    cr.set_source_rgb(0.35, 0.35, 0.35)
+    cr.move_to(left + 4, top + 13)                        # inside the grid: never clipped by the panel
+    cr.show_text(f"{cscope.format_value(span / 10, 's')}/div" + ("  (triggered)" if trigger and start else ""))
+    out = io.BytesIO()
+    surface.write_to_png(out)
+    return out.getvalue()
 
 
 def fit_view(scene: Optional[cs.Scene], width: int, height: int) -> Tuple[float, Tuple[float, float]]:
@@ -684,7 +764,109 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
                            "animated current view and the oscilloscope come in steps 6 and 7.")
     simulate.pack_start(simulate_note, False, False, 0)
     simulate.pack_start(results_scroll, True, True, 0)
-    panels.append_page(simulate, Gtk.Label(label="Simulate"))
+    # Simulate holds the check list and the virtual oscilloscope.
+    simulate_tabs = Gtk.Notebook()
+    simulate_tabs.append_page(simulate, Gtk.Label(label="Checks"))
+    scope_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    scope_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    scope_a, scope_b, scope_window = Gtk.ComboBoxText(), Gtk.ComboBoxText(), Gtk.ComboBoxText()
+    for seconds in cscope.WINDOWS_S:
+        scope_window.append(str(seconds), f"{seconds * 1e3:g} ms")
+    scope_window.set_active_id(str(1e-3))
+    scope_trigger = Gtk.CheckButton(label="Trigger")
+    scope_trigger.set_active(True)
+    scope_run = Gtk.Button(label="Run")
+    for label, widget in (("Channel A", scope_a), ("Channel B", scope_b), ("Window", scope_window)):
+        scope_bar.pack_start(Gtk.Label(label=label), False, False, 0)
+        scope_bar.pack_start(widget, False, False, 0)
+    scope_bar.pack_start(scope_trigger, False, False, 0)
+    scope_bar.pack_start(scope_run, False, False, 0)
+    scope_page.pack_start(scope_bar, False, False, 0)
+    scope_note = Gtk.Label(xalign=0)
+    scope_note.set_line_wrap(True)
+    scope_note.set_text("A simulation of the recorded wiring, DCC outputs as a run of '1' bits (58 us half-bits) "
+                        "until the packet generator is built. Advice only, not a measurement.")
+    scope_page.pack_start(scope_note, False, False, 0)
+    scope_screen = Gtk.ScrolledWindow()
+    scope_screen.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.EXTERNAL)
+    scope_screen.set_size_request(300, 220)
+    scope_image = Gtk.Image()
+    scope_screen.add(scope_image)
+    scope_page.pack_start(scope_screen, True, True, 0)
+    scope_readouts = Gtk.Label(xalign=0)
+    scope_readouts.set_line_wrap(True)
+    scope_readouts.set_selectable(True)
+    scope_page.pack_start(scope_readouts, False, False, 0)
+    simulate_tabs.append_page(scope_page, Gtk.Label(label="Scope"))
+    panels.append_page(simulate_tabs, Gtk.Label(label="Simulate"))
+    scope_state = {"result": None, "size": (0, 0), "message": ""}
+
+    def scope_draw() -> None:
+        width, height = scope_state["size"]
+        if width <= 1 or height <= 1:
+            return
+        if drawing_unavailable():
+            return
+        try:
+            data = render_scope_png(scope_state["result"], width, height, family, scope_trigger.get_active(),
+                                    scope_state["message"])
+        except Exception as exc:
+            scope_readouts.set_text(f"The scope cannot be drawn: {type(exc).__name__}: {exc}")
+            return
+        loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+        loader.write(data)
+        loader.close()
+        scope_image.set_from_pixbuf(loader.get_pixbuf())
+
+    def scope_sized(widget, alloc) -> None:
+        if (alloc.width, alloc.height) != scope_state["size"]:
+            scope_state["size"] = (alloc.width, alloc.height)
+            scope_draw()
+
+    def scope_fill_channels() -> None:
+        keep_a, keep_b = scope_a.get_active_id(), scope_b.get_active_id()
+        scope_a.remove_all()
+        scope_b.remove_all()
+        scope_b.append("", "(none)")
+        if model.wiring is not None:
+            for ch in cscope.channels_for(model.wiring):
+                key = f"{ch.kind}|{ch.ref}|{ch.label}"
+                scope_a.append(key, ch.label)
+                scope_b.append(key, ch.label)
+        if not (keep_a and scope_a.set_active_id(keep_a)):
+            scope_a.set_active(0)
+        if not (keep_b and scope_b.set_active_id(keep_b)):
+            scope_b.set_active_id("")
+
+    def scope_go(*_args) -> None:
+        if model.wiring is None:
+            scope_state["result"], scope_state["message"] = None, "No wiring to simulate."
+            scope_draw()
+            return
+        channels = []
+        for combo in (scope_a, scope_b):
+            key = combo.get_active_id()
+            if key:
+                kind, ref, label = key.split("|", 2)
+                channels.append(cscope.Channel(kind, ref, label))
+        if not channels:
+            return
+        try:
+            result = cscope.run(model.wiring, channels, float(scope_window.get_active_id() or 1e-3))
+        except Exception as exc:
+            scope_state["result"], scope_state["message"] = None, f"Cannot simulate: {type(exc).__name__}: {exc}"
+            scope_draw()
+            return
+        scope_state["result"], scope_state["message"] = result, result.error
+        lines = cscope.readout_text(result) + ([f"Cannot simulate: {result.error}"] if result.error else [])
+        notes = " ".join(result.notes[:3]) + (f" (+{len(result.notes) - 3} more notes)" if len(result.notes) > 3 else "")
+        scope_readouts.set_text("\n".join(lines + ([notes] if notes else [])))
+        scope_draw()
+
+    from gi.repository import GdkPixbuf
+    scope_screen.connect("size-allocate", scope_sized)
+    scope_run.connect("clicked", scope_go)
+    scope_trigger.connect("toggled", lambda *_a: scope_draw())
 
     # -- Build --
     build = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -797,6 +979,9 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
             status.set_text(f"{len(model.wiring.places)} parts, {len(model.wiring.wires)} wires from {files} "
                             f"and {model.system_path.name}.")
         fill_build()
+        scope_fill_channels()                                     # the wiring changed: new channel lists
+        scope_state["result"], scope_state["message"] = None, ""
+        scope_draw()
         if canvas.anim["on"] or canvas.anim["mode"] != "as built":
             solve()                                               # the wiring changed: solve it again
         fill_devices()
@@ -829,6 +1014,15 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
     def open_view_or_edit(name: str) -> bool:
         """TEST ONLY (--snapshot): also "Edit" (the draft editor on), "Animate" (the animated current on) and
         "Voltage" (voltage colours on)."""
+        if name == "Scope":                                       # first wire's current and a rail's voltage
+            panels.set_current_page(PANELS.index("Simulate"))
+            simulate_tabs.set_current_page(1)
+            if model.wiring is not None and model.wiring.wires:
+                first = model.wiring.wires[0]
+                scope_a.set_active_id(f"v|{first.b[0]}:{first.b[1]}|V {model.wiring.places[first.b[0]].ref} {first.b[1]}")
+                scope_b.set_active_id(f"i|{first.id}|I {first.id}")
+            scope_go()
+            return True
         if name in ("Animate", "Voltage"):
             panels.set_current_page(PANELS.index("Design"))
             if name == "Animate":

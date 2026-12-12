@@ -28,7 +28,7 @@ from __future__ import annotations
 import argparse
 import sys
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from services.pi_services import cirkitt_checks as cc
 from services.pi_services import cirkitt_mna as mna
@@ -96,7 +96,10 @@ def _draw(wiring: cm.Wiring, place: cm.Place) -> Optional[float]:
     return device.elec.draw_a if device is not None else None
 
 
-def build(wiring: cm.Wiring) -> Built:
+def build(wiring: cm.Wiring, dcc_wave: Optional[Callable[[float], float]] = None) -> Built:
+    """``dcc_wave``: for a transient (the scope), a function of time giving +1 or -1: DCC outputs then
+    switch polarity with it, and loads become resistors (their draw at the drive's voltage), so a
+    load's current reverses with the track voltage as a real one does."""
     joins = _Union()
     used: Set[cm.PinRef] = set()
     for wire in wiring.wires:
@@ -124,21 +127,35 @@ def build(wiring: cm.Wiring) -> Built:
                              "(supply_v, or the voltage upstream): left out.")
             else:
                 drives.append((place, port, volts))
-    ground_root = joins.find((drives[0][0].id, drives[0][1].minus)) if drives else None
-
-    def node(ref: cm.PinRef) -> str:
-        root = joins.find(ref)
-        return "0" if root == ground_root else f"{root[0]}:{root[1]}"
-
-    circuit = mna.Circuit()
-    built = Built(circuit, {ref: node(ref) for ref in used}, {}, notes=notes)
-
-    # Connectivity without loads: a load is used only in a closed loop with a drive.
+    # Connectivity (wires, drives, placed resistors and LEDs; loads are checked against it below).
     links = _Union()
     for wire in wiring.wires:
         links.join(joins.find(wire.a), joins.find(wire.b))
     for place, port, _volts in drives:
         links.join(joins.find((place.id, port.plus)), joins.find((place.id, port.minus)))
+    for place in wiring.places.values():
+        part = wiring.part_of(place.id)
+        if part.id in ("resistor", "led"):
+            links.join(joins.find((place.id, part.pins[0].name)), joins.find((place.id, part.pins[1].name)))
+
+    # One reference (ground) per separate circuit: the minus of its first drive. A single tie per circuit
+    # carries no current, and gives every circuit's voltages a meaning (a supply not wired to the first
+    # one no longer floats at half its voltage).
+    ground_roots: Set[cm.PinRef] = set()
+    grounded: Set[cm.PinRef] = set()
+    for place, port, _volts in drives:
+        minus = joins.find((place.id, port.minus))
+        component = links.find(minus)
+        if component not in grounded:
+            grounded.add(component)
+            ground_roots.add(minus)
+
+    def node(ref: cm.PinRef) -> str:
+        root = joins.find(ref)
+        return "0" if root in ground_roots else f"{root[0]}:{root[1]}"
+
+    circuit = mna.Circuit()
+    built = Built(circuit, {ref: node(ref) for ref in used}, {}, notes=notes)
 
     for wire in wiring.wires:
         a, b = node(wire.a), node(wire.b)
@@ -155,14 +172,20 @@ def build(wiring: cm.Wiring) -> Built:
         notes.append(f"{len(built.ideal_wires)} wire(s) have no gauge or length and are taken as ideal (1 mOhm), "
                      f"so their voltage drop is not known: {', '.join(built.ideal_wires)}.")
 
+    drive_volts_by_root: Dict[cm.PinRef, float] = {}
     for place, port, volts in drives:
         name = f"drive {place.id} {port.plus}/{port.minus}"
-        circuit.vsource(name, node((place.id, port.plus)), node((place.id, port.minus)), volts)
+        value = volts
+        if port.kind == "dcc" and dcc_wave is not None:
+            value = (lambda t, v=volts: v * dcc_wave(t))
+        circuit.vsource(name, node((place.id, port.plus)), node((place.id, port.minus)), value)
         built.drives.append((place.id, port, volts, name))
+        drive_volts_by_root.setdefault(links.find(joins.find((place.id, port.plus))), volts)
         if port.kind == "dcc":
-            notes.append(f"{place.ref} {port.plus}/{port.minus} is DCC: shown at one polarity, {volts:g} V peak.")
+            notes.append(f"{place.ref} {port.plus}/{port.minus} is DCC: " + (
+                f"a +/-{volts:g} V waveform." if dcc_wave is not None else f"shown at one polarity, {volts:g} V peak."))
 
-    driven_roots = {links.find(joins.find((p.id, port.plus))) for p, port, _ in drives}
+    driven_roots = set(drive_volts_by_root)
     for place in sorted(wiring.places.values(), key=lambda p: p.ref):
         part = wiring.part_of(place.id)
         for port in part.loads:
@@ -177,7 +200,10 @@ def build(wiring: cm.Wiring) -> Built:
                              "in the wiring files: left out.")
                 continue
             name = f"load {place.id} {port.plus}/{port.minus}"
-            circuit.isource(name, node(plus), node(minus), amps)
+            if dcc_wave is None:
+                circuit.isource(name, node(plus), node(minus), amps)
+            else:                       # a resistor drawing ``amps`` at the drive's voltage: follows polarity
+                circuit.resistor(name, node(plus), node(minus), drive_volts_by_root[links.find(joins.find(plus))] / amps)
             built.loads.append((place.id, port, amps, name))
         if part.id == "resistor":
             if place.ohms is None:

@@ -567,6 +567,12 @@ python3 -m services.pi_services.link_monitor --gui --cirkitt-preview --tab cirki
   gauge is not recorded). The note beside it says what the solution assumed or left out (wires with
   no gauge taken as ideal, loads with no draw recorded). Advice only, not a measurement. The
   animation runs only while the tab is showing.
+- **Simulate → Scope** is a virtual oscilloscope: pick up to two channels (a pin's voltage or a wire's
+  current), a time window (0.5 to 5 ms) and **Run**. It steps the wiring in time with the solver, the
+  DCC outputs switching polarity (for now a run of "1" bits, 58 us half-bits), and shows 10 x 8
+  divisions with each channel on its own 1-2-5 scale, a trigger on channel A, and readouts (per
+  division, min, max, peak-to-peak, RMS, frequency). Advice only: a simulation of the recorded
+  wiring, not a measurement; the notes say what it assumed.
 - **Reload files** re-reads the files after an edit.
 
 ### Roster tab
