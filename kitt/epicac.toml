@@ -23,6 +23,15 @@ quiet_after_s = 1.5      # no traffic for this long: the group goes dark
 decay_s = 1.0            # how quickly the measured rate (bytes per second) follows the traffic
 min_bytes_per_s = 0      # traffic below this rate is ignored (e.g. to hide the Mega's 1 s report)
 
+# The blue row that "does something special when a beer is being ordered" (owner, 2026-12-12).
+# Its state comes from the beer queue (services/pi_services/beer_signal.py): slow breathing while orders
+# wait, fast breathing while a train delivers, a sweep for a new order. whole_row = true if the row is
+# wired to dim all together (one PWM pin and a transistor); false if each light has its own channel.
+[beer_row]
+leds = 8
+colour = "blue"
+whole_row = false
+
 [[groups]]
 id = "csb1"
 title = "Pi - EX-CSB1 (DCC command station)"
