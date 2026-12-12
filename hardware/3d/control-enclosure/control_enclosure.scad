@@ -286,7 +286,7 @@ module deck() {
         // rear cable + air slot: wiring from the supplies comes up here, under the fans, so supply
         // heat goes straight out the tower instead of across the Pi
         translate([40, D - wall - 18, deck_z - 1]) cube([W - 80, 12, deck_t + 2]);
-        // Arduino power slot along the west wall: each Mega's DC cord comes up right at its barrel jack
+        // Arduino power slot along the west wall (PENDING owner go-ahead; harmless if unused): each Mega's DC cord would come up at its barrel jack
         // (the jack and USB-B are on the Mega's west edge in this layout)
         translate([wall + 2, 20, deck_z - 1]) cube([9, 150, deck_t + 2]);
         // sled grid holes
@@ -321,12 +321,15 @@ board_layout = [
     ["EX-CSB1 + shield", [262, 150], [csb1_l, csb1_w], [0.60, 0.15, 0.15], 30],
     ["spare bay",   [292,  14], [96, 90], [0.80, 0.55, 0.55], 4],
 ];
-// Owner 2026-12-12: every Arduino gets its own supply; USB is data only. Lights and fans run on supplies
+// Arduino supplies: PENDING the owner's go-ahead (owner 2026-12-12: "usb to the mega should be power still
+// too. dont change that until you are told"). Today the Mega runs on USB power from the Pi, and the design
+// must work that way with no supply fitted. The Mega spaces below and the west deck slot are the planned option.
+// Lights and fans run on supplies
 // sized for them, never through an Arduino's regulator. Grounds common. Supply sizes are ALLOWANCES.
 // Row 1 stands in the power bar along the rear wall; row 2 sits on the floor in front of it (bricks on
 // cords, or a second bar if the owner's bar has too few outlets: question for the owner).
 psu_row1 = ["Pi 5 V", "CSB1 12V", "servo+fan", "hubs"];
-psu_row2 = ["Mega 1", "Mega 2*", "Mega 3*", "EPICAC 5V"];   // * = future boards, space kept
+psu_row2 = ["Mega 1 (pending)", "Mega 2 (pending)", "Mega 3 (pending)", "EPICAC 5V"];   // Mega spaces: planned option only
 module power_storey() {
     z = floor_t;
     y_bar = D - wall - 8 - power_bar_allow[1];

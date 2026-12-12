@@ -29,10 +29,12 @@ openscad -D 'view="assembled"' --imgsize=1400,1000 --camera=240,140,120,60,0,25,
 ## Layout
 
 - **Power storey**, floor to the deck at 100 mm: the power bar along the rear wall with the supplies in it. It is reached
-  through the removable lower west panel (two halves), or through the annex east wall. Owner, 2026-12-12: every Arduino gets its
-  own supply, and USB is for data only. Allowed for: Pi 5 V, CSB1 12 V, servo+fan 12 V, hubs, Mega 1, Mega 2 and 3 (future),
-  EPICAC 5 V. Lights and fans never draw through an Arduino's regulator, and grounds are common. DC cords rise through a west-wall deck slot
-  (at the Megas' barrel jacks) and the rear slot (Pi, hubs, CSB1, Maestro). View `power_plan` shows it from above.
+  through the removable lower west panel (two halves), or through the annex east wall. Allowed for: Pi 5 V,
+  CSB1 12 V, servo+fan 12 V, hubs, EPICAC 5 V. Lights and fans never draw through an Arduino's regulator, and grounds are common.
+  **Pending the owner's go-ahead** (owner 2026-12-12: "usb to the mega should be power still too. dont change that until you are
+  told"): a supply for each Mega (Mega 1, Mega 2 and 3 future) and the west-wall deck slot that brings their cords up at the
+  barrel jacks. Today the Mega runs on USB power from the Pi, and the enclosure works that way with no supply fitted. Other DC
+  cords rise through the rear slot (Pi, hubs, CSB1, Maestro). View `power_plan` shows it from above.
 - **Deck**: 4 lift-out tiles with M3 nut pockets on a 20 mm grid. Each board sits on a printed sled that bolts anywhere on it.
 - **Electronics storey**, 100 to 230 mm: the Mega, the Maestro and two spare Mega spaces at the front under the west lid. The Pi 5
   and the hubs sit at the back under the fans. The CSB1 is on the east side, with the future EX-MotorShield8874 stacked on it.
