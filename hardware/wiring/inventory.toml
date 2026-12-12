@@ -807,3 +807,92 @@ qty = 24
 stage = "planned"
 notes = ["Driven by the PCA9685s, so no Mega pins of their own. ? Owner 2026-12-10: not included for now."]
 on_hold = "owner 2026-12-10: lights for block status are not included for now"
+
+# ---- EPICAC: activity lights and the blue "beer being ordered" row (docs/epicac.md) -------------
+# Owner 2026-12-11/12. The board and driver are the OWNER'S CHOICE, NOT DECIDED: shared Mega (these
+# pins), a dedicated board, or Pi GPIO. Until then both shared-Mega driver options hold their pins
+# so nothing else takes them. Drop the option the owner doesn't pick.
+
+[[items]]
+id = "epicac_lights"
+title = "EPICAC activity lights (6 groups of 8) and blue beer-order row (8)"
+kind = "light"
+board = "?"
+qty = 56
+stage = "planned"
+notes = [
+    "Counts are placeholders (kitt/epicac.toml): 6 link groups x 8 + 8 blue. Owner picks counts and colours.",
+    "Pi side reads usbmon and the beer queue only (services/pi_services/epicac.py, beer_signal.py).",
+    "Mounted on a removable front panel on the central control enclosure, one keyed 2x5 IDC connector (proposal).",
+    "LED power from a 5 V supply, never through Mega pins.",
+]
+part_choice = "the owner's LED kit, Amazon.ca B073QMYKDM"
+confirm = [
+    "EPICAC lights: what is in the LED kit (Amazon.ca B073QMYKDM): title, LED size, colours and counts, resistors included? A photo of the box settles it.",
+    "EPICAC: which board drives it: the shared Mega, a dedicated board (e.g. a genuine Nano Every), or Pi GPIO?",
+    "EPICAC: which driver: MAX7219 (hard blink), PCA9685 (soft glow), 74HC595, or direct pins?",
+]
+
+[[items]]
+id = "epicac_max7219"
+title = "EPICAC MAX7219 LED driver chain (shared-Mega option A, SPI)"
+kind = "board"
+board = "mega"
+stage = "planned"
+pins = [
+    { board = "mega", pin = "D50", role = "spi-miso", item_pin = "MISO", assigned = "proposed" },
+    { board = "mega", pin = "D51", role = "spi-mosi", item_pin = "DIN", assigned = "proposed" },
+    { board = "mega", pin = "D52", role = "spi-sck", item_pin = "CLK", assigned = "proposed" },
+    { board = "mega", pin = "D53", role = "spi-ss", item_pin = "LOAD", assigned = "proposed" },
+]
+notes = [
+    "64 lights per chip, up to 8 chips on these pins. D50 (MISO) is unused by the MAX7219 but held by the SPI hardware.",
+    "? Owner choice pending (docs/epicac.md 3.1). If the owner picks PCA9685 or a dedicated board, remove this item.",
+]
+part_choice = "MAX7219 LED driver (module or DIP chip)"
+confirm = [
+    "EPICAC: which board drives it: the shared Mega, a dedicated board (e.g. a genuine Nano Every), or Pi GPIO?",
+    "EPICAC: which driver: MAX7219 (hard blink), PCA9685 (soft glow), 74HC595, or direct pins?",
+]
+
+[[items]]
+id = "epicac_pca9685"
+title = "EPICAC PCA9685 LED drivers, up to 4 boards (shared-Mega option B, I2C)"
+kind = "board"
+board = "mega"
+stage = "planned"
+i2c = ["0x58", "0x59", "0x5A", "0x5B"]
+pins = [
+    { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
+    { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
+]
+notes = [
+    "Addresses held for up to 4 EPICAC boards (16 lights each; the blue row on spare channels).",
+    "Kept clear of 0x40/0x41 (signal boards), 0x44/0x45 (SHT3x/SHT4x, a fridge temperature option) and 0x48-0x4B (Turnout Stop Lights, one board per turnout).",
+    "Every PCA9685 also answers the all-call address 0x70 at power-up (MODE1 ALLCALL). Nothing else may use 0x70 (a TCA9548A mux defaults there) unless the sketch clears ALLCALL.",
+    "? Owner choice pending (docs/epicac.md 3.1). If the owner picks MAX7219 or a dedicated board, remove this item.",
+]
+part_choice = "PCA9685 16-channel PWM board"
+confirm = [
+    "EPICAC: which board drives it: the shared Mega, a dedicated board (e.g. a genuine Nano Every), or Pi GPIO?",
+    "EPICAC: which driver: MAX7219 (hard blink), PCA9685 (soft glow), 74HC595, or direct pins?",
+]
+
+[[items]]
+id = "epicac_beer_row_driver"
+title = "EPICAC blue beer-order row: whole-row dimmer (one PWM pin + MOSFET)"
+kind = "board"
+board = "mega"
+stage = "planned"
+pins = [
+    { board = "mega", pin = "D44", role = "pwm", item_pin = "GATE", assigned = "proposed" },
+]
+notes = [
+    "Only needed if the blue row dims as one (kitt/epicac.toml whole_row = true) with the MAX7219 option; on a PCA9685 it uses spare channels.",
+    "D44 is one of the Mega's last three PWM pins once the Pi temperature bar takes D2-D13; D45/D46 stay for the elevator motor. EPICAC takes no second PWM pin.",
+    "Logic-level N-MOSFET (e.g. 2N7000, up to ~200 mA) switching the row's low side; each LED has its own resistor from 5 V.",
+    "? Owner choice pending (docs/epicac.md 7.2).",
+]
+confirm = [
+    "EPICAC: which driver: MAX7219 (hard blink), PCA9685 (soft glow), 74HC595, or direct pins?",
+]
