@@ -109,6 +109,9 @@ supply −  ───── BD20 terminal 1 (GND) ── Mega GND (already joine
   kit's data): 7.5 V → 1 kΩ, 9 V → 1.5 kΩ, 12 V → 2.2 kΩ. Any of these is far under terminal 3's 150 mA.
 - The manual does not say whether powering terminal 4 changes the LOGIC output. After wiring, redo B1's loco
   on/off test (docs/commissioning.md) before B1 is commissioned again.
+- Light 1 shows exactly what the BD20 senses. On 2026-12-09/10, B1's BD20 read OCCUPIED with no loco on
+  B1, even with fewer coil wraps; the cause was never found (the B5/B6 shorts and whether B1's inside rail has
+  its own bus feed are still open with the owner). Until that is resolved, light 1 on B1 may be lit with no train.
 - B2–B6 have no BD20 on the test track. Their light 1 stays unwired until a detector is fitted.
 
 ### Lights 2 and 3: Mega pins
