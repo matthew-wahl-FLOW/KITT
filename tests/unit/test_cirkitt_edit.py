@@ -134,6 +134,36 @@ class DraftTests(unittest.TestCase):
                          (WIRING / "test-track.toml").read_text())
         self.assertTrue(d.export_patch(self.root / "ok.diff").is_file())
 
+    def test_the_default_export_folder_is_allowed(self) -> None:
+        """Export patch offers ~/cirkitt-patches: it must pass the guard (outside every checkout)."""
+        self.assertEqual(ed.check_patch_path(ed.PATCH_DIR / "cirkitt-draft.patch"),
+                         (ed.PATCH_DIR / "cirkitt-draft.patch").resolve())
+
+    def test_no_patch_in_any_working_tree(self) -> None:
+        """A run-vX.Y worktree must not be able to write into the main checkout, a sibling worktree or
+        another repository. A fake layout: main/.git (folder), wt/.git (file, gitdir into main's
+        worktrees, commondir ../..), other/.git (file)."""
+        main, wt, other, free = (self.root / n for n in ("main", "wt", "other", "free"))
+        (main / ".git" / "worktrees" / "wt").mkdir(parents=True)
+        (main / ".git" / "worktrees" / "wt" / "commondir").write_text("../..\n")
+        wt.mkdir()
+        (wt / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'wt'}\n")
+        other.mkdir()
+        (other / ".git").write_text("gitdir: /nowhere\n")
+        free.mkdir()
+        self.assertEqual(ed.main_checkout(wt), main.resolve())
+        self.assertEqual(ed.main_checkout(main), main.resolve())
+        for bad in (main / "x.patch", main / "deep" / "x.patch", wt / "x.patch", other / "sub" / "x.diff"):
+            with self.assertRaises(ed.EditError, msg=str(bad)):
+                ed.check_patch_path(bad, repo=wt)
+            self.assertFalse(bad.exists())
+        self.assertEqual(ed.check_patch_path(free / "x.patch", repo=wt), (free / "x.patch").resolve())
+        # The real checkout this runs in: its main checkout is refused too.
+        main_real = ed.main_checkout()
+        self.assertIsNotNone(main_real)
+        with self.assertRaises(ed.EditError):
+            ed.check_patch_path(main_real / "cirkitt.patch")
+
     def test_a_draft_json_of_the_wrong_shape_is_unreadable(self) -> None:
         folder = self.root / "data" / "cirkitt"
         self.draft.save(folder)
