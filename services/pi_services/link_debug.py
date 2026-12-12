@@ -9,6 +9,8 @@ sequence itself.
 
 - ``lap_argv()`` is the one command KITT LINK can start. It is fixed: only the port and the loco (the Loco
   selector, a roster loco; the lap itself refuses any other) are filled in.
+- ``selected_lap_loco()`` reads the Loco selector. The lap Start button and "Run this route" (route 101)
+  both start the lap with that loco, and neither ever changes the selector.
 - ``start_check()`` refuses a second lap, a lap while another program holds the CSB1 port, and any lap
   while KITT LINK shows demo or replayed traffic.
 - ``stop_laps()`` sends SIGINT (exactly what Ctrl-C sends) to running supervised laps, and to nothing
@@ -64,6 +66,22 @@ def lap_argv(port: str, data_dir: Optional[pathlib.Path] = None, python: str = s
     if loco is not None:
         argv += ["--loco", str(loco)]
     return argv
+
+
+def selected_lap_loco(active_id: Optional[str]) -> int:
+    """The loco chosen in the Loco selector (its active id: a DCC address as text). The lap Start button and
+    "Run this route" both start the lap with exactly this loco; nothing switches the selector to another
+    loco (in particular not to 6313, the lap's own default). Raises ValueError when no loco is chosen, so
+    the lap is never started with a loco nobody picked."""
+    if active_id is None or not str(active_id).strip():
+        raise ValueError("no loco chosen in the Loco selector")
+    try:
+        loco = int(str(active_id).strip())
+    except ValueError:
+        raise ValueError(f"not a DCC loco address: {active_id!r}") from None
+    if not 1 <= loco <= CAB_MAX:
+        raise ValueError(f"not a DCC loco address: {active_id!r}")
+    return loco
 
 
 def lap_loco_choices(roster: Dict[int, object]) -> List[Tuple[int, str]]:

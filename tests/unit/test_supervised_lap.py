@@ -881,6 +881,44 @@ class OtherLocoRunTests(unittest.TestCase):
             sl.preflight(answers("Sam", "y", "y", "n"), lambda m: None, layout="full", name="Matt", plan=self.plan)
 
 
+class LapLocoWordingTests(unittest.TestCase):
+    """The lap terminal names the loco it drives, and says that another loco's <l N ...> report is ignored."""
+
+    def test_first_line(self) -> None:
+        self.assertEqual(sl.lap_loco_line(645, "BC Rail 645"), "LAP LOCO: 645 (BC Rail 645)")
+        self.assertEqual(sl.lap_loco_line(645), "LAP LOCO: 645")
+
+    def test_roster_names(self) -> None:
+        self.assertEqual(sl.roster_name(645), "BC Rail 645")
+        self.assertEqual(sl.roster_name(6313), "Kokanee Express 1")
+        self.assertEqual(sl.roster_name(1234), "")
+        self.assertEqual(sl.roster_name(645, path=REPO / "no-such-roster.toml"), "")
+
+    def test_on_and_go_prompts_name_the_loco(self) -> None:
+        self.assertIn("Type ON to switch on track power for the lap with loco 645", sl.on_prompt(645))
+        self.assertIn("Type GO to start the lap with loco 645", sl.go_prompt(645))
+        self.assertNotIn("GO", sl.on_prompt(645))       # tests and people tell the two prompts apart
+
+    def test_other_locos_reports_are_marked_ignored(self) -> None:
+        self.assertIn("not the lap loco 645: ignored", sl.other_loco_note("<l 6313 0 128 1>", 645))
+        self.assertEqual(sl.other_loco_note("<l 645 0 128 1>", 645), "")
+        self.assertEqual(sl.other_loco_note("<p1 MAIN>", 645), "")
+
+    def test_run_asks_with_the_plans_loco(self) -> None:
+        clock = FakeClock(100.0)
+        plan = sl.plan_for(645, sl.roster_locos())
+        t = FakeTransport(clock, start_command=plan.start, start_reply="<l 645 0 128 1>")
+        asked = []
+
+        def ask(prompt, default=""):
+            asked.append(prompt)
+            return default
+        r = sl.SupervisedLap(t, LAP_MS, ask=ask, say=lambda m: None, clock=clock, sleep=lambda s: None,
+                             logger=QUIET, plan=plan)
+        self.assertEqual(r.run(), "completed")
+        self.assertEqual(asked, [sl.on_prompt(645), sl.go_prompt(645)])
+
+
 class FakeTty(io.StringIO):
     def isatty(self):
         return True
@@ -1115,6 +1153,43 @@ class CommandLineTests(unittest.TestCase):
                 self.assertIn("Nothing was opened or sent", err)
                 self.assertFalse(self.log.exists())
                 self.assertFalse(os.path.exists(os.environ["KITT_LAP_CONTROL_SOCKET"]))
+
+    def test_lap_loco_is_the_first_line_and_named_in_on_and_go(self) -> None:
+        # The owner chose 645 and only 645 was on the track: the terminal must say 645 before anything else.
+        plan = sl.plan_for(645, sl.roster_locos())
+        self.transport = FakeTransport(self.clock, start_command=plan.start, start_reply="<l 645 0 128 1>")
+        original = self.transport.send_command
+
+        def send(command):
+            original(command)
+            if command == sl.ESTOP_ALL:         # the CSB1 reports the locos it already knows after <!>
+                self.transport.queue.extend(["<l 6313 0 128 1>", "<l 645 0 128 0>"])
+        self.transport.send_command = send
+        seen = []
+
+        def fake_ask(prompt, default=""):
+            seen.append(prompt)
+            return default or "Matt"
+
+        with mock.patch.object(ls, "ask_with_default", fake_ask):
+            code, out, _, made = self.run_cli([], extra=["--loco", "645"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[0], "LAP LOCO: 645 (BC Rail 645)")
+        self.assertLess(out.index("LAP LOCO: 645"), out.index("Route Overview"))
+        self.assertEqual(made[0][2]["allowed_commands"], plan.commands)
+        self.assertEqual(self.transport.sent, list(plan.clear_sequence)
+                         + ["<1 MAIN>", "</ RESERVE 1>", "</ START 645 201>"] + [c for c in plan.stop_sequence if c])
+        self.assertNotIn("6313", " ".join(self.transport.sent))
+        self.assertIn(sl.on_prompt(645), seen)
+        self.assertIn(sl.go_prompt(645), seen)
+        self.assertIn("CSB1: <l 6313 0 128 1>  (the CSB1's status of loco 6313, not the lap loco 645: ignored)", out)
+        self.assertIn("CSB1: <l 645 0 128 0>\n", out)              # the lap loco's own report: no note
+        self.assertIn("loco=645 ", self.log.read_text())
+
+    def test_default_lap_names_6313_first(self) -> None:
+        code, out, _, _ = self.run_cli(["N", "y", "ON", "GO"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[0], "LAP LOCO: 6313 (Kokanee Express 1)")
 
     def test_needs_a_terminal(self) -> None:
         code, _, err, made = self.run_cli([], stdin=io.StringIO())

@@ -236,8 +236,10 @@ A route started inside the CSB1 by another EX-RAIL task never crosses the serial
 
 **Supervised test lap (top right).** In admin mode, **▶ Run supervised test lap** (or **Run this
 route** on route 101) starts exactly the terminal command from `docs/lap-test.md`, with the loco
-picked in the **Loco** selector next to it (the roster's locos, 6313 by default; **Run this route**
-on route 101 always picks 6313):
+picked in the **Loco** selector next to it (the roster's locos; it shows 6313 when the tab opens).
+Both buttons use the loco the selector shows, and neither changes it: pick 645 and **Run this route**
+runs 645, exactly like the Start button. Only the person changes the selector; refreshes and roster
+reloads keep the choice. With no loco chosen the lap is not started.
 
 ```bash
 python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0 --loco 6313

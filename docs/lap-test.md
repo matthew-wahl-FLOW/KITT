@@ -43,7 +43,16 @@ python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0 --c
 
 Or from KITT LINK: the **Test & routes** tab's **▶ Run supervised test lap** button (admin mode) runs the same command
 (without `--checked`) in a terminal on the tab, with a **■ STOP LAP** button that sends it Ctrl-C
-(`docs/link-monitor.md`, "Test & routes tab").
+(`docs/link-monitor.md`, "Test & routes tab"). **Run this route** on route 101 does exactly the same.
+Both start the lap with the loco chosen in the **Loco** selector, and neither changes the selector.
+
+The lap's first line names the loco it drives, for example `LAP LOCO: 645 (BC Rail 645)`, before the
+Route Overview, and the `ON` and `GO` prompts name it too (`Type ON to switch on track power for the
+lap with loco 645`, `Type GO to start the lap with loco 645`). After `<!>` in the clear step the CSB1
+may print `<l 6313 …>` (or another number): that is the CSB1's status of a loco it already knows, not
+the lap choosing it. The lap marks such a line "(the CSB1's status of loco 6313, not the lap loco 645:
+ignored)", and only `<l 645 …>` counts as the sign that a 645 lap started. KITT LINK shows the same
+line as "status of loco 6313 (CSB1 report): …".
 
 It assumes the test track. `--checked` means you confirm the test-track checklist (below) by typing the
 command, so the only prompts are `ON` and `GO`. Leave it off to be asked the checklist as one `y`.
@@ -124,7 +133,9 @@ Added 2026-12-11 at the owner's request. The lap can run any loco in `kitt/locos
 python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0 --loco 3176
 ```
 
-In KITT LINK, pick the loco in the **Loco** selector next to **▶ Run supervised test lap**. A loco
+In KITT LINK, pick the loco in the **Loco** selector next to **▶ Run supervised test lap**. That
+button and **Run this route** on route 101 both run the loco the selector shows (until 2026-12-11
+**Run this route** switched the selector back to 6313 first, so a lap meant for 645 ran 6313). A loco
 that is not in the roster is refused before the port is opened, and nothing is sent.
 
 The flashed sketch's `ROUTE(101)` sends only 6313 into the lap, and the CSB1 cannot be reflashed

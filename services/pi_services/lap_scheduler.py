@@ -639,6 +639,7 @@ def cmd_supervised(args) -> int:
     port = args.port or dmap.site.csb1_port
     baud = args.baud or dmap.site.csb1_baud
     layout_note = " (use --layout full for the full-size layout)" if args.layout == "test" else ""
+    print(sl.lap_loco_line(plan.loco, sl.roster_name(plan.loco)))     # first: which loco this lap drives
     print("SUPERVISED LIVE LAP: this drives the real train.")
     lap = describe_lap(loco=plan.loco)
     print(sl.bullets("Route Overview:", (f"{lap[:1].upper()}{lap[1:]}.", f"Expected run: about {sl.expected_run_s(lap_ms):.0f} s.",
