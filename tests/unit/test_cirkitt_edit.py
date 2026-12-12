@@ -54,7 +54,7 @@ class DraftTests(unittest.TestCase):
     def test_edits_undo_redo(self) -> None:
         d = self.draft
         self.assertFalse(d.dirty)
-        d.place_part("test-track.toml", "psu_csb1", "psu-dc", "PS1")
+        d.place_part("test-track.toml", "psu_csb1", "psu-dc", "PS9")
         wire = d.add_wire("test-track.toml", "psu_csb1:V_POS", "csb1:PWR_IN_POS", net="12V", colour="red", awg=16,
                           length_m=0.6)
         self.assertEqual(wire, self.next_id)

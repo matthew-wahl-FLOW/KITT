@@ -36,7 +36,10 @@ kind = "power"
 status = "placeholder"
 x = 20
 y = 390
-notes = ["Not recorded yet: which outlet or power strip feeds the layout."]
+notes = [
+    "Not recorded yet: which outlet or power strip feeds the layout.",
+    "Owner 2026-12-12: the Arduino adapters plug into the same mains power bar as the CSB1's supply.",
+]
 
 [[devices]]
 id = "psu_pi"
@@ -62,13 +65,30 @@ notes = ["The BOM says the EX-CSB1 takes 12 V. The supply's model and current ra
 
 [[devices]]
 id = "psu_acc"
-title = "Accessory supply"
-spec = "signals, turnouts: ?"
+title = "5 V driver and servo supply"
+spec = "5 V (owner): LED driver boards, servos; model, amps ?"
+supply_v = 5.0                         # owner 2026-12-12; rating not recorded
 kind = "power"
 status = "placeholder"
 x = 240
 y = 700
-notes = ["Not recorded yet: what powers the signal LEDs and the turnout motors, and at what voltage."]
+notes = [
+    "Owner 2026-12-12: the LED driver boards and the servos get their own 5 V supply, never an Arduino's regulator.",
+    "Not recorded yet: model and current rating.",
+]
+
+[[devices]]
+id = "psu_mega"
+title = "Mega power supply (planned)"
+spec = "planned, not fitted: input type, model, amps ?"
+kind = "power"
+status = "placeholder"
+x = 240
+y = 240
+notes = [
+    "PLANNED (owner go-ahead 2026-12-12): every Arduino gets its own adapter, plugged into the same mains power bar as the CSB1's supply (not the CSB1's DC); USB becomes data only; grounds are common. Not fitted yet: the Mega runs on USB power from the Pi until the swap is recorded as done.",
+    "Input type still to confirm: barrel jack/VIN (7-12 V) or a regulated 5 V supply on the 5V pin. The owner confirms the model before buying, so no wire to the Mega is drawn yet.",
+]
 
 [[devices]]
 id = "estop"
@@ -135,7 +155,7 @@ notes = [
     "Sketch firmware/arduino/kitt_mega: BD20 detector, RFID reader and track-power lamp in one. USB serial /dev/ttyACM0, 115200 baud.",
     "Pins: 17 RFID (RX2), 24 BD20 B1, 31 yellow, 32 red, 33 green. Kept free: 18, 19 (Serial1), 20, 21 (I2C).",
     "Only mega_feed opens its port; the lap's lamp letters go through mega_feed.",
-    "Powered from the Pi's USB port. Nothing on it connects to a rail or the CSB1.",
+    "Powered from the Pi's USB port (power and data) today. Planned (owner go-ahead 2026-12-12): its own supply (psu_mega), USB data only once the swap is recorded as done. Nothing on it connects to a rail or the CSB1.",
 ]
 
 [[devices]]
@@ -181,12 +201,18 @@ notes = [
 [[devices]]
 id = "turnouts"
 title = "Turnout motors T1-T4"
-spec = "type not chosen"
+spec = "servos via PCA9685 on the hut Mega; servo model, count ?"
 kind = "output"
 status = "placeholder"
 x = 920
 y = 560
-notes = ["VIRTUAL_TURNOUT placeholders in the sketch. DCC accessory, servo or pin: not chosen yet."]
+notes = [
+    "Owner 2026-12-12: CSB1 DCC accessory commands -> hut Mega (optocoupler + NmraDcc) -> turnout IR foul check on the Mega (fouled or unknown = refuse) -> PCA9685 at 50 Hz on I2C D20/D21 (its own board, apart from the light PCA9685s; ServoEasing for slow moves) -> servo; real position and refusals reported to the Pi. The Pi never moves servos.",
+    "The test table is hut 0: its hut Mega is the one Mega. No Mini Maestro (owner: spare/bench only).",
+    "Servo power: its own 5 V supply (psu_acc) on the servo PCA9685's V+; grounds common. The PCA9685 breakout model is not recorded.",
+    "A hobby servo reports no position, and the PCA9685 only sends pulses. Each turnout needs its own position sensor, not chosen yet (owner question); until then its position counts as unknown and routes through it stay refused.",
+    "Today: VIRTUAL_TURNOUT placeholders in the sketch. Servo model and count and the servo board wiring are not recorded.",
+]
 
 [[devices]]
 id = "signals"
@@ -372,6 +398,25 @@ status = "placeholder"
 net = "ac"
 
 [[links]]
+from = "mains"
+to = "psu_mega"
+kind = "power"
+name = "mains"
+label = "mains: ?"
+status = "placeholder"
+net = "ac"
+
+[[links]]
+from = "psu_mega"
+to = "mega"
+kind = "power"
+name = "Mega power"
+label = "planned: own supply, input ?"
+status = "placeholder"
+net = "dc"
+via = [[905, 270], [905, 140]]
+
+[[links]]
 from = "psu_pi"
 to = "pi"
 kind = "power"
@@ -469,9 +514,10 @@ from = "psu_acc"
 to = "pca"
 kind = "power"
 name = "LED V+"
-label = "LED supply: ?"
+label = "5 V LED/servo supply: ?"
 status = "placeholder"
 net = "dc"
+volts = 5.0
 via = [[775, 730]]
 
 [[links]]
@@ -521,11 +567,22 @@ label = "channels 0-23 (red/green pairs) ?"
 status = "placeholder"
 
 [[links]]
+from = "psu_acc"
+to = "turnouts"
+kind = "power"
+name = "servo V+"
+label = "5 V servo power: ?"
+status = "placeholder"
+net = "dc"
+volts = 5.0
+via = [[895, 745], [895, 600]]
+
+[[links]]
 from = "csb1"
 to = "turnouts"
 kind = "logic"
-name = "?"
-label = "DCC accessory / servo / pin: ?"
+name = "DCC accessory"
+label = "DCC accessory, decoded in a hut: ?"
 status = "placeholder"
 via = [[850, 590]]
 
