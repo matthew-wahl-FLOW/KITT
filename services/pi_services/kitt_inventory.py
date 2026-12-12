@@ -641,10 +641,15 @@ def main(argv=None) -> int:
     if args.pins:
         print(pin_map_text(inv))
         return 0
-    sketch_path = pathlib.Path(args.sketch) if args.sketch else (ls.REPO / inv.sketch if inv.sketch else None)
     sketch_text = None
-    if sketch_path is not None and sketch_path.is_file():
-        sketch_text = sketch_path.read_text(encoding="utf-8")
+    if args.sketch:                       # asked for by name: it must be there
+        try:
+            sketch_text = pathlib.Path(args.sketch).read_text(encoding="utf-8")
+        except OSError as exc:
+            print(f"inventory: cannot read --sketch {args.sketch}: {exc}", file=sys.stderr)
+            return 2
+    elif inv.sketch and (ls.REPO / inv.sketch).is_file():
+        sketch_text = (ls.REPO / inv.sketch).read_text(encoding="utf-8")   # absent: reported as a NOTE
     print(report(inv, system, sketch_text))
     return 1 if failed(check(inv, system, sketch_text)) else 0
 
