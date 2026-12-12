@@ -7,6 +7,8 @@ notes = [
     "I/O pins: 20 mA recommended, 40 mA absolute maximum per pin.",
     "Pin numbers here are the Arduino pin names; a KiCad export maps them to header positions later.",
 ]
+# The board's GND pins are one conductor (its ground plane).
+bridges = [["GND1", "GND2"], ["GND2", "GND3"], ["GND3", "GND4"], ["GND4", "GND5"]]
 
 [ratings]
 v_in = [7.0, 12.0]           # VIN, recommended

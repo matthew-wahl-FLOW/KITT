@@ -5,9 +5,10 @@
 # DRAFT. Every wire here is a PLACEHOLDER: which rail each feeder goes to, the gauges, colours and
 # lengths are not recorded. Do not wire anything from this file.
 #
-# NOT HERE YET: the Mega's pins (BD20 LOGIC, RFID, track-power lamp). The Mega's pin map is being
-# changed by the combined Mega sketch work and the open lamp and RFID PRs; its wires and
-# assignments go in the device inventory (inventory.toml, PR 71) once that settles, so this file never fights the firmware.
+# The Mega (kitt_mega, PR 64) is placed with the BD20's wires and the Pi temperature bar's (planned:
+# 10 LEDs on D2-D11, kit resistors of a value still to be confirmed). Its pin ASSIGNMENTS live in the
+# device inventory (inventory.toml); these are the wires. NOT HERE YET: the RFID reader's and the
+# track-power lamp's wires (to add from kitt_mega's pins: RFID TX to D17, lamp on D31-D33).
 #
 #   python3 -m services.pi_services.cirkitt_erc --nets
 
@@ -43,6 +44,174 @@ notes = ["The gapped rail of B1 that the BD20 watches. Which rail is gapped is n
 id = "bd20"
 part = "nce-bd20"
 ref = "U5"
+
+[[place]]
+id = "mega"
+part = "arduino-mega-2560"
+ref = "U1"
+status = "known"
+pullups = ["D24"]
+notes = ["kitt_mega sets INPUT_PULLUP on D24 (the BD20 output) and on D17 (RFID RX2)."]
+
+[[place]]
+id = "bar_r1"
+part = "resistor"
+ref = "R1"
+title = "Temp bar LED 1 resistor (kit, value TBC, >= 220 ohm)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_led1"
+part = "led"
+ref = "D1"
+title = "Temp bar LED 1 (blue)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_r2"
+part = "resistor"
+ref = "R2"
+title = "Temp bar LED 2 resistor (kit, value TBC, >= 220 ohm)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_led2"
+part = "led"
+ref = "D2"
+title = "Temp bar LED 2 (blue)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_r3"
+part = "resistor"
+ref = "R3"
+title = "Temp bar LED 3 resistor (kit, value TBC, >= 220 ohm)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_led3"
+part = "led"
+ref = "D3"
+title = "Temp bar LED 3 (green)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_r4"
+part = "resistor"
+ref = "R4"
+title = "Temp bar LED 4 resistor (kit, value TBC, >= 220 ohm)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_led4"
+part = "led"
+ref = "D4"
+title = "Temp bar LED 4 (green)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_r5"
+part = "resistor"
+ref = "R5"
+title = "Temp bar LED 5 resistor (kit, value TBC, >= 220 ohm)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_led5"
+part = "led"
+ref = "D5"
+title = "Temp bar LED 5 (yellow)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_r6"
+part = "resistor"
+ref = "R6"
+title = "Temp bar LED 6 resistor (kit, value TBC, >= 220 ohm)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_led6"
+part = "led"
+ref = "D6"
+title = "Temp bar LED 6 (yellow)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_r7"
+part = "resistor"
+ref = "R7"
+title = "Temp bar LED 7 resistor (kit, value TBC, >= 220 ohm)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_led7"
+part = "led"
+ref = "D7"
+title = "Temp bar LED 7 (yellow)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_r8"
+part = "resistor"
+ref = "R8"
+title = "Temp bar LED 8 resistor (kit, value TBC, >= 220 ohm)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_led8"
+part = "led"
+ref = "D8"
+title = "Temp bar LED 8 (red)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_r9"
+part = "resistor"
+ref = "R9"
+title = "Temp bar LED 9 resistor (kit, value TBC, >= 220 ohm)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_led9"
+part = "led"
+ref = "D9"
+title = "Temp bar LED 9 (red)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_r10"
+part = "resistor"
+ref = "R10"
+title = "Temp bar LED 10 resistor (kit, value TBC, >= 220 ohm)"
+status = "placeholder"
+of = "temp_bar"
+
+[[place]]
+id = "bar_led10"
+part = "led"
+ref = "D10"
+title = "Temp bar LED 10 (red, blinks when very hot)"
+status = "placeholder"
+of = "temp_bar"
 
 # -- wires ----------------------------------------------------------------------------------------
 
@@ -95,4 +264,241 @@ from = "csb1:TRACK_B_2"
 to = "track_prog:RAIL_2"
 net = "TRACK_B_2"
 link = "csb1 -> track_prog"
+status = "placeholder"
+
+[[wires]]
+id = "W007"
+from = "bd20:LOGIC"
+to = "mega:D24"
+net = "OCC_B1"
+link = "mega -> bd20"
+notes = ["kitt_mega detectors B1 on D24 (firmware/arduino/kitt_mega). Colour and length not recorded."]
+status = "placeholder"
+
+[[wires]]
+id = "W008"
+from = "bd20:GND"
+to = "mega:GND1"
+net = "GND"
+link = "mega -> bd20"
+status = "placeholder"
+
+[[wires]]
+id = "W009"
+from = "mega:D2"
+to = "bar_r1:1"
+net = "BAR_1"
+link = "mega -> temp_bar"
+status = "placeholder"
+
+[[wires]]
+id = "W010"
+from = "bar_r1:2"
+to = "bar_led1:A"
+net = "BAR_1_A"
+status = "placeholder"
+
+[[wires]]
+id = "W011"
+from = "bar_led1:K"
+to = "mega:GND2"
+net = "GND"
+status = "placeholder"
+
+[[wires]]
+id = "W012"
+from = "mega:D3"
+to = "bar_r2:1"
+net = "BAR_2"
+link = "mega -> temp_bar"
+status = "placeholder"
+
+[[wires]]
+id = "W013"
+from = "bar_r2:2"
+to = "bar_led2:A"
+net = "BAR_2_A"
+status = "placeholder"
+
+[[wires]]
+id = "W014"
+from = "bar_led2:K"
+to = "mega:GND2"
+net = "GND"
+status = "placeholder"
+
+[[wires]]
+id = "W015"
+from = "mega:D4"
+to = "bar_r3:1"
+net = "BAR_3"
+link = "mega -> temp_bar"
+status = "placeholder"
+
+[[wires]]
+id = "W016"
+from = "bar_r3:2"
+to = "bar_led3:A"
+net = "BAR_3_A"
+status = "placeholder"
+
+[[wires]]
+id = "W017"
+from = "bar_led3:K"
+to = "mega:GND2"
+net = "GND"
+status = "placeholder"
+
+[[wires]]
+id = "W018"
+from = "mega:D5"
+to = "bar_r4:1"
+net = "BAR_4"
+link = "mega -> temp_bar"
+status = "placeholder"
+
+[[wires]]
+id = "W019"
+from = "bar_r4:2"
+to = "bar_led4:A"
+net = "BAR_4_A"
+status = "placeholder"
+
+[[wires]]
+id = "W020"
+from = "bar_led4:K"
+to = "mega:GND2"
+net = "GND"
+status = "placeholder"
+
+[[wires]]
+id = "W021"
+from = "mega:D6"
+to = "bar_r5:1"
+net = "BAR_5"
+link = "mega -> temp_bar"
+status = "placeholder"
+
+[[wires]]
+id = "W022"
+from = "bar_r5:2"
+to = "bar_led5:A"
+net = "BAR_5_A"
+status = "placeholder"
+
+[[wires]]
+id = "W023"
+from = "bar_led5:K"
+to = "mega:GND2"
+net = "GND"
+status = "placeholder"
+
+[[wires]]
+id = "W024"
+from = "mega:D7"
+to = "bar_r6:1"
+net = "BAR_6"
+link = "mega -> temp_bar"
+status = "placeholder"
+
+[[wires]]
+id = "W025"
+from = "bar_r6:2"
+to = "bar_led6:A"
+net = "BAR_6_A"
+status = "placeholder"
+
+[[wires]]
+id = "W026"
+from = "bar_led6:K"
+to = "mega:GND2"
+net = "GND"
+status = "placeholder"
+
+[[wires]]
+id = "W027"
+from = "mega:D8"
+to = "bar_r7:1"
+net = "BAR_7"
+link = "mega -> temp_bar"
+status = "placeholder"
+
+[[wires]]
+id = "W028"
+from = "bar_r7:2"
+to = "bar_led7:A"
+net = "BAR_7_A"
+status = "placeholder"
+
+[[wires]]
+id = "W029"
+from = "bar_led7:K"
+to = "mega:GND2"
+net = "GND"
+status = "placeholder"
+
+[[wires]]
+id = "W030"
+from = "mega:D9"
+to = "bar_r8:1"
+net = "BAR_8"
+link = "mega -> temp_bar"
+status = "placeholder"
+
+[[wires]]
+id = "W031"
+from = "bar_r8:2"
+to = "bar_led8:A"
+net = "BAR_8_A"
+status = "placeholder"
+
+[[wires]]
+id = "W032"
+from = "bar_led8:K"
+to = "mega:GND2"
+net = "GND"
+status = "placeholder"
+
+[[wires]]
+id = "W033"
+from = "mega:D10"
+to = "bar_r9:1"
+net = "BAR_9"
+link = "mega -> temp_bar"
+status = "placeholder"
+
+[[wires]]
+id = "W034"
+from = "bar_r9:2"
+to = "bar_led9:A"
+net = "BAR_9_A"
+status = "placeholder"
+
+[[wires]]
+id = "W035"
+from = "bar_led9:K"
+to = "mega:GND2"
+net = "GND"
+status = "placeholder"
+
+[[wires]]
+id = "W036"
+from = "mega:D11"
+to = "bar_r10:1"
+net = "BAR_10"
+link = "mega -> temp_bar"
+status = "placeholder"
+
+[[wires]]
+id = "W037"
+from = "bar_r10:2"
+to = "bar_led10:A"
+net = "BAR_10_A"
+status = "placeholder"
+
+[[wires]]
+id = "W038"
+from = "bar_led10:K"
+to = "mega:GND2"
+net = "GND"
 status = "placeholder"

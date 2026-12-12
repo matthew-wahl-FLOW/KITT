@@ -55,6 +55,8 @@
 <circle cx="1140" cy="328" r="3" fill="#9E9E9E"/>
 <polyline points="1110,142 1125,142 1125,380 1140,380" fill="none" stroke="#9E9E9E" stroke-width="2.5" stroke-dasharray="7 5" data-link="mega-loadcell-logic"/>
 <circle cx="1140" cy="380" r="3" fill="#9E9E9E"/>
+<polyline points="1110,142 1125,142 1125,624 1140,624" fill="none" stroke="#9E9E9E" stroke-width="2.5" stroke-dasharray="7 5" data-link="mega-temp_bar-logic"/>
+<circle cx="1140" cy="624" r="3" fill="#9E9E9E"/>
 <polyline points="1110,142 1125,142 1125,448 1140,448" fill="none" stroke="#1565C0" stroke-width="2.5" data-link="mega-bd20-logic"/>
 <circle cx="1140" cy="448" r="3" fill="#1565C0"/>
 <g data-device="mains">
@@ -191,6 +193,12 @@
 <text x="1148" y="577" font-size="13" fill="#9E9E9E" font-weight="bold" text-anchor="start">Detectors B2-B6</text>
 <text x="1334" y="598" font-size="8" fill="#9E9E9E" font-weight="bold" text-anchor="end">PLACEHOLDER</text>
 <text x="1148" y="594" font-size="11" fill="#8A8A8A" font-weight="normal" text-anchor="start" font-style="italic">none fitted yet</text>
+</g>
+<g data-device="temp_bar">
+<rect x="1140" y="616" width="200" height="44" rx="6" fill="#FAFAFA" stroke="#9E9E9E" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="1148" y="633" font-size="13" fill="#9E9E9E" font-weight="bold" text-anchor="start">Pi temperature bar</text>
+<text x="1334" y="654" font-size="8" fill="#9E9E9E" font-weight="bold" text-anchor="end">PLACEHOLDER</text>
+<text x="1148" y="650" font-size="11" fill="#8A8A8A" font-weight="normal" text-anchor="start" font-style="italic">10 LEDs on Mega D2-D11 (pla…</text>
 </g>
 <g data-legend="system"><line x1="20" y1="636" x2="42" y2="636" stroke="#C62828" stroke-width="2.5"/><text x="50" y="640" font-size="11" fill="#202020" font-weight="normal" text-anchor="start">power</text><line x1="20" y1="652" x2="42" y2="652" stroke="#1565C0" stroke-width="2.5"/><text x="50" y="656" font-size="11" fill="#202020" font-weight="normal" text-anchor="start">logic / data</text><line x1="20" y1="668" x2="42" y2="668" stroke="#9E9E9E" stroke-width="2.5" stroke-dasharray="7 5"/><text x="50" y="672" font-size="11" fill="#202020" font-weight="normal" text-anchor="start">PLACEHOLDER: not known yet</text><rect x="20" y="695" width="22" height="11" rx="2" fill="#FFFFFF" stroke="#1A7F37" stroke-width="2"/><text x="50" y="704" font-size="11" fill="#202020" font-weight="normal" text-anchor="start">OK</text><rect x="20" y="711" width="22" height="11" rx="2" fill="#FFFFFF" stroke="#B45309" stroke-width="2"/><text x="50" y="720" font-size="11" fill="#202020" font-weight="normal" text-anchor="start">stale / not visible</text><rect x="20" y="727" width="22" height="11" rx="2" fill="#FFFFFF" stroke="#C62828" stroke-width="2"/><text x="50" y="736" font-size="11" fill="#202020" font-weight="normal" text-anchor="start">FAULT</text><rect x="20" y="743" width="22" height="11" rx="2" fill="#FFFFFF" stroke="#8A8A8A" stroke-width="2"/><text x="50" y="752" font-size="11" fill="#202020" font-weight="normal" text-anchor="start">no report yet</text><rect x="20" y="759" width="22" height="11" rx="2" fill="#FFFFFF" stroke="#5F5F5F" stroke-width="2"/><text x="50" y="768" font-size="11" fill="#202020" font-weight="normal" text-anchor="start">not watched</text></g>
 </svg>
