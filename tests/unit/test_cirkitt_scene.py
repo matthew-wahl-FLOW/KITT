@@ -107,5 +107,14 @@ class TabPartsTests(unittest.TestCase):
         self.assertIn("cannot read", model.error)
 
 
+class NoPycairoTests(unittest.TestCase):
+    def test_drawing_unavailable_says_why(self) -> None:
+        from unittest import mock
+        with mock.patch("importlib.util.find_spec", return_value=None):
+            self.assertIn("python3-cairo", cgui.drawing_unavailable())
+        if importlib.util.find_spec("cairo") is not None:
+            self.assertEqual(cgui.drawing_unavailable(), "")
+
+
 if __name__ == "__main__":
     unittest.main()

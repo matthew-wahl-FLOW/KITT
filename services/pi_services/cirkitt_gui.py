@@ -162,6 +162,19 @@ def render_png(scene: Optional[cs.Scene], width: int, height: int, scale: float,
     return out.getvalue()
 
 
+def drawing_unavailable() -> str:
+    """'' when the Design drawing can be made; otherwise why not (pycairo, python3-cairo, is missing)."""
+    import importlib.util
+    try:
+        found = importlib.util.find_spec("cairo") is not None
+    except (ImportError, ValueError):
+        found = False
+    if not found:
+        return ("The drawing needs pycairo (the python3-cairo package), which is not installed here. "
+                "The wire schedule below, Simulate and Build still work.")
+    return ""
+
+
 def fit_view(scene: Optional[cs.Scene], width: int, height: int) -> Tuple[float, Tuple[float, float]]:
     """(scale, offset) that fits the whole scene in width x height, centred."""
     if scene is None or scene.width <= 0 or scene.height <= 0 or width <= 0 or height <= 0:
@@ -184,7 +197,15 @@ class Canvas:
         self.area.set_size_request(300, 200)
         self.events = Gtk.EventBox()
         self.image = Gtk.Image()
-        self.events.add(self.image)
+        # Without pycairo the drawing cannot be made: say so once, in place of the picture, instead of a
+        # traceback on every resize, scroll or drag. The schedule, Simulate and Build still work.
+        self.unavailable = drawing_unavailable()
+        if self.unavailable:
+            note = Gtk.Label(label=self.unavailable)
+            note.set_line_wrap(True)
+            self.events.add(note)
+        else:
+            self.events.add(self.image)
         self.area.add(self.events)
         self.events.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.BUTTON_PRESS_MASK
                                | Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.POINTER_MOTION_MASK)
@@ -213,12 +234,24 @@ class Canvas:
 
     def render(self) -> None:
         width, height = self.size
-        if width <= 1 or height <= 1:
+        if width <= 1 or height <= 1 or self.unavailable:
             return
         if self.scale is None:
             self.scale, self.offset = fit_view(self.model.scene, width, height)
-        data = render_png(self.model.scene, width, height, self.scale, self.offset, self.picked, self.family,
-                          self.model.error)
+        try:
+            data = render_png(self.model.scene, width, height, self.scale, self.offset, self.picked, self.family,
+                              self.model.error)
+        except Exception as exc:          # never a traceback per mouse move: show why, once
+            self.unavailable = f"The drawing cannot be shown: {type(exc).__name__}: {exc}"
+            child = self.events.get_child()
+            if child is not None:
+                self.events.remove(child)
+            from gi.repository import Gtk
+            note = Gtk.Label(label=self.unavailable)
+            note.set_line_wrap(True)
+            self.events.add(note)
+            note.show()
+            return
         loader = self.GdkPixbuf.PixbufLoader.new_with_type("png")
         loader.write(data)
         loader.close()
