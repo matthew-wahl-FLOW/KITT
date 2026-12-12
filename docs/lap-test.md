@@ -282,7 +282,7 @@ through the gentle stop to confirm the loco halts at once.
 
 Read and set on the CSB1 programming track on 2026-12-09:
 
-- The decoder is a SoundTraxx Tsunami2 (CV8 = 141) with firmware version 71 (CV7). The JMRI
+- The decoder is a SoundTraxx Tsunami2 (CV8 = 141) with firmware version 71 (CV7). The DecoderPro
   roster lists it as a TSU-21PNEM8 SD40-2.
 - The long address is 6313 (CV17/18 = 216/169).
 - CV29 is now 34, changed from 38. The long address and 28/128 speed steps are kept, and **DC
@@ -297,7 +297,7 @@ Read and set on the CSB1 programming track on 2026-12-09:
   - CV32 is left at 3, its normal value.
 - Decoder momentum is off (CV3 = 0, CV4 = 0). The command station applies momentum instead.
 
-JMRI's roster file for 6313 matches the function map but still has CV29 = 38 (and CV3 = 0). Read the
+The DecoderPro roster file for 6313 matches the function map but still has CV29 = 38 (and CV3 = 0). Read the
 loco in DecoderPro and save before any "write all", or CV29 goes back to 38.
 
 ## Momentum

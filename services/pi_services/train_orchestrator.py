@@ -11,7 +11,7 @@
 # Identify required input schemas.
 # - Inputs: Order payload schema, sensor event schema, layout topology data.
 # Identify required output schemas.
-# - Outputs: Command payload schema for JMRI, telemetry payloads for UI.
+# - Outputs: Train command intents for KITT's dispatcher (not built), telemetry payloads for UI.
 # Identify required operational actions.
 # - Actions: Route reservation lifecycle, lock acquisition, conflict resolution.
 # Identify required implementation methods.
@@ -88,12 +88,11 @@ class TrainOrchestrator:
             mqtt_topics.ORDER_NEW,
             # Close the logger call.
         )
-        # Log where a dispatch command would be published for JMRI.
+        # Say plainly that no train is commanded from here yet.
         self.logger.info(
-            # Log the JMRI dispatch topic placeholder.
-            "Publishing JMRI command placeholder on %s",
-            # Include the dispatch topic name.
-            mqtt_topics.jmri_command_topic("dispatch"),
+            # Point at KITT's own dispatcher as the intended command path.
+            "Train command: not built. The order is held here only; KITT's dispatcher "
+            "(services/pi_services/dispatcher.py, dry run by default) is where train commands will go."
             # Close the logger call.
         )
         # Return the reservation so callers can inspect it.

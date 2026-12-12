@@ -193,7 +193,7 @@ class MonitorState:
         """Why what the board says now cannot be seen, or "" while it can: usbmon is watching the
         CSB1's USB adapter, or a tapped program has the port open.
 
-        A program that opens the port itself (a browser's Web Serial throttle, JMRI, a terminal)
+        A program that opens the port itself (DecoderPro while programming, a browser, a terminal)
         talks to the board without passing through KITT's tap. Without usbmon its traffic is not
         seen, so the header must not present the last value seen as current."""
         if self.usb_watching(link):
@@ -281,9 +281,11 @@ def find_port_holders(dev_path: str, proc_root: str = "/proc") -> Tuple[List[Hol
     return holders, unreadable
 
 
-def is_jmri(holder: Holder) -> bool:
+def is_decoderpro(holder: Holder) -> bool:
+    """DecoderPro (used on the Pi only for programming decoders) holds the port. It runs under Java
+    from the JMRI install folder, so match the process name, the folder and the program name."""
     text = f"{holder.comm} {holder.cmdline}".lower()
-    return "java" in holder.comm.lower() or "jmri" in text or "decoderpro" in text or "panelpro" in text
+    return "java" in holder.comm.lower() or "jmri" in text or "decoderpro" in text
 
 
 def describe_holders(link: str, dev_path: str, holders: Sequence[Holder], unreadable: int,
@@ -295,13 +297,13 @@ def describe_holders(link: str, dev_path: str, holders: Sequence[Holder], unread
     parts, style = [], "green"
     for h in holders:
         name = h.comm or "?"
-        if is_jmri(h):
-            parts.append(f"JMRI ({name}) pid {h.pid}: traffic not visible")
+        if is_decoderpro(h):
+            parts.append(f"DecoderPro ({name}) pid {h.pid}: traffic not visible")
             style = "bold yellow"
         elif h.pid in tapped:
             parts.append(f"{tapped[h.pid] or name} pid {h.pid}: tapped")
         else:
-            hint = " (add the PR 20 tap hook)" if link == "rfid" and "rfid_bridge" in h.cmdline else ""
+            hint = " (read the Mega with mega_feed instead)" if link == "rfid" else ""
             parts.append(f"{name} pid {h.pid}: not tapped, traffic not visible{hint}")
             style = "bold yellow"
     return f"{dev_path} held by " + "; ".join(parts), style
@@ -490,7 +492,7 @@ class DemoSource:
             self._due = now
         while now >= self._due and len(events) < 50:
             _, link, direction, line, note = DEMO_SCRIPT[self._index]
-            prog = "lap_scheduler supervised (demo)" if link == "csb1" else "rfid_bridge (demo)"
+            prog = "lap_scheduler supervised (demo)" if link == "csb1" else "mega_feed (demo)"
             events.append(Event(ts=self._clock(), link=link, dir=direction, line=line, note=note,
                                 pid=DEMO_PID if link == "csb1" else DEMO_PID + 1, prog=prog))
             self._index = (self._index + 1) % len(DEMO_SCRIPT)
@@ -798,7 +800,7 @@ class RichRenderer:
         events = state.visible(link, max(0, rows - 1))
         if not events:
             body.append("no traffic seen" if link == "csb1" else
-                        "no traffic seen (the RFID bridge needs the tap hook from PR 20)", style="dim")
+                        "no traffic seen (start mega_feed to read the Mega)", style="dim")
         for i, event in enumerate(events):
             style = "dim" if event.history else event_style(event)
             line = Text(no_wrap=True, overflow="ellipsis")
@@ -982,7 +984,7 @@ def scan_holders(state: MonitorState, ports: Dict[str, str], proc_root: str = "/
     for link, dev in ports.items():
         holders, unreadable = find_port_holders(dev, proc_root)
         state.holders[link] = describe_holders(link, dev, holders, unreadable, state.tapped_pids[link])
-        state.untapped[link] = sorted({"JMRI" if is_jmri(h) else (h.comm or f"pid {h.pid}")
+        state.untapped[link] = sorted({"DecoderPro" if is_decoderpro(h) else (h.comm or f"pid {h.pid}")
                                        for h in holders if h.pid not in state.tapped_pids[link]})
         state.port_free[link] = not holders
         if link == "csb1" and state.usb is not None:
@@ -997,7 +999,7 @@ def scan_holders(state: MonitorState, ports: Dict[str, str], proc_root: str = "/
 
 def demo_holders(state: MonitorState) -> None:
     state.holders["csb1"] = (f"/dev/ttyUSB0 held by lap_scheduler supervised (demo) pid {DEMO_PID}: tapped", "green")
-    state.holders["rfid"] = (f"/dev/ttyACM0 held by rfid_bridge (demo) pid {DEMO_PID + 1}: tapped", "green")
+    state.holders["rfid"] = (f"/dev/ttyACM0 held by mega_feed (demo) pid {DEMO_PID + 1}: tapped", "green")
 
 
 class _Stop(Exception):
