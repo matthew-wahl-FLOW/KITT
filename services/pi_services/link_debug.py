@@ -7,7 +7,8 @@ widget is not installed), and can ask it to stop. KITT LINK never opens the CSB1
 to the CSB1: the lap owns the port, asks the person for the checklist, ON and GO, and runs the stop
 sequence itself.
 
-- ``lap_argv()`` is the one command KITT LINK can start. It is fixed: only the port is filled in.
+- ``lap_argv()`` is the one command KITT LINK can start. It is fixed: only the port is filled in, and the
+  track-power lamp is always driven (``--lamp``). A lamp fault never stops the lap.
 - ``start_check()`` refuses a second lap, a lap while another program holds the CSB1 port, and any lap
   while KITT LINK shows demo or replayed traffic.
 - ``stop_laps()`` sends SIGINT (exactly what Ctrl-C sends) to running supervised laps, and to nothing
@@ -50,7 +51,7 @@ def lap_argv(port: str, data_dir: Optional[pathlib.Path] = None, python: str = s
     Test & routes tab and the MUTE button read the same files the lap writes."""
     if not port.startswith("/dev/") or any(c.isspace() for c in port):
         raise ValueError(f"not a serial device path: {port!r}")
-    argv = [python, "-m", LAP_MODULE, LAP_COMMAND, "--port", port]
+    argv = [python, "-m", LAP_MODULE, LAP_COMMAND, "--port", port, "--lamp"]
     if data_dir is not None:
         data_dir = pathlib.Path(data_dir)
         argv += ["--mute-state", str(data_dir / MUTE_STATE_NAME), "--log", str(data_dir / LAP_LOG_NAME)]
