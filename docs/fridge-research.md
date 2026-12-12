@@ -87,7 +87,27 @@ disagree, show "no reading" and ask an admin. This follows the occupancy rule.
 - **Board**: the draft is an ESP32. The current rule puts all sensors and lights on the Mega (inventory
   notes). Cooling outputs (relay or MOSFET) have no board chosen, like the other actuators.
 
-## 6. Questions for the owner
+## 6. "Beer being ordered" light row (from EPICAC, PR 102)
+
+The owner wants a blue order-light row on the fridge that matches EPICAC's. EPICAC's shared part
+(docs/epicac.md 7.3, a proposal Mom is putting to the owner) is:
+
+- `services/pi_services/beer_signal.py` reads `beer_queue.json` (read only) and works out one state.
+  Letters: u (unknown, off), a (attention, double pulse), d (delivering, fast breath 2 s),
+  q (queued, slow breath 5 s), i (idle, off), n (new order, 3 s sweep). `row_brightness()` gives the
+  brightness curves, so every row looks the same.
+- A receiver that hears nothing for 5 s turns off, so it never shows a stale "active".
+- The carrier depends on the fridge's controller, which isn't chosen (section 5):
+  - a USB-serial board takes a `B<letter>` line;
+  - the shared Mega needs a 0x80+ byte, because the letters clash with the Pi temp bar;
+  - an ESP32 takes the retained MQTT topic `kitt/order/signal` (proposed).
+
+The fridge decides the row's LED count, where it sits and any fridge-only touch (e.g. brightest while
+dispensing). That waits for the fridge's shape and controller. A row needs pins or a driver: on
+the shared Mega that's either PWM pins or the PCA9685 on I2C, whose address range already matters
+for the temperature sensor (section 3).
+
+## 7. Questions for the owner
 
 Short ones now; the rest wait for the elevator handover.
 
@@ -99,3 +119,4 @@ Short ones now; the rest wait for the elevator handover.
 6. Restock: should KITT trust the stock sensor alone, or should an admin also confirm "restocked N" in KITT LINK?
 
 After the elevator handover: can orientation, pickup point and handshake, and which dispenser.
+After the fridge's shape is known: the order-light row's count and placement.
