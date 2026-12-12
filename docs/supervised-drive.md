@@ -1,14 +1,28 @@
-# Supervised drive (loco 6313, test track)
+# Supervised drive (locos 6313 and 645, test track)
 
-The supervised drive lets you set loco 6313's speed from the Pi's keyboard while you stand at the test
+The supervised drive lets you set a loco's speed from the Pi's keyboard while you stand at the test
 track and watch it. It is a separate mode of the supervised lap: `lap_scheduler supervised --drive`.
 
-The owner approved it on 2026-12-11 with these limits, which are fixed in the code:
+> **No guardian yet.** If the Pi or the drive program dies, the loco keeps going at its last speed, up to
+> step 60 for 645, until track power is cut. Keep a hand on the track power. A guardian process that stops
+> the loco when the program dies is the next piece of work. The owner chose on 2026-12-11 to raise the cap
+> for 645 before it exists.
 
-- Loco 6313 only. Any other `--loco` is refused.
-- Forward only. Set which way 6313 faces by hand before you start.
-- Top speed step 24, in notches of 4 (0, 4, 8, 12, 16, 20, 24). Step 24 is the same speed step as the
-  test lap's `FWD(25)`. The cap is a constant in the code, not a command-line option.
+The owner approved it on 2026-12-11 with these limits, which are fixed in the code (`DRIVE_LIMITS` in
+`supervised_drive.py`):
+
+| Loco | Top speed step | Notch | Mute | Approved |
+|---|---|---|---|---|
+| 6313 (default) | 24 (0, 4, ..., 24: 6 notches) | 4 steps | F8, asked every drive | 2026-12-11, "Approve all, build" |
+| 645 (`--loco 645`) | 60 (0, 4, ..., 60: 15 notches) | 4 steps | none known: no question, no mute command | 2026-12-11, "645 is on the track not 6313. allow for changing speed up to 60. shorts will be addressed. right now turnouts set to not short." |
+
+- Only these two locos. Any other `--loco` is refused before anything opens.
+- Forward only. Set which way the loco faces by hand before you start.
+- Step 24 is the same speed step as the test lap's `FWD(25)`. Step 60 is speed byte 61, about half of the
+  126 steps. The caps are constants in the code, not command-line options.
+- 645's functions have not been read from its decoder. The drive never turns a function on. The stop
+  sequence's bell, lights and horn off commands (`<F 645 1 0>`, `<F 645 0 0>`, `<F 645 2 0>`), the
+  same as the lap sends for 645, are unverified for 645: they may do something else, or nothing.
 - Test track only. `--layout full` is refused: the full-size layout needs real occupancy and turnout
   sensors, and your typed checklist stands in for them on the test track only.
 - No route, no EX-RAIL task, no turnout command. The drive never sets or moves a turnout.
@@ -25,6 +39,8 @@ Code: `services/pi_services/supervised_drive.py`. Tests: `tests/unit/test_superv
 python3 -m services.pi_services.lap_scheduler supervised --drive --simulate
 ```
 
+Add `--loco 645` to practise with 645's limits.
+
 This runs the whole drive (checklist, ON, GO, the keys, the timers and the stop sequence) against a
 stand-in for the CSB1 inside the program. It opens no port or device and no train moves. Use it to learn
 the keys before a live drive. Each practice run writes a line with `mode=simulate` to the drive log.
@@ -35,6 +51,12 @@ From the repo root, at the Pi, beside the oval:
 
 ```bash
 python3 -m services.pi_services.lap_scheduler supervised --drive --port /dev/ttyUSB0
+```
+
+For 645:
+
+```bash
+python3 -m services.pi_services.lap_scheduler supervised --drive --port /dev/ttyUSB0 --loco 645
 ```
 
 Without `--port` the port and baud rate come from the dispatch map. Before anything opens, the drive
@@ -51,25 +73,32 @@ drive as a running lap, refuses to start a second one, and its **■ STOP LAP** 
 
 ### What you see and type
 
-1. A banner: loco 6313, forward only, top speed step 24, no route, no turnouts, the port, and
-   "Ctrl-C at any time: emergency stop and track power off".
-2. Your name (from `--name`, else `KITT_OPERATOR`, else your login) and the mute question. Type `Y` or `N`.
-   The answer is saved for KITT LINK's **MUTE** button, and MUTE presses during the drive reach it.
+1. A banner: the loco, forward only, its top speed step, no route, no turnouts, the port,
+   "Ctrl-C at any time: emergency stop and track power off", and the no-guardian warning with the loco's
+   cap ("NO GUARDIAN YET: if this Pi or this program dies, loco 645 keeps going at up to step 60 until
+   track power is cut. Keep a hand on the track power.").
+2. Your name (from `--name`, else `KITT_OPERATOR`, else your login) and, for 6313 only, the mute question.
+   Type `Y` or `N`. The answer is saved for KITT LINK's **MUTE** button, and MUTE presses during the drive
+   reach it. For 645 the drive says "No mute function known for loco 645": no question, no mute command,
+   and the MUTE button does not reach the drive.
 3. The checklist. Type `Y` to each item, one at a time. Nothing is pre-typed, and anything else cancels.
-   1. Loco 6313 is on the main loop, stopped, and facing the way it should go (the drive runs forward only).
+   1. The loco is on the main loop, stopped, and facing the way it should go (the drive runs forward only).
    2. Turnouts 1 and 2 are closed and the main loop is lined, with both turnouts of each bypass pair
       matching (check by eye). The drive never sets or moves a turnout.
-   3. The main loop is clear of people, hands, tools and other trains.
-   4. You can see the whole oval from this keyboard.
-   5. You can reach the track power cut. If you pull track power by hand, press Ctrl-C before you restore
+   3. The turnouts are set so nothing shorts (check by eye): the B5/B6 shorts are not fixed yet. Added
+      2026-12-11: B5 shorted with T3/T4 closed and B6 with T3/T4 thrown, and the owner has set the
+      turnouts to a position that does not short.
+   4. The main loop is clear of people, hands, tools and other trains.
+   5. You can see the whole oval from this keyboard.
+   6. You can reach the track power cut. If you pull track power by hand, press Ctrl-C before you restore
       it: the CSB1 keeps the last speed.
 4. The port opens and is checked again for other programs. Leftover tasks and speeds are cleared with track power off (`</ KILL ALL>`, `<!>`,
    momentum reset, `</ FREE 1>`), the same clear step as the supervised lap. A CSB1 restart is waited out.
 5. Type `ON`. Track power comes on and is checked for faults. Then the mute answer is sent.
-6. `<m 6313 120 56>` sets the lap's own momentum, so speed changes are gentle. If the CSB1 refuses it
+6. `<m LOCO 120 56>` (`<m 6313 120 56>` or `<m 645 120 56>`) sets the lap's own momentum, so speed changes are gentle. If the CSB1 refuses it
    (`<X>`), the drive stops here.
-7. Type `GO`. The drive sends `<t 6313 0 1>` (speed 0, forward). The train does not move. The CSB1 must
-   answer with an `<l 6313 ...>` line that reads forward, step 0, within 2 s, or the stop sequence runs.
+7. Type `GO`. The drive sends `<t LOCO 0 1>` (speed 0, forward). The train does not move. The CSB1 must
+   answer with an `<l LOCO ...>` line that reads forward, step 0, within 2 s, or the stop sequence runs.
    Keys typed before this point are thrown away.
 8. Drive with the keys below. One status line shows the speed, the CSB1's last report and the time left.
 
@@ -94,7 +123,7 @@ power by hand and check the train." If you see the second one, cut track power a
 ## Automatic stops
 
 The stop sequence is the supervised lap's: `</ KILL ALL>`, `<!>` (emergency stop), a short pause, `<0>`
-(track power off), `</ FREE 1>`, momentum reset (`<m 6313 0 0>`), then bell, lights and horn off. Power-off counts as confirmed only when the CSB1 answers `<p0`. It runs on
+(track power off), `</ FREE 1>`, momentum reset (`<m LOCO 0 0>`), then bell, lights and horn off (unverified for 645). Power-off counts as confirmed only when the CSB1 answers `<p0`. It runs on
 every path once the port is open:
 
 - `q`, Ctrl-C, KITT LINK's **■ STOP LAP**, closing the terminal window (SIGHUP), SIGTERM and SIGQUIT.
@@ -103,7 +132,7 @@ every path once the port is open:
 - Any `<p0` line (power went off), a CSB1 restart, or a `<X>` refusal.
 - A link error: the port closed or failed (EOF, EIO).
 - A speed command that is not answered within 1 s, or is answered with reverse, an emergency stop, a step
-  above 24, or a step outside the range from the old speed to the new one.
+  above the loco's cap (24 or 60), or a step outside the range from the old speed to the new one.
 - A report of a step above both the speed sent and the last report (the loco sped up on its own).
 - The drive loop not ticking for 2 s (a watchdog thread interrupts it).
 
@@ -123,13 +152,16 @@ waited for.
 
 Nothing on the CSB1 stops a speed set with `<t>`. The test lap stops itself on the CSB1 after 45 s; the
 drive does not. If the Pi loses power, the kernel hangs, the USB cable is pulled, the CSB1 freezes, or the
-drive program is killed (SIGKILL, out of memory), 6313 most likely keeps running at its last speed, at most
-step 24, until you cut track power. Your hand on the track power cut is the stop.
+drive program is killed (SIGKILL, out of memory), the loco most likely keeps running at its last speed, at
+most step 24 for 6313 or step 60 for 645, until you cut track power. Your hand on the track power cut is the
+stop. There is no guardian process yet.
 
 The owner accepted this on 2026-12-11 for supervised drives on the test track only, at step 24 or below,
 with a person within reach of track power. It is an exception to "EX-RAIL must stay safe with the Pi
 offline" and to docs/SAFETY.md ("loss of communication must result in a safe state"). A guardian process
-that covers the program being killed is planned before the cap is raised or any other loco is allowed.
+that covers the program being killed was planned before the cap was raised or any other loco allowed. Later
+on 2026-12-11 the owner allowed 645 up to step 60 before the guardian exists. It is the next piece of work.
+Until then, step 60 is a faster train with the same gap: keep a hand on the track power.
 
 ## Power-cut drill
 
@@ -139,7 +171,7 @@ If you cut track power by hand during a drive:
 2. Press Ctrl-C in the drive's terminal. Wait for it to finish its stop sequence.
 3. Only then restore track power.
 
-The CSB1 keeps the stored speed. If you restore power before the stop sequence has run, 6313 starts again
+The CSB1 keeps the stored speed. If you restore power before the stop sequence has run, the loco starts again
 at the speed it had.
 
 ## Log
@@ -151,9 +183,10 @@ drive as a lap.
 
 ## Bench test (build plan step 3): first real speed commands
 
-Not done yet. Put 6313 on the oval with your hand on track power. Use notch 4 only. Record the results
-below. If `<l 6313 ...>` does not come back as expected, stop: the speed confirmation must be redesigned
-before any further driving.
+Not done yet. Put the loco (645 is on the track now) on the oval with your hand on track power. Use low
+notches only (step 8 at most). Record the results below. If `<l LOCO ...>` does not come back as expected,
+stop: the speed confirmation must be redesigned before any further driving. The examples below use 6313;
+for 645 read 645.
 
 These were read from the firmware source and have not been checked on the flashed CSB1
 (CommandStation-EX 5.6.6). The bench test must check each one:
@@ -183,6 +216,7 @@ Record:
 Not done yet. Only after the bench test above passes.
 
 - [ ] Climb notch by notch to step 24. Check that 24 looks like the test lap's speed (`FWD(25)`).
+- [ ] 645 only, after the checks at 24 pass: climb on to step 60 one notch at a time, watching the curves.
 - [ ] SPACE stop from 24. Time the stop (expected about 1.3 to 1.6 s; unmeasured).
 - [ ] Ctrl-C at 24: an instant stop and power off confirmed.
 - [ ] The power-cut drill: cut power, press Ctrl-C, then restore. The train stays stopped.
@@ -201,5 +235,5 @@ Record:
   gap above.
 - A CSB1 that hangs with the USB link still up is not noticed between key presses. Liveness is checked
   only on each speed change and by link errors.
-- Reverse, other locos, a speed above step 24, the full-size layout, and starting the drive from KITT
-  LINK or the Throttle window. Each needs the owner's approval first.
+- Reverse, locos other than 6313 and 645, a speed above step 24 (6313) or 60 (645), the full-size layout,
+  and starting the drive from KITT LINK or the Throttle window. Each needs the owner's approval first.
