@@ -682,6 +682,27 @@ class ViewerTests(unittest.TestCase):
         text, _ = lm.describe_holders("csb1", dev, [], 3, {})
         self.assertIn("no program has it open", text)
 
+    def test_mega_feed_waiting_for_a_line_is_not_told_to_start_mega_feed(self) -> None:
+        """mega_feed counts as tapped only once a line arrives, and the RFID sketch is silent between
+        tags: before that, its holder line must not tell the owner to start mega_feed."""
+        feed = lm.Holder(300, "python3", "python3 -m services.pi_services.mega_feed --port /dev/ttyACM0")
+        text, style = lm.describe_holders("rfid", "/dev/ttyACM0", [feed], 0, {})
+        self.assertIn("mega_feed pid 300: no line received since KITT LINK started", text)
+        self.assertNotIn("read the Mega with mega_feed", text)
+        self.assertNotIn("not tapped", text)
+        self.assertEqual(style, "green")
+        text, _ = lm.describe_holders("rfid", "/dev/ttyACM0", [feed], 0, {300: "mega_feed"})
+        self.assertIn("mega_feed pid 300: tapped", text)
+
+    def test_other_mega_holder_is_told_to_use_mega_feed(self) -> None:
+        """Another program on the Mega's port (a serial monitor, arduino-cli) is not seen."""
+        other = lm.Holder(301, "screen", "screen /dev/ttyACM0 115200")
+        text, style = lm.describe_holders("rfid", "/dev/ttyACM0", [other], 0, {})
+        self.assertIn("screen pid 301: not tapped, traffic not visible (read the Mega with mega_feed instead)", text)
+        self.assertEqual(style, "bold yellow")
+        text, _ = lm.describe_holders("csb1", "/dev/ttyUSB0", [other], 0, {})
+        self.assertNotIn("mega_feed", text)                # the hint is for the Mega's port only
+
     def test_power_is_not_visible_unless_a_tapped_program_has_the_port(self) -> None:
         """Another program (DecoderPro, a browser) talks to the CSB1 without the tap: the header must
         not show the old power state as current."""

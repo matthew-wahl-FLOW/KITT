@@ -70,12 +70,16 @@ arduino-cli upload -p /dev/ttyACM0 --fqbn arduino:avr:mega:cpu=atmega2560 firmwa
 ## Test
 
 1. Flash the sketch.
-2. Start the feed from the repo root:
+2. Open KITT LINK first. It only shows lines sent while it is running.
+3. Start the feed from the repo root:
 
 ```bash
 python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
 ```
 
-3. Open KITT LINK and hold a tag near the reader. The RFID pane shows `READY rfid_reader_mega`
-   once, then `tag <id> read` each time a tag is read. If you see only reader errors, the
-   reader's baud rate or frame format differs from the assumption above.
+   Opening the port resets the Mega, so the RFID pane shows `READY rfid_reader_mega` once.
+4. Hold a tag near the reader. The pane shows `tag <id> read` each time a tag is read. If you see
+   only reader errors, the reader's baud rate or frame format differs from the assumption above.
+
+Between tags the sketch prints nothing. If KITT LINK was opened after `mega_feed`, the holder line
+says *mega_feed pid N: no line received since KITT LINK started* until the next tag.
