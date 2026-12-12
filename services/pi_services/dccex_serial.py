@@ -341,13 +341,17 @@ class SerialTransport:
 class SupervisedSerialTransport(SerialTransport):
     """Serial link for a supervised live run with a person watching. Allows only the exact command
     strings it was built with (no patterns). The dispatcher refuses this class, so these commands can
-    never be sent by the unattended path."""
+    never be sent by the unattended path.
+
+    exclusive: passed to SerialTransport (TIOCEXCL after the flock). False by default, so the supervised lap
+    opens the port exactly as before."""
 
     def __init__(self, path: str, baud: int = 115200, command_timeout_s: float = 5.0, *,
                  allowed_commands, arm_live: bool = False,
                  clock: Callable[[], float] = time.monotonic, logger: Optional[logging.Logger] = None,
-                 tap=None) -> None:
-        super().__init__(path, baud, command_timeout_s, arm_live=arm_live, clock=clock, logger=logger, tap=tap)
+                 tap=None, exclusive: bool = False) -> None:
+        super().__init__(path, baud, command_timeout_s, arm_live=arm_live, clock=clock, logger=logger, tap=tap,
+                         exclusive=exclusive)
         self._allowed_commands = frozenset(allowed_commands)
         if not self._allowed_commands or not all(isinstance(c, str) for c in self._allowed_commands):
             raise ValueError("allowed_commands must be a non-empty set of command strings")
