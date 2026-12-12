@@ -256,7 +256,21 @@ and alerts, per CLAUDE.md. A cut cable loses every hut past the cut, which fails
 Worked example at 12 V: fans 0.36 A, plus about 0.3 A of 5 V load through a buck converter (about
 0.15 A at 12 V). That is about **0.5 A per hut**, more while a servo moves.
 
-### Recommended scheme
+### Where each hut's Mega gets its own supply (owner question Q10)
+
+The owner, 2026-12-12: every Arduino gets its own supply, USB is data only, and the Arduino supplies
+go on the same power bar as the CSB1. For the full-size huts Mom relayed it as "a local supply, or a
+distributed low-voltage bus with a regulator per hut", so both are open:
+
+| | Plug-in supply per hut | Low-voltage bus + regulator per hut (drawn below) |
+|---|---|---|
+| Matches "same power bar as the CSB1" | literally only for huts near the CSB1; the rest need outlets or power bars along the layout | in spirit: one bus supply on the CSB1's power bar, a dedicated regulator per Mega |
+| Mains along the layout | yes, at every hut | no, 12 V only |
+| A shared fault | no | a bus short takes out the huts on that branch (fused per branch) |
+
+Either way the Mega takes 9 V on VIN/jack (or the 5 V pin only with USB VBUS broken). The owner picks.
+
+### Recommended scheme (if the bus is chosen)
 
 - **One 12 V accessory bus**, separate from DCC. It feeds every hut and is never connected to a
   rail.
@@ -339,6 +353,7 @@ absolute maximum) for any lamps left on them.
 | Q5 | RS-485 (recommended) or CAN? | owner |
 | Q7 | Hut style (reference photos in `hardware/3d/block-hut/README.md`) | owner |
 | Q8 | Which PCA9685 board (its exact outline and holes are needed for the hut) | owner / Datasheets session |
+| Q10 | Each hut Mega's own supply: a plug-in supply per hut, or the 12 V bus with a 9 V regulator per hut? | owner |
 | Q9 | Approve the standard hut pin map (Pin Map's hut-0 proposal), and hut 0 on RS-485 instead of USB? | owner / Pin Map / Mega Firmware |
 
 ## Owner's decisions
