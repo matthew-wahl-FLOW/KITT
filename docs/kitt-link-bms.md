@@ -116,6 +116,10 @@ parsing the tag text or the TOML layout):
   units are in. Focused on one area, it is drawn with "1 of 5 units here (det_b3)";
 - a **train** → its `kind = "train"` item (Equipment Tags: BEER-01 = 6313, BEER-02 = CEFX 3176);
 - a **cable** → a cable tag on the Cirkitt `[[wires]]` entry (proposed by Equipment Tags).
+- a **place with no inventory item** (a resistor, a connector) → its `of` device's item; a **wire** has no
+  area of its own and is in the areas of its two ends' items (Cirkitt Designer, 2026-12-12). It uses the
+  same place → item join as `cirkitt_inventory.stage_by_place`. Two items naming one place is a Cirkitt
+  ERROR, so the join takes one item per place.
 
 Chips use those values: **Systems** = Track control · Delivery & ordering · Sensors · Lights · Power ·
 Controllers · Unassigned; **Focus** areas show the registry's title with the id ("Fridge (COLD-01)").
