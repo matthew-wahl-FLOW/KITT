@@ -54,7 +54,8 @@ AUDIT = lsc.DATA_DIR / "admin_audit.jsonl"           # every admin edit: who, wh
 TYPES: Dict[str, int] = {"beer": 1, "freight": 2, "passenger": 3}
 # Owner, 2026-12-12: "beer trains when not on assignment should revert back to freight level priority".
 # A beer train has the beer type's priority only while it is on a delivery (beer_orders: a train working on
-# an open order); otherwise it has the freight type's priority (an admin's change to freight's included).
+# an open order). Otherwise it has the lower of the beer and freight priorities (the higher number; an admin's
+# changes included): it drops to freight level, and an admin who demotes beer below freight demotes it too.
 OFF_ASSIGNMENT_TYPE = {"beer": "freight"}
 PRIORITIES: Tuple[int, ...] = (1, 2, 3)      # the priorities an admin can give: 1 highest, 3 lowest
 NO_TYPE_PRIORITY = 9
@@ -124,18 +125,21 @@ def type_name(kind: Optional[str]) -> str:
 
 def priority(entry: Optional[RosterLoco], on_delivery: bool = False) -> int:
     """Right of way, 1 highest: the loco's own priority if an admin gave it one, else its type's (by
-    default beer 1, freight 2, passenger 3). A beer train ranks as beer only ``on_delivery``; otherwise as
-    freight (OFF_ASSIGNMENT_TYPE). No type and no own priority: NO_TYPE_PRIORITY, last."""
+    default beer 1, freight 2, passenger 3). A beer train ranks as beer only ``on_delivery``; otherwise at
+    the lower of the beer and freight priorities (OFF_ASSIGNMENT_TYPE). No type and no own priority:
+    NO_TYPE_PRIORITY, last."""
     if entry is None:
         return NO_TYPE_PRIORITY
     if entry.loco_priority is not None:
         return entry.loco_priority
     if entry.type not in TYPES:
         return NO_TYPE_PRIORITY
+    own_type = entry.type_priority if entry.type_priority is not None else TYPES[entry.type]
     if not on_delivery and entry.type in OFF_ASSIGNMENT_TYPE:
         instead = OFF_ASSIGNMENT_TYPE[entry.type]
-        return entry.off_assignment_priority if entry.off_assignment_priority is not None else TYPES[instead]
-    return entry.type_priority if entry.type_priority is not None else TYPES[entry.type]
+        level = entry.off_assignment_priority if entry.off_assignment_priority is not None else TYPES[instead]
+        return max(own_type, level)          # the lower priority of the two (1 is highest)
+    return own_type
 
 
 def row_priority(entry: Optional[RosterLoco], on_delivery: bool = False) -> Optional[int]:
@@ -145,11 +149,14 @@ def row_priority(entry: Optional[RosterLoco], on_delivery: bool = False) -> Opti
 
 
 def rank_text(entry: Optional[RosterLoco]) -> str:
-    """The priority as the Roster shows it. A beer train with no own priority: '2 (1 on a delivery)'."""
+    """The priority as the Roster shows it. A beer train with no own priority, whose rank differs on a
+    delivery: '2 (1 on a delivery)'."""
     off = priority(entry)
     text = priority_text(None if off == NO_TYPE_PRIORITY else off)
     if entry is not None and entry.loco_priority is None and entry.type in OFF_ASSIGNMENT_TYPE:
-        text += f" ({priority(entry, on_delivery=True)} on a delivery)"
+        on = priority(entry, on_delivery=True)
+        if on != off:
+            text += f" ({on} on a delivery)"
     return text
 
 
@@ -199,7 +206,7 @@ def history_lines(entry: Optional[RosterLoco], admin: bool = False) -> List[str]
         out.append(f"Road: {entry.road}")
     out.append(f"Train type: {type_name(entry.type)}"
                + (f", changed by {entry.type_changed_by}" if entry.type_changed_by else ""))
-    out.append(f"Priority: {priority_text(priority(entry))}, {priority_source(entry)}")
+    out.append(f"Priority: {rank_text(entry)}, {priority_source(entry)}")
     if h is None or not any((h.owner, h.serial, h.built, h.built_as, h.other_numbers, h.notes, h.decoder)):
         out.append("History: not known yet.")
     else:
@@ -492,12 +499,14 @@ def set_loco_priority(loco: int, rank: Optional[int], by: str, roster_path=ROSTE
     value = None if rank is None else {"priority": rank, "by": by}
     ok, problem = _change(pathlib.Path(overrides_path), "loco_priority", str(entry.id), value,
                           {"what": "loco priority", "loco": entry.id, "before": before, "after": after,
-                           "own_before": entry.loco_priority, "own_after": rank},
+                           "own_before": entry.loco_priority, "own_after": rank,
+                           # before/after: the rank off a delivery; the texts also give a beer train's rank on one
+                           "shown_before": rank_text(entry), "shown_after": rank_text(after_entry)},
                           by, audit_path, clock)
     if not ok:
         return False, problem
     how = "its own priority" if rank is not None else f"its type's priority again ({type_name(entry.type)})"
-    return True, (f"{entry.id} now has priority {priority_text(after)}, {how} (was {priority_text(before)}). "
+    return True, (f"{entry.id} now has priority {rank_text(after_entry)}, {how} (was {rank_text(entry)}). "
                   + NEXT_DECISION)
 
 

@@ -819,7 +819,8 @@ block signal controller.
 Beside the plan, **LOCOS** lists every loco the CSB1 has reported or been told about in the
 last 30 minutes, with:
 - its picture, from `kitt/locos/roster.toml`;
-- its TYPE and priority (`PRECIOUS CARGO · 1 (highest)`); point at the row to see its model and
+- its TYPE and priority (`PRECIOUS CARGO · 2 (1 on a delivery)`: a beer train ranks as freight off a
+  delivery); point at the row to see its model and
   history (the source only in admin mode);
 - speed and direction, from the CSB1's `<l …>` reports;
 - the automated route driving it: a `</ START n>` of a route that sends that loco out, in the flashed

@@ -402,8 +402,8 @@ class ThrottleSession:
         if self.beer_queue is None:
             return frozenset()
         try:
-            return self.beer_queue.assigned_trains()
-        except (bo.QueueError, OSError, ValueError):
+            return frozenset(self.beer_queue.assigned_trains())
+        except Exception:        # a damaged queue file never breaks the throttle (its tick runs every plan)
             return frozenset()
 
     def priority(self, cab: int, assigned: Optional[frozenset] = None) -> Optional[int]:
@@ -1020,7 +1020,7 @@ def run(args) -> int:
     pi_user = getpass.getuser()
     admin_check = (lambda: at.check(token, token_path, pi_user)) if token else None
     session = ThrottleSession(args.loco, state, roster, zones, ta.Gate(), admin_check=admin_check,
-                              beer_queue=bo.BeerQueue(args.data_dir))   # only read for the release button
+                              beer_queue=bo.BeerQueue(args.data_dir))   # read only: release button, beer priority
     session.set_occupancy(*lo.read_report(args.data_dir, time.time()))
     entry = roster.get(args.loco)
 

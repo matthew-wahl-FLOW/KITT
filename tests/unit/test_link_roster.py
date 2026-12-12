@@ -336,3 +336,24 @@ class BeerPriorityOffAssignmentTests(TempData):
 
         session.beer_queue = Broken()
         self.assertEqual(session.priority(3176), 2)                       # unreadable: freight (it yields)
+
+
+class BeerDemotedBelowFreightTests(TempData):
+    """An admin who demotes the beer type below freight demotes idle beer trains too (the lower of the two)."""
+
+    def test_idle_beer_train_takes_the_lower_of_beer_and_freight(self) -> None:
+        self.assertTrue(llo.set_type_priority("beer", 3, WHO, **self.kw)[0])
+        roster = self.roster()
+        self.assertEqual((llo.priority(roster[6313]), llo.priority(roster[6313], on_delivery=True)), (3, 3))
+        self.assertEqual(llo.rank_text(roster[6313]), "3 (lowest)")           # the same on a delivery: shown once
+        self.assertEqual(rw.priority_of("beer"), 2)
+
+    def test_side_panel_and_messages_say_which_rank_applies(self) -> None:
+        roster = self.roster()
+        self.assertTrue(any(line.startswith("Priority: 2 (1 on a delivery)")
+                            for line in llo.history_lines(roster[6313])))
+        ok, message = llo.set_loco_priority(6313, 3, WHO, **self.kw)
+        self.assertTrue(ok)
+        self.assertIn("now has priority 3 (lowest), its own priority (was 2 (1 on a delivery))", message)
+        record = self.records()[-1]
+        self.assertEqual((record["shown_before"], record["shown_after"]), ("2 (1 on a delivery)", "3 (lowest)"))

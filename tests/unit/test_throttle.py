@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
+from services.pi_services import beer_orders as bo
 from services.pi_services import link_layout as lay
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
@@ -612,6 +613,27 @@ class SessionTests(unittest.TestCase):
         self.admin_on = False                                              # admin mode ended in KITT LINK
         self.assertFalse(self.session.release_from_order("CONFIRM")[0])
         self.assertNotEqual(self.session.mode, tm.DEBUG)
+
+    def test_a_damaged_queue_file_never_stops_the_right_of_way_plan(self) -> None:
+        # Beer priority reads the queue on every plan (each tick): no damaged file may raise out of it.
+        self.feed("<l 6313 0 128 0>")
+        self.place(c6313=("west_curve", "south_main"))
+        self.session.roster = {6313: SimpleNamespace(name="", tag="", train_type="beer")}
+        order = {"id": 1, "name": "Pat Example", "ordered": 1, "seq": 1, "state": "in progress"}
+        damaged = {
+            "a list as the train": {"orders": {"1": dict(order, train=[6313])}},
+            "a string as seq": {"orders": {"1": dict(order, train=6313, seq="1")}},
+            "nested too deeply": None,
+        }
+        for what, data in damaged.items():
+            with self.subTest(what):
+                folder = pathlib.Path(self.tmp.name) / what.replace(" ", "_")
+                folder.mkdir()
+                text = "[" * 100000 + "]" * 100000 if data is None else json.dumps(data)
+                (folder / bo.QUEUE_FILE).write_text(text)
+                self.session.beer_queue = bo.BeerQueue(folder)
+                self.assertEqual(self.session.priority(6313), 2)          # freight: it yields
+                self.assertIsNotNone(self.session.row_plan())             # the plan still comes back
 
     def test_a_damaged_beer_queue_never_breaks_the_throttle(self) -> None:
         class Broken:

@@ -193,7 +193,8 @@ class QueueState:
         the parking siding to wait for a restock, or released mid-order, is not. Only these have beer
         priority; any other beer train ranks as freight (owner, 2026-12-12; this definition of "on
         assignment" is to be confirmed by the owner)."""
-        return frozenset(o.train for o in self.open_orders() if o.state in WITH_TRAIN and o.train is not None)
+        return frozenset(o.train for o in self.open_orders()
+                         if o.state in WITH_TRAIN and isinstance(o.train, int) and not isinstance(o.train, bool))
 
     def outstanding(self) -> int:
         return sum(o.outstanding for o in self.orders.values())
@@ -406,7 +407,7 @@ class BeerQueue:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return QueueState()
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:     # RecursionError: a file nested too deeply
             raise QueueError(f"Cannot read {QUEUE_FILE}: {exc}") from exc
         try:
             fridge = raw.get("fridge") or {}
@@ -419,9 +420,9 @@ class BeerQueue:
                 next_seq=int(raw.get("next_seq", 1)),
                 plan=raw.get("plan") or None,
                 declined={int(k): str(v) for k, v in (raw.get("declined") or {}).items()})
+            state.next_seq = max([state.next_seq] + [o.seq + 1 for o in state.orders.values()])
         except (AttributeError, TypeError, ValueError) as exc:
             raise QueueError(f"{QUEUE_FILE} is damaged: {exc}") from exc
-        state.next_seq = max([state.next_seq] + [o.seq + 1 for o in state.orders.values()])
         return state
 
     def _dump(self, state: QueueState) -> str:

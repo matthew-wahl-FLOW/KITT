@@ -184,8 +184,9 @@ nothing and throws nothing. The Throttle window uses it for the YIELDING banner.
 - **Priority by train type:** by default beer (shown as PRECIOUS CARGO) 1 (highest), freight 2,
   passenger 3; a loco with no type is lowest. **A beer train has beer priority only while it is on a
   delivery** (owner, 2026-12-12: "beer trains when not on assignment should revert back to freight level
-  priority"). Off a delivery it ranks as freight, including an admin's change to freight's priority; a
-  loco's own priority set by an admin still wins. "On a delivery" means the train is working on an open
+  priority"). Off a delivery it ranks at the lower of the beer and freight priorities, with an admin's
+  changes: normally freight's, and if an admin demotes beer below freight, beer's. A loco's own priority
+  set by an admin still wins. "On a delivery" means the train is working on an open
   beer order (`beer_orders`: in progress, dispensing or cancel pending). A train sent to the parking siding
   to wait for a restock, or released mid-order, is not on one. This definition is for the owner to confirm.
   Delivery runs are not built yet, so today no beer train is on a delivery and both rank as freight. If the
