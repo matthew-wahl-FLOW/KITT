@@ -118,6 +118,8 @@ svg text { font-family: var(--font-mono); }
         <figcaption><b>Power room, west panel off.</b> The power bar runs along the rear wall with the supplies standing in it. They are hidden from view but reachable. The annex's east wall, with the roll-up door, is a second way in.</figcaption></figure>
       <figure><img src="7-status-face.png" alt="Close-up of the status face: a vertical 10-LED temperature bar on the left, three large lamp aspects green red yellow across the top, an 8 by 8 amber grid and a row of 8 blue lights" width="1400" height="1000">
         <figcaption><b>Status face, close up.</b> The Pi temperature bar runs up the left edge with LED 1 at the bottom: blue, blue, green, green, yellow ×3, red ×3. The track-power lamp is three large aspects across the top: green, red, yellow. Below them are EPICAC's 8 × 8 grid and the blue beer-order row. The face is one panel, screwed on from inside the tower.</figcaption></figure>
+      <figure><img src="8-power-plan.png" alt="Top-down plan of the power storey with the deck lifted out: the power bar along the rear wall, a row of four supplies in front of it (Pi 5 V, CSB1 12 V, servo and fan, hubs) and a second row (Mega 1, Mega 2 future, Mega 3 future, EPICAC 5 V), with free floor in front and the empty annex to the north-east" width="1400" height="1000">
+        <figcaption><b>Power storey from above, deck lifted out.</b> The supply sizes are space allowances until you send the models. Each Arduino has its own supply (your 2026-12-12 decision), and so do the lights and the fans. The front of the floor and the annex are still free for more.</figcaption></figure>
       <figure><img src="6-fan-tower.png" alt="Three-cell cooling tower module: louvred casing with three round fan stacks and finger guards" width="1400" height="1000">
         <figcaption><b>Cooling-tower module.</b> It is shared with the Block Controller Hut and the Turnout Stop Lights. It has a casing, three stacks and three guards, held by 4 × M3 per fan and 4 × M3 to the roof. It is drawn here with 40 mm fans as a <em>placeholder</em> until your fan is measured.</figcaption></figure>
     </div>
@@ -127,7 +129,8 @@ svg text { font-family: var(--font-mono); }
     <div class="sheet">
       <h2>How it is laid out</h2>
       <ul>
-        <li><b>Power storey</b> (floor to 100 mm): the power bar and every supply. A solid deck separates it from the boards. The deck height follows your power bar and supply sizes.</li>
+        <li><b>Power storey</b> (floor to 100 mm): the power bar and every supply. Each Arduino gets its own supply and uses USB for data only. Planned so far: the Pi, the CSB1 12 V, a 12 V supply for servos and fans, the hubs, Mega 1, two future Megas and EPICAC's 5 V. The lights and fans never draw through an Arduino's regulator, and all grounds are common. A solid deck separates it from the boards. The deck height follows your power bar and supply sizes.</li>
+        <li><b>Power cords up to the boards</b>: DC cords rise through two slots in the deck. A slot along the west wall comes up right at the Megas' barrel jacks. The rear slot, under the fans, serves the Pi, the hubs, the CSB1 and the Maestro.</li>
         <li><b>Deck</b>: 4 lift-out tiles, each smaller than the bed. Every tile has M3 nut pockets on a 20 mm grid, so a board sled bolts anywhere.</li>
         <li><b>Electronics storey</b> (100 to 230 mm): Pi 5 and the hubs at the back under the fans. Mega, Maestro and the spare Mega spaces at the front under the west lid. CSB1 on the east side.</li>
         <li><b>Roof</b>: west and east lids lift off with a finger notch at the front edge. The rear strip is fixed and carries the fans.</li>
@@ -254,6 +257,7 @@ svg text { font-family: var(--font-mono); }
         <li><b>Load</b>: 3 × 0.12 A = 0.36 A at 12 V. The fans' + goes to 12 V and their − to the MOSFET drain. The source goes to GND, shared with the Mega.</li>
         <li><b>12 V from</b>: an existing 12 V supply. Which one is for Hardware Architecture & Pin Map to settle.</li>
       </ul>
+      <p class="note">The Mega's own supply: the temperature bar and the lamp are driven from the Mega's pins, so their current (up to about 133 mA) passes through the Mega's 5 V regulator. On a 12 V barrel supply that regulator gets warm, about 1.5 W. A 7.5–9 V barrel supply, or a regulated 5 V supply into the 5 V pin, keeps it cool. Hardware Architecture & Pin Map picks which.</p>
       <p class="note">Unknown means fans on. That holds at power-up, while the Mega resets, and if the temperature reading stops. It is the opposite of the lights, where unknown is dark or blinking. If the Mega loses its own power, the pull-up loses power too and the fans stop. Hardware Architecture can move the pull-up to the 12 V side if that case matters.</p>
     </div>
     <div class="sheet">
@@ -300,7 +304,7 @@ svg text { font-family: var(--font-mono); }
       <li><b>The CJY fan</b><span>A photo of the label, plus: frame size (mm), thickness (mm), screw-hole spacing centre to centre (mm), hole diameter, and whether it has 2 or 3 wires. You have one fan, and each structure needs three.</span></li>
       <li><b>Mega sensor shield</b><span>Photos from the top and the side, with the shield on the Mega and the sensor plugs fitted. Also the total height of the stack in mm.</span></li>
       <li><b>The two USB hubs</b><span>The model names, or a photo of each with a ruler: length × width × height, and which faces have ports. Also: do they have their own power supply?</span></li>
-      <li><b>Each power supply</b><span>The model, or a photo with a ruler, of each: the Pi supply, the CSB1 12 V supply, the accessory supply if it exists, and any hub supplies. EPICAC also asks for a 5 V supply for its lights, about 0.5 A, so tell me if you already have one. I need the body size, and whether it is a wall-wart that plugs into the bar or a brick on a cord.</span></li>
+      <li><b>Each power supply</b><span>The model, or a photo with a ruler, of each: the Pi supply, the CSB1 12 V supply, the accessory supply if it exists, and any hub supplies. EPICAC also asks for a 5 V supply for its lights, about 0.5 A, and each Arduino now gets its own supply, so tell me which of these you already have. Eight or more supplies may be too many for one power bar, so tell me the outlet count. A second bar fits in the power storey if needed. I need the body size, and whether it is a wall-wart that plugs into the bar or a brick on a cord.</span></li>
       <li><b>The power bar</b><span>Length × width × height, the number of outlets and their spacing, which end the cord leaves from, and whether it has a switch.</span></li>
       <li><b>Printer and fasteners</b><span>Is your bed 220 × 220? What height can it print? Which filament (PETG near the supplies is my suggestion)? And are brass M3 heat-set inserts OK, or should I stick to M3 screws and nuts only?</span></li>
       <li><b>Your LEDs: 3 mm or 5 mm?</b><span>From the kit (Amazon B073QMYKDM): a photo of the box or one LED next to a ruler. This sets the hole size and spacing on the status face.</span></li>

@@ -5,7 +5,7 @@
 //
 // Render a view from the command line, e.g.
 //   openscad -D 'view="assembled"' -o out.png control_enclosure.scad
-// views: assembled | lids_off | cutaway | power_open | exploded | fan_tower | deck_plan
+// views: assembled | lids_off | cutaway | power_open | power_plan | exploded | fan_tower | deck_plan
 //
 // Layout in one sentence: a power storey below a removable-tile deck (supplies and power bar, hidden
 // behind a removable west panel), an electronics storey above (boards on bolt-anywhere sleds,
@@ -286,6 +286,9 @@ module deck() {
         // rear cable + air slot: wiring from the supplies comes up here, under the fans, so supply
         // heat goes straight out the tower instead of across the Pi
         translate([40, D - wall - 18, deck_z - 1]) cube([W - 80, 12, deck_t + 2]);
+        // Arduino power slot along the west wall: each Mega's DC cord comes up right at its barrel jack
+        // (the jack and USB-B are on the Mega's west edge in this layout)
+        translate([wall + 2, 20, deck_z - 1]) cube([9, 150, deck_t + 2]);
         // sled grid holes
         for (x = [wall + 10 : sled_grid : W - 15], y = [wall + 10 : sled_grid : D - 30])
             translate([x, y, deck_z - 1]) cylinder(d=m3_clear, h=deck_t + 2, $fn=8);
@@ -318,13 +321,20 @@ board_layout = [
     ["EX-CSB1 + shield", [262, 150], [csb1_l, csb1_w], [0.60, 0.15, 0.15], 30],
     ["spare bay",   [292,  14], [96, 90], [0.80, 0.55, 0.55], 4],
 ];
+// Owner 2026-12-12: every Arduino gets its own supply; USB is data only. Lights and fans run on supplies
+// sized for them, never through an Arduino's regulator. Grounds common. Supply sizes are ALLOWANCES.
+// Row 1 stands in the power bar along the rear wall; row 2 sits on the floor in front of it (bricks on
+// cords, or a second bar if the owner's bar has too few outlets: question for the owner).
+psu_row1 = ["Pi 5 V", "CSB1 12V", "servo+fan", "hubs"];
+psu_row2 = ["Mega 1", "Mega 2*", "Mega 3*", "EPICAC 5V"];   // * = future boards, space kept
 module power_storey() {
     z = floor_t;
-    // power bar along the rear, cord out the rear-west exit
-    labelled([24, D - wall - 8 - power_bar_allow[1], z], [power_bar_allow[0], power_bar_allow[1]], [0.85, 0.85, 0.80], "power bar", power_bar_allow[2]);
-    // supplies standing in the bar (allowance boxes)
-    for (i = [0 : 3]) labelled([40 + i * 80, D - wall - 8 - power_bar_allow[1] - 4 - psu_brick_allow[1], z],
-                                [psu_brick_allow[0], psu_brick_allow[1]], [0.18, 0.18, 0.18], "PSU", psu_brick_allow[2]);
+    y_bar = D - wall - 8 - power_bar_allow[1];
+    labelled([24, y_bar, z], [power_bar_allow[0], power_bar_allow[1]], [0.85, 0.85, 0.80], "power bar", power_bar_allow[2]);
+    for (i = [0 : len(psu_row1) - 1]) labelled([30 + i * 82, y_bar - 4 - psu_brick_allow[1], z],
+        [psu_brick_allow[0], psu_brick_allow[1]], [0.18, 0.18, 0.18], psu_row1[i], psu_brick_allow[2]);
+    for (i = [0 : len(psu_row2) - 1]) labelled([30 + i * 82, y_bar - 12 - 2 * psu_brick_allow[1], z],
+        [psu_brick_allow[0], psu_brick_allow[1]], i == 3 ? [0.20, 0.25, 0.45] : [0.10, 0.30, 0.45], psu_row2[i], psu_brick_allow[2]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -361,3 +371,9 @@ if (view == "power_open") everything(panel=false);
 if (view == "exploded")   everything(ex = explode > 0 ? explode : 90);
 if (view == "fan_tower")  fan_tower(fan, fthk, fpit, fhole);
 if (view == "deck_plan")  { deck(); electronics(); }
+// Power storey seen from above with the deck lifted out (walls cut at the deck line).
+if (view == "power_plan") {
+    base();
+    intersection() { union() { main_walls(); annex(); power_panel(); } box([-30, -30, -5], [W + AW + 30, D + 30, deck_z - 1]); }
+    power_storey();
+}
