@@ -30,6 +30,7 @@ from services.pi_services import cirkitt_edit as ed
 from services.pi_services import cirkitt_editor_gui as ceg
 from services.pi_services import cirkitt_erc as ce
 from services.pi_services import cirkitt_inventory as cinv
+from services.pi_services import cirkitt_live as clive
 from services.pi_services import kitt_inventory as ki
 from services.pi_services import cirkitt_model as cm
 from services.pi_services import cirkitt_scene as cs
@@ -40,7 +41,7 @@ from services.pi_services import link_system as ls
 
 PANELS = ("Design", "Simulate", "Build", "Test", "LIVE")
 LATER = {"Test": "Test (passive commissioning steps) comes in step 9 of docs/cirkitt-designer.md.",
-         "LIVE": "LIVE (the drawing coloured by real readings, read only) comes in step 5 of docs/cirkitt-designer.md."}
+}
 VERDICT_COLOURS = {cc.FAIL: "#C62828", ce.ERROR: "#C62828", cc.WARN: "#B45309", cc.OK: "#1A7F37",
                    cc.CANNOT: "#5F5F5F", cc.SKIP: "#8A8A8A", ce.INFO: "#8A8A8A"}
 VERDICT_ORDER = {v: i for i, v in enumerate((ce.ERROR, cc.FAIL, cc.WARN, cc.CANNOT, cc.OK, ce.INFO, cc.SKIP))}
@@ -146,12 +147,15 @@ class Model:
 def render_png(scene: Optional[cs.Scene], width: int, height: int, scale: float, offset: Tuple[float, float],
                picked: Optional[Tuple[str, str]] = None, family: str = "Sans", error: str = "",
                flags: Optional[Dict[str, str]] = None, colours: Optional[Dict[str, Tuple[float, float, float]]] = None,
-               dots: Optional[Dict[str, List[Tuple[float, float]]]] = None) -> bytes:
+               dots: Optional[Dict[str, List[Tuple[float, float]]]] = None,
+               box_colours: Optional[Dict[str, Tuple[float, float, float]]] = None,
+               box_notes: Optional[Dict[str, str]] = None) -> bytes:
     """The Design drawing as PNG bytes, drawn with pycairo. (GTK's own Cairo hand-over needs
     python3-gi-cairo, which is not installed; a PNG shown in a Gtk.Image needs nothing extra.)
     ``flags``: wire id -> its worst per-wire check (cirkitt_wirechecks): WARN and FAIL get a halo.
     ``colours``: wire id -> a colour to draw it in instead of its insulation (voltage or current mode).
-    ``dots``: wire id -> the animated current's dot centres (cirkitt_anim)."""
+    ``dots``: wire id -> the animated current's dot centres (cirkitt_anim).
+    ``box_colours`` / ``box_notes``: place id -> an outline colour and a short line (the LIVE panel)."""
     import cairo
     surface = cairo.ImageSurface(cairo.FORMAT_RGB24, max(1, width), max(1, height))
     cr = cairo.Context(surface)
@@ -219,11 +223,18 @@ def render_png(scene: Optional[cs.Scene], width: int, height: int, scale: float,
             if box.place == picked_place:
                 cr.set_source_rgb(0.85, 0.6, 0.0)
                 cr.set_line_width(3)
+            elif box_colours and box.place in box_colours:
+                cr.set_source_rgb(*box_colours[box.place])
+                cr.set_line_width(3)
             else:
                 cr.set_source_rgb(*edge)
                 cr.set_line_width(1.2)
             cr.set_dash([5, 3] if box.placeholder else [])
             cr.stroke()
+            if box_notes and box_notes.get(box.place):
+                note = box_notes[box.place]
+                text(box.x + 6, box.y + box.h - 14, note if len(note) <= 34 else note[:33] + "…", 9,
+                     (box_colours or {}).get(box.place, (0.35, 0.35, 0.35)))
             cr.set_dash([])
             text(box.x + 6, box.y + 4, f"{box.ref}  {box.title}", 11, edge, bold=True)
             if box.stage:
@@ -380,7 +391,10 @@ class Canvas:
     """The Design drawing: rendered to an image, with zoom (mouse wheel), pan (drag) and pick (click)."""
 
     def __init__(self, Gtk, Gdk, model: Model, on_pick: Callable[[Optional[Tuple[str, str]]], None],
-                 family: str = "Sans") -> None:
+                 family: str = "Sans", overlay: Optional[Callable[[], Dict]] = None) -> None:
+        """``overlay``: a function giving render_png's overlay arguments (the LIVE panel's drawing);
+        without it, the animated current view's."""
+        self.overlay = overlay
         from gi.repository import GdkPixbuf
         self.Gdk, self.GdkPixbuf = Gdk, GdkPixbuf
         self.model, self.on_pick, self.family = model, on_pick, family
@@ -437,7 +451,8 @@ class Canvas:
             self.scale, self.offset = fit_view(self.model.scene, width, height)
         try:
             data = render_png(self.model.scene, width, height, self.scale, self.offset, self.picked, self.family,
-                              self.model.error, self.model.wire_flags, *self._overlay())
+                              self.model.error, self.model.wire_flags,
+                              **(self.overlay() if self.overlay else dict(zip(("colours", "dots"), self._overlay()))))
         except Exception as exc:          # never a traceback per mouse move: show why instead
             message = (f"The drawing cannot be shown: {type(exc).__name__}: {exc}\n"
                        "It is tried again on the next change, Reload files or Fit drawing.")
@@ -528,11 +543,12 @@ class Canvas:
         self.on_pick(picked)
 
 
-def safe_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_dir: Optional[pathlib.Path] = None):
+def safe_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_dir: Optional[pathlib.Path] = None,
+              live_source: Optional[Callable] = None):
     """build_page, but anything that goes wrong gives a page saying why instead of an exception, so the
     Cirkitt tab can never stop KITT LINK (Monitor, HALT banner, STOP LAP) from starting."""
     try:
-        return build_page(Gtk, Gdk, system_path, draft_dir)
+        return build_page(Gtk, Gdk, system_path, draft_dir, live_source)
     except Exception as exc:
         note = Gtk.Label(xalign=0, yalign=0)
         note.set_line_wrap(True)
@@ -546,7 +562,9 @@ def unavailable_text(exc: BaseException) -> str:
             "Check the wiring and part files with: python3 -m services.pi_services.cirkitt_erc")
 
 
-def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_dir: Optional[pathlib.Path] = None):
+def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_dir: Optional[pathlib.Path] = None,
+               live_source: Optional[Callable] = None):
+    """``live_source()``: (KITT LINK's MonitorState, now, fmt_age), read in memory by the LIVE panel."""
     """The tab's page. Returns (page widget, helpers dict) where helpers has "reload" and "pick"
     (for tests and snapshots)."""
     model = Model(pathlib.Path(system_path), pathlib.Path(draft_dir) if draft_dir else None)
@@ -978,10 +996,77 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
 
     export_button.connect("clicked", export)
 
-    for name in ("Test", "LIVE"):
+    for name in ("Test",):
         later = Gtk.Label(label=LATER[name])
         later.set_line_wrap(True)
         panels.append_page(later, Gtk.Label(label=name))
+
+    # -- LIVE: the wiring coloured by what KITT LINK already hears. READ ONLY (cirkitt_live.py). --
+    live_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    live_head = Gtk.Label(xalign=0)
+    live_head.set_line_wrap(True)
+    live_head.set_markup('<span foreground="#1565C0" weight="bold">LIVE · READ ONLY</span>  '
+                         '<span foreground="#5F5F5F">Coloured by what KITT LINK already hears (the CSB1 tap, '
+                         'usbmon, mega_feed): nothing is opened or sent. Green OK, amber stale, red fault, grey no '
+                         'report yet or not watched. Not a safety device.</span>')
+    live_box.pack_start(live_head, False, False, 0)
+    live_state = {"view": None, "when": ""}
+
+    def live_overlay() -> Dict:
+        view = live_state["view"]
+        if view is None:
+            return {}
+        return {"colours": {w: m.rgb for w, m in view.wires.items()},
+                "box_colours": {p: m.rgb for p, m in view.places.items()},
+                "box_notes": {p: m.text for p, m in view.places.items()}}
+
+    live_canvas = Canvas(Gtk, Gdk, model, lambda picked: None, family, overlay=live_overlay)
+    live_split = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
+    live_frame = Gtk.Frame()
+    live_frame.add(live_canvas.area)
+    live_split.pack1(live_frame, True, False)
+    live_store = Gtk.ListStore(str, str, str, str)
+    live_view = Gtk.TreeView(model=live_store)
+    for i, heading in enumerate(("Health", "Item", "What KITT LINK hears")):
+        column = Gtk.TreeViewColumn(heading, Gtk.CellRendererText(), text=i, foreground=3)
+        column.set_resizable(True)
+        live_view.append_column(column)
+    live_scroll = Gtk.ScrolledWindow()
+    live_scroll.set_size_request(-1, 150)
+    live_scroll.add(live_view)
+    live_split.pack2(live_scroll, False, False)
+    live_box.pack_start(live_split, True, True, 0)
+    live_compare = Gtk.Label(xalign=0)
+    live_compare.set_line_wrap(True)
+    live_compare.set_selectable(True)
+    live_box.pack_start(live_compare, False, False, 0)
+    panels.append_page(live_box, Gtk.Label(label="LIVE"))
+
+    def live_refresh() -> bool:
+        """Once a second, only while LIVE is showing: read KITT LINK's state (no I/O) and redraw."""
+        if live_source is None:
+            live_compare.set_text("LIVE needs KITT LINK's monitor state; this window has none.")
+            return False
+        if panels.get_current_page() != PANELS.index("LIVE") or model.wiring is None:
+            return True
+        try:
+            state, now, fmt_age = live_source()
+            flows = ccir.solve_dc(model.wiring)
+            view = clive.snapshot(model.wiring, state, now, fmt_age, flows)
+        except Exception as exc:                 # a picture must never take KITT LINK down
+            live_compare.set_text(f"LIVE cannot read the state: {type(exc).__name__}: {exc}")
+            return True
+        live_state["view"] = view
+        live_store.clear()
+        for health, item, text, colour in clive.rows(model.wiring, view):
+            live_store.append([ls.HEALTH_WORDS.get(health, health), item, text, colour])
+        live_compare.set_text("Track current, reported vs the wiring's DC solution:\n" + "\n".join(
+            f"{verdict}: {subject}: {text}" for verdict, subject, text in view.compare) if view.compare else "")
+        live_canvas.render()
+        return True
+
+    GLib.timeout_add(1000, live_refresh)
+    panels.connect("switch-page", lambda *_a: GLib.idle_add(lambda: live_refresh() and False))
 
     def refill(keep_view: bool = False) -> None:
         schedule.clear()

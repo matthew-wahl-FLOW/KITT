@@ -85,5 +85,12 @@ class StartTests(unittest.TestCase):
                           "--data-dir", str(folder / "data"))
 
 
+    def test_starts_on_the_live_panel(self) -> None:
+        """LIVE reads KITT LINK's demo state in memory: it starts, refreshes and draws, no traceback."""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            self.run_link(ls.DEFAULT_SYSTEM, folder, "--cirkitt-preview", "--tab", "cirkitt", "--cirkitt-panel", "LIVE")
+
+
 if __name__ == "__main__":
     unittest.main()
