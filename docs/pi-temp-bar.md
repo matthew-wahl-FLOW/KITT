@@ -66,9 +66,19 @@ One byte per command, lowercase so it never collides with the lamp letters `G B 
 | `WATCHDOG bar` | 5 s with no bar letter: the bar shows unknown |
 | `READY kitt_mega 2 … bar <pins>` | the bar's pins, LED 1 first |
 
-## Pins and current (proposed, to be confirmed)
+## Pins and current
 
-Pins come from the device inventory (`hardware/wiring/inventory.toml`); D2–D13 were proposed (LED 1 = D2).
+Pins are in the device inventory (`hardware/wiring/inventory.toml`, items `pi_temp_led_1` … `pi_temp_led_12`,
+PR 85), stage planned:
+
+| LED | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 (spare) | 12 (spare) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| colour | blue | blue | green | green | yellow | yellow | yellow | red | red | red (blinks) | – | – |
+| Mega pin | D2 | D3 | D4 | D5 | D6 | D7 | D8 | D9 | D10 | D11 | D12 | D13 |
+
+D2 and D3 were the last free interrupt pins and the bar takes 12 of the 15 free PWM pins; nothing planned needs
+them. D13 also drives the Mega's on-board "L" LED, which only matters if LED 12 is ever fitted.
+
 Each LED: Mega pin → 470 Ω → LED → GND. At 5 V that is about 4 mA (blue) to 6.4 mA (red) per LED; all 10
 lit is about 56 mA, plus about 13 mA for the track-power lamp. That is well under 20 mA per pin, the
 ATmega2560's per-port-group limits and its 200 mA total, and a small load on the Pi's USB port.
