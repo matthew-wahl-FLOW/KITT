@@ -1035,6 +1035,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="--gui: services/data folder read by the Schedule and Statistics tabs")
     p.add_argument("--webapp-data", type=pathlib.Path, default=lsn.lst.WEBAPP_DATA, metavar="DIR",
                    help="--gui: the web app's data folder (leaderboards) for the Statistics and Users & totals tabs")
+    p.add_argument("--cirkitt-preview", action="store_true",
+                   help="show the read-only Cirkitt Designer tab (a placeholder until developer mode exists)")
     p.add_argument("--tab", choices=lad.TABS, default="monitor",
                    help="--gui: the tab to open on (test, users and roster are admin tabs: shown only in "
                         "admin mode, which is entered on the Console tab)")
