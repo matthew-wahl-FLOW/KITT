@@ -352,5 +352,32 @@ class GuiSnapshotTests(unittest.TestCase):
             self.assertGreater(png.stat().st_size, 20_000)
 
 
+class PanelCropTest(unittest.TestCase):
+    """The Monitor panel's plan: legend dropped, viewBox cropped to the track and its labels."""
+
+    def test_oval_plan_is_cropped_and_keeps_its_drawing_units(self) -> None:
+        import pathlib
+        import xml.etree.ElementTree as ET
+
+        from services.pi_services import link_plan as lp
+
+        text = (pathlib.Path(lp.__file__).resolve().parents[2] / "kitt/layouts/oval-4x8/track-plan.svg").read_text()
+        out = lp.panel_svg(text)
+        root = ET.fromstring(out)
+        x, y, w, h = (float(v) for v in root.get("viewBox").split())
+        self.assertEqual((x, y), (40.0, 22.0))                  # board 52..628 less 12; top label 38 less 16
+        self.assertEqual(x + w, 640.0)
+        self.assertLess(y + h, 390.0)                           # above the legend row (y 390-402)
+        self.assertGreater(y + h, 366.0)                        # below the south labels (y 366)
+        self.assertNotIn('data-legend="true"', out)
+        self.assertIn('data-block="west_curve"', out)
+
+    def test_bad_or_plain_svg_is_left_alone(self) -> None:
+        from services.pi_services import link_plan as lp
+
+        self.assertEqual(lp.panel_svg("not svg"), "not svg")
+        plain = '<svg xmlns="http://www.w3.org/2000/svg"><text y="5">x</text></svg>'
+        self.assertEqual(lp.panel_svg(plain), plain)            # no viewBox: unchanged
+
 if __name__ == "__main__":
     unittest.main()

@@ -253,15 +253,32 @@ class GuiHelperTests(unittest.TestCase):
         self.assertTrue(detector[1].startswith("Block detectors (6)"))
         self.assertIn("placeholder", detector[2])
 
+    def test_svg_origin(self) -> None:
+        from services.pi_services import link_monitor_gui as gui
+
+        self.assertEqual(gui.svg_origin('<svg viewBox="40 22 600 352">'), (40.0, 22.0))
+        self.assertEqual(gui.svg_origin("<svg>"), (0.0, 0.0))
+
+    def test_snapshot_size(self) -> None:
+        from services.pi_services import link_monitor_gui as gui
+
+        self.assertEqual(gui.snapshot_size("1920x1040"), (1920, 1040))
+        self.assertEqual(gui.snapshot_size(None), gui.DEFAULT_SIZE)
+        self.assertEqual(gui.snapshot_size("big"), gui.DEFAULT_SIZE)
+        self.assertEqual(gui.snapshot_size("10x10"), gui.DEFAULT_SIZE)
+
     def test_markup_escapes(self) -> None:
         from services.pi_services import link_monitor_gui as gui
 
         row = gui.LocoRow(6313, "6313 · <model>", None, "20", "fwd", "—", "manual & co", "manual", "B1 <x>", "1 s",
                           "PRECIOUS CARGO · 1")
         markup = gui.loco_cell_markup(row)
-        self.assertIn("&lt;model&gt;", markup)
-        self.assertIn("manual &amp; co", markup)
-        self.assertEqual(len(markup.split("\n")), 3)
+        self.assertEqual(len(markup.split("\n")), 2)          # the tiny panel: number, then speed
+        self.assertIn("6313", markup)
+        tip = gui.loco_tooltip(row)
+        self.assertIn("&lt;model&gt;", tip)
+        self.assertIn("manual &amp; co", tip)
+        self.assertIn("B1 &lt;x&gt;", tip)
         ref = lx.Ref("occ:B1", lx.LOGIC, "a.toml", 3, 'x = "<b>"', "note & more")
         self.assertIn("&lt;b&gt;", gui.ref_markup(ref))
         self.assertEqual(gui.ref_go_label(ref), "Open file")
