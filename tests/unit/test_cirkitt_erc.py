@@ -77,6 +77,19 @@ class PartsLibraryTests(unittest.TestCase):
             with self.assertRaises(cm.ModelError, msg=str(bad)):
                 cm.parse_part({"id": "x", "title": "x", **bad}, "x")
 
+    def test_wrong_shapes_are_model_errors(self) -> None:
+        """A malformed file is a ModelError (shown as such), never an AttributeError (review of PR 66)."""
+        with self.assertRaises(cm.ModelError):
+            cm.parse_part({"id": "x", "title": "x", "pins": ["GND"]}, "x")
+        with self.assertRaises(cm.ModelError):
+            cm.parse_part({"id": "x", "title": "x", "pins": {"name": "A", "type": "input"}}, "x")
+        with self.assertRaises(cm.ModelError):
+            cm.parse_part({"id": "x", "title": "x", "pins": [{"name": "A", "type": "input"}], "bridges": "A"}, "x")
+        for data in ({"schema_version": 1, "wires": {"id": "W1"}}, {"schema_version": 1, "place": ["csb1"]},
+                     {"schema_version": 1, "wires": [{"id": "W1", "from": "a:b", "to": "c:d"}, "W2"]}):
+            with self.assertRaises(cm.ModelError, msg=str(data)):
+                cm.parse_wiring(system(), PARTS, [("bad.toml", data)])
+
     def test_part_id_must_match_its_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pathlib.Path(tmp, "good.toml").write_text('id = "other"\ntitle = "t"\n[[pins]]\nname = "A"\ntype = "input"\n')
