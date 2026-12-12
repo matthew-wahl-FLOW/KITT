@@ -121,11 +121,13 @@ Open, for the owner:
 
 ## 4. Registry
 
-One source of truth, no new file. Agreed with Cirkitt Designer on 2026-12-12; Hardware Architecture & Pin Map
-still to confirm the inventory side:
+One source of truth, no new file. Agreed with Cirkitt Designer and Hardware Architecture & Pin Map on
+2026-12-12:
 
 - `hardware/wiring/inventory.toml`: a `tag` on every `[[items]]` entry (`tags = [...]` for a counted
-  group, one per unit), plus the trains, which join the inventory as `kind = "train"`.
+  group, one per unit). An item has one or the other, never both. Items with pins or a Cirkitt place
+  are one unit, so they use `tag`. The trains join the inventory as `kind = "train"` (`board = "none"`,
+  no pins). A part built into a machine names it by tag: `parent = "COLD-01"`.
 - Cirkitt (`kitt-system.toml` and its includes) does not repeat equipment tags: a `[[place]]` takes
   its tag from the inventory item that names it, as it already does for `stage`. Places with no
   inventory item (resistors, connectors) keep their Cirkitt `ref` (R3, J2) as their label.
@@ -134,7 +136,9 @@ still to confirm the inventory side:
   Cirkitt checks the cable side (a cable tag repeats only across wires joining the same two places) and
   prints the cable tag on Build's labels and wire list, with the wire id kept small. Two inventory items
   naming the same place is an error (the place would get two tags).
-- Retired tags stay in the file (`retired`, `retired_reason`).
+- Retired tags stay in the file (`retired`, `retired_reason`). `kitt_inventory` drops retired items in
+  one place (`Inventory.active()`), so they hold no pins and leave the capacity, stage, procurement and
+  shopping counts. Only the tag check still sees them.
 - For filtering (KITT LINK's System view), each item also gets `system` and `area`, so nothing has
   to parse a tag to group it. *(proposed)*
   - `system`: `track-control`, `delivery`, `sensors`, `lights`, `power`, `controllers` (one each).
@@ -151,7 +155,8 @@ Checks, run with the tests:
 - every tag matches its class's pattern (section 2) or the light pattern (section 3);
 - no tag appears twice, retired ones included;
 - every inventory item with a count has its tags; an item with `qty = "?"` is listed as not tagged yet;
-- a child tag's parent tag exists.
+- an item has `tag` or `tags`, not both;
+- a `parent` tag exists and is not retired.
 
 ## 5. Labels
 
