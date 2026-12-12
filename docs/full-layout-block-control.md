@@ -260,7 +260,9 @@ Worked example at 12 V: fans 0.36 A, plus about 0.3 A of 5 V load through a buck
 
 - **One 12 V accessory bus**, separate from DCC. It feeds every hut and is never connected to a
   rail.
-- In each hut, a **12 → 5 V buck** for the Mega and sensors, and a **separate 12 → 5 V buck for the
+- In each hut, a **12 → 5 V buck** for the Mega and sensors (fed to the Mega's 5 V pin, so it bypasses
+  the on-board regulator; if the Mega is fed on VIN or the jack instead, 9 V suits its LD1117
+  regulator better than 12 V, per Component Datasheets' `docs/hardware-reference.md`, PR 123), and a **separate 12 → 5 V buck for the
   PCA9685 boards' servos and lights** (owner: "LED driver boards and servos on their own 5 V supply").
   Fans run on 12 V through the MOSFET.
 - Feed the bus from the middle of the layout, half going each way, or split it into sections with
