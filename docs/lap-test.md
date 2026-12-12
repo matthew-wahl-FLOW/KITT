@@ -115,6 +115,22 @@ Only these exact commands can be sent (`SupervisedSerialTransport`), and the dis
 that transport. Each run is appended to `services/data/supervised_laps.log` (gitignored): time,
 layout, names, result, and whether the CSB1 restarted when the port opened.
 
+### Track-power lamp (`--lamp`, work in progress)
+
+`--lamp` lights the track-power LEDs on the Arduino Mega during the lap: green when the CSB1 reports
+main-track power on, red when it reports it off, red flashing when unknown. Nothing is ever shown as
+on unless the CSB1 said so. The Mega must run `firmware/arduino/mega_io/mega_io.ino`. Its port is
+`--lamp-port` (default `/dev/ttyACM0`).
+
+It is **off by default**:
+- The lamp holds the Mega's serial port for the whole lap, so the sensor feed (`mega_feed`) can't
+  read the Mega meanwhile.
+- Opening the port resets the Mega.
+
+If the lamp can't open its port, the lap prints a note and runs without it. Code:
+`services/pi_services/power_lamp.py`. Saved from the Track Power & Occupancy LED Indicators session
+before `~/KITT` was updated (2026-12-11). Not yet reviewed or tried on the Mega.
+
 ## Serial port and track power
 
 **Why opening the port can restart the CSB1.** When a program opens a USB serial port, Linux raises
