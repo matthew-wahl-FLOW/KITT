@@ -318,12 +318,14 @@ def read_lap_settings(sketch: pathlib.Path = dm.DEFAULT_SKETCH) -> Tuple[Optiona
     return found[0], found[1]
 
 
-def describe_lap(sketch: pathlib.Path = dm.DEFAULT_SKETCH) -> str:
+def describe_lap(sketch: pathlib.Path = dm.DEFAULT_SKETCH, loco: int = sl.LAP_LOCO) -> str:
     lap_ms, speed = read_lap_settings(sketch)
     lap = f"{lap_ms / 1000:g} s" if lap_ms is not None else "LAP_TIME_MS"
     spd = str(speed) if speed is not None else "LAP_SPEED"
+    how = ("EX-RAIL SEQUENCE 201 via ROUTE 101, loco 6313" if loco == sl.LAP_LOCO else
+           f"EX-RAIL SEQUENCE 201 started for loco {loco} after the Pi reserves block 1; turnouts are not set")
     return (f"lights and bell on, horn x3, forward at speed {spd} for {lap}, stop, horn x3, bell and lights off "
-            "(EX-RAIL SEQUENCE 201 via ROUTE 101, loco 6313)")
+            f"({how})")
 
 
 def build_dispatcher(map_path, *, live: bool, target: str = DEFAULT_TARGET,
@@ -625,6 +627,10 @@ def cmd_supervised(args) -> int:
     """One live lap with a person at the terminal confirming each step (supervised_lap.py)."""
     if not sys.stdin.isatty():
         raise ScheduleError("supervised needs a terminal: a person must answer each step")
+    try:   # only a roster loco; refused before anything is opened
+        plan = sl.plan_for(args.loco, sl.roster_locos())
+    except sl.Aborted as exc:
+        raise ScheduleError(f"{exc}. Nothing was opened or sent")
     dmap = dm.load_map(args.map, dm.load_sketch_manifest())
     sl.check_lap_target(dmap)
     lap_ms, _ = read_lap_settings()
@@ -634,21 +640,24 @@ def cmd_supervised(args) -> int:
     baud = args.baud or dmap.site.csb1_baud
     layout_note = " (use --layout full for the full-size layout)" if args.layout == "test" else ""
     print("SUPERVISED LIVE LAP: this drives the real train.")
-    lap = describe_lap()
+    lap = describe_lap(loco=plan.loco)
     print(sl.bullets("Route Overview:", (f"{lap[:1].upper()}{lap[1:]}.", f"Expected run: about {sl.expected_run_s(lap_ms):.0f} s.",
                                   f"CSB1 port: {port} at {baud} baud.", f"Layout: {args.layout}{layout_note}.")))
     print(sl.bullets("Safety:", ("A person must watch the whole run.",
                                  "Press Ctrl-C at any time: track power goes off and the lap is killed.")))
     layout, names, mute = args.layout, [], None
-    saved, problem = km.read_state(args.mute_state)
-    if problem:
-        print(f"Note: the saved MUTE setting could not be read ({problem}); the Mute answer starts at N.")
-    control = km.ControlListener()
-    try:
-        control.open()      # from now on KITT LINK's MUTE button reaches this lap
-    except (km.ControlError, OSError) as exc:
-        print(f"Note: KITT LINK's MUTE button cannot reach this lap ({exc}). The Mute answer below still works.")
-        control = None
+    mute_default, control = False, None
+    if plan.mute_function is not None:     # a loco with no checked mute function: no question, no MUTE button
+        saved, problem = km.read_state(args.mute_state)
+        mute_default = saved.muted
+        if problem:
+            print(f"Note: the saved MUTE setting could not be read ({problem}); the Mute answer starts at N.")
+        control = km.ControlListener()
+        try:
+            control.open()      # from now on KITT LINK's MUTE button reaches this lap
+        except (km.ControlError, OSError) as exc:
+            print(f"Note: KITT LINK's MUTE button cannot reach this lap ({exc}). The Mute answer below still works.")
+            control = None
 
     def answered(answer: bool) -> None:
         """The typed Mute answer replaces any MUTE button press made before it, and is saved for the button.
@@ -662,14 +671,16 @@ def cmd_supervised(args) -> int:
     try:
         try:
             layout, names, mute = sl.preflight(ask_with_default, print, layout=args.layout, name=args.name,
-                                               checked=args.checked, mute_default=saved.muted, on_mute=answered)
+                                               checked=args.checked, mute_default=mute_default, on_mute=answered,
+                                               plan=plan)
         except (sl.Aborted, KeyboardInterrupt, EOFError) as exc:
             print(f"\nCancelled before the port was opened: {exc or 'Ctrl-C'}. Nothing was sent.")
             return 1
         transport = dcc.SupervisedSerialTransport(port, baud, dmap.site.command_timeout_s,
-                                                  allowed_commands=sl.SUPERVISED_COMMANDS, arm_live=True,
+                                                  allowed_commands=plan.commands, arm_live=True,
                                                   tap=lt.LinkTap("csb1", program="lap_scheduler supervised"))
-        runner = sl.SupervisedLap(transport, lap_ms, ask=ask_with_default, say=print, mute=mute, control=control)
+        runner = sl.SupervisedLap(transport, lap_ms, ask=ask_with_default, say=print, mute=mute, control=control,
+                                  plan=plan)
         result, code = "error", 2
         try:
             result = runner.run()
@@ -694,7 +705,7 @@ def cmd_supervised(args) -> int:
             else:
                 print("The port was not opened; nothing was sent.")
             sl.append_log(args.log, layout, names, result, runner.restarted_on_open if runner.opened else None,
-                          checklist="flag" if args.checked else "typed", mute=runner.mute)
+                          checklist="flag" if args.checked else "typed", mute=runner.mute, loco=plan.loco)
         return code
 
     finally:
@@ -761,6 +772,10 @@ def main(argv: Optional[list] = None) -> int:
                        help="append a record of each run here (default: %(default)s)")
     p_sup.add_argument("--mute-state", type=pathlib.Path, default=km.STATE_FILE,
                        help="the remembered MUTE setting, shared with KITT LINK's MUTE button (default: %(default)s)")
+    p_sup.add_argument("--loco", type=int, default=sl.LAP_LOCO,
+                       help="the loco to run, from kitt/locos/roster.toml (default: %(default)s). 6313 starts ROUTE "
+                            "101; any other loco: the Pi reserves block 1 and starts SEQUENCE 201 for it, and does "
+                            "not set the turnouts (check turnouts 1 and 2 by eye)")
 
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
