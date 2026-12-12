@@ -20,9 +20,10 @@
 # for tested and confirmed. Never mark a device confirmed without evidence. Anything not sure is
 # `planned` with a "?" note.
 #
-# board: mega, csb1, maestro, pi, none (not on a board), or "?" (not decided). pins: the pins it uses, by the Arduino name
-# (D24, A8). role: digital-in, digital-out, pwm, analog-in, serial-rx, serial-tx, i2c-sda, i2c-scl,
-# spi-miso, spi-mosi, spi-sck, spi-ss, interrupt, servo (a Maestro channel), vpin (a CSB1 VPIN).
+# board: mega, csb1, pi, none (not on a board), or "?" (not decided); "maestro" is legacy only (owner
+# 2026-12-12: the Maestro is a spare, nothing is designed around it). pins: the pins it uses, by the Arduino
+# name (D24, A8). role: digital-in, digital-out, pwm, analog-in, serial-rx, serial-tx, i2c-sda, i2c-scl,
+# spi-miso, spi-mosi, spi-sck, spi-ss, interrupt, vpin (a CSB1 VPIN); servo (legacy Maestro channel).
 # item_pin: the device's own pin (a hardware/parts pin name, e.g. the BD20's LOGIC), so a wire can be
 # matched to its assignment.
 # assigned: "firmware" (a flashed or committed sketch claims it; `firmware` names the constant) or
