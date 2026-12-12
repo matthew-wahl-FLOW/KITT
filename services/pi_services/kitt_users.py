@@ -15,6 +15,15 @@ Files (all in services/data, on the Pi only; none of them is in git):
   ``leaderboard_weekly.json``, written by the web app's POST /leaderboard/record with the real
   number of beers.
 
+Categories (the owner, 2026-12-12): every saved user may have a ``category``: ``member`` (our
+organisation), ``guest`` or ``special_guest`` (a client). It is an added field on each user in
+kitt_users.json; a user without it (any user saved by an older KITT LINK, a name added while ordering
+or from the terminal) is "not set" until an admin picks one. Only an admin sets it, on the Users &
+totals tab, behind Edit; it is logged. A member may have an organisation ``email`` (also an added
+field, on the Pi only); a user who stops being a member loses it. A special guest's beer orders are
+served before everyone else's (beer_orders.py). Names on orders that are not saved users (web app
+orders) count as "not set". Older KITT LINK versions ignore both fields and keep them when they save.
+
 Names: spaces are trimmed and collapsed, and two names that differ only in capitals are the same name.
 A rename keeps the old name (with the time it stopped being used), so orders recorded under the old
 name still count for the same person. A deleted user is hidden from the name box and the leaderboards;
@@ -36,6 +45,7 @@ Command line (to add users from a terminal on the Pi)::
     python3 -m services.pi_services.kitt_users add "Name"
     python3 -m services.pi_services.kitt_users list
     python3 -m services.pi_services.kitt_users suggest text
+    python3 -m services.pi_services.kitt_users category "Name" member|guest|special_guest
 """
 
 from __future__ import annotations
@@ -47,6 +57,7 @@ import getpass
 import json
 import os
 import pathlib
+import re
 import sqlite3
 import sys
 from dataclasses import dataclass, field
@@ -68,6 +79,14 @@ MAX_NAME = 60
 MAX_REASON = 200
 MAX_ADJUST = 1000
 SUGGESTIONS = 8
+MAX_EMAIL = 254
+
+# People categories (the owner, 2026-12-12). NOT_SET is a user with no category yet.
+MEMBER, GUEST, SPECIAL_GUEST, NOT_SET = "member", "guest", "special_guest", ""
+CATEGORIES = (MEMBER, GUEST, SPECIAL_GUEST)
+CATEGORY_LABELS = {MEMBER: "Our organisation", GUEST: "Guest", SPECIAL_GUEST: "Special guest (client)",
+                   NOT_SET: "Not set"}
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s.]+")
 
 
 class UserError(ValueError):
@@ -259,6 +278,39 @@ def read_leaderboard(path: pathlib.Path) -> Tuple[List[Tuple[str, int]], str]:
     return sorted(rows, key=lambda r: (-r[1], r[0].lower())), ""
 
 
+def category_of(user: Optional[dict]) -> str:
+    """A saved user's category; NOT_SET when the user has none (or an unknown value, or no user)."""
+    value = user.get("category") if isinstance(user, dict) else None
+    return value if value in CATEGORIES else NOT_SET
+
+
+def category_label(category: str) -> str:
+    return CATEGORY_LABELS.get(category, CATEGORY_LABELS[NOT_SET])
+
+
+def check_category(category: object) -> str:
+    """A category to save: one of CATEGORIES (or its label, any capitals). Raises UserError."""
+    text = _tidy(category).casefold().replace(" ", "_").replace("-", "_")
+    for c in CATEGORIES:
+        if text in (c, key(CATEGORY_LABELS[c]).replace(" ", "_")):
+            return c
+    if text in ("client", "special_guest_(client)"):
+        return SPECIAL_GUEST
+    if text in ("organisation", "organization", "our_organisation", "our_organization"):
+        return MEMBER
+    raise UserError("The category must be our organisation (member), guest or special guest (client).")
+
+
+def check_email(text: object) -> str:
+    """An organisation email to save ("" clears it). Raises UserError."""
+    email = _tidy(text)
+    if not email:
+        return ""
+    if len(email) > MAX_EMAIL or " " in email or not _EMAIL.fullmatch(email):
+        raise UserError("That is not an email address (for example pat@example.org).")
+    return email
+
+
 # --------------------------------------------------------------------------------------------
 # Orders (read only)
 
@@ -323,6 +375,8 @@ class UserTotal:
     web_orders: int = 0       # orders that do not say how many beers (web app orders)
     registered: bool = True   # False: a name on orders (for example from the web app) not in the registry
     user_id: str = ""
+    category: str = NOT_SET   # member, guest, special_guest, or NOT_SET (an unsaved name is NOT_SET too)
+    email: str = ""           # a member's organisation email, if an admin saved one
 
 
 @dataclass
@@ -344,11 +398,23 @@ class Totals:
     def has_data(self) -> bool:
         return bool(self.orders or self.adjustments or self.web_orders or self.web_all_time or self.web_week)
 
-    def leaderboard(self, which: str = "all_time") -> List[Tuple[str, int]]:
+    def leaderboard(self, which: str = "all_time", category: Optional[str] = None) -> List[Tuple[str, int]]:
         """(name, beers) highest first, for "all_time" or "week". Every saved user is listed, 0 too (the
-        owner's live record); a name that is not saved (a web app order) only with beers."""
-        rows = [(r.name, getattr(r, which)) for r in self.rows if r.registered or getattr(r, which) > 0]
+        owner's live record); a name that is not saved (a web app order) only with beers. ``category``:
+        only the people in it (None: everyone)."""
+        rows = [(r.name, getattr(r, which)) for r in self.rows
+                if (r.registered or getattr(r, which) > 0) and (category is None or r.category == category)]
         return sorted(rows, key=lambda r: (-r[1], r[0].casefold()))
+
+    def by_category(self) -> List[Tuple[str, int, int, int]]:
+        """(category, people, beers this week, beers all time) for each category and NOT_SET, in that
+        order, over the listed rows (deleted users are not listed; their beers are in deleted_all_time)."""
+        out = []
+        for c in CATEGORIES + (NOT_SET,):
+            rows = [r for r in self.rows if r.category == c]
+            out.append((c, sum(1 for r in rows if r.registered), sum(r.week for r in rows),
+                        sum(r.all_time for r in rows)))
+        return out
 
     def row(self, name: str) -> Optional[UserTotal]:
         for r in self.rows:
@@ -516,13 +582,15 @@ class Users:
 
     # -- changes
 
-    def add(self, name: str, by: str = SOURCE, audited: bool = False) -> str:
+    def add(self, name: str, by: str = SOURCE, audited: bool = False, category: str = NOT_SET) -> str:
         """Save a new name, with the capitals as typed (spaces trimmed and collapsed), and return it. A name
         already saved in any capitals is refused, giving its saved spelling. A name that was deleted comes
-        back (with its orders); that is written to the audit log. ``audited``: log a new name too (an admin
-        adding it on the Users & totals tab)."""
+        back (with its orders and its old category); that is written to the audit log. ``audited``: log a
+        new name too (an admin adding it on the Users & totals tab). ``category``: the admin's choice for
+        a new name; NOT_SET (the default: a name added while ordering or from the terminal) saves none."""
         name = normalize_name(name)
         by = self._need_by(by)
+        category = check_category(category) if category else NOT_SET
         data = self.load()
         for u in data["users"]:
             if key(u["name"]) != key(name):
@@ -533,11 +601,15 @@ class Users:
             self._save_audited(data, "undelete", by, {"name": u["name"], "status": "deleted"},
                                {"name": u["name"], "status": "active"})
             return u["name"]
-        data["users"].append({"id": f"u{data['next_id']}", "name": name, "added": iso(self._clock()),
-                              "added_by": by, "former_names": [], "deleted": None})
+        user = {"id": f"u{data['next_id']}", "name": name, "added": iso(self._clock()),
+                "added_by": by, "former_names": [], "deleted": None}
+        if category:
+            user["category"] = category
+        data["users"].append(user)
         data["next_id"] += 1
         if audited:
-            self._save_audited(data, "add_user", by, None, {"name": name})
+            self._save_audited(data, "add_user", by, None,
+                               {"name": name, **({"category": category} if category else {})})
         else:
             self._save(data)
         return name
@@ -572,6 +644,56 @@ class Users:
             before.update(all_time=row.all_time, week=row.week)
         user["deleted"] = {"ts": iso(self._clock()), "by": by}
         self._save_audited(data, "delete", by, before, {"name": user["name"], "status": "deleted", "orders": "kept"})
+
+    def category(self, name: str) -> str:
+        """The category of a saved (not deleted) name; NOT_SET for an unknown name."""
+        wanted = key(name)
+        return category_of(next((u for u in self._active(self.load()) if key(u["name"]) == wanted), None))
+
+    def email(self, name: str) -> str:
+        """A member's organisation email ("" if none, or not a member)."""
+        wanted = key(name)
+        user = next((u for u in self._active(self.load()) if key(u["name"]) == wanted), None)
+        return _tidy(user.get("email")) if category_of(user) == MEMBER else ""
+
+    def set_category(self, name: str, category: str, by: str) -> str:
+        """Admin: set a saved user's category; returns it. A user who stops being a member loses their
+        organisation email (the audit line keeps what it was)."""
+        by = self._need_by(by)
+        category = check_category(category)
+        data = self.load()
+        user = self._saved_user(data, name)
+        old = category_of(user)
+        if category == old:
+            raise UserError(f"{user['name']} is already {category_label(category).lower()}.")
+        before = {"name": user["name"], "category": old or "not set"}
+        after = {"name": user["name"], "category": category}
+        user["category"] = category
+        if category != MEMBER and user.get("email"):
+            before["email"] = user.pop("email")
+            after["email"] = "removed (not a member)"
+        self._save_audited(data, "set_category", by, before, after)
+        return category
+
+    def set_email(self, name: str, email: str, by: str) -> str:
+        """Admin: save (or, with "", remove) a member's organisation email; returns it. Only members."""
+        by = self._need_by(by)
+        email = check_email(email)
+        data = self.load()
+        user = self._saved_user(data, name)
+        if category_of(user) != MEMBER:
+            raise UserError(f"Only a member of our organisation has an organisation email; {user['name']} is "
+                            f"{category_label(category_of(user)).lower()}.")
+        old = _tidy(user.get("email"))
+        if email == old:
+            raise UserError("That email is already saved." if email else f"{user['name']} has no email saved.")
+        if email:
+            user["email"] = email
+        else:
+            user.pop("email", None)
+        self._save_audited(data, "set_email", by, {"name": user["name"], "email": old or "none"},
+                           {"name": user["name"], "email": email or "none"})
+        return email
 
     def place_order(self, name: str, beers: int, by: str = SOURCE):
         """Record an order for a saved name through the order service; returns the OrderRecord.
@@ -631,7 +753,8 @@ class Users:
         rows: Dict[str, UserTotal] = {}
         deleted = set()
         for u in users:
-            rows[u["id"]] = UserTotal(u["name"], user_id=u["id"])
+            rows[u["id"]] = UserTotal(u["name"], user_id=u["id"], category=category_of(u),
+                                      email=_tidy(u.get("email")) if category_of(u) == MEMBER else "")
             if u.get("deleted"):
                 deleted.add(u["id"])
 
@@ -724,6 +847,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("list", help="list saved names")
     suggest = sub.add_parser("suggest", help="saved names that match or look like the text")
     suggest.add_argument("text")
+    cat = sub.add_parser("category", help="set a saved user's category (logged to admin_audit.jsonl)")
+    cat.add_argument("name")
+    cat.add_argument("category", help="member (our organisation), guest or special_guest (client)")
     return parser
 
 
@@ -738,8 +864,12 @@ def main(argv: Optional[list] = None, out=None, err=None) -> int:
         elif args.command == "list":
             names = users.names()
             for name in names:
-                print(name, file=out)
+                print(f"{name}  ({category_label(users.category(name)).lower()})", file=out)
             print(f"{len(names)} saved name(s).", file=out)
+        elif args.command == "category":
+            saved = users.find(args.name) or args.name
+            category = users.set_category(saved, args.category, by=f"terminal ({getpass.getuser()})")
+            print(f"{saved}: {category_label(category).lower()}", file=out)
         else:
             matches = users.suggest(args.text)
             for name in matches:

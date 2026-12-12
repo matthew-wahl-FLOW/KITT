@@ -283,6 +283,107 @@ class AuditFailureTests(Base):
         self.assertEqual(self.users.totals(THU).row("Jordan").all_time, 0)
 
 
+class CategoryTests(Base):
+    """People categories (the owner, 2026-12-12): member, guest, special guest (client); not set by default."""
+
+    def test_existing_users_are_not_set_and_the_file_stays_readable(self) -> None:
+        self.users.add("Pat Example")              # writes the file the way an older KITT LINK does
+        raw = json.loads((self.data / ku.USERS_FILE).read_text())
+        self.assertTrue(all("category" not in u for u in raw["users"]))
+        self.assertEqual(self.users.category("Pat Example"), ku.NOT_SET)
+        self.assertEqual(self.users.totals().row("Pat Example").category, ku.NOT_SET)
+
+    def test_set_category_is_audited_and_only_adds_a_field(self) -> None:
+        self.users.add("Pat Example")
+        before = json.loads((self.data / ku.USERS_FILE).read_text())
+        self.assertEqual(self.users.set_category("pat example", "special guest (client)", by="admin"),
+                         ku.SPECIAL_GUEST)
+        after = json.loads((self.data / ku.USERS_FILE).read_text())
+        self.assertEqual(after["version"], before["version"])
+        for old, new in zip(before["users"], after["users"]):
+            self.assertEqual({k: v for k, v in new.items() if k != "category"}, old)
+        self.assertEqual(self.users.category("Pat Example"), ku.SPECIAL_GUEST)
+        rec = self.audit_lines()[-1]
+        self.assertEqual((rec["action"], rec["before"]["category"], rec["after"]["category"]),
+                         ("set_category", "not set", ku.SPECIAL_GUEST))
+        with self.assertRaises(ku.UserError):
+            self.users.set_category("Pat Example", ku.SPECIAL_GUEST, by="admin")     # already
+        with self.assertRaises(ku.UserError):
+            self.users.set_category("Pat Example", "boss", by="admin")
+        with self.assertRaises(ku.UserError):
+            self.users.set_category("Nobody Here", ku.GUEST, by="admin")
+        with self.assertRaises(ku.UserError):
+            self.users.set_category("Pat Example", ku.GUEST, by=" ")
+
+    def test_an_unreadable_category_is_not_set(self) -> None:
+        self.assertEqual(ku.category_of({"category": "vip"}), ku.NOT_SET)
+        self.assertEqual(ku.category_of(None), ku.NOT_SET)
+        self.assertEqual(ku.check_category("Client"), ku.SPECIAL_GUEST)
+        self.assertEqual(ku.check_category("Our organisation"), ku.MEMBER)
+        self.assertEqual(ku.check_category("GUEST"), ku.GUEST)
+
+    def test_add_with_a_category(self) -> None:
+        self.users.add("Pat Example", by="admin", audited=True, category=ku.GUEST)
+        self.assertEqual(self.users.category("Pat Example"), ku.GUEST)
+        self.assertEqual(self.audit_lines()[-1]["after"], {"name": "Pat Example", "category": ku.GUEST})
+        self.users.add("Sam Sample")                # ordering or the terminal: not set
+        self.assertEqual(self.users.category("Sam Sample"), ku.NOT_SET)
+
+    def test_a_category_survives_rename_and_undelete(self) -> None:
+        self.users.add("Pat Example", by="admin", category=ku.MEMBER)
+        self.users.rename("Pat Example", "Pat Sample", by="admin")
+        self.assertEqual(self.users.category("Pat Sample"), ku.MEMBER)
+        self.users.delete("Pat Sample", by="admin")
+        self.users.add("pat sample", by="admin")
+        self.assertEqual(self.users.category("Pat Sample"), ku.MEMBER)
+
+    def test_organisation_email_is_for_members_only(self) -> None:
+        self.users.add("Pat Example", by="admin", category=ku.GUEST)
+        with self.assertRaises(ku.UserError):
+            self.users.set_email("Pat Example", "pat@example.org", by="admin")
+        self.users.set_category("Pat Example", ku.MEMBER, by="admin")
+        for bad in ("pat", "pat@example", "pat @example.org", "a@b@example.org"):
+            with self.assertRaises(ku.UserError):
+                self.users.set_email("Pat Example", bad, by="admin")
+        self.assertEqual(self.users.set_email("Pat Example", " pat@example.org ", by="admin"), "pat@example.org")
+        self.assertEqual(self.users.email("Pat Example"), "pat@example.org")
+        self.assertEqual(self.users.totals().row("Pat Example").email, "pat@example.org")
+        self.assertEqual(self.audit_lines()[-1]["action"], "set_email")
+        # no longer a member: the email goes, and the audit line keeps what it was
+        self.users.set_category("Pat Example", ku.SPECIAL_GUEST, by="admin")
+        self.assertEqual(self.users.email("Pat Example"), "")
+        raw = json.loads((self.data / ku.USERS_FILE).read_text())
+        self.assertNotIn("email", next(u for u in raw["users"] if u["name"] == "Pat Example"))
+        self.assertEqual(self.audit_lines()[-1]["before"]["email"], "pat@example.org")
+
+    def test_removing_an_email(self) -> None:
+        self.users.add("Pat Example", by="admin", category=ku.MEMBER)
+        with self.assertRaises(ku.UserError):
+            self.users.set_email("Pat Example", "", by="admin")          # nothing to remove
+        self.users.set_email("Pat Example", "pat@example.org", by="admin")
+        self.assertEqual(self.users.set_email("Pat Example", "", by="admin"), "")
+        self.assertEqual(self.users.email("Pat Example"), "")
+
+    def test_leaderboards_and_totals_by_category(self) -> None:
+        self.users.add("Pat Example", by="admin", category=ku.SPECIAL_GUEST)
+        self.users.add("Sam Sample", by="admin", category=ku.MEMBER)
+        self.order_at("Pat Example", THU, beers=3)
+        self.order_at("Sam Sample", THU, beers=1)
+        self.order_at("Web Only", THU, beers=2)          # a name on orders that is not saved: not set
+        totals = self.users.totals()
+        self.assertEqual(totals.leaderboard("all_time", ku.SPECIAL_GUEST), [("Pat Example", 3)])
+        self.assertEqual(totals.leaderboard("week", ku.MEMBER), [("Sam Sample", 1)])
+        not_set = dict(totals.leaderboard("all_time", ku.NOT_SET))
+        self.assertEqual(not_set["Web Only"], 2)
+        self.assertNotIn("Pat Example", not_set)
+        by = {c: (people, week, all_time) for c, people, week, all_time in totals.by_category()}
+        self.assertEqual(by[ku.SPECIAL_GUEST], (1, 3, 3))
+        self.assertEqual(by[ku.MEMBER], (1, 1, 1))
+        self.assertEqual(by[ku.GUEST], (0, 0, 0))
+        self.assertEqual(by[ku.NOT_SET][2], 2)          # seeded users (0 beers) and the web-only name
+        self.assertEqual(sum(v[2] for v in by.values()), totals.all_time)
+
+
 class CliTests(Base):
     def test_add_list_suggest(self) -> None:
         def run(*argv):
@@ -297,6 +398,11 @@ class CliTests(Base):
         self.assertIn("Kim Lee", text)
         code, text = run("suggest", "ki")
         self.assertEqual(text.strip(), "Kim Lee")
+        code, text = run("category", "kim lee", "special_guest")
+        self.assertEqual((code, text.strip()), (0, "Kim Lee: special guest (client)"))
+        self.assertIn("Kim Lee  (special guest (client))", run("list")[1])
+        self.assertEqual(run("category", "Kim Lee", "boss")[0], 1)
+        self.assertEqual(self.audit_lines()[-1]["action"], "set_category")
 
 
 if __name__ == "__main__":

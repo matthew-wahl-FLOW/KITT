@@ -8,8 +8,8 @@ Records:
   database through the same service; nothing here changes how it works.
 - ``beer_queue.json`` (services/data, on the Pi only, not in git) holds KITT's queue and delivery
   state, keyed by order id: beers ordered, delivered and outstanding, the queue state, the train,
-  the place in the queue (first come, first served), the fridge state and the answer to the
-  big-order question. It is written whole or not at all (temporary file, fsync, rename).
+  the place in the queue (first come, first served), who the order is for and their category, the
+  fridge state and the answer to the big-order question. It is written whole or not at all (temporary file, fsync, rename).
 - ``beer_queue_log.jsonl`` (services/data) gets one line for every state change and every answer:
   when, who, which order, the state before and after. If that line cannot be written, the change
   is undone and the caller is told nothing was changed.
@@ -38,6 +38,14 @@ Fridge rules (the owner's, 2026-12-11):
   has, serve the orders behind it in full (as many as the stock allows, in order), then resume
   the big order. Delivery never waits for the answer: until someone answers, orders are served
   first come, first served. The question goes away once it no longer applies.
+
+Special guests (the owner, 2026-12-12): an order for a special guest (a client; the category in
+kitt_users.json) is served before every other open order, automatically. It never stops the order a
+beer train is already working on (a started order, like a started dispense, finishes first). Special
+guests' orders among themselves are first come, first served. The category is stored on the queued
+order when it is placed (``category``); an order without it (placed by an older KITT LINK) is a normal
+order. An older KITT LINK ignores the field, and drops it if it rewrites the queue, which only puts
+those orders back to first come, first served.
 
 Beer trains: the locos with train type beer on the roster (6313 and 3176). An order is served by
 one that is not being driven by a person; if both are, the order waits.
@@ -103,6 +111,22 @@ class QueueError(ku.UserError):
     """A queue request that cannot be done; the message is plain English for the screen."""
 
 
+def for_label(category: str) -> str:
+    """The category as said after a name on the queue: "special guest, client", "our organisation";
+    "" when not set."""
+    return {ku.MEMBER: "our organisation", ku.GUEST: "guest", ku.SPECIAL_GUEST: "special guest, client"}.get(
+        category, "")
+
+
+def for_whom(name: str, category: str) -> str:
+    """Who a delivery is for: "Pat Example (special guest, client)", or the name alone when not set."""
+    label = for_label(category)
+    return f"{name} ({label})" if label else name
+
+
+SPECIAL_NOTE = "SPECIAL GUEST (client): served before other orders"
+
+
 def _plural(n: int, word: str = "beer") -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
@@ -146,6 +170,17 @@ class QueuedOrder:
     note: str = ""                    # the latest thing to know (waiting for a train, parking siding, ...)
     attention: str = ""               # someone must look (released mid-order)
     finished: str = ""                # when it was delivered or cancelled
+    category: str = ""                # the person's category when it was placed (kitt_users); "" not set
+
+    @property
+    def special(self) -> bool:
+        """A special guest's order: served before every other open order."""
+        return self.category == ku.SPECIAL_GUEST
+
+    @property
+    def for_whom(self) -> str:
+        """Who the delivery is for, with their category when set."""
+        return for_whom(self.name, self.category)
 
     @property
     def outstanding(self) -> int:
@@ -237,6 +272,11 @@ class Row:
     can_cancel: bool
     can_requeue: bool
     attention: bool
+    category: str = ""        # kitt_users category of the person the order is for ("" not set)
+
+    @property
+    def for_whom(self) -> str:
+        return for_whom(self.name, self.category)
 
 
 @dataclass(frozen=True)
@@ -311,14 +351,17 @@ def big_order_prompt(state: QueueState) -> Optional[BigOrderPrompt]:
 
 
 def service_order(state: QueueState) -> List[QueuedOrder]:
-    """Open orders in the order they will be served: the one on a train, then (while a big-order plan
-    runs) the orders served first, then first come, first served; released orders last."""
+    """Open orders in the order they will be served: the one on a train, then special guests' orders
+    (first come, first served among them), then (while a big-order plan runs) the orders served first,
+    then first come, first served; released orders last."""
     opened = state.open_orders()
     first = [o for o in opened if o.state in WITH_TRAIN]
+    special = [o for o in opened if o.special and o not in first and o.state != RELEASED]
     serve_ids = list((state.plan or {}).get("serve_first") or []) if (state.plan or {}).get("paused") else []
-    planned = [state.orders[i] for i in serve_ids if i in state.orders and state.orders[i].state == QUEUED]
-    rest = [o for o in opened if o not in first and o not in planned and o.state != RELEASED]
-    return first + planned + rest + [o for o in opened if o.state == RELEASED]
+    planned = [state.orders[i] for i in serve_ids
+               if i in state.orders and state.orders[i].state == QUEUED and state.orders[i] not in special]
+    rest = [o for o in opened if o not in first and o not in special and o not in planned and o.state != RELEASED]
+    return first + special + planned + rest + [o for o in opened if o.state == RELEASED]
 
 
 def free_trains(beer_trains: Sequence[int], user_driven: Iterable[int], state: QueueState) -> List[int]:
@@ -356,12 +399,13 @@ def rows(state: QueueState, delivery_built: bool = False) -> List[Row]:
             waits = ("waits for a restock: the fridge cannot fill it after the orders ahead"
                      if ahead < state.fridge.stock else "waits for a restock: the orders ahead need the fridge's beer")
         ahead += o.outstanding if o.state != RELEASED else 0
-        notes = [n for n in (o.attention, o.note, waits, o.fridge_note,
+        notes = [n for n in (o.attention, SPECIAL_NOTE if o.special else "", o.note, waits, o.fridge_note,
                              (f"partial order: {o.partial_now} free when ordered, the rest after a restock"
                               if o.partial_now is not None else "")) if n]
         out.append(Row(str(position) if o.state != RELEASED else "—", o.id, o.name, o.ordered, o.delivered,
                        o.outstanding, state_text(o, delivery_built), str(o.train) if o.train is not None else "—",
-                       "; ".join(notes), o.state != CANCEL_PENDING, o.state == RELEASED, bool(o.attention)))
+                       "; ".join(notes), o.state != CANCEL_PENDING, o.state == RELEASED, bool(o.attention),
+                       o.category))
     return out
 
 
@@ -512,8 +556,11 @@ class BeerQueue:
 
     # -- placing ----------------------------------------------------------------------------
 
-    def add(self, order_id: int, name: str, qty: int, by: str, check: Optional[OrderCheck] = None) -> QueuedOrder:
-        """Put an order already recorded in orders.db at the back of the queue."""
+    def add(self, order_id: int, name: str, qty: int, by: str, check: Optional[OrderCheck] = None,
+            category: str = "") -> QueuedOrder:
+        """Put an order already recorded in orders.db at the back of the queue (a special guest's order:
+        behind the other special guests' orders, ahead of everyone else's). ``category``: the person's
+        kitt_users category."""
         if isinstance(qty, bool) or not isinstance(qty, int) or not 1 <= qty <= MAX_ORDER_QTY:
             raise QueueError(f"Beers must be a whole number from 1 to {MAX_ORDER_QTY}.")
         before = self.load()
@@ -523,10 +570,12 @@ class BeerQueue:
         check = check or check_order(state, qty)
         order = QueuedOrder(int(order_id), name, qty, state.next_seq, ku.iso(self._clock()), by,
                             fridge_note="fridge level unknown" if check.kind == CHECK_UNKNOWN else "",
-                            partial_now=check.free if check.kind == CHECK_PARTIAL else None)
+                            partial_now=check.free if check.kind == CHECK_PARTIAL else None,
+                            category=category if category in ku.CATEGORIES else "")
         state.next_seq += 1
         state.orders[order.id] = order
-        self._commit(before, state, [self._event(order, "queued", by, check=check.kind)])
+        self._commit(before, state, [self._event(order, "queued", by, check=check.kind,
+                                                 category=order.category or "not set")])
         return order
 
     def place(self, users: ku.Users, name: str, qty: int, by: str, new: bool = False,
@@ -560,7 +609,11 @@ class BeerQueue:
             return PlaceResult(False, added + f"The order was not recorded: {exc}", check)
         ident = int(record.order_id)
         try:
-            self.add(ident, saved, qty, by, check)
+            category = users.category(saved)
+        except ku.UserError:
+            category = ""
+        try:
+            self.add(ident, saved, qty, by, check, category)
         except (ku.UserError, OSError) as exc:
             try:
                 from services.orders.api import OrderService
@@ -570,7 +623,9 @@ class BeerQueue:
                 pass
             return PlaceResult(False, added + f"Order {ident} was recorded but could not be queued, so it was "
                                f"cancelled: {exc}", check, ident)
-        text = added + f"Ordered {_plural(qty)} for {saved} (order {ident})."
+        text = added + f"Ordered {_plural(qty)} for {for_whom(saved, category)} (order {ident})."
+        if category == ku.SPECIAL_GUEST:
+            text += " A special guest's order: it is served before other orders."
         if check.kind == CHECK_UNKNOWN:
             text += " Fridge level unknown: accepted with no stock limit."
         elif check.kind == CHECK_PARTIAL:

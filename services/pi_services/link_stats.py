@@ -20,6 +20,9 @@ Sources (read only):
   ``volume_ml`` and ``distance_m`` are optional; a missing volume counts BEER_ML per beer;
 - services/data/supervised_laps.log and the CSB1 sketch, for the test laps.
 
+The leaderboards can show one people category only (our organisation, guests, special guests (clients),
+or not set: kitt_users.py); the tiles always count everyone, and ``by_category`` adds up each category.
+
 Nothing is invented: a figure with no source says so. Python 3.11 compatible. Standard library only.
 """
 
@@ -62,6 +65,8 @@ class Stats:
     weekly: List[Tuple[str, int]] = field(default_factory=list)
     all_time: List[Tuple[str, int]] = field(default_factory=list)
     by_train: List[Tuple[str, int, float]] = field(default_factory=list)    # train, deliveries, metres
+    category: Optional[str] = None      # the leaderboards show only this category (None: everyone)
+    by_category: List[Tuple[str, int, int, int]] = field(default_factory=list)  # kitt_users.Totals.by_category
     laps_completed: int = 0
     laps_stopped: int = 0
     last_lap: str = ""
@@ -99,12 +104,17 @@ def read_deliveries(path: pathlib.Path) -> Tuple[List[Delivery], int]:
 
 
 def load_stats(data_dir: pathlib.Path = lsc.DATA_DIR, webapp_data: pathlib.Path = WEBAPP_DATA,
-               sketch: pathlib.Path = lsc.SKETCH, now: Optional[dt.datetime] = None) -> Stats:
-    stats = Stats()
+               sketch: pathlib.Path = lsc.SKETCH, now: Optional[dt.datetime] = None,
+               category: Optional[str] = None) -> Stats:
+    """``category``: the leaderboards show only that category (kitt_users member, guest, special_guest,
+    or NOT_SET); None shows everyone. The tiles always count everyone."""
+    stats = Stats(category=category)
     totals = ku.Users(pathlib.Path(data_dir), webapp_data=pathlib.Path(webapp_data)).totals(now)
     stats.problems += totals.problems
+    stats.by_category = totals.by_category()
     # every registered user, 0 included; names that are not saved only with beers
-    stats.weekly, stats.all_time = totals.leaderboard("week"), totals.leaderboard("all_time")
+    stats.weekly = totals.leaderboard("week", category)
+    stats.all_time = totals.leaderboard("all_time", category)
     ordered = totals.all_time
     parts = []
     if totals.ordered:

@@ -228,6 +228,61 @@ class QueueTests(Base):
         self.assertFalse(self.q.place(self.users, "Nobody Here", 1, "test").ok)
 
 
+class SpecialGuestTests(Base):
+    """The owner, 2026-12-12: a special guest's (client's) order is served before all other orders."""
+
+    def test_a_special_guest_goes_ahead_of_queued_orders(self) -> None:
+        self.users.set_category("Alex Moss", ku.SPECIAL_GUEST, by="admin")
+        self.users.set_category("Pat Example", ku.MEMBER, by="admin")
+        a = self.order("Pat Example", 1)
+        b = self.order("Sam Sample", 1)
+        result = self.q.place(self.users, "Alex Moss", 2, "test")
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("for Alex Moss (special guest, client)", result.message)
+        self.assertIn("served before other orders", result.message)
+        c = result.order_id
+        rows = self.q.rows()
+        self.assertEqual([(r.position, r.id) for r in rows], [("1", c), ("2", a), ("3", b)])
+        self.assertEqual(rows[0].for_whom, "Alex Moss (special guest, client)")
+        self.assertIn(bo.SPECIAL_NOTE, rows[0].note)
+        self.assertEqual(rows[1].for_whom, "Pat Example (our organisation)")
+        self.assertEqual(rows[2].for_whom, "Sam Sample")                 # category not set
+        self.assertEqual(self.queued(c).category, ku.SPECIAL_GUEST)
+        self.assertEqual(self.log()[-1]["category"], ku.SPECIAL_GUEST)
+        self.q.step()
+        self.assertEqual(self.queued(c).state, bo.IN_PROGRESS)
+        self.q.run()
+        self.assertEqual([o.id for o in bo.finished_rows(self.q.load())][-1], a)
+
+    def test_the_order_on_a_train_finishes_first(self) -> None:
+        self.users.set_category("Alex Moss", ku.SPECIAL_GUEST, by="admin")
+        a = self.order("Pat Example", 2)
+        self.q.step()                                   # a is on a train
+        c = self.order("Alex Moss", 1)
+        b_first = self.order("Jordan Hale", 1)
+        self.assertEqual([r.id for r in self.q.rows()], [a, c, b_first])
+        self.q.run()
+        done = [o.id for o in bo.finished_rows(self.q.load())]
+        self.assertEqual(done, [b_first, c, a])          # newest first
+
+    def test_special_guests_are_first_come_first_served_among_themselves(self) -> None:
+        for name in ("Alex Moss", "Jordan Hale"):
+            self.users.set_category(name, ku.SPECIAL_GUEST, by="admin")
+        a = self.order("Pat Example", 1)
+        c1 = self.order("Jordan Hale", 1)
+        c2 = self.order("Alex Moss", 1)
+        self.assertEqual([r.id for r in self.q.rows()], [c1, c2, a])
+
+    def test_a_queue_written_by_an_older_kitt_link_still_reads(self) -> None:
+        a = self.order("Pat Example", 1)
+        raw = json.loads((self.data / bo.QUEUE_FILE).read_text())
+        for order in raw["orders"].values():
+            order.pop("category")                     # an older KITT LINK never wrote it
+        (self.data / bo.QUEUE_FILE).write_text(json.dumps(raw))
+        self.assertEqual(self.queued(a).category, "")
+        self.assertEqual(self.row(a).for_whom, "Pat Example")
+
+
 class TrainTests(Base):
     def test_a_user_driven_beer_train_is_not_used(self) -> None:
         a = self.order("Pat Example", 1)
