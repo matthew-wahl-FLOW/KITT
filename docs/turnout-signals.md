@@ -109,8 +109,9 @@ Channel order on each board: P red, P yellow, P green, M red, M yellow, M green,
 order as header pins 2-10 on the signal). One board per turnout means each turnout's cable goes to one board and no
 turnout is split across boards. The 28 spare channels could also carry the 12 block-signal LEDs if the owner moves
 them off direct Mega pins. 0x40/0x41 stay with the block-signal draft, 0x44/0x45 are held for a fridge sensor, and
-0x58-0x5B are EPICAC's. Every PCA9685 also answers the All Call address 0x70; the firmware turns that off if anything
-at 0x70 (for example a TCA9548A I2C multiplexer) is ever added.
+0x58-0x5B are EPICAC's. The 50 Hz servo board belongs to Block Controller Hut (0x42 proposed, to agree with Pin Map).
+Every PCA9685 also answers the All Call address 0x70, so one write there would change every board, including the servo
+board's 50 Hz prescale. The firmware clears ALLCALL (MODE1 bit 0) on each light board at start-up and never writes to 0x70.
 
 - **Wiring:** each signal's common (header pin 1) to +5 V; each cathode through its own resistor to a PCA9685 output,
   which sinks the current (output low = LED on; the firmware sets the PCA9685's INVRT and OUTDRV to match). The
@@ -131,7 +132,7 @@ at 0x70 (for example a TCA9548A I2C multiplexer) is ever added.
   Cirkitt before wiring.
 - **Separate from the servo board:** the turnout servos also move to a PCA9685 on the Mega (owner 2026-12-12, no
   Mini Maestro), but that board runs at 50 Hz. The light boards stay separate so they can run at a higher PWM
-  frequency (proposed about 1 kHz, no visible flicker); the servo board's address must not be 0x48-0x4B.
+  frequency (proposed about 1 kHz, no visible flicker).
 - **Full-size layout ("hut 0"):** the test table works like a full-size hut (owner 2026-12-12). Each hut's Mega drives
   its own turnouts' signals the same way: one light board per turnout, channels 0-8 in the same order, the same
   10-pin plug. A hut with 2 turnouts has 18 turnout lamps; each board's spare channels 9-15 can carry the occupancy

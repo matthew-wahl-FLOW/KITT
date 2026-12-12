@@ -178,7 +178,7 @@ notes = [
     "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T1, 9-15 spare.",
     "A13 drives OE on all four sig boards, with a pull-up, so the lights go dark if the Mega resets (fail-dark).",
     "? Board not chosen: its own OE pull-down and output resistors decide the pull-up value.",
-    "Firmware: turn All Call (0x70) off if a TCA9548A or anything else at 0x70 is ever added.",
+    "Firmware: clear ALLCALL (MODE1 bit 0) at start-up and never write to 0x70 (it would also reach the 50 Hz servo board).",
 ]
 part_choice = "PCA9685 16-channel PWM board"
 confirm = [
@@ -201,7 +201,7 @@ notes = [
     "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T2, 9-15 spare.",
     "OE comes from A13 (listed on pca9685_sig1), shared by all four sig boards.",
     "? Board not chosen: its own OE pull-down and output resistors decide the pull-up value.",
-    "Firmware: turn All Call (0x70) off if a TCA9548A or anything else at 0x70 is ever added.",
+    "Firmware: clear ALLCALL (MODE1 bit 0) at start-up and never write to 0x70 (it would also reach the 50 Hz servo board).",
 ]
 part_choice = "PCA9685 16-channel PWM board"
 confirm = [
@@ -224,7 +224,7 @@ notes = [
     "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T3, 9-15 spare.",
     "OE comes from A13 (listed on pca9685_sig1), shared by all four sig boards.",
     "? Board not chosen: its own OE pull-down and output resistors decide the pull-up value.",
-    "Firmware: turn All Call (0x70) off if a TCA9548A or anything else at 0x70 is ever added.",
+    "Firmware: clear ALLCALL (MODE1 bit 0) at start-up and never write to 0x70 (it would also reach the 50 Hz servo board).",
 ]
 part_choice = "PCA9685 16-channel PWM board"
 confirm = [
@@ -247,7 +247,7 @@ notes = [
     "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T4, 9-15 spare.",
     "OE comes from A13 (listed on pca9685_sig1), shared by all four sig boards.",
     "? Board not chosen: its own OE pull-down and output resistors decide the pull-up value.",
-    "Firmware: turn All Call (0x70) off if a TCA9548A or anything else at 0x70 is ever added.",
+    "Firmware: clear ALLCALL (MODE1 bit 0) at start-up and never write to 0x70 (it would also reach the 50 Hz servo board).",
 ]
 part_choice = "PCA9685 16-channel PWM board"
 confirm = [
