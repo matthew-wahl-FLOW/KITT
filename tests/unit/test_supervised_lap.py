@@ -983,6 +983,16 @@ class SharedStartTests(unittest.TestCase):
         self.assertEqual(sl.SupervisedLap.HANDLED_SIGNALS, sl.RUN_SIGNALS)
         self.assertNotIn(signal.SIGQUIT, sl.SupervisedLap.HANDLED_SIGNALS)
 
+    def test_exclusive_defaults_to_false(self) -> None:
+        import inspect
+
+        self.assertIs(inspect.signature(dcc.SupervisedSerialTransport).parameters["exclusive"].default, False)
+        t = dcc.SupervisedSerialTransport("/nonexistent/ttyKITT", allowed_commands=sl.SUPERVISED_COMMANDS)
+        self.assertIs(t._exclusive, False)      # nothing is opened: the transport is not armed
+        t = dcc.SupervisedSerialTransport("/nonexistent/ttyKITT", allowed_commands=sl.SUPERVISED_COMMANDS,
+                                          exclusive=True)
+        self.assertIs(t._exclusive, True)
+
 
 class FakeTty(io.StringIO):
     def isatty(self):
