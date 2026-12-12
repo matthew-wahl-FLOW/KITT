@@ -20,7 +20,11 @@ Modes:
 Unknown occupancy (owner, 2026-12-11): every throttle mode is driving by hand, so a loco may go into a
 block whose occupancy is UNKNOWN (no detector, or no reading yet), with a clear warning. Anything
 automatic (scheduled runs, right-of-way diverts, beer runs) needs known occupancy: ``refuse_speed``
-with ``automatic=True`` refuses UNKNOWN too.
+with ``automatic=True`` refuses UNKNOWN too, and ``refuse_automation`` checks every block a run uses.
+
+HALT (occupancy.py): while KITT is halted (a detector reported a train no train accounts for, a route
+or direction was contradicted) every speed above 0 is refused in every mode. Only throttle debug may
+override it, with CONFIRM; only an admin in KITT LINK's admin mode clears it.
 
 Every turnout throw, in every mode, also needs the turnout's IR foul sensor to confirm it clear.
 Those sensors are not fitted yet, so an unknown reading counts as fouled and the throw is refused.
@@ -35,6 +39,8 @@ import re
 import tomllib
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
+
+from services.pi_services import occupancy as oc
 
 SEMI, FULL, DEBUG = "semi-auto", "full control", "debug"
 MODES = (SEMI, FULL, DEBUG)
@@ -358,13 +364,20 @@ def warnings(driven: Sequence[Driven]) -> List[str]:
     return out
 
 
-def refuse_speed(mode: str, d: Driven, automatic: bool = False) -> str:
+def refuse_speed(mode: str, d: Driven, automatic: bool = False, halt: str = "", override: bool = False) -> str:
     """Why a speed above 0 would be refused under block protection, or "". Applies in every mode,
     debug included (owner, 2026-12-10): never into a block known to be occupied. A block whose
     occupancy is UNKNOWN is allowed when driven by hand in a throttle mode, with a warning
-    (``unknown_ahead``); ``automatic`` (no one driving) refuses it (owner, 2026-12-11)."""
+    (``unknown_ahead``); ``automatic`` (no one driving) refuses it (owner, 2026-12-11).
+
+    ``halt``: the occupancy HALT banner text while KITT is halted (occupancy.py). Every speed above 0 is
+    then refused, in every mode, unless ``override``: throttle debug has overridden that halt with
+    CONFIRM (occupancy.override_halt). An override counts only in debug, and never for ``automatic``.
+    Block protection still applies under an override."""
     if d.speed <= 0:
         return ""
+    if halt and not (override and mode == DEBUG and not automatic):
+        return halt
     if d.block is None:
         return f"{d.cab}'s location is not known, so the block ahead cannot be checked"
     if d.next_clear is True:
@@ -391,3 +404,10 @@ def refuse_turnout(mode: str, interlock_on: bool, turnout_block: Optional[str], 
     if state != "free":
         return f"the turnout's block ({turnout_block}) is {state or 'unknown'}: the interlock keeps it as it is"
     return ""
+
+
+def refuse_automation(report, blocks: Sequence[str]) -> str:
+    """Why anything automatic (a scheduled run, a right-of-way divert, a beer run) may not use
+    ``blocks``, or "": every block must be KNOWN clear and nothing halted (owner, 2026-12-11). ``report``:
+    the occupancy engine's report (occupancy.Report), or None when there is none (refused)."""
+    return oc.refuse_automatic(report, blocks)

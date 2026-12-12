@@ -414,6 +414,20 @@ class UnaccountedDetectionHaltTests(SafetyChecks, unittest.TestCase):
         snaps = self.run_sim([beer(6313, "west_curve", "A")], occupancy, steps=3)
         self.assertTrue(all(s.plan.halt and s.blocks == {6313: "west_curve"} for s in snaps))
 
+    def test_the_occupancy_engines_halt_is_the_one_latch(self) -> None:
+        """occupancy.py keeps the HALT latch: given, the plan uses it and does not look for itself."""
+        occupancy = dict(ALL_CLEAR, north_main=rw.OCCUPIED, west_curve=rw.OCCUPIED)
+        trains = [freight(688, "west_curve", "A")]
+        p = rw.plan(TOPO, trains, occupancy, CLOSED, IR_CLEAR, halt="")       # the engine accounts for it
+        self.assertEqual(p.halt, "")
+        self.assertEqual(p.trains[688].next_block, "north_bypass")         # still never into north_main
+        self.check_plan(p, trains, occupancy, IR_CLEAR)
+        text = "HALT: a test reason. Would stop every loco (<!>); track power stays on."
+        p = rw.plan(TOPO, trains, ALL_CLEAR, CLOSED, IR_CLEAR, halt=text)  # nothing occupied: the engine halts
+        self.assertEqual(p.halt, text)
+        self.assertEqual(p.throws, ())
+        self.assertTrue(all(not tp.speed_allowed for tp in p.trains.values()))
+
 
 class ManualDrivingIntoUnknownTests(SafetyChecks, unittest.TestCase):
     """Owner, 2026-12-11: by hand a train may enter a block whose occupancy is UNKNOWN, with a warning;

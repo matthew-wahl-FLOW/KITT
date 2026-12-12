@@ -23,10 +23,16 @@ mode; a block whose occupancy is UNKNOWN is allowed (driving by hand) with a war
 and debug's raw commands that can move points, also need the turnout's IR foul sensor to confirm it
 clear; none is fitted yet, so every throw is refused.
 
-A detector reporting a train where no train is accounted for HALTS the plan (right_of_way.py): a red
-banner, and every speed-up is refused in every mode, debug with the rules off included. Only an admin
-acknowledgement in KITT LINK's admin mode clears it; throttle debug may override it for the locos
-driven here by typing CONFIRM, and the override ends when debug ends.
+HALT: KITT LINK runs the occupancy engine (occupancy.py) and shares its report and HALT latch in
+services/data/occupancy_report.json (link_occupancy.py); this window reads it every tick. While KITT is
+halted (a detector reports a train no train accounts for, a route or a direction is contradicted) a red
+banner shows and every speed-up is refused in every mode, debug with the rules off included. Only an
+admin acknowledgement in KITT LINK's admin mode clears it; throttle debug may override it for the locos
+driven here by typing CONFIRM (audited), and the override ends when debug ends or a new reason halts
+again. The blocks ahead take their occupancy from the same report: KNOWN occupied is refused in every
+mode, UNKNOWN is allowed by hand with a warning. Without a report (KITT LINK not running) the
+right-of-way plan's own check of unaccounted detections stands in; a report older than 10 s counts every
+block as UNKNOWN and keeps its HALT.
 
 Throttle debug opens only from KITT LINK in admin mode (owner, 2026-12-11). KITT LINK hands the window a
 token in its environment (admin_token.py, never on the command line); debug is offered only while the
@@ -59,9 +65,11 @@ from services.pi_services import admin_token as at
 from services.pi_services import link_layout as lay
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
+from services.pi_services import link_occupancy as lo
 from services.pi_services import link_plan as lp
 from services.pi_services import link_routes as lro
 from services.pi_services import link_signals as sig
+from services.pi_services import occupancy as oc
 from services.pi_services import right_of_way as rw
 from services.pi_services import throttle_auth as ta
 from services.pi_services import throttle_modes as tm
@@ -185,6 +193,11 @@ class ThrottleSession:
         self.admin_check = admin_check
         self._admin: Tuple[bool, str] = (False, "")
         self._admin_at: Optional[float] = None     # clock() of the last check
+        # The occupancy engine's report, shared by KITT LINK (link_occupancy.read_report): the one HALT
+        # latch and the blocks' occupancy. None: no report, so the right-of-way plan's own check is used.
+        self.occupancy: Optional[oc.Report] = None
+        self.occupancy_note = ""                    # why there is no report, or why it is old
+        self.occ_override: Optional[oc.Override] = None   # throttle debug: that HALT overridden with CONFIRM
 
     # admin mode (throttle debug opens only from KITT LINK in admin mode)
     def admin(self, force: bool = False) -> Tuple[bool, str]:
@@ -221,6 +234,47 @@ class ThrottleSession:
         self._audit("debug ended", reason=why)
         return (f"Throttle debug ended: {why}. Every loco driven here was stopped (speed 0)"
                 + ("; back to full control." if self.mode == tm.FULL else "; no mode: the controls are locked."))
+
+    # occupancy (occupancy.py through KITT LINK; small functions so the rest reads as before)
+    def set_occupancy(self, report: Optional[oc.Report], note: str = "") -> None:
+        """The newest report KITT LINK shared (or None and why not)."""
+        self.occupancy, self.occupancy_note = report, note
+        if not oc.override_active(self.occ_override, report.halt if report is not None else None):
+            self.occ_override = None               # a new reason halts again; an acknowledged halt is gone
+
+    def _occ_halt(self) -> Optional[oc.Halt]:
+        return self.occupancy.halt if self.occupancy is not None else None
+
+    def _occ_overridden(self) -> bool:
+        return self.mode == tm.DEBUG and oc.override_active(self.occ_override, self._occ_halt())
+
+    def _block_occupancy(self, block: Optional[str]) -> Optional[str]:
+        """OCCUPIED / CLEAR / UNKNOWN for ``block`` from the engine's report; None without a report."""
+        if self.occupancy is None or block is None:
+            return None
+        return self.occupancy.state(block)
+
+    def current_halt(self) -> Tuple[str, bool]:
+        """(HALT banner text or "", overridden in throttle debug for the locos driven here)."""
+        if self.occupancy is not None:
+            halt = self._occ_halt()
+            return (halt.text if halt is not None else ""), self._occ_overridden()
+        plan = self.row_plan(self._asking(self.cab), overridden=False)
+        if plan is None or not plan.halt:
+            return "", False
+        return plan.halt, (self.mode == tm.DEBUG and bool(self.halt_override)
+                           and set(plan.unaccounted) <= set(self.halt_override))
+
+    def occupancy_warnings(self) -> List[str]:
+        """Occupancy lines for the warning list: no report or an old one, and the blocks whose occupancy
+        is UNKNOWN (driving by hand into them is allowed with a warning; nothing automatic may use them)."""
+        out = []
+        if self.occupancy_note:
+            out.append(f"Occupancy: {self.occupancy_note}")
+        line = oc.unknown_line(self.occupancy) if self.occupancy is not None else ""
+        if line:
+            out.append(line + ": by hand only, at caution")
+        return out
 
     # facts about a loco
     def seen(self, cab: int) -> llo.LocoSeen:
@@ -330,13 +384,21 @@ class ThrottleSession:
             trains.append(rw.Train(cab, self.priority(cab), where.block, leaving, moving,
                                    not (driven and debug_off), driven and self.mode == tm.DEBUG, kind,
                                    manual=driven and self.mode in tm.MODES))
-        occupancy = {name: {lay.OCCUPIED: sig.OCCUPIED, lay.FREE: sig.CLEAR}.get(layout.block_state(name), sig.UNKNOWN)
-                     for name in layout.diagram.blocks}
+        halt: Optional[str] = None
+        if self.occupancy is not None:              # the engine's states and its HALT latch (the one source)
+            occupancy = self.occupancy.signal_states()
+            latched = self._occ_halt()
+            halt = "" if latched is None or (overridden and self._occ_overridden()) else latched.text
+        else:
+            occupancy = {name: {lay.OCCUPIED: sig.OCCUPIED, lay.FREE: sig.CLEAR}.get(layout.block_state(name),
+                                                                                     sig.UNKNOWN)
+                         for name in layout.diagram.blocks}
         acknowledged = self.acknowledged + (self.halt_override if overridden and self.mode == tm.DEBUG else ())
         # The rules are switched off per train (rules_enabled above), never for the whole plan: the locos
         # not driven here keep theirs.
         plan = rw.plan(topo, trains, occupancy, self._turnout_positions(), self.ir_clear,
-                       rules_on=True, debug=self.mode == tm.DEBUG, meets=self.meets, acknowledged=acknowledged)
+                       rules_on=True, debug=self.mode == tm.DEBUG, meets=self.meets, acknowledged=acknowledged,
+                       halt=halt)
         if remember:
             self.meets = plan.meets
         return plan
@@ -344,12 +406,8 @@ class ThrottleSession:
     def halt(self) -> str:
         """The HALT banner text while a detector reports a train no train accounts for, else "". Shown
         even while throttle debug overrides it: KITT stays halted until an admin acknowledges it."""
-        plan = self.row_plan(self._asking(self.cab), overridden=False)
-        if plan is None or not plan.halt:
-            return ""
-        if self.mode == tm.DEBUG and self.halt_override and set(plan.unaccounted) <= set(self.halt_override):
-            return plan.halt + HALT_OVERRIDDEN
-        return plan.halt
+        text, overridden = self.current_halt()
+        return (text + HALT_OVERRIDDEN) if text and overridden else text
 
     def override_halt(self, confirm: str = "") -> Tuple[bool, str]:
         """Throttle debug only, with CONFIRM: drive the locos here despite a halt. The halted blocks are
@@ -359,6 +417,14 @@ class ThrottleSession:
             return False, dropped
         if self.mode != tm.DEBUG:
             return False, "a halt can be overridden only in throttle debug"
+        if self.occupancy is not None:
+            override, text, record = oc.override_halt(self._occ_halt(), True, confirm, self.gate.user, self.clock())
+            if override is None:
+                return False, text
+            self.occ_override = override
+            self.last_action = self.clock()
+            self._audit("halt override", blocks=record["blocks"], reasons=record["reasons"], serial=record["serial"])
+            return True, text
         plan = self.row_plan(self._asking(self.cab), overridden=False)
         if plan is None or not plan.halt:
             return False, "nothing is halted"
@@ -446,7 +512,15 @@ class ThrottleSession:
         for end in ends:
             path = found[end] if end in found else llo.path_ahead(layout, where.block, end)
             block, clear = _first_block(path)
-            if clear is False and block is not None and layout.block_state(block) not in (lay.OCCUPIED, lay.FREE):
+            engine = self._block_occupancy(block)       # the occupancy engine, when KITT LINK shares it
+            if engine == oc.OCCUPIED:
+                return tm.Driven(cab, speed, where.block, block, False)    # known occupied: never, in any mode
+            if engine == oc.UNKNOWN:
+                unknown = unknown or block
+                continue
+            if engine == oc.CLEAR:
+                clear = True
+            elif clear is False and block is not None and layout.block_state(block) not in (lay.OCCUPIED, lay.FREE):
                 unknown = unknown or block          # occupancy UNKNOWN: by hand, with a warning
                 continue
             if clear is not True:
@@ -464,7 +538,7 @@ class ThrottleSession:
         return tm.abilities(self.mode, self.zone(self.cab))
 
     def warnings(self) -> List[str]:
-        out = tm.warnings([self.driven(c) for c in [self.cab] + self.extra])
+        out = tm.warnings([self.driven(c) for c in [self.cab] + self.extra]) + self.occupancy_warnings()
         plan = self.row_plan(self._asking(self.cab), remember=True)
         if plan is not None:
             mine = {str(c) for c in [self.cab] + self.extra}
@@ -490,7 +564,7 @@ class ThrottleSession:
         if mode != tm.DEBUG:
             self.extra = []
             self.row_rules_on = True
-            self.halt_override = ()
+            self.halt_override, self.occ_override = (), None
         if mode == tm.SEMI:                       # semi-auto keeps the loco's direction
             seen = self.seen(self.cab)
             if seen.state is not None:
@@ -503,7 +577,7 @@ class ThrottleSession:
         """Hand back: no mode. On an automated route the automation drives again."""
         self._audit("hand back", mode=self.mode or "")
         self.mode, self.extra, self.interlock_on, self.row_rules_on = None, [], True, True
-        self.halt_override = ()
+        self.halt_override, self.occ_override = (), None
         return "Handed back." if self.automation(self.cab) else "No mode: the controls are locked."
 
     def tick(self) -> str:
@@ -521,7 +595,7 @@ class ThrottleSession:
         else:
             self.mode, self.extra, self.interlock_on = None, [], True
         self.row_rules_on = True
-        self.halt_override = ()
+        self.halt_override, self.occ_override = (), None
         self._audit("timed out", mode=old or "")
         return f"{old} timed out after {limit / 60:.0f} min idle" + (f": back to {self.mode}." if self.mode else ".")
 
@@ -554,9 +628,10 @@ class ThrottleSession:
         caution = ""
         if speed > 0 and (speed > old_speed or turning):
             if able.block_protection:
+                halt, overridden = self.current_halt()
                 self.wanted[cab] = (speed, forward)
                 ahead = self.driven(cab, forward)
-                why = tm.refuse_speed(self.mode, ahead)
+                why = tm.refuse_speed(self.mode, ahead, halt=halt, override=overridden)
                 self.wanted[cab] = (old_speed, old_forward)
                 if why:
                     return False, f"Refused: {why}."
@@ -641,9 +716,10 @@ class ThrottleSession:
         if speed is not None and speed[1] > 0:
             cab, value, forward = speed
             old_speed, old_forward = self.wanted.get(cab, (0, True))
+            halt, overridden = self.current_halt()
             self.wanted[cab] = (value, forward)
             try:
-                why = tm.refuse_speed(self.mode, self.driven(cab, forward))
+                why = tm.refuse_speed(self.mode, self.driven(cab, forward), halt=halt, override=overridden)
             finally:
                 self.wanted[cab] = (old_speed, old_forward)
             return why or self.row_refusal(cab, value, forward)
@@ -781,6 +857,7 @@ def run(args) -> int:
     pi_user = getpass.getuser()
     admin_check = (lambda: at.check(token, token_path, pi_user)) if token else None
     session = ThrottleSession(args.loco, state, roster, zones, ta.Gate(), admin_check=admin_check)
+    session.set_occupancy(*lo.read_report(args.data_dir, time.time()))
     entry = roster.get(args.loco)
 
     window = Gtk.OffscreenWindow() if args.snapshot is not None else Gtk.Window(title=f"KITT THROTTLE · {args.loco}")
@@ -1000,7 +1077,8 @@ def run(args) -> int:
 
         now = time.time()
         focus, note = gui.loco_focus(state, session.roster, args.loco, now)
-        svg = lp.styled_svg(plan_text, state.layout, focus, gui.loco_marks(state, session.roster, now, args.loco))
+        svg = lp.styled_svg(plan_text, state.layout, focus, gui.loco_marks(state, session.roster, now, args.loco),
+                            lo.plan_marks(session.occupancy))
         alloc = plan_box.get_allocation()
         key = (svg, (alloc.width, alloc.height))
         if key != ui["plan"] and alloc.width > 10 and alloc.height > 10:
@@ -1246,6 +1324,7 @@ def run(args) -> int:
         for event in events:
             state.ingest(event)
         session.reload_roster()           # priorities changed in KITT LINK apply to the next decision
+        session.set_occupancy(*lo.read_report(args.data_dir, time.time()))
         note = session.tick()
         if note:
             act(False, note)
@@ -1274,6 +1353,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--loco", type=int, required=True, help="DCC address of the loco to drive")
     p.add_argument("--log", type=pathlib.Path, default=lm.DEFAULT_LOG, help="KITT LINK's live JSONL log")
     p.add_argument("--layout", type=pathlib.Path, default=lay.DEFAULT_LAYOUT, help="layout folder")
+    p.add_argument("--data-dir", type=pathlib.Path, default=AUDIT.parent,
+                   help="KITT LINK's data folder: its occupancy report and HALT (default services/data)")
     p.add_argument("--duration", type=float, help=argparse.SUPPRESS)
     p.add_argument("--snapshot", type=pathlib.Path, help=argparse.SUPPRESS)
     return p

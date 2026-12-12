@@ -43,13 +43,23 @@ python3 -m services.pi_services.throttle_gui --loco 6313
   in any throttle mode, because a person is driving. The window warns ("... whose occupancy is
   UNKNOWN ... drive at caution") in the reply and the warning list. A block known to be occupied is
   still refused in every mode.
-- **HALT (2026-12-11):** when a detector reports a train where no train is accounted for, a red
+- **HALT (2026-12-11):** when a detector reports a train where no train is accounted for (or where
+  a route says no train should be, or a direction pair contradicts a train's direction), a red
   HALT banner appears and every speed-up is refused in every mode, debug with the rules off
   included. Stopping always works. Throttle debug alone may override it for the locos it drives:
   type CONFIRM and press "Override HALT for the locos driven here". The halted blocks are then
   treated as occupied, the banner stays (KITT is still halted), the override is logged and it ends
-  when debug ends. Clearing the halt for KITT needs an admin acknowledgement in admin mode
-  (placeholder: not built yet, so nothing can clear it from KITT LINK today).
+  when debug ends or a new reason halts again. Clearing the halt needs an admin: the Acknowledge
+  halt button on KITT LINK's red banner, shown only in admin mode, logged in the admin audit.
+- **Occupancy engine (2026-12-11):** KITT LINK runs `occupancy.py` and shares its report and the
+  HALT latch in `services/data/occupancy_report.json`; the Throttle window reads it every tick
+  (`--data-dir`, which KITT LINK passes). The block ahead takes its state from that report: KNOWN
+  occupied (by a detector, or by logic: a train's possible span) is refused in every mode;
+  UNKNOWN is allowed by hand with a warning. Without a report (KITT LINK not running) the
+  right-of-way plan's own check of unaccounted detections stands in; a report older than 10 s
+  counts every block as UNKNOWN and keeps its HALT. `throttle_modes.refuse_automation` is the
+  check for anything automatic: every block it uses must be KNOWN clear. See
+  [commissioning.md](commissioning.md) for what makes a detector trusted.
 - **Semi-auto direction:** the loco runs in the direction it last reported. Until it has reported
   one, semi-auto cannot start it.
 - **Debug:** extra locos can be added, and a warning appears when any moving loco heads into a block

@@ -43,7 +43,10 @@ after 15 min idle):
 "debug" means only the Throttle window's debug mode; there is no Debug tab.
 
 Along the top, on every tab: the MUTE button (kitt_mute.py), one remembered on/off for the sound of
-every loco with a checked mute function.
+every loco with a checked mute function; and, while KITT is halted, a red HALT banner from the
+occupancy engine (occupancy.py through link_occupancy.py) with the reason. In admin mode only, the
+banner has an Acknowledge halt button (audited). The plan marks where each block's occupancy comes
+from ([S], [L], [S+L], [?] with amber hatching).
 
 The plan is the layout's own SVG drawing (for example kitt/layouts/oval-4x8/track-plan.svg),
 recoloured live by services/pi_services/link_plan.py from the same tapped lines the panes show.
@@ -90,6 +93,7 @@ from services.pi_services import link_debug as ldb
 from services.pi_services import link_decode as ld
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
+from services.pi_services import link_occupancy as lo
 from services.pi_services import link_plan as lp
 from services.pi_services import link_roster as lr
 from services.pi_services import link_roster_view as lrv
@@ -222,7 +226,21 @@ def key_markup(state: lm.MonitorState) -> str:
     parts = [_span("KEY", None, True)]
     for colour, meaning in lp.KEY + lp.FOCUS_KEY:
         parts.append(_span("━━ ", colour, True, "small") + _span(meaning, DIM, size="small"))
+    return "   ".join(parts) + "\n" + occupancy_key_markup()
+
+
+def occupancy_key_markup() -> str:
+    """The occupancy source tags drawn after each block's label (link_plan.OCCUPANCY_KEY), one short line."""
+    parts = [_span("OCCUPANCY FROM", None, True, "small")]
+    for tag, colour, meaning in lp.OCCUPANCY_KEY:
+        parts.append(_span(tag, colour, True, "small") + " " + _span(meaning, DIM, size="small"))
     return "   ".join(parts)
+
+
+def halt_markup(text: str) -> str:
+    """The red HALT banner's text (occupancy.py)."""
+    text = text[len("HALT: "):] if text.startswith("HALT: ") else text
+    return _span(" HALT ", "#FFFFFF", True, background="#7F0000") + "  " + _span(text, "#FFFFFF", True)
 
 
 def sensor_detail_markup(row: lsn.SensorRow, now: float) -> str:
@@ -1115,6 +1133,34 @@ def add_user_dialog(Gtk, window, users: ku.Users, by: str, allowed: Callable[[],
         dialog.destroy()
 
 
+def build_halt_banner(Gtk, Pango):
+    """The red HALT banner under the header (occupancy.py), hidden until KITT halts: the reason, and an
+    Acknowledge button that only admin mode shows. Returns (box, label, button, note label)."""
+    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    box.get_style_context().add_class("kitt-halt")
+    label = Gtk.Label(xalign=0)
+    label.set_line_wrap(True)
+    label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    label.set_margin_start(10)
+    label.set_margin_top(4)
+    label.set_margin_bottom(4)
+    box.pack_start(label, True, True, 0)
+    note = Gtk.Label(xalign=1)
+    box.pack_start(note, False, False, 0)
+    button = Gtk.Button(label="Acknowledge halt")
+    button.set_tooltip_text("Admin mode only. Clears the HALT once you have checked the track. The blocks behind "
+                            "it stay occupied until their detectors read clear. Written to the audit log.")
+    button.set_margin_top(3)
+    button.set_margin_bottom(3)
+    button.set_margin_end(6)
+    button.set_no_show_all(True)
+    box.pack_start(button, False, False, 0)
+    box.set_no_show_all(True)
+    label.show()
+    note.show()
+    return box, label, button, note
+
+
 def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     snapshot_admin = bool(getattr(args, "snapshot_admin", False))
     refused = lad.check_tab_arg(args.tab, args.snapshot is not None, snapshot_admin)
@@ -1356,6 +1402,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     banner_label.show()
     leave_button.show()
     outer.pack_start(banner, False, False, 0)
+    halt_box, halt_label, halt_ack, halt_note = build_halt_banner(Gtk, Pango)
+    outer.pack_start(halt_box, False, False, 0)
     css = Gtk.CssProvider()
     css.load_from_data(b"button.kitt-stop { background-image: none; background-color: #C62828; color: #FFFFFF; }"
                        b" button.kitt-stop:disabled { background-color: #E0B4B4; }"
@@ -1363,9 +1411,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                        b" box.kitt-admin { background-color: #6A1B9A; border-radius: 4px; }"
                        b" box.kitt-focus { background-color: #FFF3C4; border-radius: 4px; }"
                        b" treeview.kitt-locos:selected { background-color: #F1E1F7; color: #202020; }"
-
                        b" frame.kitt-card { background-color: #FFFFFF; border: 2px solid #8E24AA;"
-                       b" border-radius: 6px; }")
+                       b" border-radius: 6px; }"
+                       b" box.kitt-halt { background-color: #C62828; border-radius: 4px; }")
     Gtk.StyleContext.add_provider_for_screen(window.get_screen(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     notebook = Gtk.Notebook()
@@ -1421,6 +1469,10 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     key_label.set_line_wrap_mode(Pango.WrapMode.WORD)
     key_label.set_markup(key_markup(state))
     plan_column.pack_start(key_label, False, False, 0)
+    occ_label = Gtk.Label(xalign=0)       # "Occupancy unknown in N blocks", under the plan and its key
+    occ_label.set_line_wrap(True)
+    occ_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    plan_column.pack_start(occ_label, False, False, 0)
     loco_info = Gtk.Label(xalign=0)
     loco_info.set_line_wrap(True)
     loco_info.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
@@ -1432,6 +1484,11 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     roster, roster_problem = llo.load_roster(overrides=overrides_path)
     type_ranks = llo.type_priorities(overrides_path)       # each type's priority in force
     writeups, writeups_problem = lr.load_writeups()
+    # The occupancy engine (occupancy.py): fed in tick(), drawn on the plan, HALT banner above. It shares
+    # its report and HALT latch through files in data_dir, but never from a demo, a replay or a snapshot.
+    occ, occ_problem = lo.Tracker.build(state.layout.diagram if state.layout is not None else None, args.layout,
+                                        bool(args.demo), data_dir, roster,
+                                        persist=args.snapshot is None and not args.demo and args.replay is None)
     RosterView = lrv.roster_view_class()
     route_names: Dict[int, str] = {}      # route id -> descriptive name (filled with the Test & routes tab's routes)
     loco_toggle = Gtk.ToggleButton()
@@ -1702,7 +1759,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             # In admin mode the window gets the proof of it (a token, in its environment and never on the
             # command line), so throttle debug can open with CONFIRM alone. Otherwise debug stays greyed.
             token = session.token()
-            subprocess.Popen([sys.executable, "-m", "services.pi_services.throttle_gui", "--loco", str(cab)],
+            subprocess.Popen([sys.executable, "-m", "services.pi_services.throttle_gui", "--loco", str(cab),
+                              "--data-dir", str(data_dir)],          # where the occupancy report is shared
                              cwd=str(lm.REPO), start_new_session=True, env=at.child_environment(token))
             if token:
                 ui["note"] = f"Opening the Throttle window for {cab}: throttle debug available (admin mode)."
@@ -1742,6 +1800,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     except Exception as exc:       # a damaged file must not stop KITT LINK
         xref = lx.Index(problems=[f"where-used index not built: {exc}"])
     xref_vpins = [(int(k[5:]), s.name, s.serves) for k, s in xref.specs.items() if k.startswith("vpin:")]
+    xref_planned = lx.occupancy_rows(xref)        # occupancy.toml's RFID readers and IR sensors
     code_css = Gtk.CssProvider()
     code_css.load_from_data(b"textview.kitt-code, textview.kitt-code text { font-family: 'JetBrains Mono', "
                             b"'DejaVu Sans Mono', monospace; font-size: 10pt; }")
@@ -3208,6 +3267,48 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             notebook.set_current_page(TABS.index("console"))
         footer.set_markup(footer_markup(shown))
 
+    # -- occupancy: the HALT banner (admin mode adds Acknowledge) and the unknown-occupancy line --
+    occ_ui = {"note": ""}
+
+    def refresh_occupancy() -> None:
+        report = occ.report if occ is not None else None
+        text = lo.halt_banner(report)
+        halt_box.set_visible(bool(text))
+        if text:
+            halt_label.set_markup(halt_markup(text))
+            halt_note.set_markup(_span(occ_ui["note"], "#FFFFFF") if occ_ui["note"] else "")
+        halt_ack.set_visible(bool(text) and admin_view())
+        lines = []
+        if occ is None:
+            lines.append(_span(occ_problem, "#B45309", True))
+        else:
+            unknown = lo.unknown_text(report)
+            if unknown:
+                lines.append(_span(unknown, "#B45309", True))
+            for warning in lo.other_warnings(report)[:3]:
+                lines.append(_span(warning, "#B45309"))
+            if occ.error:
+                lines.append(_span(occ.error, "#C62828", True))
+        occ_label.set_markup("\n".join(lines))
+        occ_label.set_visible(bool(lines))
+
+    def halt_ack_clicked(_button) -> None:
+        if occ is None:
+            return
+        if not session.is_admin():          # a --snapshot-admin picture, or admin mode re-locked
+            occ_ui["note"] = "Admin mode is off: type sudo on the Console tab."
+            refresh_occupancy()
+            return
+        session.touch()
+        ok, message, record = occ.acknowledge(True, session.user, clock())
+        if ok and record is not None:
+            session.audit("occupancy_halt_acknowledged", reasons=record.get("reasons"), blocks=record.get("blocks"))
+        occ_ui["note"] = "" if ok else message
+        console_write([message], "admin")
+        refresh(clock(), force=True)
+
+    halt_ack.connect("clicked", halt_ack_clicked)
+
     def leave_clicked(_button) -> None:
         if session.leave(reason="Leave button"):
             admin_ui["off_said"] = True
@@ -3470,10 +3571,12 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                 focus, note = loco_focus(state, roster, ui["loco"], now)
             marks = loco_marks(state, roster, now, ui["loco"])
             ui["marks"] = lp.mark_positions(plan_text, marks)
-            plan_view.set_svg(lp.styled_svg(plan_text, state.layout, focus, marks))
+            plan_view.set_svg(lp.styled_svg(plan_text, state.layout, focus, marks,
+                                            lo.plan_marks(occ.report if occ is not None else None)))
             loco_info.set_markup(_span(ui["note"] or note, "#8E24AA" if note and not ui["note"] else DIM)
                                  if (ui["note"] or note) else
                                  _span(roster_problem, "#B45309") if roster_problem else "")
+        refresh_occupancy()
         refresh_card(refresh_locos(now))
         refresh_roster_window()
         refresh_mute(now)
@@ -3667,7 +3770,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             view.update(roster, roster_problem, writeups, writeups_problem, roster_type_ranks(), admin_view())
 
     def refresh_sensors(now: float, tab: str = "sensors") -> None:
-        rows = lsn.sensor_rows(state, now, lm.fmt_age, system, xref_vpins)
+        rows = lsn.sensor_rows(state, now, lm.fmt_age, system, xref_vpins, xref_planned)
         tree["rows"] = {r.key: r for r in rows}
         values = []
         for row in rows:
@@ -3754,6 +3857,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     def tick() -> bool:
         now = clock()
         lm.pump(state, source, log, now)
+        if occ is not None:
+            occ.feed(state, now)
         mono = time.monotonic()
         if isinstance(source, lm.SocketSource) and mono >= timing["next_scan"]:
             lm.scan_holders(state, ports)

@@ -137,9 +137,12 @@ def _ago(fmt_age, now: float, reading: Optional[Reading]) -> str:
 
 
 def sensor_rows(state, now: float, fmt_age, system: Optional[ls.System] = None,
-                vpins: Sequence[Tuple[int, str, str]] = ()) -> List[SensorRow]:
+                vpins: Sequence[Tuple[int, str, str]] = (),
+                planned: Sequence[Tuple[str, str, str, str]] = ()) -> List[SensorRow]:
     """One row per sensor, from a link_monitor.MonitorState (duck-typed). ``vpins``: (VPIN, name, note) for
-    each EX-RAIL sensor a sketch names that is not a block detector (link_xref), shown as its own row."""
+    each EX-RAIL sensor a sketch names that is not a block detector (link_xref), shown as its own row.
+    ``planned``: (key, name, where, what) for each sensor occupancy.toml names (link_xref.occupancy_rows):
+    RFID readers and IR sensors with no reading yet, shown as PLACEHOLDER rows."""
     book: SensorBook = state.sensors
     rows: List[SensorRow] = []
     layout = state.layout
@@ -259,6 +262,10 @@ def sensor_rows(state, now: float, fmt_age, system: Optional[ls.System] = None,
                               csb1_health(False), "PLACEHOLDER: nothing known to be wired" if seen is None
                               else board_now(seen.value), seen, book.previous.get(f"vpin:{number}"),
                               [note, "Reported by the CSB1 as <Q n> (active) and <q n> (inactive)."]))
+
+    for key, name, where, what in planned:
+        rows.append(SensorRow(key, name, where, PLACEHOLDER, "PLACEHOLDER: not fitted yet", None, None,
+                              [what, "Named in the layout's occupancy.toml; nothing reports it yet."]))
 
     if system is not None:
         for device in system.devices.values():

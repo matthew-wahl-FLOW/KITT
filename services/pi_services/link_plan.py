@@ -14,7 +14,10 @@ README. Its track pieces carry ``data-block``; turnout legs also carry ``data-tu
   (``data-signal``), but trains run both ways, so KITT LINK leaves them off its map;
 - each active loco's ID on its block (``LocoMark``);
 - with a ``Focus`` (a loco picked in the loco table): its block outlined in magenta, the clear blocks on its path ahead in green, and the first block that is not clear in
-  amber.
+  amber;
+- with ``occupancy`` (the occupancy engine's view, occupancy.py): after each block's label, where its
+  state comes from ([S] sensor, [L] logic, [S+L] both, [?] unknown); a block OCCUPIED by logic only drawn
+  red and dashed; a block whose occupancy is UNKNOWN hatched in amber (``OCCUPANCY_KEY`` explains them).
 
 Text only: no GUI toolkit, no device. Python 3.11 compatible. Standard library only.
 """
@@ -24,7 +27,7 @@ from __future__ import annotations
 import pathlib
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple
 
 from services.pi_services import link_layout as lay
 from services.pi_services import link_signals as sig
@@ -95,6 +98,19 @@ KEY: Tuple[Tuple[str, str], ...] = (
     (CLOSED_BLUE, "turnout set closed (main)"),
     (THROWN_AMBER, "turnout set thrown (bypass)"),
     (UNSET_GREY, "turnout leg not set"),
+)
+
+
+# The occupancy engine's marks (occupancy.py): source tag colours, and the key beside the plan.
+SOURCE_COLOURS = {"SENSOR": "#1B5E20", "LOGIC": "#1565C0", "SENSOR+LOGIC": "#00695C", "UNKNOWN": "#B45309"}
+SOURCE_TAGS = {"SENSOR": "S", "LOGIC": "L", "SENSOR+LOGIC": "S+L", "UNKNOWN": "?"}
+HATCH_AMBER = "#E69500"
+HATCH_ID = "kitt-unknown-hatch"
+OCCUPANCY_KEY: Tuple[Tuple[str, str, str], ...] = (
+    ("[S]", SOURCE_COLOURS["SENSOR"], "state from a detector"),
+    ("[L]", SOURCE_COLOURS["LOGIC"], "state from logic (red dashed: a train may be here)"),
+    ("[S+L]", SOURCE_COLOURS["SENSOR+LOGIC"], "detector and logic agree"),
+    ("[?]", SOURCE_COLOURS["UNKNOWN"], "occupancy UNKNOWN (amber hatching)"),
 )
 
 
@@ -237,10 +253,63 @@ def hit_mark(positions: Dict[str, Tuple[float, float]], x: float, y: float, radi
     return best[1] if best else None
 
 
+def _set_leg(el: ET.Element, state: lay.LayoutState) -> bool:
+    """False for a turnout leg the points are not set to (drawn grey, left alone)."""
+    turnout = el.get("data-turnout")
+    seen = state.turnouts.get(turnout) if turnout is not None else None
+    return seen is None or (el.get("data-leg") == "thrown") == seen.thrown
+
+
+def _occupancy_layer(root: ET.Element, occupancy: Mapping[str, Tuple[str, str]], state: lay.LayoutState) -> None:
+    """Amber hatching under every block whose occupancy is UNKNOWN (only the legs a turnout is set to)."""
+    unknown = {b for b, (st, _) in occupancy.items() if st == "UNKNOWN"}
+    if not unknown:
+        return
+    defs = ET.Element(_tag("defs"))
+    pattern = ET.SubElement(defs, _tag("pattern"), {"id": HATCH_ID, "patternUnits": "userSpaceOnUse", "width": "6",
+                                                    "height": "6", "patternTransform": "rotate(45)"})
+    ET.SubElement(pattern, _tag("rect"), {"width": "3", "height": "6", "fill": HATCH_AMBER})
+    layer = ET.Element(_tag("g"), {"data-occupancy-hatch": "true", "fill": "none"})
+    for el in list(root.iter()):
+        if el.get("data-block") in unknown and el.get("d") is not None and _set_leg(el, state):
+            ET.SubElement(layer, _tag("path"), {"d": el.get("d"), "stroke": f"url(#{HATCH_ID})",
+                                                "stroke-width": "11", "stroke-opacity": "0.8"})
+    tracks = next((i for i, child in enumerate(root) if child.tag == _tag("g")), len(root))
+    root.insert(tracks, layer)                 # under the track, so the rails stay on top
+    root.insert(0, defs)
+
+
+def _style_occupancy(el: ET.Element, occupancy: Mapping[str, Tuple[str, str]], state: lay.LayoutState) -> None:
+    """A block the engine says is OCCUPIED, but no detector shows, is drawn red; dashed when only logic
+    says so."""
+    block = el.get("data-block")
+    found = occupancy.get(block)
+    if found is None or found[0] != "OCCUPIED" or state.block_state(block) == lay.OCCUPIED or not _set_leg(el, state):
+        return
+    el.set("stroke", OCCUPIED_RED)
+    el.set("stroke-width", "5")
+    el.set("stroke-opacity", "1")
+    if found[1] == "LOGIC":
+        el.set("stroke-dasharray", "9 5")
+
+
+def _source_tag(el: ET.Element, source: str) -> None:
+    """[S] / [L] / [S+L] / [?] after a block's label: where its occupancy comes from."""
+    tag = ET.SubElement(el, _tag("tspan"))
+    tag.set("data-occupancy-source", source)
+    tag.set("fill", SOURCE_COLOURS.get(source, UNKNOWN_GREY))
+    tag.set("font-weight", "bold")
+    tag.set("font-size", "11")
+    tag.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    tag.text = f" [{SOURCE_TAGS.get(source, '?')}]"
+
+
 def styled_svg(svg_text: str, state: lay.LayoutState, focus: Optional[Focus] = None,
-               locos: Tuple[LocoMark, ...] = ()) -> str:
+               locos: Tuple[LocoMark, ...] = (), occupancy: Optional[Mapping[str, Tuple[str, str]]] = None) -> str:
     """A copy of the plan coloured for ``state``, with ``focus`` (a picked loco) and every active
-    loco with a known block (``locos``) on top."""
+    loco with a known block (``locos``) on top. ``occupancy``: block -> (state, source) from the
+    occupancy engine (occupancy.py, link_occupancy.plan_marks): source tags, logic-only occupation and
+    UNKNOWN hatching."""
     root = ET.fromstring(svg_text)
     _strip_signals(root)
     if locos:
@@ -252,6 +321,8 @@ def styled_svg(svg_text: str, state: lay.LayoutState, focus: Optional[Focus] = N
     for el in root.iter():
         if el.get("data-block") is not None:
             _style_track(el, state)
+            if occupancy:
+                _style_occupancy(el, occupancy, state)
             if focus is not None:
                 _style_focus(el, state, focus)
         label = el.get("data-label")
@@ -268,6 +339,8 @@ def styled_svg(svg_text: str, state: lay.LayoutState, focus: Optional[Focus] = N
                 train.set("font-weight", "bold")
                 train.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
                 train.text = f" · {trains[label]}"
+            if occupancy and label in occupancy:
+                _source_tag(el, occupancy[label][1])
         if el.get("data-prog") == "track":
             state_prog = state.prog_state() if state.diagram.prog else None
             if state_prog == lay.PROG_LOCO:
@@ -290,6 +363,8 @@ def styled_svg(svg_text: str, state: lay.LayoutState, focus: Optional[Focus] = N
             else:
                 el.set("fill", THROWN_AMBER if seen.thrown else CLOSED_BLUE)
                 el.text = f"{turnout_label} {'thrown' if seen.thrown else 'closed'}{'*' if seen.assumed else ''}"
+    if occupancy:
+        _occupancy_layer(root, occupancy, state)
     return ET.tostring(root, encoding="unicode")
 
 

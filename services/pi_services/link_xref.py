@@ -8,7 +8,8 @@
 - ``Index.where_used(key)``: every reference to that sensor, as ``Ref`` lines in four groups:
   the wiring diagram (hardware/wiring/kitt-system.toml devices and connections), logic (the layout's
   block_signals.toml, map.toml, automation.toml, diagram.toml, occupancy.toml when it exists, and
-  the IR foul check rule), routes and EX-RAIL (kitt/routes/routes.toml, the flashed and the
+  the IR foul check rule). occupancy.toml's own RFID readers and IR sensors (``rfid:<id>``,
+  ``ir:<id>``) become sensors too (``occupancy_specs``), routes and EX-RAIL (kitt/routes/routes.toml, the flashed and the
   candidate myAutomation.ino), and firmware pin lines;
 - ``Index.line_links(source, line)``: the sensor and turnout ids in one line of EX-RAIL code, so a
   code view can make them clickable;
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import pathlib
 import re
+import tomllib
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -194,11 +196,11 @@ def group_for(key: str) -> str:
         return "track"
     if key.startswith(("occ:", "block:")):
         return "detector"
-    if key == "rfid":
+    if key == "rfid" or key.startswith("rfid:"):
         return "rfid"
     if key.startswith("turnout:") or key == "turnouts":
         return "turnout"
-    if key == "device:ir":
+    if key == "device:ir" or key.startswith("ir:"):
         return "ir"
     if key.startswith("vpin:"):
         return "exrail"
@@ -365,6 +367,10 @@ def _device_for(system: Optional[ls.System], key: str) -> Optional[str]:
             return device.id
     if key.startswith("device:") and key[7:] in system.devices:
         return key[7:]
+    # occupancy.toml's own sensors: drawn as the wiring diagram's one RFID reader and one IR sensors box
+    for prefix, device in (("rfid:", "rfid"), ("ir:", "ir")):
+        if key.startswith(prefix) and device in system.devices:
+            return device
     return None
 
 
@@ -415,11 +421,12 @@ def build(diagram=None, system: Optional[ls.System] = None, layout_dir: pathlib.
                 board, pin = _link_pin(system, device) if device else ("Arduino Mega", "?")
                 add(SensorSpec(key, f"{info.title} detector", "detector", "block detector on the Arduino Mega "
                                f"(OCC {channel} lines)", board, pin, f"block {info.title}", False,
-                               (key, channel, name)))
+                               (key, channel, name, f"mega:{channel}")))
             elif info.sensor is not None:
                 key = f"block:{name}"
                 add(SensorSpec(key, f"{info.title} detector", "detector", "block detector on a CSB1 sensor input",
-                               "EX-CSB1", f"VPIN {info.sensor}", f"block {info.title}", False, (key, name)))
+                               "EX-CSB1", f"VPIN {info.sensor}", f"block {info.title}", False,
+                               (key, name, f"csb1:{info.sensor}")))
                 index.vpins[info.sensor] = key
             else:
                 key = f"block:{name}"
@@ -456,6 +463,10 @@ def build(diagram=None, system: Optional[ls.System] = None, layout_dir: pathlib.
             add(SensorSpec(key, device.title, group_for(key), device.spec or device.title, board, pin,
                            "IR foul checks at the turnouts" if device.id == "ir" else device.title.lower(),
                            True, (key,)))
+
+    # -- the occupancy engine's own sensors (occupancy.toml): RFID readers and IR sensors ------------
+    for spec in occupancy_specs(layout_dir / "occupancy.toml", diagram, index):
+        add(spec)
 
     # -- wiring: kitt-system.toml ---------------------------------------------------------------------
     sys_lines = _read(system_path, index, repo, required=True)
@@ -610,6 +621,62 @@ def build(diagram=None, system: Optional[ls.System] = None, layout_dir: pathlib.
 
 
 # -- the code behind a Schedule tab job ---------------------------------------------------------------
+
+def occupancy_specs(path: pathlib.Path, diagram, index: Optional[Index] = None) -> List[SensorSpec]:
+    """The sensors the occupancy engine names in occupancy.toml that have no row of their own yet: its RFID
+    readers (``rfid:<id>``), turnout foul IR sensors and bypass siding IR sensors (``ir:<id>``). Each is
+    found by its id in every file scanned. A file that is missing gives none; one that cannot be read is
+    a problem on ``index``, never an error."""
+    try:
+        data = tomllib.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        if index is not None:
+            index.problems.append(f"{pathlib.Path(path).name} not read for sensors: {exc}")
+        return []
+
+    def title(block: str) -> str:
+        info = diagram.blocks.get(block) if diagram is not None and block else None
+        return info.title if info is not None else block
+
+    def entries(name: str) -> List[dict]:
+        found = data.get(name, [])
+        return [e for e in found if isinstance(e, dict) and str(e.get("id", "")).strip()] \
+            if isinstance(found, list) else []
+
+    out: List[SensorSpec] = []
+    for e in entries("rfid_readers"):
+        ident, block = str(e["id"]).strip(), str(e.get("block", "")).strip()
+        placeholder = bool(e.get("placeholder", False)) or not block
+        out.append(SensorSpec(f"rfid:{ident}", f"RFID reader {ident}", "rfid",
+                              "RFID reader for the occupancy engine (direction pairs, train identity)"
+                              + (f": {e['position']}" if e.get("position") else ""),
+                              "Arduino Mega" if not placeholder else "none fitted", "?",
+                              f"block {title(block)}" if block else "no block yet (PLACEHOLDER)", placeholder,
+                              (ident,)))
+    for e in entries("foul_ir"):
+        ident, turnout = str(e["id"]).strip(), str(e.get("turnout", "")).strip()
+        out.append(SensorSpec(f"ir:{ident}", f"Foul IR {ident}", "ir",
+                              "IR foul sensor: a turnout throws only when it says the turnout is clear",
+                              "none fitted" if e.get("placeholder", False) else "Arduino Mega", "?",
+                              f"turnout {turnout}" if turnout else "no turnout yet",
+                              bool(e.get("placeholder", False)), (ident,)))
+    for e in entries("siding_ir"):
+        ident, block = str(e["id"]).strip(), str(e.get("block", "")).strip()
+        end = str(e.get("end", "")).strip()
+        out.append(SensorSpec(f"ir:{ident}", f"Siding IR {ident}", "ir",
+                              "IR sensor in a bypass: stops a yielding train before it leaves the siding",
+                              "none fitted" if e.get("placeholder", False) else "Arduino Mega", "?",
+                              f"block {title(block)}" + (f", end {end}" if end else ""),
+                              bool(e.get("placeholder", False)), (ident,)))
+    return out
+
+
+def occupancy_rows(index: Index) -> List[Tuple[str, str, str, str]]:
+    """(key, name, where, what) for the Sensors tab: the occupancy.toml sensors (link_sensors.sensor_rows)."""
+    return [(k, s.name, s.serves, s.what) for k, s in index.specs.items() if k.startswith(("rfid:", "ir:"))]
+
 
 def job_code(index: Index, job_key: str) -> CodeView:
     """The EX-RAIL code (flashed sketch) and the routes.toml entry behind a Schedule tab job, read-only."""

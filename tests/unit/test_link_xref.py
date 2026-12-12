@@ -142,6 +142,7 @@ class IndexTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = pathlib.Path(tmp) / "oval"
             shutil.copytree(OVAL, folder)
+            (folder / "occupancy.toml").unlink()
             index = lx.build(system=self.system, layout_dir=folder)
             self.assertFalse(any(r.source.endswith("occupancy.toml") for r in index.refs))
             (folder / "occupancy.toml").write_text(
@@ -151,6 +152,38 @@ class IndexTests(unittest.TestCase):
             b1 = [r.line for r in index.where_used("occ:B1") if r.source.endswith("occupancy.toml")]
             north = [r.line for r in index.where_used("block:north_main") if r.source.endswith("occupancy.toml")]
             self.assertEqual((b1, north), ([3, 4], [7]))
+
+    def test_the_ovals_occupancy_sensors_are_indexed(self) -> None:
+        index = lx.build(system=self.system)
+        self.assertEqual(index.problems, [])
+        source = "kitt/layouts/oval-4x8/occupancy.toml"
+        lines = index.texts[source]
+
+        def used(key: str) -> List[str]:
+            return [lines[r.line - 1].strip() for r in index.where_used(key) if r.source == source]
+
+        self.assertIn('sensor = "mega:B1"', used("occ:B1"))          # the commissioned west curve detector
+        for key, group in (("rfid:RFID-A", "rfid"), ("rfid:RFID-B", "rfid"), ("ir:IR-T1", "ir"),
+                           ("ir:IR-SB-E", "ir")):
+            spec = index.specs[key]
+            self.assertEqual((spec.group, lx.group_for(key), spec.placeholder), (group, group, True))
+            self.assertTrue(used(key), key)
+        self.assertIn('first = "RFID-A"', used("rfid:RFID-A"))       # the direction pair names it
+        self.assertTrue(any(r.category == lx.LOGIC and r.source.endswith("throttle_modes.py")
+                            for r in index.where_used("ir:IR-T1")))   # the IR foul check rule
+        self.assertTrue(any(r.tab == "wiring" and r.target == "ir" for r in index.where_used("ir:IR-T1")))
+        rows = lx.occupancy_rows(index)
+        self.assertEqual({k for k, *_ in rows}, {"rfid:RFID-A", "rfid:RFID-B", "ir:IR-T1", "ir:IR-T2", "ir:IR-T3",
+                                                 "ir:IR-T4", "ir:IR-NB-W", "ir:IR-NB-E", "ir:IR-SB-W", "ir:IR-SB-E"})
+
+    def test_a_damaged_occupancy_file_is_a_problem(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp) / "oval"
+            shutil.copytree(OVAL, folder)
+            (folder / "occupancy.toml").write_text("[[foul_ir]\nid = \n", encoding="utf-8")
+            index = lx.build(system=self.system, layout_dir=folder)
+        self.assertTrue(any("occupancy.toml not read for sensors" in p for p in index.problems))
+        self.assertFalse(any(k.startswith("ir:IR-") for k in index.specs))
 
     def test_missing_files_are_problems_not_errors(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
