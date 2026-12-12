@@ -181,9 +181,12 @@ class RawTierTests(unittest.TestCase):
     def test_the_agreed_tiers(self) -> None:
         cases = {
             "<t 6313 20 1>": tm.ALLOWED, "<F 6313 2 1>": tm.ALLOWED, "<!>": tm.ALLOWED, "<T 1 1>": tm.ALLOWED,
-            "</ START 101>": tm.ALLOWED, "<1 MAIN>": tm.ALLOWED, "<0>": tm.ALLOWED, "<s>": tm.ALLOWED, "<R>": tm.ALLOWED,
-            "<w 6313 3 20>": tm.CONFIRM, "<W 3 20>": tm.CONFIRM, "<D RESET>": tm.CONFIRM, "<= B MAIN>": tm.CONFIRM,
-            "<1 JOIN>": tm.CONFIRM, "<T 5 DCC 100 0>": tm.CONFIRM, "<X something>": tm.CONFIRM,
+            "</ START 101>": tm.ALLOWED, "<0>": tm.ALLOWED, "<s>": tm.ALLOWED, "<R>": tm.ALLOWED,
+            # hardened 2026-12-11 (docs/permission-modes.md): power on needs CONFIRM; the CONFIRM tier is a list
+            "<1 MAIN>": tm.CONFIRM, "<w 6313 50 20>": tm.CONFIRM, "<W 50 20>": tm.CONFIRM, "<C RESET>": tm.CONFIRM,
+            "<= B MAIN>": tm.CONFIRM,
+            "<w 6313 3 20>": tm.BLOCKED, "<W 3 20>": tm.BLOCKED, "<D RESET>": tm.BLOCKED, "<1 JOIN>": tm.BLOCKED,
+            "<T 5 DCC 100 0>": tm.BLOCKED, "<X something>": tm.BLOCKED,
             # can move points or let EX-RAIL move them with no IR foul check, or cannot be checked
             "<Z 5 1>": tm.BLOCKED, "<a 10 1 1>": tm.BLOCKED, "</ RESUME>": tm.BLOCKED, "</ FREE 3>": tm.BLOCKED,
             "</ START>": tm.BLOCKED, "<t 6313 fast 1>": tm.BLOCKED, "<T 1 Q>": tm.BLOCKED,
@@ -291,8 +294,8 @@ class SessionTests(unittest.TestCase):
         self.assertIn("north_main", text)
         self.assertTrue(self.session.raw("<t 645 0 1>")[0])              # stopping is always allowed
         self.assertFalse(self.session.raw("<e>")[0])
-        self.assertFalse(self.session.raw("<D RESET>")[0])
-        self.assertTrue(self.session.raw("<D RESET>", "CONFIRM")[0])
+        self.assertFalse(self.session.raw("<C RESET>")[0])
+        self.assertTrue(self.session.raw("<C RESET>", "CONFIRM")[0])
         self.assertTrue(self.session.raw("<s>")[0])
 
     def test_debug_raw_turnout_needs_the_ir_sensor(self) -> None:
