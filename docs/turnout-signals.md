@@ -124,8 +124,9 @@ board's 50 Hz prescale. The firmware clears ALLCALL (MODE1 bit 0) on each light 
 - **Fail-dark:** the PCA9685s hold their last outputs if the Mega dies, which could leave a stale green. So every
   board's OE (output enable) pin goes to one Mega pin (**A13**, agreed with Pin Map) with a pull-up. The firmware
   drives it low only while it is running; a reset leaves the pin floating, the pull-up turns all outputs off, and
-  every head goes dark. The pull-up's value depends on the board's own OE pull-down: to check against the board's
-  datasheet.
+  every head goes dark. The block occupancy lights' board (0x40, pending the owner) may share A13 (Block Occupancy
+  Lights asked; Pin Map decides). The pull-up has to win against the OE pull-downs of every board on the line in
+  parallel, so its value is set once the board is chosen, from its schematic.
 - **Power:** the light boards and the signal commons run from their own 5 V supply, never through the Mega (owner
   2026-12-12: "LED driver boards and servos on their own 5 V supply"), with grounds common. At most one LED is lit
   per head, so at most 12 at once: about 12 x 13 mA = about 160 mA at 220 ohm. The supply is sized and checked in
