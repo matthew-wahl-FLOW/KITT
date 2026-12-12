@@ -73,7 +73,7 @@ python3 -m services.pi_services.link_system --write
   notes sit in that title line too, one line each (point at them for the full text), so nothing
   covers the plan. At its right side, a tiny **LOCOS** strip lists each active loco as its number (in
   its control colour) and speed; point at a row for the rest (model, TYPE, who controls it, where it
-  is, route, history). The bar with the vertical word LOCOS folds the strip away and brings it back.
+  is, route, history). The strip is always shown (no fold-away bar).
   Click, double-click and Esc work as before (see "Locomotives, and the path ahead").
 - **On the plan:** after each block's name, where its occupancy comes from: `[S]` sensor, `[L]` logic,
   `[S+L]` both, `[?]` UNKNOWN (amber hatching); the Key button explains them, and "Occupancy unknown
@@ -634,14 +634,25 @@ What it shows, from what the boards said (never from what the Pi sent):
 
 | Seen | Graphical window | Terminal window |
 |---|---|---|
-| `<Q n>` from the CSB1, `n` = a block's `occupancy_sensor` | block **occupied**: thick red, name red | heavy red line (`━`) |
-| `<q n>` | block **free**: as drawn | normal line |
-| no reply since start or since a CSB1 restart | **unknown**: faded | dim dashed line (`┄`) |
-| block has no `occupancy_sensor` in `map.toml` | **no detector**: as drawn, listed as *no detector* | dim dashed line |
-| turnout closed | leg to the main blue, other leg pale grey, name blue | other leg dim |
-| turnout thrown | leg to the bypass amber, other leg pale grey, name amber | other leg dim |
+| `<Q n>` from the CSB1, `n` = a block's `occupancy_sensor` | block **occupied**: thick solid Flow blue `#0000DD`, name in that blue | heavy red line (`━`) |
+| `<q n>` | block **free**: washed blue `#C4C4F4` | normal line |
+| no reply since start or since a CSB1 restart | **unknown**: faded, with amber hatching from the occupancy engine | dim dashed line (`┄`) |
+| block has no `occupancy_sensor` in `map.toml` | **no detector**: washed blue, listed as *no detector* | dim dashed line |
+| a train's next block (see below) | **next block ahead**: mid blue `#7070EA` | not shown |
+| turnout closed or thrown | the leg it is set for: as its block; the other leg thin, dashed grey; name in plain text | other leg dim |
+| insulated gap between blocks | short black bar across the track | `|` |
 | `TAG <hex>` from the reader | train name beside the reader block's label | name in the block list |
 | (computed) | each **signal lamp** red, yellow or green | not shown |
+
+**Colours (owner, 2026-12-11).** Every block is one washed-out Flow Engineering blue; colour is kept
+for meaning. An occupied block is solid Flow blue (`#0000DD`, from flowengineering.ca); the block a
+train will enter next is mid blue. The next block is shown only when nothing is guessed
+(`link_locos.next_block`): the train was placed by its RFID tag, the block it came from is known (so
+its direction of travel is), and the way in does not depend on a turnout that is unknown or only
+assumed closed. On today's test track (no turnout servos, one detector) it therefore rarely shows.
+KITT never guesses where a train is: a block it does not know about stays faded and hatched, never
+drawn occupied. The picked-loco colours (magenta block, green clear path, amber dashed stop) are
+unchanged.
 
 The colour key opens from the Key button above the plan. In the quarter to the right, BLOCKS & TURNOUTS lists every block's
 state and age, every turnout's state and where the reader is.

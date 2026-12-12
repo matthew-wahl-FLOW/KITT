@@ -556,6 +556,15 @@ def loco_focus(state: lm.MonitorState, roster, cab: int, now: float) -> Tuple[Op
             f"{cab} in {title[where.block].title} ({where.how}); {way}. " + " | ".join(parts))
 
 
+def pending_blocks(state: lm.MonitorState, roster, now: float) -> Tuple[str, ...]:
+    """The next block ahead of each active train, where nothing is guessed (link_locos.next_block)."""
+    if state.layout is None:
+        return ()
+    active = state.locos.active(now)
+    found = {llo.next_block(state.layout, llo.locate(seen, roster, state.layout, active)) for seen in active}
+    return tuple(sorted(b for b in found if b))
+
+
 def watch_markup(state: lm.MonitorState) -> str:
     layout = state.layout
     if layout is None:
@@ -1582,16 +1591,6 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                                         watch_csb1=isinstance(source, lm.SocketSource))
     RosterView = lrv.roster_view_class()
     route_names: Dict[int, str] = {}      # route id -> descriptive name (filled with the Test & routes tab's routes)
-    loco_toggle = Gtk.ToggleButton()
-    loco_toggle.set_relief(Gtk.ReliefStyle.NONE)
-    loco_toggle_label = Gtk.Label()
-    loco_toggle_label.set_angle(90)
-    loco_toggle.add(loco_toggle_label)
-    loco_toggle.set_active(True)
-    top_box.pack_start(loco_toggle, False, False, 0)
-    loco_revealer = Gtk.Revealer()
-    loco_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_LEFT)
-    loco_revealer.set_reveal_child(True)
     loco_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     loco_panel.set_size_request(LOCO_PANEL_WIDTH, -1)
     loco_head = Gtk.Label(xalign=0)
@@ -1630,20 +1629,11 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     loco_empty.set_tooltip_text("No locomotive reported yet. The CSB1 reports a loco when a throttle or an "
                                 "automation drives it.")
     loco_panel.pack_start(loco_empty, False, False, 0)
-    loco_revealer.add(loco_panel)
-    top_box.pack_start(loco_revealer, False, False, 0)
+    top_box.pack_start(loco_panel, False, False, 0)     # always shown: tiny, no fold-away bar (owner, 2026-12-11)
     plan_overlay.add(top_box)
     top.add(plan_overlay)
     pictures: Dict[str, Optional[object]] = {}
 
-    def loco_toggled(button) -> None:
-        shown = button.get_active()
-        loco_revealer.set_reveal_child(shown)
-        loco_toggle_label.set_markup(_span(("▸ " if shown else "◂ ") + "LOCOS", None, True, "small"))
-        loco_toggle.set_tooltip_text("Hide the locomotives panel" if shown else "Show the locomotives panel")
-
-    loco_toggle.connect("toggled", loco_toggled)
-    loco_toggled(loco_toggle)
 
     def picture(path: Optional[str]):
         if path is None:
@@ -3677,7 +3667,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             marks = loco_marks(state, roster, now, ui["loco"])
             ui["marks"] = lp.mark_positions(plan_text, marks)
             plan_view.set_svg(lp.panel_svg(lp.styled_svg(plan_text, state.layout, focus, marks,
-                                                         lo.plan_marks(occ.report if occ is not None else None))))
+                                                         lo.plan_marks(occ.report if occ is not None else None),
+                                                         pending_blocks(state, roster, now))))
             loco_info.set_markup(_span(ui["note"] or note, "#8E24AA" if note and not ui["note"] else DIM)
                                  if (ui["note"] or note) else
                                  _span(roster_problem, "#B45309") if roster_problem else "")

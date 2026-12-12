@@ -293,6 +293,21 @@ class PathTests(unittest.TestCase):
         both = llo.paths(self.layout, llo.Location("west_curve", "RFID tag"))
         self.assertEqual(sorted(both), ["A", "B"])
 
+    def test_next_block_only_when_nothing_is_guessed(self) -> None:
+        """The plan's "next block ahead" (owner, 2026-12-11; never guess where trains are)."""
+        going = llo.Location("west_curve", "RFID tag", heading_from="south_main")
+        self.assertEqual(llo.next_block(self.layout, going), "north_main")       # T1 reported closed
+        self.assertIsNone(llo.next_block(self.layout, llo.Location("west_curve", "RFID tag")))   # direction?
+        assumed = llo.Location("west_curve", "assumed: the only active loco", heading_from="south_main")
+        self.assertIsNone(llo.next_block(self.layout, assumed))                  # place not known for sure
+        self.layout.update("csb1", "rx", "<Q 103>", 2.0)                          # north main occupied
+        self.assertIsNone(llo.next_block(self.layout, going))                     # drawn as occupied instead
+        self.layout.update("csb1", "rx", "<q 103>", 3.0)
+        self.layout.turnouts["T1"] = None                                         # unknown points
+        self.assertIsNone(llo.next_block(self.layout, going))
+        self.layout.turnouts["T1"] = lay.ASSUMED_CLOSED                           # assumed, not reported
+        self.assertIsNone(llo.next_block(self.layout, going))
+
 
 class LocateAndFocusTests(unittest.TestCase):
     def test_single_loco_and_single_occupied_block_is_assumed(self) -> None:
