@@ -195,6 +195,9 @@ class ThrottleSession:
         # A fresh start clears it: the person types ON (clear_stop). The stop on a CSB1 fault, when it is
         # built, sets it too (docs/permission-modes.md, N3).
         self.stop_latch = ""
+        # True once a raw <! P> locked the CSB1's e-stop from this window. Only <! R> (blocked here: from a laptop)
+        # releases it, and the CSB1 then resumes each loco's stored speed, so <!> follows every <! P>.
+        self.csb1_estop_locked = False
         self.meets: Tuple[rw.Meet, ...] = ()       # meets in progress: their decisions hold until both are clear
         self.acknowledged: Tuple[str, ...] = ()     # detections an admin acknowledged (none wired in yet)
         self.halt_override: Tuple[str, ...] = ()    # throttle debug: halted blocks overridden with CONFIRM
@@ -780,7 +783,11 @@ class ThrottleSession:
             for cab in self.wanted:
                 self.wanted[cab] = (0, self.wanted[cab][1])
             self._latch_stop(f"a raw {command} was sent")
-        return self._send(command, f"raw ({tier}): {why}")
+        result = self._send(command, f"raw ({tier}): {why}")
+        if command.upper() == "<! P>":
+            self.csb1_estop_locked = True
+            self._send("<!>", "every loco's stored speed set to stop, so releasing the e-stop lock resumes none")
+        return result
 
     def _latch_stop(self, why: str) -> None:
         if not self.stop_latch:
@@ -793,10 +800,14 @@ class ThrottleSession:
             return False, "No stop to clear."
         if typed.strip() != "ON":
             return False, f"Track power stays off: {self.stop_latch}. Check the layout, then type ON to clear the stop."
-        self._audit("stop cleared", why=self.stop_latch)
+        self._audit("stop cleared", why=self.stop_latch, csb1_estop_locked=self.csb1_estop_locked)
         self.stop_latch = ""
         self.last_action = self.clock()
-        return True, "Stop cleared: track power may be turned on again (raw <1 MAIN> with CONFIRM, in debug)."
+        text = "Stop cleared: track power may be turned on again (raw <1 MAIN> with CONFIRM, in debug)."
+        if self.csb1_estop_locked:
+            text += (" The CSB1's e-stop lock (<! P>) is still on: no loco moves until <! R> is sent from a laptop."
+                     " Every loco's stored speed was set to stop, so the release resumes none.")
+        return True, text
 
     def _read_routes(self) -> None:
         if self.routes is None or self.route_locos is None:

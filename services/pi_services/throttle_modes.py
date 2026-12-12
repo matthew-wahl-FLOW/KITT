@@ -252,7 +252,6 @@ _ALLOWED = (
     (re.compile(r"^<t( -?\d{1,5})? \d{1,5} -?\d{1,3} [01]>$"), "loco speed and direction"),
     (re.compile(r"^<F \d{1,5} \d{1,2} [01]>$"), "loco function"),
     (re.compile(r"^<!>$"), "emergency stop all locos"),
-    (re.compile(r"^<! P>$", re.I), "emergency stop all locos and hold them stopped"),
     (re.compile(r"^<T \d{1,5} [01TCX]>$"), "throw or close a turnout"),
     (re.compile(r"^</ START \d{1,5}>$", re.I),
      "starts an EX-RAIL route (refused if it sets turnouts or drives a loco)"),
@@ -262,6 +261,10 @@ _ALLOWED = (
 )
 _CONFIRM_WHY = (
     (re.compile(r"^<1( (MAIN|PROG|[A-H]))?>$"), "turns track power on (never while a stop is latched in this window)"),
+    (re.compile(r"^<! P>$", re.I),
+     "locks the CSB1's e-stop: every loco stops, but the CSB1 keeps each loco's speed and resumes it when the lock "
+     "is released, which only <! R> from a laptop does. The window also sends <!> so every stored speed becomes "
+     "stop"),
     (re.compile(r"^<C RESET>$", re.I), "reboots the CSB1: power drops, every sequence stops"),
     (re.compile(r"^<= [A-H] (MAIN|PROG|OFF|NONE)>$", re.I), "changes what a track output is"),
 )
@@ -274,14 +277,27 @@ _NUMBER = re.compile(r"-?\d{1,5}")
 
 
 def raw_cv_write(command: str) -> Optional[int]:
-    """The CV a raw command writes, or None when it is not a CV write in a form the throttle can read."""
+    """The CV a raw command writes, or None when it is not a CV write in a form the throttle can read.
+
+    The CV must be 1-1024, the value 0-255 (0 or 1 for a bit write) and a bit 0-7. The CSB1 does not refuse others: it takes a
+    CV above 1023 modulo 1024 (DCC.cpp, cv1/cv2), so CV 1025 would write CV1, and a number can equal a
+    keyword's hash (<W -25345 3> is <W CONSIST 3>, which writes CV19/20). Anything outside is refused."""
     command = canonical_raw(command)
     letter, params = command[1:2], command[2:-1].split()
     if letter not in _CV_PARAMS or len(params) not in _CV_PARAMS[letter]:
         return None
     if not all(_NUMBER.fullmatch(x) for x in params):
         return None
-    return int(params[1] if letter in "wb" else params[0])
+    numbers = [int(x) for x in params]
+    if letter in "wb":
+        numbers = numbers[1:]                       # drop the cab
+    cv, rest = numbers[0], numbers[1:]
+    bit, value = (rest[0], rest[1]) if letter in "bB" else (None, rest[0])
+    if not 1 <= cv <= 1024 or not 0 <= value <= (255 if bit is None else 1):
+        return None
+    if bit is not None and not 0 <= bit <= 7:
+        return None
+    return cv
 
 
 _RAW_POWER_ON = re.compile(r"^<1( (MAIN|PROG|[A-H]))?>$")
@@ -395,7 +411,7 @@ def classify_raw(command: str) -> Tuple[str, str]:
     if command[1:2] in ("w", "b", "W", "B"):
         cv = raw_cv_write(command)
         if cv is None:
-            return BLOCKED, "a CV write in a form the throttle cannot check"
+            return BLOCKED, "a CV write in a form the throttle cannot check (CV 1-1024, value 0-255, bit 0-7 set to 0 or 1)"
         if cv in PROTECTED_CVS:
             return BLOCKED, (f"writes CV{cv}, which changes the loco's address, direction, speed steps or momentum, "
                              "or resets the decoder: do this from DecoderPro")

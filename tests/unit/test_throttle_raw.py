@@ -45,7 +45,7 @@ FIRMWARE_5_6_6 = {
     "R": {"<R>": A, "<R 1 2 3>": B},
     "1": {"<1>": C, "<1 MAIN>": C, "<1 PROG>": C, "<1 A>": C, "<1 JOIN>": B},
     "0": {"<0>": A, "<0 MAIN>": A, "<0 PROG>": A, "<0 B>": A},
-    "!": {"<!>": A, "<!P>": A, "<!Q>": A, "<!R>": B},
+    "!": {"<!>": A, "<!P>": C, "<!Q>": A, "<!R>": B},
     "c": {"<c>": A},
     "Q": {"<Q>": A},
     "s": {"<s>": A},
@@ -93,8 +93,20 @@ class FirmwareTableTests(unittest.TestCase):
         for cv in (1, 2, 3, 4, 5, 6, 7, 8, 17, 18, 19, 23, 24, 25, 29, 65, 66, 67, 80, 94, 95):
             self.assertIn(cv, tm.PROTECTED_CVS, cv)
             self.assertEqual(tm.classify_raw(f"<w 6313 {cv} 1>")[0], B, cv)
-        for cv in (9, 47, 50, 96, 112):
+        for cv in (9, 47, 50, 96, 112, 1024):
             self.assertEqual(tm.classify_raw(f"<w 6313 {cv} 1>")[0], C, cv)
+
+    def test_cvs_values_and_bits_out_of_range_are_blocked(self) -> None:
+        # The CSB1 takes a CV above 1023 modulo 1024 (DCC.cpp cv1/cv2): 1025 is CV1, 1032 is CV8 (decoder
+        # reset), 1053 is CV29. -25345 is the hash of the keyword CONSIST: <W CONSIST 3> writes CV19/20.
+        for command in ("<w 6313 1025 3>", "<w 6313 1032 8>", "<b 6313 1053 5 0>", "<W -25345 3>", "<W 1025 3>",
+                        "<B 1053 5 0>", "<w 6313 0 1>", "<w 6313 -3 1>", "<w 6313 50 256>", "<w 6313 50 -1>",
+                        "<b 6313 50 8 1>", "<b 6313 50 1 2>", "<B 50 9 1>", "<W 50 300>", "<W 50 999 1 2>"):
+            self.assertEqual(tm.classify_raw(command)[0], B, command)
+            self.assertIsNone(tm.raw_cv_write(command), command)
+        self.assertEqual(tm.raw_cv_write("<b 6313 47 1 1>"), 47)
+        self.assertEqual(tm.raw_cv_write("<B 47 7 1 3 4>"), 47)
+        self.assertEqual(tm.raw_cv_write("<W 50 255 1 2>"), 50)
 
     def test_nothing_unknown_reaches_confirm(self) -> None:
         for command in ("<X something>", "<D RESET>", "<k>", "<C BOGUS>", "</ BOGUS>"):
@@ -144,8 +156,25 @@ class RawSessionTests(unittest.TestCase):
         self.assertFalse(self.session.raw("<1 A>", "CONFIRM")[0])
         self.assertTrue(self.session.raw("<0>")[0])                        # power off still works
         self.session.clear_stop("ON")
-        self.assertTrue(self.session.raw("<!P>")[0])
+        self.assertFalse(self.session.raw("<!P>")[0])                     # CONFIRM since 2026-12-12
+        self.assertFalse(self.session.stop_latch)
+
+    def test_estop_lock_sets_every_stored_speed_to_stop(self) -> None:
+        # <! P> locks the CSB1's e-stop but keeps each loco's stored speed; <! R> would resume them. So the
+        # window follows it with <!>, which sets every stored speed to stop (DCC.cpp estopAll, estopLock).
+        self.assertTrue(self.session.add_loco(645)[0])
+        self.session.wanted[645] = (30, True)
+        ok, text = self.session.raw("<! P>", "CONFIRM")
+        self.assertTrue(ok)
+        self.assertEqual(self.sent()[-2:], ["<! P>", "<!>"])
+        self.assertEqual({cab: speed for cab, (speed, _) in self.session.wanted.items()}, {6313: 0, 645: 0})
         self.assertTrue(self.session.stop_latch)
+        self.assertFalse(self.session.raw("<1 MAIN>", "CONFIRM")[0])
+        ok, text = self.session.clear_stop("ON")
+        self.assertTrue(ok)
+        self.assertIn("e-stop lock", text)
+        self.assertIn("<! R>", text)
+        self.assertIn("Blocked", self.session.raw("<! R>", "CONFIRM")[1])
 
     def test_raw_speed_and_functions_only_for_locos_driven_here(self) -> None:
         ok, text = self.session.raw("<t 645 30 1>")

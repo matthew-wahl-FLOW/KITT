@@ -309,7 +309,7 @@ checks every command in that form and sends that form.
 - driving and functions: `<t …>` and `<F cab fn 0|1>`, **only for a loco driven in this window** (the
   window's own or one added with "Also drive this loco"), so leaving debug stops it. Stopping any
   loco (`<t cab 0 dir>`) always works. Speed still goes through block protection, the HALT and right of way;
-- stops: `<!>`, `<! P>` (e-stop and hold);
+- stop: `<!>`;
 - turnouts: `<T id 0|1|T|C|X>`, refused unless the turnout's IR foul sensor confirms it clear;
 - routes: `</ START id>`, refused when the route sets turnouts (every route in today's sketch does),
   sends a loco out (SENDLOCO), or is not in the flashed sketch; `</ PAUSE>`, `</ KILL ALL>`, `</ KILL n>`;
@@ -323,9 +323,10 @@ to type CONFIRM):
 | Command | What it does |
 |---|---|
 | `<1>`, `<1 MAIN>`, `<1 PROG>`, `<1 A-H>` | Track power on. **Refused while a stop is latched** (below) |
+| `<! P>` | Locks the CSB1's e-stop: every loco stops, but the CSB1 keeps each loco's speed and resumes it when the lock is released, which only `<! R>` from a laptop does. So the window sends `<!>` right after it, which sets every stored speed to stop |
 | `<C RESET>` | Reboots the CSB1: power drops, every sequence stops |
 | `<= X MAIN>`, `<= X PROG>`, `<= X OFF>`, `<= X NONE>` | Changes what a track output is |
-| `<w cab cv val>`, `<b cab cv bit val>`, `<W cv val>`, `<B cv bit val>` | Writes a decoder CV, **except** the protected CVs below |
+| `<w cab cv val>`, `<b cab cv bit val>`, `<W cv val>`, `<B cv bit val>` | Writes a decoder CV, **except** the protected CVs below. CV 1-1024, value 0-255 (0 or 1 for a bit), bit 0-7; anything else is blocked, because the CSB1 takes a CV above 1023 modulo 1024 (CV 1025 would write CV1) and a number can equal a keyword's hash (`<W -25345 3>` is `<W CONSIST 3>`) |
 
 **Blocked, even in debug:** do these deliberately from a laptop or DecoderPro, not from a throttle window.
 
@@ -350,7 +351,8 @@ to type CONFIRM):
 
 **A stop latches the power off.** The EMERGENCY STOP button, or a raw `<!>` or `<! P>`, latches a stop
 in the window: no raw command turns track power back on until the person types `ON` under EMERGENCY
-STOP and presses **Clear stop** (a fresh start). The latch and its clearing go in the audit. The stop on
+STOP and presses **Clear stop** (a fresh start). After a `<! P>`, Clear stop also says the CSB1's e-stop
+lock is still on until `<! R>` is sent from a laptop. The latch and its clearing go in the audit. The stop on
 a CSB1 fault, when it is built, will set the same latch.
 
 ## Testing
