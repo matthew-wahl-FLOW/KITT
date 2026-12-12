@@ -105,6 +105,9 @@ than red at the same resistor; a larger resistor on the blue LEDs evens that out
 
 ## Not done yet
 
-- kitt_mega 2 and the mega_feed hook (coordinated with the Mega Firmware & Power Lamp session).
-- Wiring and flashing: both need the owner's yes, in the session that does them.
-- Showing the temperature and bar in KITT LINK (view only).
+- **kitt_mega 2, the mega_feed hook and KITT LINK's decoding of the bar letters are in PR 109** (Mega Firmware &
+  Power Lamp session), which merges after this PR. `mega_feed --no-bar` turns the bar off.
+- Wiring and flashing: both need the owner's yes, in the session that does them. Not done.
+- The LED size (3 mm or 5 mm) and resistor value of the owner's kit aren't recorded yet; the Central Control
+  Enclosure session needs the size for the holes.
+- A temperature readout in KITT LINK beyond the decoded Mega lines (view only): not started.
