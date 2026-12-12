@@ -136,7 +136,7 @@ notes = [
 ]
 [[items]]
 id = "pca9685_sig1"
-title = "PCA9685 turnout-signal LED driver sig1 (0x48): T1, T2"
+title = "PCA9685 turnout-signal LED driver sig1 (0x48): T1"
 kind = "board"
 board = "mega"
 stage = "planned"
@@ -144,18 +144,18 @@ i2c = ["0x48"]
 pins = [
     { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
     { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
-    { board = "mega", pin = "A13", role = "digital-out", item_pin = "OE", assigned = "proposed", label = "OE, shared by sig1 and sig2" },
+    { board = "mega", pin = "A13", role = "digital-out", item_pin = "OE", assigned = "proposed", label = "OE, shared by sig1-sig4" },
 ]
 notes = [
-    "Turnout stop lights, docs/turnout-signals.md. Channels 0-5 T1, 6-11 T2, 12-15 spare.",
-    "A13 drives OE on both sig boards, with a pull-up, so the lights go dark if the Mega resets (fail-dark).",
+    "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T1, 9-15 spare.",
+    "A13 drives OE on all four sig boards, with a pull-up, so the lights go dark if the Mega resets (fail-dark).",
     "? Board not chosen: its own OE pull-down and output resistors decide the pull-up value.",
     "? Owner has not approved the turnout lights' meanings yet.",
 ]
 
 [[items]]
 id = "pca9685_sig2"
-title = "PCA9685 turnout-signal LED driver sig2 (0x49): T3, T4"
+title = "PCA9685 turnout-signal LED driver sig2 (0x49): T2"
 kind = "board"
 board = "mega"
 stage = "planned"
@@ -165,9 +165,43 @@ pins = [
     { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
 ]
 notes = [
-    "Turnout stop lights, docs/turnout-signals.md. Channels 0-5 T3, 6-11 T4, 12-15 spare.",
-    "OE comes from A13 (listed on pca9685_sig1), shared by both sig boards.",
+    "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T2, 9-15 spare.",
+    "OE comes from A13 (listed on pca9685_sig1), shared by all four sig boards.",
     "? Board not chosen. ? Owner has not approved the turnout lights' meanings yet.",
+]
+
+[[items]]
+id = "pca9685_sig3"
+title = "PCA9685 turnout-signal LED driver sig3 (0x4A): T3"
+kind = "board"
+board = "mega"
+stage = "planned"
+i2c = ["0x4A"]
+pins = [
+    { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
+    { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
+]
+notes = [
+    "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T3, 9-15 spare.",
+    "OE comes from A13 (listed on pca9685_sig1), shared by all four sig boards.",
+    "? Address 0x4A waits for Pin Map's OK. ? Board not chosen. ? Owner has not approved the turnout lights' meanings yet.",
+]
+
+[[items]]
+id = "pca9685_sig4"
+title = "PCA9685 turnout-signal LED driver sig4 (0x4B): T4"
+kind = "board"
+board = "mega"
+stage = "planned"
+i2c = ["0x4B"]
+pins = [
+    { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
+    { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
+]
+notes = [
+    "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T4, 9-15 spare.",
+    "OE comes from A13 (listed on pca9685_sig1), shared by all four sig boards.",
+    "? Address 0x4B waits for Pin Map's OK. ? Board not chosen. ? Owner has not approved the turnout lights' meanings yet.",
 ]
 
 [[items]]
@@ -674,48 +708,48 @@ notes = ["Driven by the PCA9685s, so no Mega pins of their own. ? Owner 2026-12-
 
 [[items]]
 id = "turnout_signal_t1"
-title = "Turnout stop light T1 (two 3-light heads, 6 LEDs, common anode)"
+title = "Turnout stop light T1 (heads P, main, siding: 9 LEDs, common anode)"
 kind = "light"
 board = "none"
 stage = "planned"
 notes = [
-    "Printed signal: hardware/3d/turnout-signal. Plugs into a 2x4 header in its footing (pin 1 common +5 V, 2-7 LEDs).",
-    "Driven by pca9685_sig1 channels 0-5, in the order P red, P yellow, P green, L red, L yellow, L green; no Mega pins of its own.",
+    "Printed signal: hardware/3d/turnout-signal. Plugs into a 2x5 header in its footing (pin 1 common +5 V, 2-10 LEDs).",
+    "Driven by pca9685_sig1 channels 0-8, in the order P red/yellow/green, main red/yellow/green, siding red/yellow/green; no Mega pins of its own.",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM). ? Aspect meanings not approved yet.",
 ]
 
 [[items]]
 id = "turnout_signal_t2"
-title = "Turnout stop light T2 (two 3-light heads, 6 LEDs, common anode)"
+title = "Turnout stop light T2 (heads P, main, siding: 9 LEDs, common anode)"
 kind = "light"
 board = "none"
 stage = "planned"
 notes = [
-    "Printed signal: hardware/3d/turnout-signal. Plugs into a 2x4 header in its footing (pin 1 common +5 V, 2-7 LEDs).",
-    "Driven by pca9685_sig1 channels 6-11, in the order P red, P yellow, P green, L red, L yellow, L green; no Mega pins of its own.",
+    "Printed signal: hardware/3d/turnout-signal. Plugs into a 2x5 header in its footing (pin 1 common +5 V, 2-10 LEDs).",
+    "Driven by pca9685_sig2 channels 0-8, in the order P red/yellow/green, main red/yellow/green, siding red/yellow/green; no Mega pins of its own.",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM). ? Aspect meanings not approved yet.",
 ]
 
 [[items]]
 id = "turnout_signal_t3"
-title = "Turnout stop light T3 (two 3-light heads, 6 LEDs, common anode)"
+title = "Turnout stop light T3 (heads P, main, siding: 9 LEDs, common anode)"
 kind = "light"
 board = "none"
 stage = "planned"
 notes = [
-    "Printed signal: hardware/3d/turnout-signal. Plugs into a 2x4 header in its footing (pin 1 common +5 V, 2-7 LEDs).",
-    "Driven by pca9685_sig2 channels 0-5, in the order P red, P yellow, P green, L red, L yellow, L green; no Mega pins of its own.",
+    "Printed signal: hardware/3d/turnout-signal. Plugs into a 2x5 header in its footing (pin 1 common +5 V, 2-10 LEDs).",
+    "Driven by pca9685_sig3 channels 0-8, in the order P red/yellow/green, main red/yellow/green, siding red/yellow/green; no Mega pins of its own.",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM). ? Aspect meanings not approved yet.",
 ]
 
 [[items]]
 id = "turnout_signal_t4"
-title = "Turnout stop light T4 (two 3-light heads, 6 LEDs, common anode)"
+title = "Turnout stop light T4 (heads P, main, siding: 9 LEDs, common anode)"
 kind = "light"
 board = "none"
 stage = "planned"
 notes = [
-    "Printed signal: hardware/3d/turnout-signal. Plugs into a 2x4 header in its footing (pin 1 common +5 V, 2-7 LEDs).",
-    "Driven by pca9685_sig2 channels 6-11, in the order P red, P yellow, P green, L red, L yellow, L green; no Mega pins of its own.",
+    "Printed signal: hardware/3d/turnout-signal. Plugs into a 2x5 header in its footing (pin 1 common +5 V, 2-10 LEDs).",
+    "Driven by pca9685_sig4 channels 0-8, in the order P red/yellow/green, main red/yellow/green, siding red/yellow/green; no Mega pins of its own.",
     "? LED size and resistor value not known (owner's kit, Amazon B073QMYKDM). ? Aspect meanings not approved yet.",
 ]

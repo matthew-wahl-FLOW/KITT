@@ -1,10 +1,12 @@
-// KITT turnout stop light: two 3-aspect heads back to back on a mast, on a plug-in
-// relay-box base. The footing is hot-glued to the plywood; the signal plugs into it.
+// KITT turnout stop light: three 3-aspect heads on one mast, on a plug-in relay-box base.
+// Head P faces trains coming from the points; on the other face, two heads side by side
+// face trains leaving the main leg and the siding leg (owner, 2026-12-12: "separate set of
+// signal light for trains in b3 and b4 heading into b2. for all main/sidings"). The footing is hot-glued to the plywood; the signal plugs into it.
 // Design notes, wiring and print plan: README.md in this folder.
 //
 // Render one part to STL, for example:
-//   openscad -D 'part="shell"' -D led_size=3 -o stl/led3/shell.stl turnout_signal.scad
-// Parts: "shell" (print 2 per signal), "mast", "cap", "footing", "plate" (all parts of one
+//   openscad -D 'part="shell_p"' -D led_size=3 -o stl/led3/shell_p.stl turnout_signal.scad
+// Parts: "shell_p" (points head), "shell_l" (the two leg heads), "mast", "cap", "footing", "plate" (all parts of one
 // signal laid out for printing), "assembly" (preview only, not for printing).
 //
 // Units: mm. Scale: HO (1:87). The LED sizes force the heads to be bigger than a real
@@ -35,13 +37,14 @@ top_t        = 1.2;
 
 // ---- mast ----------------------------------------------------------------------------
 mast_od      = 4.0;     // also fits 5/32" (3.97 mm) brass tube instead of the printed mast
-mast_bore    = 2.2;     // 7 wires of 30 AWG wire-wrap (Kynar) wire pass through
+mast_bore    = 2.4;     // 10 wires of 30 AWG wire-wrap (Kynar) wire pass through
 mast_exposed = 30;      // visible mast between relay box and head
 mast_in_head = 3.5;
 mast_in_cap  = 3.5;
 
-// ---- plug: 2x4 pin header, 2.54 mm pitch ------------------------------------------------
-hdr_l        = 10.16;   // header body, 4 pins long
+// ---- plug: 2x5 pin header, 2.54 mm pitch ------------------------------------------------
+hdr_pins     = 5;       // pins per row
+hdr_l        = hdr_pins * 2.54;   // header body length
 hdr_w        = 5.08;    // 2 rows
 hdr_fit      = 0.2;     // added to each body size for a press fit
 fhdr_h       = 8.5;     // female header body height (in the footing)
@@ -55,14 +58,17 @@ cap_top_t    = 4.0;
 cap_lift     = 0.3;     // the headers bottom out, not the cap rim
 plate_t      = 1.6;     // footing plate, hot-glued to the plywood
 plate_margin = 3.5;
-slot_l       = 8.9;     // through the plate, under the female header (pin tails + wires)
+slot_l       = hdr_l - 1.3;   // through the plate, under the female header (pin tails + wires)
 slot_w       = 3.7;
 
 $fn = 48;
 eps = 0.01;
 
 // ---- derived ---------------------------------------------------------------------------
-head_w  = led_flange_d + 2 * wall_side;
+head_w  = led_flange_d + 2 * wall_side;           // one lens column
+col_pitch = head_w + 0.8;                          // two columns on the leg side
+function shell_w(cols) = head_w + (cols - 1) * col_pitch;
+function col_x(cols) = cols == 1 ? [0] : [-col_pitch / 2, col_pitch / 2];
 z_lens0 = sock_h + floor_t;                       // bottom of the lens zone
 head_h  = z_lens0 + 3 * pitch + top_t;
 shell_d = cav + t_face;
@@ -97,13 +103,13 @@ module rounded_rect(l, w, r) {
     offset(r = r) square([l - 2 * r, w - 2 * r], center = true);
 }
 
-// ---- head shell (one 3-aspect head; two are glued back to back) -----------------------
+// ---- head shells (P: one 3-aspect head; L: two side by side; glued back to back) --------
 // Assembly coordinates: x across the head, y from the glue plane (0) to the face (shell_d),
 // z up from the bottom of the head.
-module visor(zc) {
+module visor(x, zc) {
     r_in  = led_d / 2 + 0.35;
     r_out = r_in + 0.8;   // two 0.4 mm lines
-    translate([0, shell_d - eps, zc]) rotate([-90, 0, 0])
+    translate([x, shell_d - eps, zc]) rotate([-90, 0, 0])
         intersection() {
             difference() {
                 cylinder(r = r_out, h = visor_len + eps);
@@ -114,27 +120,28 @@ module visor(zc) {
         }
 }
 
-module shell() {
+module shell(cols = 1) {
+    w = shell_w(cols);
     difference() {
         union() {
-            translate([-head_w / 2, 0, 0]) cube([head_w, shell_d, head_h]);
-            if (target_plate)
-                translate([0, shell_d - 0.8, z_lens0 + 1.5 * pitch]) rotate([-90, 0, 0])
+            translate([-w / 2, 0, 0]) cube([w, shell_d, head_h]);
+            if (target_plate) for (x = col_x(cols))
+                translate([x, shell_d - 0.8, z_lens0 + 1.5 * pitch]) rotate([-90, 0, 0])
                     linear_extrude(0.8) rounded_rect(head_w + 3.5, 3 * pitch + 3.5, 1.8);
         }
-        // wiring cavity, open at the glue plane
-        translate([-(head_w / 2 - wall_side), -eps, z_lens0])
-            cube([head_w - 2 * wall_side, cav + eps, 3 * pitch]);
+        // wiring cavity across all columns, open at the glue plane
+        translate([-(w / 2 - wall_side), -eps, z_lens0])
+            cube([w - 2 * wall_side, cav + eps, 3 * pitch]);
         // LED bores through the face; the LED rim sits on the cavity side of the face
-        for (i = [0 : 2])
-            translate([0, cav - 1, lens_z(i)]) rotate([-90, 0, 0])
+        for (x = col_x(cols)) for (i = [0 : 2])
+            translate([x, cav - 1, lens_z(i)]) rotate([-90, 0, 0])
                 cylinder(d = led_d + 0.25, h = t_face + 2);
         // half of the mast socket (the other shell has the other half)
         translate([0, 0, -eps]) cylinder(d = mast_od + 0.25, h = mast_in_head + eps);
         // wire hole from the mast up into the cavity
         cylinder(d = mast_bore, h = z_lens0 + 1);
     }
-    if (hooded) for (i = [0 : 2]) visor(lens_z(i));
+    if (hooded) for (x = col_x(cols)) for (i = [0 : 2]) visor(x, lens_z(i));
 }
 
 // ---- mast ----------------------------------------------------------------------------
@@ -191,14 +198,16 @@ module footing() {
 //   mast:    standing, with a brim (or use 5/32" brass tube)
 //   cap:     upside down (top on the bed, no overhangs)
 //   footing: plate on the bed
-module shell_print() { rotate([90, 0, 0]) shell(); }   // glue plane on the bed, face up
+module shell_print(cols) { rotate([90, 0, 0]) shell(cols); }   // glue plane on the bed, face up
 module cap_print()   { translate([0, 0, cap_h]) rotate([180, 0, 0]) cap(); }
 
 module plate_layout() {
-    for (k = [0, 1]) translate([k * (head_w + 4), 0, 0]) shell_print();
-    translate([2 * (head_w + 4) + 2, -head_h / 2, 0]) mast();
-    translate([cap_l / 2 + 2 * (head_w + 4) + 8, -head_h / 2, 0]) cap_print();
-    translate([head_w / 2 + 4, -head_h - plate_w / 2 - 4, 0]) footing();
+    shell_print(1);
+    translate([head_w / 2 + 4 + shell_w(2) / 2, 0, 0]) shell_print(2);
+    x2 = head_w / 2 + 8 + shell_w(2);
+    translate([x2 + 2, -head_h / 2, 0]) mast();
+    translate([x2 + 8 + cap_l / 2, -head_h / 2, 0]) cap_print();
+    translate([shell_w(2) / 2, -head_h - plate_w / 2 - 4, 0]) footing();
 }
 
 module assembly() {
@@ -209,28 +218,29 @@ module assembly() {
     hz = mz + mast_len - mast_in_head;
     // The heads face along the relay box's long side, so the narrow side of the box and
     // footing is the one across the track. Head P (+x) faces trains coming from the points
-    // (trunk) side; head L (-x) faces trains coming from the two legs.
+    // (trunk) side; the two leg heads (-x) face trains leaving the main and the siding.
     translate([0, 0, hz]) rotate([0, 0, -90]) {
-        color("black") shell();
-        color("black") mirror([0, 1, 0]) shell();
+        color("black") shell(1);
+        color("black") mirror([0, 1, 0]) shell(2);
         // LEDs, for the picture only. Top to bottom: green, yellow, red (railway order).
         cols = ["red", "gold", "lime"];
-        for (s = [1, -1]) for (i = [0 : 2])
-            color(cols[i]) translate([0, s * (cav + t_face), lens_z(i)]) rotate([s > 0 ? -90 : 90, 0, 0]) {
+        for (s = [1, -1]) for (x = col_x(s > 0 ? 1 : 2)) for (i = [0 : 2])
+            color(cols[i]) translate([x, s * (cav + t_face), lens_z(i)]) rotate([s > 0 ? -90 : 90, 0, 0]) {
                 cylinder(d = led_d, h = lens_out - led_d / 2);
                 translate([0, 0, lens_out - led_d / 2]) sphere(d = led_d);
             }
     }
 }
 
-if (part == "shell")    shell_print();
+if (part == "shell_p")  shell_print(1);
+if (part == "shell_l")  shell_print(2);
 if (part == "mast")     mast();
 if (part == "cap")      cap_print();
 if (part == "footing")  footing();
 if (part == "plate")    plate_layout();
 if (part == "assembly") assembly();
 
-echo(str("KITT turnout signal, ", led_size, " mm LEDs: head ", head_w, " x ", 2 * shell_d, " x ", head_h,
+echo(str("KITT turnout signal, ", led_size, " mm LEDs: heads ", shell_w(2), " wide (leg side), ", head_w, " (points side), ", 2 * shell_d, " deep, ", head_h, " tall",
          " mm; relay box ", cap_l, " x ", cap_w, " x ", cap_h, " mm; footing ", plate_l, " x ", plate_w,
          " mm; total height above plywood ",
          plate_t + cap_lift + cap_h + mast_exposed + head_h, " mm; mast ", mast_len, " mm"));
