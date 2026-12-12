@@ -8,12 +8,12 @@ Nothing in here is live by itself — it must be **installed** via `./install.sh
 ## System Overview
 Deployment assets translate repository configuration into a runnable Pi system. This
 scope owns systemd units, environment templates, and device rules that activate the
-Python services, JMRI, and MQTT broker.
+Python services and MQTT broker.
 
 ## Scope Breakdown
 - **Pi**: Systemd units and environment files live here.
 - **EX-CSB1/EX-RAIL**: Deployment ensures services start in the right order before
-  talking to EX-RAIL via JMRI.
+  talking to EX-RAIL through KITT's own services.
 - **Web app**: Backend service is expected to run under systemd when deployed.
 - **Python automation**: Orchestrator and sensor services are managed here.
 - **Microcontrollers**: udev rules and serial device naming live here.
@@ -23,7 +23,7 @@ Python services, JMRI, and MQTT broker.
 ## Control Flow
 1. Install scripts copy units, config, and env files into `/etc` and `/opt`.
 2. `systemctl daemon-reload` registers service definitions.
-3. Services start in dependency order (MQTT → JMRI → orchestrator → UI).
+3. Services start in dependency order (MQTT → orchestrator → UI).
 
 ## Data Flow (authoritative sources)
 - **Systemd units**: `deploy/systemd/system` is authoritative.
@@ -42,7 +42,7 @@ Python services, JMRI, and MQTT broker.
 
 ## What lives here
 
-- `systemd/system/`: system services that should run at boot (e.g., orchestrator, JMRI).
+- `systemd/system/`: system services that should run at boot (e.g., orchestrator, health).
 - `udev/`: udev rules for persistent device names/permissions.
 - `mosquitto/`: MQTT broker config snippets (optional).
 - `env/`: example environment files (templates; real secrets should NOT be committed).

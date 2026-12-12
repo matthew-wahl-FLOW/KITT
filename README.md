@@ -34,9 +34,9 @@ Each layer has a single responsibility and communicates only through explicit in
 
 - Hardware: Raspberry Pi 5
 - Software:
-  - Python services
-  - JMRI
+  - Python services (KITT's own, standard library only)
   - Local MQTT broker
+  - DecoderPro on the Pi is used only for programming decoders
 - Responsibilities:
   - High‑level sequencing
   - Safety interlocks via state verification
@@ -76,7 +76,6 @@ deploy/      — OS-level installation assets (systemd, udev, installers)
 docs/        — Architecture, design notes, and specifications
 firmware/    — Microcontroller firmware for mechanical subsystems
 hardware/    — Mechanical and electrical design artifacts
-jmri/        — JMRI profiles, scripts, and layout logic
 services/    — Raspberry Pi orchestration and support services
 tests/       — Simulation, validation, and safety tests
 webapp/      — User interface and monitoring components
@@ -126,10 +125,10 @@ releases as needed (e.g., power‑on behavior or file naming).
 2. Copy `kitt/ex-csb1/myAutomation.ino` to `myAutomation.h` in the same folder.
 3. Build and flash using the Arduino IDE or the EX‑Installer (recommended by DCC‑EX).
 
-### Relationship to Raspberry Pi / JMRI
+### Relationship to the Raspberry Pi
 
 - EX‑RAIL is authoritative for real‑time track safety and motion.
-- JMRI and Pi services provide orchestration and UI, but must assume the command station
+- KITT's Pi services provide orchestration and UI, but must assume the command station
   can run safely without them.
 - EX‑RAIL scripts must remain deterministic and safe even when the Pi is offline.
 
@@ -148,16 +147,9 @@ Nothing in this directory runs directly; it must be explicitly installed into th
 Python and supporting services that:
 - Coordinate subsystems
 - Enforce high-level safety logic
-- Interface with JMRI and MQTT
+- Interface with the command station (through KITT's own transport and dispatcher) and MQTT
 
 These services authorize actions but never directly actuate hardware.
-
-#### `jmri/`
-JMRI configuration, panels, and scripts used for:
-- Layout state
-- Turnouts
-- Sensors
-- Integration with EX‑CommandStation
 
 #### `firmware/`
 Microcontroller code responsible for:

@@ -315,8 +315,8 @@ class LapLauncherTests(Tmp):
         self.assertEqual(ldb.start_check([], True, False, "free"), (True, ""))
         self.assertFalse(ldb.start_check([], True, True, "free")[0])          # demo or replay
         self.assertIn("already running", ldb.start_check([42], True, False, "")[1])
-        why = ldb.start_check([], False, False, "/dev/ttyUSB0 held by java (JMRI) pid 7")[1]
-        self.assertIn("held by java", why)
+        why = ldb.start_check([], False, False, "/dev/ttyUSB0 held by DecoderPro (java) pid 7")[1]
+        self.assertIn("held by DecoderPro", why)
 
 
 class PinTests(Tmp):

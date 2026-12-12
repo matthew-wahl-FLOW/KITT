@@ -276,5 +276,5 @@ def jobs(now: dt.datetime, data_dir: pathlib.Path = DATA_DIR, sketch: pathlib.Pa
                 [extra["about"]] if extra["about"] else [])
         details.append("The CSB1 runs it. The Test & routes tab (admin mode) shows the last time the Pi started it.")
         out.append(Job(f"exrail:{kind}:{ident}", name, word, train or "any",
-                       "when started (by the Pi, a throttle or JMRI)", "—", "not reported", ON_CSB1, details))
+                       "when started (by the Pi or a throttle)", "—", "not reported", ON_CSB1, details))
     return out

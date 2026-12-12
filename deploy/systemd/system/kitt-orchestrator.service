@@ -26,7 +26,7 @@ EnvironmentFile=/etc/kitt/kitt.env
 # - connect to MQTT broker using env vars
 # - subscribe to command topics
 # - publish heartbeat
-# - coordinate with JMRI/EX-RAIL via defined interfaces
+# - coordinate with KITT's dispatcher and EX-RAIL via defined interfaces
 # - enforce "authorize, don't directly actuate" constraint
 
 Restart=on-failure
