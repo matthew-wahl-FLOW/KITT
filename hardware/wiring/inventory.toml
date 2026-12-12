@@ -20,9 +20,10 @@
 # for tested and confirmed. Never mark a device confirmed without evidence. Anything not sure is
 # `planned` with a "?" note.
 #
-# board: mega, csb1, maestro, pi, none (not on a board), or "?" (not decided). pins: the pins it uses, by the Arduino name
-# (D24, A8). role: digital-in, digital-out, pwm, analog-in, serial-rx, serial-tx, i2c-sda, i2c-scl,
-# spi-miso, spi-mosi, spi-sck, spi-ss, interrupt, servo (a Maestro channel), vpin (a CSB1 VPIN).
+# board: mega, csb1, pi, none (not on a board), or "?" (not decided); "maestro" is legacy only (owner
+# 2026-12-12: the Maestro is a spare, nothing is designed around it). pins: the pins it uses, by the Arduino
+# name (D24, A8). role: digital-in, digital-out, pwm, analog-in, serial-rx, serial-tx, i2c-sda, i2c-scl,
+# spi-miso, spi-mosi, spi-sck, spi-ss, interrupt, vpin (a CSB1 VPIN); servo (legacy Maestro channel).
 # item_pin: the device's own pin (a hardware/parts pin name, e.g. the BD20's LOGIC), so a wire can be
 # matched to its assignment.
 # assigned: "firmware" (a flashed or committed sketch claims it; `firmware` names the constant) or
@@ -99,20 +100,16 @@ confirm = [
 
 [[items]]
 id = "maestro"
-title = "Pololu Mini Maestro 12 (servo controller)"
+title = "Pololu Mini Maestro 12 (spare / bench tool only)"
 kind = "controller"
-board = "maestro"
-qty = 1
-stage = "planned"
+board = "none"
+stage = "acquired"
+stage_date = "2026-12-12"
+evidence = "owner 2026-12-12: \"Keep the Maestro we own as a spare/bench tool only\""
 notes = [
-    "? The owner asked how to power it on 2026-12-10, so it may already be bought: confirm, then set acquired.",
-    "12 servo channels. Logic from USB or VIN 5-16 V; servo power on the corner header (memory: mini-maestro-servo-power).",
-    "? Who commands it is not decided: USB from the Pi (no Mega pin) or TTL serial from the Mega (TX1, D18).",
-]
-part_choice = "Pololu Mini Maestro 12-channel USB servo controller"
-confirm = [
-    "Is the Pololu Mini Maestro 12 already bought? (You asked how to power it on 2026-12-10.)",
-    "Should the Maestro take commands over USB from the Pi, or over serial from the Mega's pin 18?",
+    "Owner 2026-12-12 (memory: no-maestro-pca9685-hut0): the Mini Maestro is dropped from every design, test table and",
+    "full-size layout. Nothing is designed around it: no pins, no channels, no place in the plan.",
+    "Servos run from the Mega through a PCA9685 at 50 Hz (ServoEasing), with the IR foul check on the Mega.",
 ]
 
 [[items]]
@@ -142,10 +139,12 @@ pins = [
 ]
 notes = [
     "Drafted in kitt/layouts/oval-4x8/block_signals.toml. kitt_mega keeps D20/D21 free for them.",
-    "? Owner 2026-12-10: lights for block status are not included for now. Kept here so their pins stay free.",
+    "Owner 2026-12-12 lifted the 2026-12-10 \"not for now\" hold on PCA9685 servo and light boards (memory: no-maestro-pca9685-hut0).",
 ]
 part_choice = "PCA9685 16-channel PWM board"
-on_hold = "owner 2026-12-10: lights for block status are not included for now"
+confirm = [
+    "Which PCA9685 breakout board (maker and model)? The same board for servos and lights?",
+]
 
 [[items]]
 id = "pca9685_led2"
@@ -161,10 +160,12 @@ pins = [
 ]
 notes = [
     "Drafted in kitt/layouts/oval-4x8/block_signals.toml. kitt_mega keeps D20/D21 free for them.",
-    "? Owner 2026-12-10: lights for block status are not included for now. Kept here so their pins stay free.",
+    "Owner 2026-12-12 lifted the 2026-12-10 \"not for now\" hold on PCA9685 servo and light boards (memory: no-maestro-pca9685-hut0).",
 ]
 part_choice = "PCA9685 16-channel PWM board"
-on_hold = "owner 2026-12-10: lights for block status are not included for now"
+confirm = [
+    "Which PCA9685 breakout board (maker and model)? The same board for servos and lights?",
+]
 
 [[items]]
 id = "esp32_nodes"
@@ -240,7 +241,7 @@ device = "psu_acc"
 stage = "planned"
 notes = [
     "Owner 2026-12-12: LED driver boards (PCA9685s) and servos on their own 5 V supply, not the Arduinos' (memory: arduino-own-power).",
-    "Feeds the PCA9685s' V+ (LED power) and the Maestro's servo header. Its ground joins the Arduino's ground.",
+    "Feeds the PCA9685s' V+ (LED power and the servo board's servo power). Its ground joins the Arduino's ground.",
     "Sized from the loads once they are chosen: about 36 turnout lamps, the signal and EPICAC lights, and the servos' stall current.",
 ]
 confirm = [
@@ -428,26 +429,26 @@ confirm = [
 
 [[items]]
 id = "rfid_2"
-title = "RFID reader 2 (Serial1)"
+title = "RFID reader 2 (Serial3)"
 kind = "sensor"
 device = "rfid"
 board = "mega"
 stage = "planned"
-pins = [{ board = "mega", pin = "D19", role = "serial-rx", item_pin = "TX", assigned = "proposed" }]
-notes = ["? Model not chosen (recommended: SparkFun ID-12LA with 16 mm 125 kHz button tags).", "occupancy.toml's direction pair DIR-1 (RFID-A, RFID-B) needs two readers on the test track."]
+pins = [{ board = "mega", pin = "D15", role = "serial-rx", item_pin = "TX", assigned = "proposed" }]
+notes = ["? Model not chosen (recommended: SparkFun ID-12LA with 16 mm 125 kHz button tags).", "occupancy.toml's direction pair DIR-1 (RFID-A, RFID-B) needs two readers on the test track.", "Moved from Serial1 (D19) to Serial3 on 2026-12-12: D19 is the DCC input's interrupt for the turnout bench test."]
 confirm = [
     "Which RFID reader model for readers 2-8: the SparkFun ID-12LA (recommended) or more Grove 125 kHz readers?",
 ]
 
 [[items]]
 id = "rfid_3"
-title = "RFID reader 3 (Serial3)"
+title = "RFID reader 3 (no hardware UART left)"
 kind = "sensor"
 device = "rfid"
 board = "mega"
 stage = "planned"
-pins = [{ board = "mega", pin = "D15", role = "serial-rx", item_pin = "TX", assigned = "proposed" }]
-notes = ["? Model not chosen (recommended: SparkFun ID-12LA with 16 mm 125 kHz button tags).", "occupancy.toml's direction pair DIR-1 (RFID-A, RFID-B) needs two readers on the test track."]
+needs = { uart_rx = 1 }
+notes = ["No pin since 2026-12-12: Serial1 is used by the DCC input (D19), Serial2 by reader 1, Serial3 by reader 2.", "? Model not chosen (recommended: SparkFun ID-12LA with 16 mm 125 kHz button tags).", "occupancy.toml's direction pair DIR-1 (RFID-A, RFID-B) needs two readers on the test track."]
 confirm = [
     "Which RFID reader model for readers 2-8: the SparkFun ID-12LA (recommended) or more Grove 125 kHz readers?",
 ]
@@ -494,6 +495,43 @@ pins = [{ board = "mega", pin = "D34", role = "digital-in", item_pin = "OUT", as
 notes = ["Owner requirement: no throw of T1 or route through it without this sensor clear.", "? Sensor model not chosen."]
 confirm = [
     "Which IR sensor for turnout foul and siding detection: a reflective module or a break-beam pair, and which model?",
+]
+
+[[items]]
+id = "dcc_in_t1"
+title = "DCC input circuit for the T1 bench test (optocoupler, read by NmraDcc)"
+kind = "board"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D19", role = "interrupt", item_pin = "OUT", pullup = true, assigned = "proposed", label = "DCC in" }]
+notes = [
+    "Owner 2026-12-12 (memory: dcc-accessory-turnouts): turnouts are thrown by DCC accessory commands decoded on the Arduino",
+    "(optocoupler + NmraDcc), with the IR foul check there and the real position reported back. Block Controller Hut leads.",
+    "Bench test: ONE test-table turnout (T1), one DCC input circuit, one IR pair. Then copied to the huts.",
+    "D19 is an external interrupt (NmraDcc needs one). D2/D3 go to the Pi temp bar and D20/D21 to I2C, so Serial1 gives up D19;",
+    "D18 (TX1) stays free while Serial1 is unused. The optocoupler isolates the Mega from the track's DCC.",
+    "Connecting it to the track is a hardware step with the owner's yes; any CSB1 accessory config change needs the owner's yes too.",
+    "BEFORE D19 is used: check where RFID reader 1's TX (yellow) is wired. kitt_mega reads D17, PR 62's sketch said D19, and",
+    "nobody has checked it (rfid_line_probe settles it, with the owner's yes). If it is on D19, move it to D17 first.",
+]
+confirm = [
+    "DCC input circuit: which optocoupler and parts (the hut design uses a 6N137 with its input diode and resistor)?",
+    "DCC input bench test: on the test-table Mega (kitt_mega would add NmraDcc), or on a separate board for the bench?",
+]
+
+[[items]]
+id = "ir_t1_emitter"
+title = "IR foul pair for T1: the emitter (bench test)"
+kind = "light"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "A14", role = "digital-out", item_pin = "A", assigned = "proposed", label = "IR-T1 emitter" }]
+notes = [
+    "The receiver is ir_t1 (D34). Pulsing the emitter from a pin lets the sketch reject room light; if it is simply",
+    "always on, it needs no pin and A14 goes back to the free list.",
+]
+confirm = [
+    "IR pair for T1: which emitter and receiver, and is the emitter pulsed from a pin or always on?",
 ]
 
 [[items]]
@@ -757,19 +795,37 @@ confirm = [
 
 [[items]]
 id = "turnout_motors"
-title = "Turnout motors T1-T4"
+title = "Turnout servos T1-T4"
 kind = "servo"
 device = "turnouts"
 board = "?"
 qty = 4
 stage = "planned"
-needs = { servo = 4 }
 notes = [
-    "? Type not chosen: DCC accessory, servo or pin (VIRTUAL_TURNOUT placeholders in myAutomation.ino).",
-    "If servos: four Maestro channels. Every throw needs its IR foul sensor clear first.",
+    "Owner 2026-12-12 (dcc-accessory-turnouts, no-maestro-pca9685-hut0): servos on a PCA9685 at 50 Hz on the Mega's I2C,",
+    "their own board apart from the light boards, moved by the Mega after it decodes the DCC accessory command and",
+    "checks the IR foul sensor. Servo power from psu_acc (5 V) on that PCA9685's V+. Channels assigned once the board is.",
+    "A servo pulse is not proof the points moved: see turnout_position.",
 ]
 confirm = [
-    "Which turnout motors: servos on the Maestro, DCC accessory decoders, or another kind?",
+    "Turnout servos: which model, and how many (one per turnout, four on the test table)?",
+]
+
+[[items]]
+id = "turnout_position"
+title = "Turnout point-position sensors T1-T4"
+kind = "sensor"
+device = "turnouts"
+board = "?"
+qty = 4
+stage = "planned"
+notes = [
+    "Owner 2026-12-12: each hut reports its turnout's REAL position, never the command it sent. A servo's pulse is not",
+    "proof the points moved, so a position sensor per turnout is needed (raised by the Turnout Servos session).",
+    "Pins not counted until the sensor and the board (hut Arduino or test-table Mega) are chosen: one or two inputs each.",
+]
+confirm = [
+    "Turnout position: which sensor proves where the points are (for example a microswitch or a Hall sensor at the throwbar), one or two per turnout?",
 ]
 
 [[items]]
@@ -779,8 +835,7 @@ kind = "servo"
 device = "fridge"
 board = "?"
 stage = "planned"
-needs = { servo = 1 }
-notes = ["From firmware/fridge_controller (kServoPin). A Maestro channel if the Maestro drives it."]
+notes = ["From firmware/fridge_controller (kServoPin). A PCA9685 channel or a Mega pin, once the fridge's board is chosen (no Maestro)."]
 confirm = [
     "Which servo for the fridge dispenser?",
 ]
@@ -834,5 +889,7 @@ device = "signals"
 board = "?"
 qty = 24
 stage = "planned"
-notes = ["Driven by the PCA9685s, so no Mega pins of their own. ? Owner 2026-12-10: not included for now."]
-on_hold = "owner 2026-12-10: lights for block status are not included for now"
+notes = ["Driven by the PCA9685s, so no Mega pins of their own. The 2026-12-10 hold was lifted by the owner on 2026-12-12."]
+confirm = [
+    "Block signals: are the 12 red/green heads drafted in block_signals.toml still wanted, alongside the block occupancy lights?",
+]

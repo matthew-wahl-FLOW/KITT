@@ -450,6 +450,7 @@ class Capacity:
     claimed: int = 0
     servos: int = 0
     shield_ports: int = 0
+    reader_uarts: int = 3          # Serial1-3 not taken by something other than a serial reader
 
 
 def free_pins(inv: Inventory) -> List[str]:
@@ -508,6 +509,8 @@ def capacity(inv: Inventory) -> Capacity:
     cap = Capacity()
     free = free_pins(inv)
     cap.used = len({u.pin for u in mega_uses(inv)})
+    other = {u.pin for u in mega_uses(inv) if u.role not in ("serial-rx", "serial-tx")}
+    cap.reader_uarts = sum(1 for n, (rx, tx) in MEGA_UARTS.items() if n and rx not in other and tx not in other)
     cap.claimed = len(set(claimed_pins(inv)) - {u.pin for u in mega_uses(inv)})
     cap.free = {
         "all": free,
@@ -619,8 +622,8 @@ def verdict(cap: Capacity) -> List[str]:
     else:
         lines.append("Pins: NO. Short of " + ", ".join(f"{n} {k}" for k, n in pins_short.items()) + ".")
     if "uart_rx" in short:
-        lines.append(f"RFID: NO. {short['uart_rx']} reader(s) do not fit. A reader needs a hardware UART and the "
-                     "Mega has 3 spare (Serial1-3), so one Mega reads at most 3 readers.")
+        lines.append(f"RFID: NO. {short['uart_rx']} reader(s) do not fit. A reader needs a hardware UART: the Mega "
+                     f"has 3 (Serial1-3), and {cap.reader_uarts} of them are left for readers.")
     else:
         lines.append("RFID: YES. Every planned reader has a hardware UART.")
     more = {k: n for k, n in cap.short["plus actuators"].items() if k != "uart_rx"}
@@ -640,7 +643,7 @@ OPTIONS = [
     "cable length set the limit.",
     "RS-485 nodes (one small board per reader cluster, one bus back to the Mega's spare UART): for a large "
     "layout with long runs. More to build.",
-    "Servos on the Mini Maestro 12: turnouts and the fridge servo use Maestro channels, not Mega pins.",
+    "Servos and lights on PCA9685 boards (owner 2026-12-12): channels on the I2C pins already reserved, not Mega pins.",
     "ESP32 nodes for the lift, fridge and elevator (firmware/README.md): moves their pins off the Mega, but "
     "the owner's rule keeps sensors on the Mega for now.",
 ]
@@ -673,7 +676,8 @@ def report(inv: Inventory, system: Optional[ls.System] = None, sketch_text: Opti
     for name, needs in cap.asked.items():
         if needs:
             out.append(f"  Still to place ({name}): " + ", ".join(f"{n} {k}" for k, n in needs.items()))
-    out.append(f"  Maestro: {cap.servos} servo channels planned of {MAESTRO_CHANNELS}.")
+    if cap.servos:
+        out.append(f"  Maestro: {cap.servos} servo channels planned of {MAESTRO_CHANNELS}.")
     out.append(f"  Sensor Shield: {cap.shield_ports} 3-pin (G-V-S) ports needed; the shield's own port count "
                f"is not recorded.")
     on_mega = [i for i in inv.items if i.board == "mega" and i.kind in ("sensor", "light")]
