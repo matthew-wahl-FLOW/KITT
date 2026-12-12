@@ -104,6 +104,7 @@ class SceneStageTests(unittest.TestCase):
         inv, problem = cinv.load()
         self.assertIsNotNone(inv, problem)
         self.assertEqual(cinv.stage_by_place(inv)["bd20"].id, "bd20_b1")
+        self.assertEqual(cinv.stage_by_place(inv)["csb1"].stage, "confirmed")
 
 
 if __name__ == "__main__":
