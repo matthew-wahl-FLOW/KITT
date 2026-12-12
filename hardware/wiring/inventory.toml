@@ -74,7 +74,10 @@ board = "mega"
 stage = "confirmed"
 stage_date = "2026-12-11"
 evidence = "kitt_mega 1 flashed by Mom on the owner's yes; it printed its READY line and OCC B1 once a second"
-notes = ["/dev/ttyACM0, powered from the Pi's USB. Owner: ONLY ONE MEGA FOR NOW."]
+notes = [
+    "/dev/ttyACM0. Owner: ONLY ONE MEGA FOR NOW.",
+    "Powered from the Pi's USB today. Owner 2026-12-12: each Arduino gets its own power supply (psu_mega); USB stays for data.",
+]
 
 [[items]]
 id = "sensor_shield"
@@ -205,6 +208,24 @@ evidence = "the CSB1 ran supervised laps on it on 2026-12-10"
 notes = ["? Model and current rating not recorded."]
 confirm = [
     "What are the CSB1 power supply's model and current rating? (If it is under 5 A, the CSB1's trip limit should be lowered to about 90% of it.)",
+]
+
+[[items]]
+id = "psu_mega"
+title = "Mega power supply (its own, not the Pi's USB)"
+kind = "power"
+board = "none"
+stage = "planned"
+notes = [
+    "Owner 2026-12-12: the Arduinos get their own power supplies; USB stays for data (memory: arduino-own-power).",
+    "Mega 2560 inputs (Arduino docs): barrel jack or VIN, 7-12 V recommended, through the on-board regulator; or a",
+    "regulated 5 V into the 5V pin, which bypasses the regulator and the USB/VIN switch-over, so check it with USB connected.",
+    "One per Arduino: add another psu_<board> item when each new board (lift, fridge, ...) is added.",
+]
+confirm = [
+    "Mega power supply: which input, the barrel jack/VIN (7-12 V) or a regulated 5 V into the 5V pin?",
+    "Mega power supply: what rating (volts and amps)? It must cover the Mega plus everything powered from its 5 V.",
+    "Mega power supply: which model?",
 ]
 
 [[items]]
