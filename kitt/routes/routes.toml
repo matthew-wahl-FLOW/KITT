@@ -20,7 +20,7 @@
 [[routes]]
 id = 101
 kind = "ROUTE"
-name = "Test lap: 6313 once round the main loop"
+name = "Test lap: once round the main loop (the loco chosen in the Loco selector)"
 about = "Lights and bell on, three horn blasts, one timed lap of the main loop, stop, three horn blasts, bell and lights off. Takes the main-loop block only if it is free."
 pinned = true
 
