@@ -43,6 +43,9 @@ Python services and MQTT broker.
 ## What lives here
 
 - `systemd/system/`: system services that should run at boot (e.g., orchestrator, health).
+- `systemd/user/`: systemd user services, run as the owner from login. `kitt-mega-feed.service` starts
+  `mega_feed` (the Arduino Mega's one port owner); `install-mega-feed.sh` writes it to
+  `~/.config/systemd/user/` and enables nothing (see docs/link-monitor.md, *Starting mega_feed automatically*).
 - `udev/`: udev rules for persistent device names/permissions.
 - `mosquitto/`: MQTT broker config snippets (optional).
 - `env/`: example environment files (templates; real secrets should NOT be committed).

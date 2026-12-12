@@ -1,0 +1,39 @@
+# kitt-mega-feed.service: a systemd USER service (runs as you, not as root).
+#
+# Starts mega_feed, the one owner of the Arduino Mega's port (/dev/ttyACM0), when you log in to the Pi:
+#  - the Mega's OCC and TAG lines reach KITT LINK;
+#  - the supervised lap's --lamp (KITT LINK, Test & routes) can drive the track-power lamp.
+#
+# This file is a template: @REPO@ is replaced by the checkout's path. Install it with
+#   deploy/systemd/user/install-mega-feed.sh
+# which writes ~/.config/systemd/user/kitt-mega-feed.service and enables nothing. Enabling and starting
+# are the owner's commands (docs/link-monitor.md, "Starting mega_feed automatically").
+#
+# Restarts: mega_feed itself reopens the port after a USB failure, and resets a silent Mega with a DTR pulse
+# (at most 3 in 60 s). systemd restarts the program only if it
+# fails (crashes), 5 s later, and gives up after 5 failures in 2 minutes. During a lap, a restart is a gap:
+# the Mega's 3 s watchdog shows red flashing, then the lap's lamp reconnects to the new mega_feed on its
+# next heartbeat (one lamp client, as before). Stopping it (systemctl --user stop) is a clean exit and is
+# never restarted.
+# Never two: if a mega_feed started by hand already serves the lamp socket, this one exits with status 3
+# and systemd does not restart it (RestartPreventExitStatus=3, mega_feed.EXIT_ALREADY_RUNNING).
+# Any other lamp-socket problem is not an exit: mega_feed keeps reading the sensors without the lamp.
+
+[Unit]
+Description=KITT mega_feed: the Arduino Mega's port owner (sensors to KITT LINK, track-power lamp)
+Documentation=file://@REPO@/docs/link-monitor.md
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO@
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=3
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target

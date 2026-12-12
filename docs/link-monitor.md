@@ -1007,7 +1007,10 @@ off in the monitor.
 
 A BD20 on an Arduino Mega reports through `firmware/arduino/kitt_mega` (pin 24): `OCC B1 OCCUPIED`
 or `OCC B1 CLEAR` on each change, and once a second. The monitor takes these from the rfid link, so a
-program has to hold the Mega's port and tap its lines:
+program has to hold the Mega's port and tap its lines. That program is `mega_feed`, started at login by
+the user service `kitt-mega-feed.service` (see
+[Starting mega_feed automatically](#starting-mega_feed-automatically)). By hand, only while the service
+is stopped:
 
 ```bash
 python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
@@ -1034,7 +1037,8 @@ and a train name only when a tag or an occupied neighbour gives one.
   before the monitor started and nothing has been said since, it reads NOT REPORTED YET. Only a
   sense circuit on the rails shows the rails themselves.
 - **The Arduino/RFID link while `mega_feed` is not running.** `mega_feed` taps the Mega's lines
-  while it runs; without it running, nothing from the Mega is seen.
+  while it runs; without it running, nothing from the Mega is seen. Check it with
+  `systemctl --user status kitt-mega-feed`.
 - **The reader's own serial line**, unless the Mega forwards its bytes (see
   [RFID pane](#rfid-pane-pi--mega--reader)).
 - **The real signal lamps.** The plan's lamps are computed from what the CSB1 last reported, with
@@ -1160,7 +1164,8 @@ including each version icon on the desktop (`~/Desktop/kitt-link-vX.Y.desktop`),
 The RFID reader is a Seeed Grove 125 kHz reader on an Arduino Mega running
 `firmware/arduino/kitt_mega` (pin map, protocol and flashing are in its README). It prints
 `TAG <id>` once per tag read. `mega_feed` reads the Mega's port, with an exclusive lock, and passes
-every line to the monitor; no separate RFID program is needed:
+every line to the monitor; no separate RFID program is needed. The service below starts it; by hand,
+with the service stopped:
 
 ```bash
 python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
@@ -1170,6 +1175,70 @@ python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
 the Mega's only owner: the supervised lap's `--lamp` sends its letters to `mega_feed`'s lamp socket
 instead of opening the port. `mega_feed --no-lamp` reads only and writes nothing; if the lamp socket
 cannot be served (another `mega_feed` holds it, or the path is taken), it carries on the same way.
+
+## Starting mega_feed automatically
+
+`deploy/systemd/user/kitt-mega-feed.service` is a systemd **user** service: it runs `mega_feed` as you,
+from the moment you log in to the Pi's desktop (the same login that opens KITT LINK), so the Mega's
+`OCC`/`TAG` lines reach KITT LINK and a lap's track-power lamp works without anyone starting it. It runs
+in your login's `$XDG_RUNTIME_DIR`, so its tap and lamp sockets are the ones KITT LINK and the lap use.
+
+Why a service and not KITT LINK starting it: KITT LINK is a viewer that never opens a port, and closing
+its window must not take the Mega's sensors or a lap's lamp away. systemd also guarantees one copy and
+keeps its log (`journalctl --user -u kitt-mega-feed`).
+
+**What it does:**
+
+- Starts `python3 -m services.pi_services.mega_feed --port /dev/ttyACM0` from the checkout it was
+  installed from. If the Mega is unplugged, `mega_feed` keeps retrying the port every 2 s (KITT LINK's
+  RFID pane says *cannot open*).
+- Runs unattended, so `mega_feed`'s own recovery runs unattended too: if a reporting sketch goes silent
+  for 3 s, it resets the Mega with a DTR pulse (at most 3 in 60 s, then it gives up and says so; see
+  [Mega block detector](#mega-block-detector-b1-on-the-oval)).
+- Restarts it only if it fails (crashes), 5 s later, and gives up after 5 failures in 2 minutes. A
+  `systemctl --user stop` is never undone by a restart.
+- Never starts a second one: if a `mega_feed` started by hand already serves the lamp socket, the service's
+  copy exits with status 3 (`mega_feed.EXIT_ALREADY_RUNNING`) and is not restarted. Any other problem
+  with the lamp socket does not stop it: it keeps reading the sensors, without the lamp, and KITT LINK
+  shows *lamp socket not served*.
+- During a lap, a restart is a gap and not a fight: the Mega's 3 s watchdog flashes red, the new
+  `mega_feed` opens the port (on KITT's Pi this does not reset the Mega, as HUPCL is off), holds the
+  lap's letters until the Mega's `READY` line (it asks with `?` after 3 s), and the lap's lamp
+  reconnects on its next 1-second heartbeat as the one lamp client. Still, restart it between laps,
+  not during one.
+
+**Owner: enable it** (once; the Mega must be on `/dev/ttyACM0`). Install from the checkout KITT LINK's
+menu entry runs, `run-main`, once it has this change; the unit remembers that path:
+
+```bash
+~/KITT/.claude/worktrees/run-main/deploy/systemd/user/install-mega-feed.sh
+```
+
+```bash
+systemctl --user enable --now kitt-mega-feed.service
+```
+
+```bash
+systemctl --user status kitt-mega-feed
+```
+
+The installer only writes `~/.config/systemd/user/kitt-mega-feed.service` and reloads your user systemd;
+it enables and starts nothing. `enable --now` starts it now and at every login. Stop any `mega_feed`
+running in a terminal first (Ctrl-C), or the service's copy refuses to start.
+
+**Day to day:**
+
+- Logs: `journalctl --user -u kitt-mega-feed -f`
+- Before uploading a sketch to the Mega, or running `mega_feed` by hand:
+  `systemctl --user stop kitt-mega-feed`; afterwards `systemctl --user start kitt-mega-feed`.
+- After the checkout moves to new code (for example `run-main` updated), between laps:
+  `systemctl --user restart kitt-mega-feed`.
+- To use another checkout, run that checkout's `install-mega-feed.sh`, then restart the service.
+- To turn it off for good: `systemctl --user disable --now kitt-mega-feed.service`, then delete
+  `~/.config/systemd/user/kitt-mega-feed.service`.
+
+It runs only while you are logged in (no lingering). To run it from boot without a login, the owner would
+also run `sudo loginctl enable-linger flowtrain`; not needed while the Pi logs in to the desktop.
 
 ## Tests
 
@@ -1185,6 +1254,12 @@ broken tap and a real tap; the decoder case table; a static check that `link_mon
 `link_decode`, `link_tap`, `link_layout`, `link_plan`, `link_signals`, `link_usbmon`, `link_xref` and `link_monitor_gui` never open `/dev/tty*` or import a write path; and that the viewer runs
 headless in `--demo` and live from the socket. No test opens a real serial device (the transport
 tests use an `os.openpty()` pair, as `test_dispatch.py` does).
+
+`tests/unit/test_mega_feed_service.py` covers the `kitt-mega-feed.service` template (runs `mega_feed`
+with the lamp, restarts only on failure, never into a running feed, started at login as a user
+service), its installer (writes the unit for the checkout, refuses a folder without `mega_feed`,
+enables and starts nothing; run with `--dest` in a temporary folder) and `mega_feed`'s exit status 3
+when another `mega_feed` serves the lamp socket. No device is opened and systemd is not called.
 
 `tests/unit/test_link_xref.py` covers the where-used index: every Sensors tab row has an entry and a
 group, each reference points at its own line, comments are skipped, `occupancy.toml` is read when it is
