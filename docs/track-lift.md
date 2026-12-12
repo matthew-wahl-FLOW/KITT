@@ -471,7 +471,7 @@ style (printed parts plus small machine screws, heat-set inserts).
 | 18 | Buttons: "raise" (hands clear), "reset" (local fault reset), optional "programming" | 2–3 | people at the lift | Q6, Q7, Q8 |
 | 19 | Status LEDs (state, fault) | 2 | at the lift | — |
 | 20 | Motor PSU (12 or 24 V DC), fused | 1 | stepper + solenoids | rating from motor + solenoids |
-| 20b | Lift board logic PSU (its own; USB is data only, owner 2026-12-12) | 1 | powers the lift controller board | input, rating and model: section 11.2 |
+| 20b | Lift board logic PSU (on hold: own supplies per Arduino await the owner's go-ahead) | 1 | powers the lift controller board | whether, and input, rating and model: section 11.2 |
 | 21 | Approach-section rail gaps / insulated joiners | 2 | isolate the approach section | where (photos) |
 | 22 | Edge stop (sprung/hinged bumper) | 1 | open-edge protection | shape from photos |
 | 23 | Printed frame, deck, guards; M3/M4 machine screws, heat-set inserts | set | structure | with Central Control Enclosure |
@@ -479,14 +479,16 @@ style (printed parts plus small machine screws, heat-set inserts).
 
 ### 11.2 Power for the lift board
 
-Owner decision 2026-12-12: every Arduino gets its own power supply; USB to the Pi is for data only;
-lights, servos and motors are powered from supplies sized for them, never through the board's
-regulator; grounds are common. So the lift board gets its own supply (row 20b), separate from the
-motor PSU (row 20). If Q1 is yes, the inventory gets a `psu_lift` item next to the lift board item
-(kind "power", board "none", stage "planned", like `psu_mega`), added with the Hardware Architecture &
-Pin Map session. Nothing is marked to buy until the owner confirms the exact part.
+The owner wants the Arduinos to have their own power supplies (2026-12-12), but has said USB keeps
+powering the Mega until told otherwise, so per-board supplies are **on hold** until the owner's
+go-ahead. Until then the lift board may be powered from USB like the Mega. Either way, the motor,
+lock solenoids, relays and LEDs are powered from supplies sized for them, never through the board's
+regulator, and grounds are common. The lift board's own supply (row 20b) is planned as an on-hold
+item: if Q1 is yes, the inventory gets a `psu_lift` item next to the lift board item (kind "power",
+board "none", like `psu_mega`), added with the Hardware Architecture & Pin Map session. Nothing is
+marked to buy until the owner confirms the exact part.
 
-Questions for the owner, once the board is chosen:
+Questions for the owner, once the board is chosen and own supplies are approved:
 
 1. Will the lift board's supply feed its barrel jack/VIN (7–12 V) or a regulated 5 V input?
 2. Should the lift board's supply be its own plug-in adapter, or a converter fed from the lift's motor
