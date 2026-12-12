@@ -111,7 +111,9 @@ Open, for the owner:
 1. What the `4` means.
 2. A light with no turnout (a block occupancy light on plain track), or for both directions: leave the
    field out (`L-B5-CW-R-01`)? *(proposed)*
-3. Lights that are not on the track (the track-power lamp, the Pi temperature bar, EPICAC): a short job
+3. For a head facing trains coming off a turnout's legs (at T2: CW, from B3 or B4 into B2), does the
+   blocks field name the block it leads into (`B2`) or the blocks the train comes from (`B3-B4`)?
+4. Lights that are not on the track (the track-power lamp, the Pi temperature bar, EPICAC): a short job
    code in place of blocks/turnout/direction, `L-PWR-G-01`, `L-TEMP-B-01`, `L-EPI-...`? *(proposed)*
 
 ## 4. Registry
@@ -121,8 +123,10 @@ One source of truth, no new file *(to agree with Hardware Architecture & Pin Map
 - `hardware/wiring/inventory.toml`: a `tag` on every `[[items]]` entry (`tags = [...]` for a counted
   group, one per unit), plus the trains, which join the inventory as `kind = "train"`.
 - Cirkitt (`kitt-system.toml` and its includes) does not repeat equipment tags: a `[[place]]` takes
-  its tag from the inventory item that names it, as it already does for `stage`. Cables are Cirkitt's
-  `[[wires]]`, so cable tags (`CBL-nnn`) go there.
+  its tag from the inventory item that names it, as it already does for `stage`. Places with no
+  inventory item (resistors, connectors) keep their Cirkitt `ref` (R3, J2) as their label.
+- Cables: `cable = "CBL-001"` on Cirkitt's `[[wires]]`. Every wire inside one physical cable shares it,
+  and they must all run between the same two places. Wire ids (`W012`) stay as they are.
 - Retired tags stay in the file (`retired`, `retired_reason`).
 - For filtering (KITT LINK's System view), each item also gets `system` and `area`, so nothing has
   to parse a tag to group it. *(proposed)*
