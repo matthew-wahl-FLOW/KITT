@@ -571,7 +571,8 @@ the path ahead"), with edit controls added; everything the window shows is shown
   and priority. There is no history column. Types are shown in capitals: the beer type is
   **PRECIOUS CARGO** (its key in the files stays `beer`), then **FREIGHT**, **PASSENGER** and
   **NO TYPE**. Priority is shown as `1 (highest)`, `2`, `3 (lowest)`, with the key
-  "Priority: 1 is highest". A `*` marks a type or a priority changed in admin mode.
+  "Priority: 1 is highest". A beer train with no priority of its own shows its rank off a delivery first,
+  then on one: `2 (1 on a delivery)` (owner, 2026-12-12: off a delivery it ranks as freight). A `*` marks a type or a priority changed in admin mode.
 - **Side panel:** click a loco to see its picture (with a note when the picture is not confirmed),
   marks, model, road, type, priority and where it comes from, owner, serial number, built, built
   as, later numbers, decoder and notes. The **source** of these facts (a web address) is shown only

@@ -396,13 +396,25 @@ class ThrottleSession:
         self.roster = roster
         return True
 
-    def priority(self, cab: int) -> Optional[int]:
+    def assigned_trains(self) -> frozenset:
+        """Beer trains on a delivery assignment (beer_orders), read once per plan. No queue, or a queue that
+        cannot be read: none, so every beer train ranks as freight (the lower priority: it yields)."""
+        if self.beer_queue is None:
+            return frozenset()
+        try:
+            return self.beer_queue.assigned_trains()
+        except (bo.QueueError, OSError, ValueError):
+            return frozenset()
+
+    def priority(self, cab: int, assigned: Optional[frozenset] = None) -> Optional[int]:
         """The loco's right-of-way priority (1 highest; None = none, last): from the roster with what an
-        admin changed in KITT LINK (the type's priority, or the loco's own), else from its type word."""
+        admin changed in KITT LINK (the type's priority, or the loco's own), else from its type word. A beer
+        train has beer priority only while on a delivery (``assigned``: assigned_trains()), else freight's."""
+        on_delivery = cab in (self.assigned_trains() if assigned is None else assigned)
         entry = self.roster.get(cab) if self.roster else None
         if isinstance(entry, llo.RosterLoco):
-            return llo.row_priority(entry)
-        return rw.priority_of(self.kind(cab))
+            return llo.row_priority(entry, on_delivery)
+        return rw.priority_of(self.kind(cab), on_delivery)
 
     def travel_forward(self, cab: int) -> Optional[bool]:
         """The decoder direction the loco last reported (True: forward), which is the direction that
@@ -434,6 +446,7 @@ class ThrottleSession:
             if cab not in cabs and (asked or self.location(cab).block is not None):
                 cabs.append(cab)
         debug_off = self.mode == tm.DEBUG and not self.row_rules_on
+        assigned = self.assigned_trains()          # beer trains on a delivery: beer priority (else freight)
         trains = []
         for cab in cabs:
             where = self.location(cab)
@@ -448,7 +461,7 @@ class ThrottleSession:
             if driven and leaving is not None and travel is not None and forward != travel:
                 leaving = "B" if leaving == "A" else "A"            # driven the other way: it turns round
             kind = self.kind(cab)
-            trains.append(rw.Train(cab, self.priority(cab), where.block, leaving, moving,
+            trains.append(rw.Train(cab, self.priority(cab, assigned), where.block, leaving, moving,
                                    not (driven and debug_off), driven and self.mode == tm.DEBUG, kind,
                                    manual=driven and self.mode in tm.MODES))
         halt: Optional[str] = None

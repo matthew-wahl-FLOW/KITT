@@ -481,10 +481,10 @@ def type_choices() -> List[Tuple[str, str]]:
 
 
 def type_cell(entry: Optional[llo.RosterLoco]) -> str:
-    """The loco table's Type column: 'PRECIOUS CARGO · 1 (highest)'."""
+    """The loco table's Type column: 'PRECIOUS CARGO · 2 (1 on a delivery)'."""
     if entry is None:
         return f"not on the roster · {llo.priority_text(None)}"
-    return f"{llo.type_name(entry.type)} · {llo.priority_text(llo.priority(entry))}"
+    return f"{llo.type_name(entry.type)} · {llo.rank_text(entry)}"
 
 
 def history_tooltip(entry: Optional[llo.RosterLoco], admin: bool = False) -> str:

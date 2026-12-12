@@ -99,9 +99,17 @@ def type_name(kind: Optional[str]) -> str:
 PROCEED, DIVERT, HOLD, WAIT = "proceed", "divert", "hold", "wait"
 
 
-def priority_of(kind: Optional[str]) -> Optional[int]:
-    """The priority of a train type word ("beer", "freight", "passenger"); None for no type."""
-    return TYPE_PRIORITY.get((kind or "").strip().lower())
+# Owner, 2026-12-12: a beer train ranks as beer only while on a delivery; otherwise as freight.
+OFF_ASSIGNMENT_TYPE = {"beer": "freight"}
+
+
+def priority_of(kind: Optional[str], on_delivery: bool = False) -> Optional[int]:
+    """The priority of a train type word ("beer", "freight", "passenger"); None for no type. A beer train
+    has beer priority only ``on_delivery``, else freight's."""
+    kind = (kind or "").strip().lower()
+    if not on_delivery:
+        kind = OFF_ASSIGNMENT_TYPE.get(kind, kind)
+    return TYPE_PRIORITY.get(kind)
 
 
 def _rank(priority: Optional[int]) -> int:

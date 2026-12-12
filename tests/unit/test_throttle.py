@@ -215,6 +215,19 @@ class GateTests(unittest.TestCase):
         self.assertEqual(ta.SERVICE, "login")
 
 
+class OnDelivery:
+    """A beer queue whose assigned beer trains are ``trains`` (beer_orders.BeerQueue.assigned_trains)."""
+
+    def __init__(self, trains) -> None:
+        self.trains = frozenset(trains)
+
+    def assigned_trains(self):
+        return self.trains
+
+    def order_for_train(self, train):
+        return None
+
+
 class SessionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -326,6 +339,7 @@ class SessionTests(unittest.TestCase):
     def test_yielding_right_of_way_locks_the_speed(self) -> None:
         self.session.roster = {6313: SimpleNamespace(name="", tag="", train_type="freight"),
                                688: SimpleNamespace(name="", tag="", train_type="beer")}
+        self.session.beer_queue = OnDelivery({688})                       # 688 is on a delivery
         self.feed("<l 6313 0 128 0>")
         self.feed("<l 688 0 160 0>")                                      # 688 is running
         self.place(c6313=("west_curve", "south_main"), c688=("east_curve", "south_main"))   # head-on, north
@@ -421,6 +435,7 @@ class SessionTests(unittest.TestCase):
     def test_a_yielding_loco_may_go_into_its_bypass_and_no_further(self) -> None:
         self.session.roster = {6313: SimpleNamespace(name="", tag="", train_type="freight"),
                                688: SimpleNamespace(name="", tag="", train_type="beer")}
+        self.session.beer_queue = OnDelivery({688})                       # 688 is on a delivery
         self.feed("<l 6313 0 128 0>")
         self.feed("<l 688 0 160 0>")
         self.place(c6313=("west_curve", "south_main"), c688=("east_curve", "south_main"))
@@ -704,6 +719,7 @@ class SessionTests(unittest.TestCase):
     def test_a_meet_keeps_its_yielder_when_the_types_change(self) -> None:
         self.session.roster = {6313: SimpleNamespace(name="", tag="", train_type="freight"),
                                688: SimpleNamespace(name="", tag="", train_type="beer")}
+        self.session.beer_queue = OnDelivery({688})                       # 688 is on a delivery
         self.feed("<l 6313 0 128 0>")
         self.feed("<l 688 0 160 0>")
         self.place(c6313=("west_curve", "south_main"), c688=("east_curve", "south_main"))

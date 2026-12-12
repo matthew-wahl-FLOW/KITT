@@ -210,10 +210,10 @@ class RosterTextTests(unittest.TestCase):
         self.assertEqual([r[0] for r in rows], [3176, 6313, 645, 688])
         by_id = {r[0]: r for r in rows}
         self.assertEqual(by_id[6313], (6313, "Kokanee Express 1", "EMD SD40-2", "EMDX", "PRECIOUS CARGO",
-                                       "1 (highest)"))
+                                       "2 (1 on a delivery)"))
         self.assertEqual(by_id[645][4:], ("FREIGHT", "2"))
         self.assertFalse(any("Squamish" in cell or "http" in cell for r in rows for cell in map(str, r)))
-        self.assertEqual(lad.type_cell(roster[3176]), "PRECIOUS CARGO · 1 (highest)")
+        self.assertEqual(lad.type_cell(roster[3176]), "PRECIOUS CARGO · 2 (1 on a delivery)")
         self.assertEqual(lad.type_cell(None), "not on the roster · none (last)")
         self.assertIn("Serial number: 6088-08", lad.history_tooltip(roster[688]))
         self.assertNotIn("Source:", lad.history_tooltip(roster[688]))          # sources only in admin mode
@@ -223,7 +223,7 @@ class RosterTextTests(unittest.TestCase):
         lines = "\n".join(lad.loco_lines(roster))
         self.assertIn("MLW M420B", lines)
         self.assertIn("Priority: 1 is highest", lines)
-        self.assertIn("PRECIOUS CARGO, priority 1 (highest)", lines)
+        self.assertIn("PRECIOUS CARGO, priority 2 (1 on a delivery)", lines)
 
     def test_audit_lines_name_the_type_of_a_type_priority_change(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
