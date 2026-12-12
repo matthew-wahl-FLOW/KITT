@@ -351,6 +351,46 @@ and EX-RAIL tasks carry on.
 - Not covered yet: when the Throttle window (or later the dispatch service) owns the port, it
   should apply the same saved setting. That comes with those programs.
 
+### Firmware check
+
+The Stable and Dev KITT LINK icons share the one Mega and the one CSB1, so a board flashed for one
+may not be what the other expects. KITT LINK checks the firmware from lines it already sees (owner,
+2026-12-11). **It never sends anything to ask**: a board that has not said what it runs is "not known
+yet", never guessed. `services/pi_services/link_firmware.py` does the check.
+
+| Check | What KITT LINK compares | Expected |
+|---|---|---|
+| **Mega firmware** | the Mega's `READY <firmware> <version> ...` line, printed when it starts or resets (kitt_mega also answers mega_feed's `?`, sent 3 s after mega_feed opens the port if no READY came; not sent with `--no-lamp`). After the port is opened or closed, or the link goes down, an earlier READY no longer counts. A READY reloaded from the log is shown as what the Mega last said, never as confirmed | `kitt_mega 1` (`MEGA_FIRMWARE`, `MEGA_VERSION`), as in firmware/arduino/kitt_mega's READY line (PR 64) |
+| **CSB1 firmware** | the CSB1's `<iDCC-EX ...>` line, printed when it starts or when the program that owns its port sends `<s>`. It names the DCC-EX build, not the EX-RAIL sketch | `DCC-EX V-5.6.6 / ESP32 / EXCSB1 G-master-202609231425Z` (`CSB1_BUILD`), the build in [lap-test.md](lap-test.md) "Flashed build" |
+| **CSB1 sketch (routes)** | the CSB1's `<jA ...>` route list, its reply when a program sends `<JA>`. A list seen before the CSB1's last restart no longer counts | the ROUTE and AUTOMATION ids in the flashed sketch file `kitt/ex-csb1/myAutomation.ino` (today 1 2 3 101 10 20 30) |
+
+Where it shows:
+- **Sensors tab, Board links** (and the Monitor tab's SENSORS list): one row per check. Green OK when it
+  matches; amber when it differs, or when the Mega has not said in time (below); grey "not known yet"
+  otherwise. Select a row for the full sentence: what the board said, what was expected, and what it means.
+  KITT LINK usually opens while mega_feed already runs, after the Mega said READY, and its log rarely
+  still holds that line: the row then says "not known yet: KITT LINK started after the Mega", in grey.
+- **System tab:** the CSB1 and Mega boxes list the checks in their facts, and turn amber (not red)
+  when a check differs.
+- **Top bar,** in amber, only when something needs attention: a different Mega sketch or version; a
+  Mega that has not said which firmware it runs 10 s after a READY became due, while its link is alive
+  (sending lines); or a CSB1 build or route list that differs. A READY is due only after something
+  KITT LINK sees live that makes the Mega speak: mega_feed asking `?` (the old `mega_io` and
+  `rfid_reader_mega` sketches don't answer it, so they show here), or mega_feed resetting a silent Mega
+  with DTR. A port opening alone makes none due, so with `mega_feed --no-lamp` (which never asks) the
+  row stays grey "not known yet". While the Mega link is closed, down or silent, the Mega link row
+  shows that and the firmware check stays quiet; a normal mega_feed stop leaves "last said …" in grey.
+  A CSB1 that has not been seen saying its build is not shown there: KITT LINK cannot ask it.
+
+What it means: the readings from that board may be wrong or missing (a different sketch may use
+other pins or other line formats). It is not an alarm, and it changes nothing on the boards.
+
+Keep the expectations in step: after flashing the Mega with a new READY line, change `MEGA_FIRMWARE` /
+`MEGA_VERSION`; after reflashing the CSB1 with a new DCC-EX build, record its `<iDCC-EX ...>` line in
+lap-test.md "Flashed build" and change `CSB1_BUILD` (a test checks the two agree). The routes come from
+the sketch file itself. A reflash that only changes a route's contents (a lap time, say) does not
+change the route list, so the check cannot see it.
+
 ### Where the Schedule and Statistics figures come from
 
 `link_schedule.py` and `link_stats.py` only read files and `/proc`; they never import the lap

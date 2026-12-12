@@ -42,6 +42,7 @@ from typing import Callable, Deque, Dict, Iterable, List, Optional, Sequence, Tu
 
 from services.pi_services import link_admin as lad
 from services.pi_services import link_decode as ld
+from services.pi_services import link_firmware as lfw
 from services.pi_services import link_layout as lay
 from services.pi_services import link_locos as llo
 from services.pi_services import link_routes as lro
@@ -151,6 +152,7 @@ class MonitorState:
         routes, _ = lro.load_routes()
         self.routes = lro.RouteHistory(locos={r.id: r.loco for r in routes   # every </ START n> the Pi sent
                                               if r.kind == "ROUTE" and r.loco is not None})
+        self.firmware = lfw.FirmwareBook(r.id for r in routes)   # which sketch each board says it runs
 
     @property
     def filter(self) -> str:
@@ -164,6 +166,7 @@ class MonitorState:
         self.sensors.update(event.link, event.dir, event.line, event.ts)
         self.locos.update(event.link, event.dir, event.line, event.ts, event.prog)
         self.routes.update(event.link, event.dir, event.line, event.ts, event.prog)
+        self.firmware.update(event.link, event.dir, event.line, event.ts, event.history, event.note)
         if self.layout is not None:
             self.layout.update(event.link, event.dir, event.line, event.ts)
         if not event.history:
@@ -416,9 +419,9 @@ class SocketSource:
 # Diagram.with_demo_wiring(); the real map has no detectors yet.
 DEMO_SCRIPT: Tuple[Tuple[float, str, str, str, str], ...] = (
     (0.4, "rfid", "open", "/dev/ttyACM0", "115200 baud"),
-    (0.2, "rfid", "rx", "READY rfid_reader_mega", ""),
+    (0.2, "rfid", "rx", "READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31", ""),
     (0.4, "csb1", "open", "/dev/ttyUSB0", "115200 baud, flock held"),
-    (0.3, "csb1", "rx", "<iDCC-EX V-5.6.6 / MEGA / EX-CSB1 G-c389fe9>", ""),
+    (0.3, "csb1", "rx", "<iDCC-EX V-5.6.6 / ESP32 / EXCSB1 G-master-202609231425Z>", ""),
     (0.2, "csb1", "rx", "<* LCD3:Ready *>", ""),
     (0.6, "csb1", "tx", "<0>", ""),
     (0.1, "csb1", "rx", "<p0>", ""),
