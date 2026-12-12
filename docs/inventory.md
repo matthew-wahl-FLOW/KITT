@@ -40,14 +40,33 @@ The inventory does not start a second wiring model. Each item points into Cirkit
 - `place`: a Cirkitt `[[place]]` id, when the item has one;
 - `part`: a file in `hardware/parts/`.
 
-`inventory.toml` is KITT's pin **assignment** table (the `pins.toml` of `docs/sensor-pins.md`, and
-Cirkitt's decision 9.2), including devices not built yet. Cirkitt's `[[wires]]` and `[[firmware]]`
-rows stay the as-wired and as-flashed detail. The file is not in `kitt-system.toml`'s `include`
-list, because that loader expects `[[place]]`, `[[wires]]` and `[[firmware]]` tables.
+When `place` is set, leave out `device` and `part`: Cirkitt's place gives them, and its check
+fails if they disagree. Use `device` and `part` only for items with no place yet.
+
+`inventory.toml` is KITT's one pin **assignment** table (the `pins.toml` of `docs/sensor-pins.md`,
+and Cirkitt's decision 9.2), including devices not built yet, with the sketch constant for each
+firmware pin. Cirkitt drops its own `[[firmware]]` rows and leaves the firmware check to this
+checker. Cirkitt's `[[wires]]` stay the as-wired copper: its rules check matches a wire that lands on
+a board pin against the assignment for that item's `item_pin`. An assignment with no wire yet is
+fine while the item is planned or acquired.
+
+One item is one physical unit (`qty = 1`) whenever it has pins or a place. `qty` above 1, or `"?"`,
+is only for groups with no pins yet.
+
+A place's stage is read from the inventory item that names it; places and wires have no stage of
+their own. Cirkitt's `status` stays `placeholder` or `known` (how sure the drawing is).
+Detectors keep `commissioned` in the layout's `occupancy.toml`, because the occupancy engine reads it.
+Cirkitt flags a detector marked commissioned whose inventory stage is not `confirmed`, and the reverse.
+
+The file is not in `kitt-system.toml`'s `include` list. `kitt_inventory` imports only `link_system`,
+and later Cirkitt's parts loader. Cirkitt imports `kitt_inventory`, not the other way round.
+
+Agreed with the Cirkitt Designer session on 2026-12-12.
 
 ## Pins
 
-Each item's `pins` list gives `board`, `pin` (Arduino names: `D24`, `A8`), `role` and `assigned`:
+Each item's `pins` list gives `board`, `pin` (Arduino names: `D24`, `A8`), `role`, `item_pin` (the
+device's own pin, a `hardware/parts` pin name such as the BD20's `LOGIC`) and `assigned`:
 `firmware` when a sketch claims it (then `firmware` names the constant, checked against
 `firmware/arduino/kitt_mega/kitt_mega.ino`), or `proposed` for this file's suggestion. `needs`
 lists pins still to find (`{ uart_rx = 5 }`). Pins on the CSB1 are VPINs; servos are Maestro
@@ -77,6 +96,8 @@ report lists the options; the owner decides.
 
 ## Later: a KITT LINK view
 
-Planned to live with Cirkitt Designer, where the stages map to its panels (table above). The
-module is GUI-free so a Cirkitt panel can call `load()`, `check()`, `capacity()` and
-`pin_map_rows()`. Where it lives is being agreed with the Cirkitt Designer session.
+Cirkitt Designer hosts it: a "Devices & pins" view inside the Cirkitt tab, built after Cirkitt's
+PR 69 once this is on main. Each Design box also shows its stage as a badge and shading. The Test
+panel is where a device moves from installed to tested to confirmed (developer mode, with an audit
+line). This module stays GUI-free. The view calls `load()`, `device_rows()` (plain rows),
+`pin_map_rows()`, `stage_counts()`, `check()`, `capacity()` and `verdict()`.

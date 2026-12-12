@@ -27,7 +27,7 @@ def item(ident="x", **over) -> dict:
 
 
 def pin(p, role="digital-in", assigned="proposed", **over) -> dict:
-    return {"board": "mega", "pin": p, "role": role, "assigned": assigned, **over}
+    return {"board": "mega", "pin": p, "role": role, "assigned": assigned, "item_pin": "OUT", **over}
 
 
 def build(*items) -> inv.Inventory:
@@ -112,6 +112,12 @@ class ParseTests(unittest.TestCase):
         with self.assertRaisesRegex(inv.InventoryError, "YYYY-MM-DD"):
             build(item(stage="acquired", stage_date="12/12/2026"))
 
+    def test_item_pin_is_required(self):
+        row = pin("D24")
+        del row["item_pin"]
+        with self.assertRaisesRegex(inv.InventoryError, "item_pin"):
+            build(item(pins=[row]))
+
     def test_unknown_need_is_refused(self):
         with self.assertRaisesRegex(inv.InventoryError, "needs.relay"):
             build(item(needs={"relay": 1}))
@@ -172,6 +178,15 @@ class CheckTests(unittest.TestCase):
         found = inv.check(build(item(device="no_such_device")), ls.load_system())
         self.assertTrue(inv.failed(found))
 
+    def test_item_with_pins_is_one_unit(self):
+        found = inv.check(build(item(qty=2, pins=[pin("D24")])))
+        self.assertTrue(any("qty 1" in f.text for f in found))
+
+    def test_place_gives_device_and_part(self):
+        found = inv.check(build(item(place="bd20", part="nce-bd20")))
+        self.assertTrue(any("leave them out" in f.text for f in found))
+        self.assertFalse(inv.failed(inv.check(build(item(place="bd20")))))
+
     def test_too_many_servos(self):
         found = inv.check(build(item(board="?", kind="servo", needs={"servo": 13})))
         self.assertTrue(any("Maestro" in f.text for f in found))
@@ -218,6 +233,20 @@ class CapacityTests(unittest.TestCase):
         rows = inv.pin_map_rows(build(item(pins=[pin("A8")])))
         self.assertEqual(len(rows), 70)
         self.assertIn("x", dict((r[0], r[2]) for r in rows)["A8"])
+
+
+class RowTests(unittest.TestCase):
+    def test_device_rows_are_plain_and_sorted(self):
+        rows = inv.device_rows(inv.load())
+        self.assertEqual(rows[0]["stage"], "confirmed")
+        self.assertEqual(rows[-1]["stage"], "planned")
+        bd20 = next(r for r in rows if r["id"] == "bd20_b1")
+        self.assertEqual((bd20["panel"], bd20["place"], bd20["pins"]), ("Test", "bd20", "D24"))
+
+    def test_real_file_pins_name_the_device_pin(self):
+        uses = {u.item: u.item_pin for u in inv.mega_uses(inv.load())}
+        self.assertEqual(uses["bd20_b1"], "LOGIC")
+        self.assertEqual(uses["rfid_1"], "TX")
 
 
 class ModelTests(unittest.TestCase):

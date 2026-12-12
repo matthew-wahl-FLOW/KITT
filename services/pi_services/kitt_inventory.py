@@ -77,6 +77,7 @@ class PinUse:
     pin: str
     role: str
     assigned: str
+    item_pin: str = ""              # the device's own pin (a hardware/parts pin name)
     firmware: str = ""
     pullup: bool = False
     label: str = ""
@@ -148,7 +149,7 @@ def _pin(raw: dict, item: str, where: str) -> PinUse:
     if assigned == "firmware" and not firmware:
         raise InventoryError(f"{where}: a pin assigned by firmware names its constant in `firmware`")
     return PinUse(item=item, board=board, pin=pin, role=_choice(raw, "role", where, ROLES), assigned=assigned,
-                  firmware=firmware, pullup=bool(raw.get("pullup", False)), label=_text(raw, "label", where, ""))
+                  item_pin=_text(raw, "item_pin", where), firmware=firmware, pullup=bool(raw.get("pullup", False)), label=_text(raw, "label", where, ""))
 
 
 def _date(raw: dict, where: str) -> str:
@@ -309,6 +310,10 @@ def check(inv: Inventory, system: Optional[ls.System] = None, sketch_text: Optio
             out.append(Finding(WARN, f"{item.id}: stage {item.stage} has no stage_date"))
         if item.stage == "confirmed" and any(p.assigned == "proposed" for p in item.pins):
             out.append(Finding(WARN, f"{item.id}: confirmed working, but a pin is only proposed"))
+        if (item.pins or item.place) and item.qty != 1:
+            out.append(Finding(ERROR, f"{item.id}: an item with pins or a place is one unit (qty 1); split it"))
+        if item.place and (item.device or item.part):
+            out.append(Finding(ERROR, f"{item.id}: place {item.place!r} gives the device and part; leave them out"))
         if system is not None and item.device and item.device not in system.devices:
             out.append(Finding(ERROR, f"{item.id}: device {item.device!r} is not in kitt-system.toml"))
         for use in item.pins:
@@ -480,6 +485,20 @@ def stage_counts(inv: Inventory) -> List[Tuple[str, int, str]]:
              _units([i for i in inv.items if i.stage == stage])) for stage in STAGES]
 
 
+def device_rows(inv: Inventory) -> List[Dict[str, object]]:
+    """One plain row per item, most advanced stage first, for a table (Cirkitt's Devices & pins view)."""
+    rows = []
+    for item in sorted(inv.items, key=lambda i: (-STAGES.index(i.stage), i.id)):
+        rows.append({
+            "id": item.id, "title": item.title, "kind": item.kind, "stage": item.stage,
+            "stage_label": STAGE_LABELS[item.stage], "panel": STAGE_PANEL[item.stage],
+            "stage_date": item.stage_date, "evidence": item.evidence, "board": item.board,
+            "qty": "?" if item.qty is None else item.qty, "device": item.device, "place": item.place,
+            "part": item.part, "pins": _pins_text(item), "unsure": item.unsure, "notes": list(item.notes),
+        })
+    return rows
+
+
 def _pins_text(item: Item) -> str:
     parts = []
     for p in item.pins:
@@ -563,13 +582,12 @@ def report(inv: Inventory, system: Optional[ls.System] = None, sketch_text: Opti
     out.append(f"  {'total':32} {len(inv.items):3} / {_units(inv.items)}")
     out += ["", "Devices (pins: * = proposed, not wired; ? = something not sure, see notes):"]
     out.append(f"  {'id':16} {'stage':10} {'date':10} {'board':7} {'qty':3}  {'pins':28} title")
-    for item in sorted(inv.items, key=lambda i: (-STAGES.index(i.stage), i.id)):
-        qty = "?" if item.qty is None else str(item.qty)
-        flag = " ?" if item.unsure else ""
-        out.append(f"  {item.id:16} {item.stage:10} {item.stage_date or '-':10} {item.board:7} {qty:>3}  "
-                   f"{_pins_text(item):28} {item.title}{flag}")
-        if item.evidence:
-            out.append(f"  {'':16} evidence: {item.evidence}")
+    for row in device_rows(inv):
+        flag = " ?" if row["unsure"] else ""
+        out.append(f"  {row['id']:16} {row['stage']:10} {row['stage_date'] or '-':10} {row['board']:7} "
+                   f"{row['qty']!s:>3}  {row['pins']:28} {row['title']}{flag}")
+        if row["evidence"]:
+            out.append(f"  {'':16} evidence: {row['evidence']}")
     out += ["", pin_map_text(inv), ""]
     cap = capacity(inv)
     out.append("Capacity: does everything fit on ONE Mega?")

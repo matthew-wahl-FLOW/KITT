@@ -6,7 +6,9 @@
 # This is the pin ASSIGNMENT table for KITT (docs/sensor-pins.md, Cirkitt decision 9.2), including
 # devices not built yet. It sits beside Cirkitt Designer's model and does not repeat it:
 #   device = an id in kitt-system.toml (checked), place = a Cirkitt [[place]] id, part = hardware/parts.
-# Cirkitt's [[wires]] and [[firmware]] rows stay the as-wired and as-flashed detail.
+#   When `place` is set, leave out `device` and `part`: Cirkitt's place gives them.
+# Cirkitt's [[wires]] stay the as-wired copper and are checked against these pins. One item = one
+# physical unit (qty 1) whenever it has pins or a place; qty > 1 only for groups not assigned yet.
 #
 # stage (how far the DEVICE has got; Cirkitt's `status` says how sure a FACT is):
 #   planned     planned                                 -> Cirkitt Design
@@ -21,6 +23,8 @@
 # board: mega, csb1, maestro, pi, none (not on a board), or "?" (not decided). pins: the pins it uses, by the Arduino name
 # (D24, A8). role: digital-in, digital-out, pwm, analog-in, serial-rx, serial-tx, i2c-sda, i2c-scl,
 # spi-miso, spi-mosi, spi-sck, spi-ss, interrupt, servo (a Maestro channel), vpin (a CSB1 VPIN).
+# item_pin: the device's own pin (a hardware/parts pin name, e.g. the BD20's LOGIC), so a wire can be
+# matched to its assignment.
 # assigned: "firmware" (a flashed or committed sketch claims it; `firmware` names the constant) or
 # "proposed" (this file's suggestion, not wired, not in any sketch).
 # needs: pins still to find, e.g. { uart_rx = 5 }, for devices that do not fit or are not counted yet.
@@ -100,22 +104,36 @@ stage = "planned"
 notes = ["? In the BOM \"for locomotives\". Whether it is bought, and what it is for, is not recorded."]
 
 [[items]]
-id = "pca9685"
-title = "PCA9685 signal LED drivers (led1 0x40, led2 0x41)"
+id = "pca9685_led1"
+title = "PCA9685 signal LED driver led1 (0x40)"
 kind = "board"
 device = "pca"
 board = "mega"
-qty = 2
 stage = "planned"
 pins = [
-    { board = "mega", pin = "D20", role = "i2c-sda", assigned = "proposed" },
-    { board = "mega", pin = "D21", role = "i2c-scl", assigned = "proposed" },
+    { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
+    { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
 ]
 notes = [
     "Drafted in kitt/layouts/oval-4x8/block_signals.toml. kitt_mega keeps D20/D21 free for them.",
     "? Owner 2026-12-10: lights for block status are not included for now. Kept here so their pins stay free.",
 ]
 
+[[items]]
+id = "pca9685_led2"
+title = "PCA9685 signal LED driver led2 (0x41)"
+kind = "board"
+device = "pca"
+board = "mega"
+stage = "planned"
+pins = [
+    { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
+    { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
+]
+notes = [
+    "Drafted in kitt/layouts/oval-4x8/block_signals.toml. kitt_mega keeps D20/D21 free for them.",
+    "? Owner 2026-12-10: lights for block status are not included for now. Kept here so their pins stay free.",
+]
 [[items]]
 id = "esp32_nodes"
 title = "ESP32 subsystem controllers (lift, fridge, elevator)"
@@ -181,8 +199,11 @@ board = "mega"
 stage = "confirmed"
 stage_date = "2026-12-12"
 evidence = "owner by eye, 2026-12-12, with kitt_mega 1"
-pins = [{ board = "mega", pin = "D33", role = "digital-out", assigned = "firmware", firmware = "kGreenPin" }]
-notes = ["kitt-system.toml still says \"green 22, red 23\" (the old mega_io pins): Cirkitt to update."]
+pins = [{ board = "mega", pin = "D33", role = "digital-out", item_pin = "A", assigned = "firmware", firmware = "kGreenPin" }]
+notes = [
+    "The Mega pin drives a 220 ohm resistor in series with the LED (anode A).",
+    "kitt-system.toml still says \"green 22, red 23\" (the old mega_io pins): Cirkitt to update.",
+]
 
 [[items]]
 id = "lamp_red"
@@ -193,7 +214,7 @@ board = "mega"
 stage = "confirmed"
 stage_date = "2026-12-12"
 evidence = "owner by eye, 2026-12-12, with kitt_mega 1"
-pins = [{ board = "mega", pin = "D32", role = "digital-out", assigned = "firmware", firmware = "kRedPin" }]
+pins = [{ board = "mega", pin = "D32", role = "digital-out", item_pin = "A", assigned = "firmware", firmware = "kRedPin" }]
 
 [[items]]
 id = "lamp_yellow"
@@ -204,7 +225,7 @@ board = "mega"
 stage = "confirmed"
 stage_date = "2026-12-12"
 evidence = "owner by eye, 2026-12-12, with kitt_mega 1"
-pins = [{ board = "mega", pin = "D31", role = "digital-out", assigned = "firmware", firmware = "kYellowPin" }]
+pins = [{ board = "mega", pin = "D31", role = "digital-out", item_pin = "A", assigned = "firmware", firmware = "kYellowPin" }]
 
 # ---- block detectors ----------------------------------------------------------------------------
 
@@ -212,36 +233,66 @@ pins = [{ board = "mega", pin = "D31", role = "digital-out", assigned = "firmwar
 id = "bd20_b1"
 title = "NCE BD20 block detector, B1 west curve"
 kind = "sensor"
-device = "bd20"
 place = "bd20"
-part = "nce-bd20"
 board = "mega"
 stage = "tested"
 stage_date = "2026-12-12"
 evidence = "kitt_mega OCC B1 lines: OCCUPIED with no loco on B1 (2026-12-09/10, even with fewer wraps), CLEAR with track power off (2026-12-12)"
-pins = [{ board = "mega", pin = "D24", role = "digital-in", pullup = true, assigned = "firmware", firmware = "detectors:B1" }]
+pins = [{ board = "mega", pin = "D24", role = "digital-in", item_pin = "LOGIC", pullup = true, assigned = "firmware", firmware = "detectors:B1" }]
 notes = [
     "Not confirmed working: it reports a train that is not there. Open: B5/B6 shorts fixed? Does B1's red rail have its own feed?",
     "occupancy.toml has it commissioned (owner accepted, 2026-12-11) at west_curve.",
 ]
 
 [[items]]
-id = "bd20_b2_b6"
-title = "Block detectors B2-B6 (one each)"
+id = "det_b2"
+title = "Block detector B2"
 kind = "sensor"
 device = "detectors"
 board = "mega"
-qty = 5
 stage = "planned"
-pins = [
-    { board = "mega", pin = "D25", role = "digital-in", pullup = true, assigned = "proposed", label = "B2" },
-    { board = "mega", pin = "D26", role = "digital-in", pullup = true, assigned = "proposed", label = "B3" },
-    { board = "mega", pin = "D27", role = "digital-in", pullup = true, assigned = "proposed", label = "B4" },
-    { board = "mega", pin = "D28", role = "digital-in", pullup = true, assigned = "proposed", label = "B5" },
-    { board = "mega", pin = "D29", role = "digital-in", pullup = true, assigned = "proposed", label = "B6" },
-]
-notes = ["? Detector type not chosen (BD20 like B1?). Owner 2026-12-11: the test track has none for now; the full layout gets one per block."]
+pins = [{ board = "mega", pin = "D25", role = "digital-in", item_pin = "OUT", pullup = true, assigned = "proposed" }]
+notes = ["? Detector type not chosen (BD20 like B1?). Owner 2026-12-11: the test track has none for now."]
 
+[[items]]
+id = "det_b3"
+title = "Block detector B3"
+kind = "sensor"
+device = "detectors"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D26", role = "digital-in", item_pin = "OUT", pullup = true, assigned = "proposed" }]
+notes = ["? Detector type not chosen (BD20 like B1?). Owner 2026-12-11: the test track has none for now."]
+
+[[items]]
+id = "det_b4"
+title = "Block detector B4"
+kind = "sensor"
+device = "detectors"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D27", role = "digital-in", item_pin = "OUT", pullup = true, assigned = "proposed" }]
+notes = ["? Detector type not chosen (BD20 like B1?). Owner 2026-12-11: the test track has none for now."]
+
+[[items]]
+id = "det_b5"
+title = "Block detector B5"
+kind = "sensor"
+device = "detectors"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D28", role = "digital-in", item_pin = "OUT", pullup = true, assigned = "proposed" }]
+notes = ["? Detector type not chosen (BD20 like B1?). Owner 2026-12-11: the test track has none for now."]
+
+[[items]]
+id = "det_b6"
+title = "Block detector B6"
+kind = "sensor"
+device = "detectors"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D29", role = "digital-in", item_pin = "OUT", pullup = true, assigned = "proposed" }]
+notes = ["? Detector type not chosen (BD20 like B1?). Owner 2026-12-11: the test track has none for now."]
 [[items]]
 id = "layout_detectors"
 title = "Full-size layout: block detectors, IR and RFID"
@@ -263,28 +314,31 @@ board = "mega"
 stage = "acquired"
 stage_date = "2026-12-09"
 evidence = "the owner's current reader (2026-12-09)"
-pins = [{ board = "mega", pin = "D17", role = "serial-rx", assigned = "firmware", firmware = "kRfidRxPin" }]
+pins = [{ board = "mega", pin = "D17", role = "serial-rx", item_pin = "TX", assigned = "firmware", firmware = "kRfidRxPin" }]
 notes = [
     "Not connected yet (owner, 2026-12-12). kitt_mega reads it on Serial2 at 9600 baud; D16 (TX2) stays unconnected.",
     "? Reader TX on pin 17 or 19 (PR 62's sketch said 19): rfid_line_probe settles it.",
 ]
 
 [[items]]
-id = "rfid_2_3"
-title = "RFID readers 2-3 (Serial1, Serial3)"
+id = "rfid_2"
+title = "RFID reader 2 (Serial1)"
 kind = "sensor"
+device = "rfid"
 board = "mega"
-qty = 2
 stage = "planned"
-pins = [
-    { board = "mega", pin = "D19", role = "serial-rx", assigned = "proposed", label = "reader 2, Serial1" },
-    { board = "mega", pin = "D15", role = "serial-rx", assigned = "proposed", label = "reader 3, Serial3" },
-]
-notes = [
-    "? Model not chosen (recommended: SparkFun ID-12LA with 16 mm 125 kHz button tags).",
-    "occupancy.toml's direction pair DIR-1 (RFID-A, RFID-B) needs two of these on the test track.",
-]
+pins = [{ board = "mega", pin = "D19", role = "serial-rx", item_pin = "TX", assigned = "proposed" }]
+notes = ["? Model not chosen (recommended: SparkFun ID-12LA with 16 mm 125 kHz button tags).", "occupancy.toml's direction pair DIR-1 (RFID-A, RFID-B) needs two readers on the test track."]
 
+[[items]]
+id = "rfid_3"
+title = "RFID reader 3 (Serial3)"
+kind = "sensor"
+device = "rfid"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D15", role = "serial-rx", item_pin = "TX", assigned = "proposed" }]
+notes = ["? Model not chosen (recommended: SparkFun ID-12LA with 16 mm 125 kHz button tags).", "occupancy.toml's direction pair DIR-1 (RFID-A, RFID-B) needs two readers on the test track."]
 [[items]]
 id = "rfid_4_8"
 title = "RFID readers 4-8"
@@ -310,54 +364,109 @@ notes = ["? Tag type not chosen (16 mm 125 kHz button tags recommended)."]
 # ---- IR sensors ---------------------------------------------------------------------------------
 
 [[items]]
-id = "ir_foul"
-title = "Turnout foul IR sensors IR-T1 to IR-T4"
+id = "ir_t1"
+title = "Turnout foul IR sensor IR-T1"
 kind = "sensor"
 device = "ir"
 board = "mega"
-qty = 4
 stage = "planned"
-pins = [
-    { board = "mega", pin = "D34", role = "digital-in", assigned = "proposed", label = "IR-T1" },
-    { board = "mega", pin = "D35", role = "digital-in", assigned = "proposed", label = "IR-T2" },
-    { board = "mega", pin = "D36", role = "digital-in", assigned = "proposed", label = "IR-T3" },
-    { board = "mega", pin = "D37", role = "digital-in", assigned = "proposed", label = "IR-T4" },
-]
-notes = ["Owner requirement: no turnout throw or route through it without its IR clear. ? Sensor model not chosen."]
+pins = [{ board = "mega", pin = "D34", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
+notes = ["Owner requirement: no throw of T1 or route through it without this sensor clear.", "? Sensor model not chosen."]
 
 [[items]]
-id = "ir_siding"
-title = "Bypass siding IR sensors (IR-NB-W, IR-NB-E, IR-SB-W, IR-SB-E)"
+id = "ir_t2"
+title = "Turnout foul IR sensor IR-T2"
 kind = "sensor"
 device = "ir"
 board = "mega"
-qty = 4
 stage = "planned"
-pins = [
-    { board = "mega", pin = "D38", role = "digital-in", assigned = "proposed", label = "IR-NB-W" },
-    { board = "mega", pin = "D39", role = "digital-in", assigned = "proposed", label = "IR-NB-E" },
-    { board = "mega", pin = "D40", role = "digital-in", assigned = "proposed", label = "IR-SB-W" },
-    { board = "mega", pin = "D41", role = "digital-in", assigned = "proposed", label = "IR-SB-E" },
-]
-notes = ["From occupancy.toml [[siding_ir]]. ? Sensor model not chosen."]
+pins = [{ board = "mega", pin = "D35", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
+notes = ["Owner requirement: no throw of T2 or route through it without this sensor clear.", "? Sensor model not chosen."]
 
 [[items]]
-id = "spot_sensors"
-title = "Spot sensors: loop exit, staging exit, delivery exit"
+id = "ir_t3"
+title = "Turnout foul IR sensor IR-T3"
+kind = "sensor"
+device = "ir"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D36", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
+notes = ["Owner requirement: no throw of T3 or route through it without this sensor clear.", "? Sensor model not chosen."]
+
+[[items]]
+id = "ir_t4"
+title = "Turnout foul IR sensor IR-T4"
+kind = "sensor"
+device = "ir"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D37", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
+notes = ["Owner requirement: no throw of T4 or route through it without this sensor clear.", "? Sensor model not chosen."]
+[[items]]
+id = "ir_nb_w"
+title = "Bypass siding IR sensor IR-NB-W"
+kind = "sensor"
+device = "ir"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D38", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
+notes = ["From occupancy.toml [[siding_ir]].", "? Sensor model not chosen."]
+
+[[items]]
+id = "ir_nb_e"
+title = "Bypass siding IR sensor IR-NB-E"
+kind = "sensor"
+device = "ir"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D39", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
+notes = ["From occupancy.toml [[siding_ir]].", "? Sensor model not chosen."]
+
+[[items]]
+id = "ir_sb_w"
+title = "Bypass siding IR sensor IR-SB-W"
+kind = "sensor"
+device = "ir"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D40", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
+notes = ["From occupancy.toml [[siding_ir]].", "? Sensor model not chosen."]
+
+[[items]]
+id = "ir_sb_e"
+title = "Bypass siding IR sensor IR-SB-E"
+kind = "sensor"
+device = "ir"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "D41", role = "digital-in", item_pin = "OUT", assigned = "proposed" }]
+notes = ["From occupancy.toml [[siding_ir]].", "? Sensor model not chosen."]
+[[items]]
+id = "spot_loop_exit"
+title = "Spot sensor: loop exit (SENSOR_LOOP_EXIT)"
 kind = "sensor"
 board = "csb1"
-qty = 3
 stage = "planned"
-pins = [
-    { board = "csb1", pin = "VPIN40", role = "vpin", assigned = "proposed", label = "SENSOR_LOOP_EXIT" },
-    { board = "csb1", pin = "VPIN41", role = "vpin", assigned = "proposed", label = "SENSOR_STAGING_EXIT" },
-    { board = "csb1", pin = "VPIN42", role = "vpin", assigned = "proposed", label = "SENSOR_DELIVERY_EXIT" },
-]
-notes = [
-    "ALIASes in kitt/ex-csb1/myAutomation.ino, never declared with SENSOR().",
-    "? The owner's rule puts all sensors on the Mega: move these to Mega inputs (3 digital pins), or keep them on the CSB1?",
-]
+pins = [{ board = "csb1", pin = "VPIN40", role = "vpin", item_pin = "OUT", assigned = "proposed" }]
+notes = ["ALIAS in kitt/ex-csb1/myAutomation.ino, never declared with SENSOR().", "? The owner's rule puts all sensors on the Mega: move it to a Mega input, or keep it on the CSB1?"]
 
+[[items]]
+id = "spot_staging_exit"
+title = "Spot sensor: staging exit (SENSOR_STAGING_EXIT)"
+kind = "sensor"
+board = "csb1"
+stage = "planned"
+pins = [{ board = "csb1", pin = "VPIN41", role = "vpin", item_pin = "OUT", assigned = "proposed" }]
+notes = ["ALIAS in kitt/ex-csb1/myAutomation.ino, never declared with SENSOR().", "? The owner's rule puts all sensors on the Mega: move it to a Mega input, or keep it on the CSB1?"]
+
+[[items]]
+id = "spot_delivery_exit"
+title = "Spot sensor: delivery exit (SENSOR_DELIVERY_EXIT)"
+kind = "sensor"
+board = "csb1"
+stage = "planned"
+pins = [{ board = "csb1", pin = "VPIN42", role = "vpin", item_pin = "OUT", assigned = "proposed" }]
+notes = ["ALIAS in kitt/ex-csb1/myAutomation.ino, never declared with SENSOR().", "? The owner's rule puts all sensors on the Mega: move it to a Mega input, or keep it on the CSB1?"]
 # ---- beer: load cell, fridge, lift, elevator ----------------------------------------------------
 
 [[items]]
@@ -368,8 +477,8 @@ device = "loadcell"
 board = "mega"
 stage = "planned"
 pins = [
-    { board = "mega", pin = "D42", role = "digital-in", assigned = "proposed", label = "HX711 DOUT" },
-    { board = "mega", pin = "D43", role = "digital-out", assigned = "proposed", label = "HX711 SCK" },
+    { board = "mega", pin = "D42", role = "digital-in", item_pin = "DOUT", assigned = "proposed", label = "HX711 DOUT" },
+    { board = "mega", pin = "D43", role = "digital-out", item_pin = "PD_SCK", assigned = "proposed", label = "HX711 SCK" },
 ]
 notes = ["? Amplifier not chosen; the HX711 is the usual one and needs two digital pins."]
 
@@ -380,7 +489,7 @@ kind = "sensor"
 device = "fridge"
 board = "mega"
 stage = "planned"
-pins = [{ board = "mega", pin = "D47", role = "digital-in", pullup = true, assigned = "proposed" }]
+pins = [{ board = "mega", pin = "D47", role = "digital-in", item_pin = "OUT", pullup = true, assigned = "proposed" }]
 notes = ["From firmware/fridge_controller (ESP32 draft, kDoorSensorPin)."]
 
 [[items]]
@@ -390,7 +499,7 @@ kind = "sensor"
 device = "fridge"
 board = "mega"
 stage = "planned"
-pins = [{ board = "mega", pin = "D48", role = "digital-in", pullup = true, assigned = "proposed" }]
+pins = [{ board = "mega", pin = "D48", role = "digital-in", item_pin = "OUT", pullup = true, assigned = "proposed" }]
 
 [[items]]
 id = "fridge_stock"
@@ -413,32 +522,51 @@ needs = { analog = 1 }
 notes = ["? Type not chosen; the fridge draft only simulates temperature. Counted as one analog input until chosen."]
 
 [[items]]
-id = "lift_limits"
-title = "Lift limit switches (up, down)"
+id = "lift_limit_up"
+title = "Lift limit switch, up"
 kind = "sensor"
 device = "lift"
 board = "mega"
-qty = 2
 stage = "planned"
-pins = [
-    { board = "mega", pin = "A8", role = "digital-in", pullup = true, assigned = "proposed", label = "lift up" },
-    { board = "mega", pin = "A9", role = "digital-in", pullup = true, assigned = "proposed", label = "lift down" },
-]
+pins = [{ board = "mega", pin = "A8", role = "digital-in", item_pin = "SW", pullup = true, assigned = "proposed" }]
 
 [[items]]
-id = "elevator_limits"
-title = "Elevator limit switches (top, bottom) and e-stop input"
+id = "lift_limit_down"
+title = "Lift limit switch, down"
+kind = "sensor"
+device = "lift"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "A9", role = "digital-in", item_pin = "SW", pullup = true, assigned = "proposed" }]
+[[items]]
+id = "elevator_limit_top"
+title = "Elevator limit switch, top"
 kind = "sensor"
 device = "elevator"
 board = "mega"
-qty = 3
 stage = "planned"
-pins = [
-    { board = "mega", pin = "A10", role = "digital-in", pullup = true, assigned = "proposed", label = "elevator top" },
-    { board = "mega", pin = "A11", role = "digital-in", pullup = true, assigned = "proposed", label = "elevator bottom" },
-    { board = "mega", pin = "A12", role = "digital-in", pullup = true, assigned = "proposed", label = "elevator e-stop" },
-]
+pins = [{ board = "mega", pin = "A10", role = "digital-in", item_pin = "SW", pullup = true, assigned = "proposed" }]
+notes = ["? Switch contact (normally open or closed) not chosen."]
 
+[[items]]
+id = "elevator_limit_bottom"
+title = "Elevator limit switch, bottom"
+kind = "sensor"
+device = "elevator"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "A11", role = "digital-in", item_pin = "SW", pullup = true, assigned = "proposed" }]
+notes = ["? Switch contact (normally open or closed) not chosen."]
+
+[[items]]
+id = "elevator_estop_in"
+title = "Elevator e-stop input"
+kind = "sensor"
+device = "elevator"
+board = "mega"
+stage = "planned"
+pins = [{ board = "mega", pin = "A12", role = "digital-in", item_pin = "SW", pullup = true, assigned = "proposed" }]
+notes = ["? Switch contact (normally open or closed) not chosen."]
 # ---- actuators: board not decided (the owner's Mega rule covers sensors and lights) --------------
 
 [[items]]
