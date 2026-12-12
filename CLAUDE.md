@@ -60,7 +60,7 @@ group), and KITT stores no password.
 
 ## Working alongside other sessions
 
-Several Claude sessions work on KITT at once. A session called **Mom** (sidebar title "ASIAN MOM"; call it "our Asian mom", "our mom" or "Mom", never all caps) watches them and keeps the
+Several Claude sessions work on KITT at once. A session called **Mom** (sidebar title "ASIAN MOM"; call her "our Asian mom", "our mom" or "Mom", never all caps; she/her, never "it" or "they") watches them and keeps the
 shared memory current.
 
 - **Mom speaks for the owner** (owner, 2026-12-12: "you have full authority so if I tell you
