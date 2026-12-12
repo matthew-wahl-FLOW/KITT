@@ -232,6 +232,14 @@ go on the lift's own board, not the Mega, because:
 - the lift board must see its switches directly, in the same loop that drives the motor;
 - a Mega reset (seen on the bench 2026-12-11) would otherwise blind the lift mid-move.
 
+Pin space settles it in practice (Hardware Architecture & Pin Map session, 2026-12-12). Free pins on
+the shared Mega, counting everything proposed: 34 of 70 on main; about 22 after the temp bar (PR 85);
+about 17 after EPICAC's holds (PR 108); about 16 after the turnout OE pin; about 4–6 if the block
+lights go on direct pins. The lift needs 22–26 signals (section 11.3), so only the two limit switches
+already planned there (A8/A9) fit. Keeping the lift on the shared Mega would mean moving other lights
+onto PCA9685 boards; otherwise the lift needs a second board anyway, which changes the owner's
+"ONLY ONE MEGA FOR NOW" rule.
+
 The Mega can still show lift state on the lamp or the temp bar later, from what `lift_feed` reports.
 If the owner prefers the Mega rule to hold, the alternative is: the lift board still drives the
 motor, locks and relays and reads every switch it needs, and the Mega only gets copies of the limit
