@@ -35,6 +35,15 @@ QUIET.addHandler(logging.NullHandler())
 QUIET.propagate = False
 
 PLAN = sd.DRIVE_PLAN
+
+# Approved by the owner on 2026-12-11: every command the supervised drive may send to the CSB1, exactly.
+# Loco 6313 only; <t 6313 N 1> for N = 0, 4, ..., 24 and <m 6313 120 56> are new, the rest is the lap's set for
+# 6313 without its start. Any change to this set needs the owner's say-so (and a new approval date).
+APPROVED_DRIVE_COMMANDS = frozenset({
+    "<t 6313 0 1>", "<t 6313 4 1>", "<t 6313 8 1>", "<t 6313 12 1>", "<t 6313 16 1>", "<t 6313 20 1>",
+    "<t 6313 24 1>", "<m 6313 120 56>",
+    "<1 MAIN>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>", "<m 6313 0 0>",
+    "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<F 6313 8 1>", "<F 6313 8 0>"})
 CLEAR = list(sl.CLEAR_SEQUENCE)
 STOP = [c for c in sl.STOP_SEQUENCE if c is not None]
 T0, T4, T8, T12, T24 = (PLAN.speed(n) for n in (0, 4, 8, 12, 24))
@@ -168,11 +177,7 @@ class DrivePlanTests(unittest.TestCase):
         # <m 6313 120 56> are new; the rest is the lap's set for 6313 without its start. Any change needs the
         # owner's say-so.
         self.assertEqual(sd.APPROVED, "2026-12-11")
-        self.assertEqual(PLAN.commands, frozenset({
-            "<t 6313 0 1>", "<t 6313 4 1>", "<t 6313 8 1>", "<t 6313 12 1>", "<t 6313 16 1>", "<t 6313 20 1>",
-            "<t 6313 24 1>", "<m 6313 120 56>",
-            "<1 MAIN>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>", "<m 6313 0 0>",
-            "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<F 6313 8 1>", "<F 6313 8 0>"}))
+        self.assertEqual(PLAN.commands, APPROVED_DRIVE_COMMANDS)
         self.assertEqual(PLAN.lap.commands, PLAN.commands)
         self.assertEqual((PLAN.loco, PLAN.cap, PLAN.notch, PLAN.steps), (6313, 24, 4, (0, 4, 8, 12, 16, 20, 24)))
 
@@ -288,14 +293,18 @@ class CommandLineTests(unittest.TestCase):
         self.drive_log = pathlib.Path(self.tmp.name) / "drives.log"
         self.lap_log = pathlib.Path(self.tmp.name) / "laps.log"
         self.mute_state = pathlib.Path(self.tmp.name) / "mute_state.json"
+        os.environ["KITT_LAP_CONTROL_SOCKET"] = str(pathlib.Path(self.tmp.name) / "lap-control.sock")
         self.clock = FakeClock(0.0)
         self.fakes = []
+        self.built = []       # (args, kwargs) of every real-transport construction (live tests: a fake stands in)
         self.prompts = []
         self.opened_paths = []
         self.holders_called = []
         self.remote_parent = None     # what the /proc parent-process check finds (patched: no /proc read)
 
-    def run_cli(self, replies=(), extra=(), stdin=None, stdout=None, keys=(), holders=()):
+    def run_cli(self, replies=(), extra=(), stdin=None, stdout=None, keys=(), holders=(), live_fake=None):
+        """live_fake: for a live drive, a class like FakeCSB1 built in place of SupervisedSerialTransport (the
+        class is patched, so no device is ever opened). Without it, building a real transport fails the test."""
         out = stdout if stdout is not None else FakeTty()
         err = io.StringIO()
         it = iter(replies)
@@ -314,6 +323,12 @@ class CommandLineTests(unittest.TestCase):
         def forbidden(*a, **k):
             raise AssertionError("a real serial transport was built")
 
+        def fake_supervised_transport(*a, **k):
+            self.built.append((a, k))
+            t = live_fake(k["allowed_commands"], wait=self.clock.advance)
+            self.fakes.append(t)
+            return t
+
         real_os_open = os.open
 
         def recording_open(path, *a, **k):
@@ -324,7 +339,7 @@ class CommandLineTests(unittest.TestCase):
 
         def fake_holders(port):
             self.holders_called.append(port)
-            return list(holders)
+            return list(holders(port) if callable(holders) else holders)
 
         remote_parent = self.remote_parent
 
@@ -334,7 +349,8 @@ class CommandLineTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(sys, "stdin", stdin if stdin is not None else FakeTty()))
             stack.enter_context(mock.patch("builtins.input", fake_input))
             stack.enter_context(mock.patch.object(ls, "ask_with_default", forbidden))
-            stack.enter_context(mock.patch.object(dcc, "SupervisedSerialTransport", forbidden))
+            stack.enter_context(mock.patch.object(dcc, "SupervisedSerialTransport",
+                                                  forbidden if live_fake is None else fake_supervised_transport))
             stack.enter_context(mock.patch.object(dcc, "SerialTransport", forbidden))
             stack.enter_context(mock.patch.object(sd.os, "open", recording_open))
             stack.enter_context(mock.patch.object(sd.pr, "port_holders", fake_holders))
@@ -355,13 +371,94 @@ class CommandLineTests(unittest.TestCase):
         self.assertFalse(self.drive_log.exists())
         self.assertFalse(self.lap_log.exists())
 
-    def test_live_drive_is_not_enabled_yet(self) -> None:
-        code, _, err = self.run_cli(extra=("--drive", "--port", "/dev/ttyUSB0"))
-        self.assertEqual(code, 2)
-        self.assertIn("live drive is not enabled yet", err)
-        self.assertIn("Nothing was opened", err)
-        self.assert_nothing_opened()
+    def test_live_drive_end_to_end_with_a_fake_transport(self) -> None:
+        answers = ["N", "y", "y", "y", "y", "y", "ON", "GO"]
+        code, out, err = self.run_cli(answers, extra=("--drive", "--port", "/dev/ttyUSB0"), live_fake=sd.FakeCSB1,
+                                      keys=[(0.0, sd.KEY_UP), (1.0, sd.KEY_UP), (3.0, sd.KEY_FINISH)])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.built), 1)
+        args, kw = self.built[0]
+        self.assertEqual(args[:2], ("/dev/ttyUSB0", 115200))
+        self.assertEqual(kw["allowed_commands"], APPROVED_DRIVE_COMMANDS)
+        self.assertIs(kw["arm_live"], True)
+        self.assertIs(kw["exclusive"], True)
+        self.assertEqual((kw["tap"]._link, kw["tap"]._program), ("csb1", "lap_scheduler supervised --drive"))
+        t = self.fakes[0]
+        self.assertEqual(t.sent, CLEAR + [sl.POWER_ON, sl.MUTE_OFF, sd.MOMENTUM, T0, T4, T8, T0] + STOP)
+        self.assertTrue(t.opened and t.closed)
+        self.assertEqual(self.holders_called, ["/dev/ttyUSB0", "/dev/ttyUSB0"])    # before the checklist, after open
         self.assertFalse(any(p.startswith("/dev") for p in self.opened_paths))
+        self.assertIn("SUPERVISED DRIVE: this drives the real train", out)
+        self.assertIn("CSB1 port: /dev/ttyUSB0 at 115200 baud", out)
+        self.assertNotIn("SIMULATION", out)
+        self.assertNotIn("(Simulated.)", out)
+        self.assertIn("The CSB1 confirmed track power is off.", out)
+        line = self.drive_log.read_text()
+        self.assertIn("mode=live operators=Pat Example loco=6313 cap=24 top_step=8", line)
+        self.assertIn("result=completed: finished with q power_off_confirmed=yes", line)
+        self.assertFalse(self.lap_log.exists())
+        self.assertEqual(len(self.prompts), len(answers))     # every answer typed, none pre-typed
+
+    def test_live_drive_sends_the_same_bytes_as_the_simulation(self) -> None:
+        keys = [(0.0, sd.KEY_UP), (1.0, sd.KEY_UP), (2.0, sd.KEY_DOWN), (3.0, sd.KEY_FINISH)]
+        answers = ["Y", "y", "y", "y", "y", "y", "ON", "GO"]
+        self.run_cli(answers, extra=("--drive", "--simulate"), keys=keys)
+        self.clock = FakeClock(0.0)
+        self.run_cli(answers, extra=("--drive", "--port", "/dev/ttyUSB0"), keys=keys, live_fake=sd.FakeCSB1)
+        self.assertEqual(len(self.fakes), 2)
+        self.assertEqual(self.fakes[0].sent, self.fakes[1].sent)
+
+    def test_live_drive_port_that_does_not_open(self) -> None:
+        class NoPort(sd.FakeCSB1):
+            def open(self):
+                raise dcc.TransportError("cannot open /dev/ttyUSB0: device busy")
+
+        code, out, _ = self.run_cli(["N", "y", "y", "y", "y", "y"], extra=("--drive", "--port", "/dev/ttyUSB0"),
+                                    live_fake=NoPort)
+        self.assertEqual(code, 2)
+        self.assertEqual(self.fakes[0].sent, [])
+        self.assertIn("Link error: cannot open /dev/ttyUSB0: device busy", out)
+        self.assertIn("The port was not opened; nothing was sent.", out)
+        self.assertNotIn("STOP NOT CONFIRMED", out)
+        self.assertIn("result=error: cannot open /dev/ttyUSB0: device busy power_off_confirmed=n/a",
+                      self.drive_log.read_text())
+
+    def test_live_stop_not_confirmed_says_pull_power(self) -> None:
+        class NoPowerOff(sd.FakeCSB1):
+            def __init__(self, *a, **k):
+                super().__init__(*a, **k)
+                self.silent.add(sl.POWER_OFF)
+
+        code, out, _ = self.run_cli(["N", "y", "y", "y", "y", "y", "ON", "GO"],
+                                    extra=("--drive", "--port", "/dev/ttyUSB0"), live_fake=NoPowerOff,
+                                    keys=[(0.0, sd.KEY_UP), (2.0, sd.KEY_FINISH)])
+        self.assertEqual(code, 2)
+        self.assertIn("STOP NOT CONFIRMED: pull track power by hand and check the train.", out)
+        self.assertIn("stop not confirmed", self.drive_log.read_text())
+        self.assertIn("power_off_confirmed=no", self.drive_log.read_text())
+
+    def test_live_drive_saves_the_mute_answer_and_the_simulation_does_not(self) -> None:
+        self.run_cli(["Y", "y", "y", "y", "y", "y", "ON", "GO"], extra=("--drive", "--simulate"),
+                     keys=[(0.0, sd.KEY_FINISH)])
+        self.assertFalse(self.mute_state.exists())
+        code, _, _ = self.run_cli(["Y", "y", "y", "y", "y", "y", "ON", "GO"],
+                                  extra=("--drive", "--port", "/dev/ttyUSB0"), live_fake=sd.FakeCSB1,
+                                  keys=[(0.0, sd.KEY_FINISH)])
+        self.assertEqual(code, 0)
+        state, problem = sd.km.read_state(self.mute_state)
+        self.assertEqual(problem, "")
+        self.assertTrue(state.muted)
+        self.assertIn(sl.MUTE_ON, self.fakes[1].sent)
+        self.assertFalse(os.path.exists(os.environ["KITT_LAP_CONTROL_SOCKET"]))   # closed after the drive
+
+    def test_live_drive_cancelled_at_the_checklist_builds_no_transport(self) -> None:
+        code, out, _ = self.run_cli(["N", "y", "n"], extra=("--drive", "--port", "/dev/ttyUSB0"),
+                                    live_fake=sd.FakeCSB1)
+        self.assertEqual(code, 1)
+        self.assertIn("Cancelled before the drive started: checklist item 2 not confirmed. Nothing was opened "
+                      "or sent.", out)
+        self.assertEqual(self.built, [])
+        self.assertFalse(self.drive_log.exists())
 
     def test_port_held_by_another_program_is_refused(self) -> None:
         code, _, err = self.run_cli(extra=("--drive", "--port", "/dev/ttyUSB0"), holders=["chromium"])
@@ -369,6 +466,34 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("/dev/ttyUSB0 is held by chromium", err)
         self.assertEqual(self.holders_called, ["/dev/ttyUSB0"])
         self.assert_nothing_opened()
+
+    def test_port_opened_by_another_program_during_the_checklist_sends_nothing(self) -> None:
+        # Free when checked before the checklist; another program (no flock) opens it before the drive does.
+        # The check right after the exclusive open finds it: the port is closed again and nothing is sent.
+        calls = []
+
+        def holders(port):
+            calls.append(port)
+            if len(calls) == 1:
+                return []
+            self.assertTrue(self.fakes[0].opened)       # checked only once the port is held
+            self.assertEqual(self.fakes[0].sent, [])
+            return ["jmri"]
+
+        code, out, _ = self.run_cli(["N", "y", "y", "y", "y", "y"], extra=("--drive", "--port", "/dev/ttyUSB0"),
+                                    live_fake=sd.FakeCSB1, holders=holders)
+        self.assertEqual(code, 2)
+        self.assertEqual(self.holders_called, ["/dev/ttyUSB0", "/dev/ttyUSB0"])
+        t = self.fakes[0]
+        self.assertEqual(t.sent, [])
+        self.assertTrue(t.opened and t.closed)
+        self.assertIn("Link error: /dev/ttyUSB0 is also held by jmri, so the drive closed it again: close that "
+                      "program first.", out)
+        self.assertIn("The port was not opened; nothing was sent.", out)
+        self.assertFalse(any("Type ON" in p for p in self.prompts))
+        self.assertNotIn("STOP NOT CONFIRMED", out)
+        self.assertEqual(len(self.prompts), 6)          # name, mute, checklist: never asked for ON
+        self.assertIn("power_off_confirmed=n/a", self.drive_log.read_text())
 
     def test_refusals_before_anything_opens(self) -> None:
         cases = [
@@ -500,15 +625,60 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(len(sites), 1)
         self.assertNotIn("exclusive", [k.arg for k in sites[0].keywords])   # the lap opens the port as before
 
-    def test_drive_module_builds_no_real_transport(self) -> None:
-        # In this version nothing in the drive can reach the CSB1: no serial transport is built at all.
+    def test_drive_builds_its_real_transport_in_one_place_exclusive_with_a_link_tap(self) -> None:
+        # The one construction site: exact allowlist (DRIVE_PLAN.commands), armed, exclusive=True (flock plus
+        # TIOCEXCL), and a LinkTap so KITT LINK shows every command and reply. Nothing else opens a port.
         source = (PI / "supervised_drive.py").read_text()
         tree = ast.parse(source)
-        names = {node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-                 for node in ast.walk(tree) if isinstance(node, ast.Call)}
-        self.assertFalse(names & {"SerialTransport", "SupervisedSerialTransport", "open_serial_lines"})
-        self.assertIn("live drive is not enabled yet", source)
+
+        def name(func):
+            return func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+
+        calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+        self.assertFalse({name(c.func) for c in calls} & {"SerialTransport", "open_serial_lines"})
+        sites = [c for c in calls if name(c.func) == "SupervisedSerialTransport"]
+        self.assertEqual(len(sites), 1)
+        site = sites[0]
+        kw = {k.arg: k.value for k in site.keywords}
+        self.assertNotIn(None, kw)                                     # no **kwargs that could override
+        self.assertIsInstance(kw["exclusive"], ast.Constant)
+        self.assertIs(kw["exclusive"].value, True)
+        self.assertIsInstance(kw["arm_live"], ast.Constant)
+        self.assertIs(kw["arm_live"].value, True)
+        self.assertEqual(ast.unparse(kw["allowed_commands"]), "DRIVE_PLAN.commands")
+        tap = kw["tap"]
+        self.assertIsInstance(tap, ast.Call)
+        self.assertEqual(name(tap.func), "LinkTap")
+        self.assertEqual([ast.literal_eval(a) for a in tap.args], ["csb1"])
+        self.assertEqual({k.arg: ast.literal_eval(k.value) for k in tap.keywords},
+                         {"program": "lap_scheduler supervised --drive"})
+        # It sits in live_transport(), and only _drive() calls that, only for a live drive.
+        owner = [f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)
+                 and any(c is site for c in ast.walk(f))]
+        self.assertEqual([f.name for f in owner], ["live_transport"])
+        callers = [c for c in calls if name(c.func) == "live_transport"]
+        self.assertEqual(len(callers), 1)
         self.assertNotIn("/dev/tty", source)
+        self.assertNotIn("live drive is not enabled yet", source)
+
+    def test_live_transport_holds_the_approved_allowlist(self) -> None:
+        # Built for real with a path that does not exist: building opens nothing.
+        w = sd.live_transport("/nonexistent/ttyKITT", 115200, 2.0)
+        self.assertIsInstance(w, sd.SoleOwnerPort)
+        self.assertIs(w._holders, sd.pr.port_holders)
+        t = w.inner
+        self.assertIsInstance(t, dcc.SupervisedSerialTransport)
+        self.assertEqual(t._allowed_commands, APPROVED_DRIVE_COMMANDS)
+        self.assertTrue(t.armed)
+        self.assertIs(t._exclusive, True)
+        self.assertEqual((t._tap._link, t._tap._program), ("csb1", "lap_scheduler supervised --drive"))
+        self.assertIsNone(t._fd)
+        for refused in ("<t 6313 28 1>", "<t 6313 4 0>", "<t 6313 -1 1>", "</ START 101>", "</ RESERVE 1 6313>",
+                        "<T 1 1>", "<t 645 4 1>", "<t 6313 5 1>"):
+            with self.assertRaises(dcc.CommandRefused):
+                t._check(refused)
+        for command in APPROVED_DRIVE_COMMANDS:
+            t._check(command)
 
 
 class RefusalFunctionTests(unittest.TestCase):
@@ -566,6 +736,59 @@ class RefusalFunctionTests(unittest.TestCase):
 
 
 # ---- preflight ------------------------------------------------------------------------------------------
+
+
+class SoleOwnerPortTests(unittest.TestCase):
+    def make(self, holders):
+        inner = sd.FakeCSB1(sd.DRIVE_PLAN.commands, wait=lambda s: None)
+        seen = []
+
+        def listed(port):
+            seen.append((port, inner.opened))
+            return holders(port)
+
+        return sd.SoleOwnerPort(inner, "/dev/ttyKITT", listed), inner, seen
+
+    def test_no_other_holder_passes_everything_through(self) -> None:
+        port, inner, seen = self.make(lambda p: [])
+        port.open()
+        self.assertEqual(seen, [("/dev/ttyKITT", True)])       # checked after the open, not before
+        self.assertFalse(inner.closed)
+        port.send_command(sl.POWER_ON)
+        self.assertEqual(inner.sent, [sl.POWER_ON])
+        self.assertIsNotNone(port.read_line(0.1))
+        port.close()
+        self.assertTrue(inner.closed)
+
+    def test_another_holder_closes_the_port_and_raises(self) -> None:
+        port, inner, _ = self.make(lambda p: ["arduino", "jmri", "jmri"])
+        with self.assertRaises(dcc.TransportError) as ctx:
+            port.open()
+        self.assertEqual(str(ctx.exception), "/dev/ttyKITT is also held by arduino, jmri, so the drive closed it "
+                                             "again: close that program first")
+        self.assertTrue(inner.closed)
+        self.assertEqual(inner.sent, [])
+
+    def test_a_failing_holder_check_closes_the_port(self) -> None:
+        def broken(p):
+            raise OSError("cannot read /proc")
+
+        port, inner, _ = self.make(broken)
+        with self.assertRaises(OSError):
+            port.open()
+        self.assertTrue(inner.closed)
+        self.assertEqual(inner.sent, [])
+
+    def test_a_port_that_does_not_open_is_not_checked(self) -> None:
+        class NoPort(sd.FakeCSB1):
+            def open(self):
+                raise dcc.TransportError("device busy")
+
+        seen = []
+        port = sd.SoleOwnerPort(NoPort(sd.DRIVE_PLAN.commands), "/dev/ttyKITT", lambda p: seen.append(p) or [])
+        with self.assertRaises(dcc.TransportError):
+            port.open()
+        self.assertEqual(seen, [])
 
 
 class PreflightTests(unittest.TestCase):
