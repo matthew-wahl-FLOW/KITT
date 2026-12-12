@@ -7,6 +7,10 @@ panel at its side. The top-right quarter lists the blocks, turnouts and sensors.
 shows the serial traffic between the Pi and the EX-CSB1 command station (left pane), and on the
 Mega side everything between the Pi, the Arduino Mega and the tag reader (right pane).
 
+Related documents: [throttle-design.md](throttle-design.md) (the Throttle window, throttle debug,
+HALT override), [commissioning.md](commissioning.md) (proving each sensor sits at its block),
+[sensor-pins.md](sensor-pins.md) (design only: reassigning sensor pins from admin mode).
+
 > **The Link Monitor is not a safety device.** It shows what was *last seen* on a link. That can
 > be stale, incomplete or missing entirely. **Never use this screen to decide that track power is
 > off** or that a train has stopped. Use the e-stop and look at the layout.
@@ -67,6 +71,13 @@ python3 -m services.pi_services.link_system --write
   type, priority, speed and direction; who controls it, where it is and when it was last reported).
   The bar with the vertical word LOCOMOTIVES folds the panel away and brings it back. Click, double-click
   and Esc work as before (see "Locomotives, and the path ahead").
+- **On the plan:** after each block's name, where its occupancy comes from: `[S]` sensor, `[L]` logic,
+  `[S+L]` both, `[?]` UNKNOWN (amber hatching); a key line under the plan explains them, and a line
+  "Occupancy unknown in N blocks" warns when any block is UNKNOWN. **Click a train's ID** on the plan
+  for its info card, with **View entire roster** (see "Locomotives, and the path ahead").
+- **HALT banner:** when the occupancy engine halts KITT, a red banner under the header gives the
+  reason. Its **Acknowledge halt** button is shown only in admin mode. See "Occupancy and the HALT
+  banner".
 - **Top right:** BLOCKS & TURNOUTS (each block's state and age, the PROG track, the turnouts, whether
   the CSB1's replies are live), and **SENSORS**: every sensor with its status and reading. **Click** a
   sensor for a small popover: what it is, the board and pin it is wired to, the block or turnout it
@@ -96,6 +107,12 @@ file is added by naming it in `LOGIC_FILES` in that module. A file that cannot b
 a problem on the Sensors tab and never stops KITT LINK. Nothing in this window can change a file or
 a board.
 
+The layout's `occupancy.toml` also names sensors of its own: the RFID readers of the direction
+pairs (`rfid:RFID-A`, `rfid:RFID-B`), the turnout foul IR sensors (`ir:IR-T1` ...) and the bypass
+siding IR sensors (`ir:IR-SB-E` ...). They are listed on the Sensors tab (RFID and IR groups) as grey
+PLACEHOLDER rows until they are fitted, and their where-used window shows the occupancy.toml lines
+that name them (and, for a foul IR sensor, the IR foul check rule in `throttle_modes.py`).
+
 Two things to know:
 
 - The flashed sketch belongs to a different track plan (main loop, staging siding, delivery spur).
@@ -103,7 +120,8 @@ Two things to know:
   as EX-RAIL sensors, PLACEHOLDER until the CSB1 reports them (`<Q n>` / `<q n>`). Its turnouts 1
   and 2 are CSB1 turnout ids 1 and 2, the ids the oval's T1 and T2 use, so they are listed under T1 and
   T2 with the note "flashed sketch".
-- How pins could later be reassigned from admin mode is a design only: `docs/sensor-pins.md`.
+- How pins could later be reassigned from admin mode is a design only:
+  [sensor-pins.md](sensor-pins.md).
 
 ### Schedule: a job's code
 
@@ -144,7 +162,8 @@ Up and Down keys bring back earlier commands (never a password).
 (`fc-list | grep -i jetbrains`; package `fonts-jetbrains-mono`), otherwise DejaVu Sans Mono. The
 output is formatted like PyCharm's Markdown view: `# heading` is bold and coloured, `**bold**`,
 `` `code` `` spans are tinted, `- ` lines are bullets and `> ` lines are dimmed notes; the markers
-themselves are not shown. What you type is shown exactly as typed. The formatting is worked out in
+themselves are not shown. Errors are red; a successful `sudo`, `exit` or order is green. What you type
+is shown exactly as typed. The formatting is worked out in
 `link_admin.console_spans` (no GTK; tested) and drawn with text tags.
 
 ### Admin mode
@@ -366,8 +385,8 @@ not built yet". The newest delivered or cancelled orders are listed underneath.
 - **Beer trains:** the locos with train type beer on the roster (6313 and 3176). An order is served
   by one that nobody is driving; if one is driven by a person the other fills the order; if both
   are, the order waits. One order is served at a time (one fridge, one elevator).
-- **Released mid-order:** throttle debug may take a beer train off its order (with a warning and
-  typed CONFIRM). The order then shows in red, "check for beer on the train / in the elevator". In
+- **Released mid-order:** throttle debug may take a beer train off its order (the Throttle window's
+  **Release train from its order**, with a warning and typed CONFIRM; see `docs/throttle-design.md`). The order then shows in red, "check for beer on the train / in the elevator". In
   admin mode, **Put back in queue…** returns it to its place once the train and the elevator were
   checked; or cancel it.
 

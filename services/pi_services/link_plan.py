@@ -46,9 +46,9 @@ STOP_AMBER = "#E69500"
 FOCUS_MAGENTA = TRAIN_MAGENTA
 # For the key beside the plan when a loco is picked.
 FOCUS_KEY: Tuple[Tuple[str, str], ...] = (
-    (FOCUS_MAGENTA, "picked loco's block"),
-    (PATH_GREEN, "clear block on its path ahead"),
-    (STOP_AMBER, "first block ahead not clear"),
+    (FOCUS_MAGENTA, "picked loco"),
+    (PATH_GREEN, "clear path ahead"),
+    (STOP_AMBER, "ahead not clear"),
 )
 
 
@@ -94,10 +94,10 @@ class Focus:
 
 # For the key beside the plan: (colour, meaning).
 KEY: Tuple[Tuple[str, str], ...] = (
-    (OCCUPIED_RED, "block occupied (thick)"),
-    (CLOSED_BLUE, "turnout set closed (main)"),
-    (THROWN_AMBER, "turnout set thrown (bypass)"),
-    (UNSET_GREY, "turnout leg not set"),
+    (OCCUPIED_RED, "occupied"),
+    (CLOSED_BLUE, "closed (main)"),
+    (THROWN_AMBER, "thrown (bypass)"),
+    (UNSET_GREY, "leg not set"),
 )
 
 
@@ -107,10 +107,10 @@ SOURCE_TAGS = {"SENSOR": "S", "LOGIC": "L", "SENSOR+LOGIC": "S+L", "UNKNOWN": "?
 HATCH_AMBER = "#E69500"
 HATCH_ID = "kitt-unknown-hatch"
 OCCUPANCY_KEY: Tuple[Tuple[str, str, str], ...] = (
-    ("[S]", SOURCE_COLOURS["SENSOR"], "state from a detector"),
-    ("[L]", SOURCE_COLOURS["LOGIC"], "state from logic (red dashed: a train may be here)"),
-    ("[S+L]", SOURCE_COLOURS["SENSOR+LOGIC"], "detector and logic agree"),
-    ("[?]", SOURCE_COLOURS["UNKNOWN"], "occupancy UNKNOWN (amber hatching)"),
+    ("[S]", SOURCE_COLOURS["SENSOR"], "detector"),
+    ("[L]", SOURCE_COLOURS["LOGIC"], "logic (red dashed: a train may be here)"),
+    ("[S+L]", SOURCE_COLOURS["SENSOR+LOGIC"], "both"),
+    ("[?]", SOURCE_COLOURS["UNKNOWN"], "UNKNOWN (amber hatching)"),
 )
 
 

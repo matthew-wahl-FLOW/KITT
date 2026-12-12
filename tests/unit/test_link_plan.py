@@ -293,7 +293,7 @@ class KeyTests(unittest.TestCase):
         side, key = gui.side_markup(state, 1.0), gui.key_markup(state)
         self.assertIn("BLOCKS", side)
         self.assertNotIn("KEY", side)
-        self.assertTrue(key.startswith("<span weight=\"bold\">KEY"))
+        self.assertIn(">KEY<", key)
         self.assertNotIn("signal", key)
         for _, meaning in lp.KEY + lp.FOCUS_KEY:
             self.assertIn(meaning, key)

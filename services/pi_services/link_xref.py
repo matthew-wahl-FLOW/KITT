@@ -85,13 +85,16 @@ _RULE_RE = re.compile(r"IR foul sensor(?: to confirm|; only True)")    # where t
 HUBS = ("csb1", "mega", "pi", "track_main", "track_prog")
 
 
+NOT_FITTED = "nothing yet"    # the board of a sensor that is not fitted yet (a PLACEHOLDER)
+
+
 @dataclass(frozen=True)
 class SensorSpec:
     key: str                     # as the Sensors tab row: "occ:B1", "block:north_main", "turnout:T1", ...
     name: str
     group: str                   # a GROUPS key
     what: str                    # one line: what it is
-    board: str                   # the board it is wired to, or "none fitted"
+    board: str                   # the board it is wired to, or NOT_FITTED
     pin: str                     # pin, VPIN or link, or "?"
     serves: str                  # the block or turnout it serves
     placeholder: bool
@@ -431,7 +434,7 @@ def build(diagram=None, system: Optional[ls.System] = None, layout_dir: pathlib.
             else:
                 key = f"block:{name}"
                 add(SensorSpec(key, f"{info.title} detector", "detector", "block detector: none fitted yet",
-                               "none fitted", "?", f"block {info.title}", True, (key, name)))
+                               NOT_FITTED, "?", f"block {info.title}", True, (key, name)))
             block_keys[name] = key
 
     rfid_block = diagram.blocks[diagram.rfid_block].title if diagram is not None and diagram.rfid_block else ""
@@ -622,6 +625,13 @@ def build(diagram=None, system: Optional[ls.System] = None, layout_dir: pathlib.
 
 # -- the code behind a Schedule tab job ---------------------------------------------------------------
 
+def wired_to(spec: SensorSpec) -> str:
+    """"<board>, <pin>" for a sensor, or "nothing yet (PLACEHOLDER)" for one that is not fitted."""
+    if spec.board == NOT_FITTED:
+        return f"{NOT_FITTED} (PLACEHOLDER)"
+    return f"{spec.board}, {spec.pin}"
+
+
 def occupancy_specs(path: pathlib.Path, diagram, index: Optional[Index] = None) -> List[SensorSpec]:
     """The sensors the occupancy engine names in occupancy.toml that have no row of their own yet: its RFID
     readers (``rfid:<id>``), turnout foul IR sensors and bypass siding IR sensors (``ir:<id>``). Each is
@@ -652,14 +662,14 @@ def occupancy_specs(path: pathlib.Path, diagram, index: Optional[Index] = None) 
         out.append(SensorSpec(f"rfid:{ident}", f"RFID reader {ident}", "rfid",
                               "RFID reader for the occupancy engine (direction pairs, train identity)"
                               + (f": {e['position']}" if e.get("position") else ""),
-                              "Arduino Mega" if not placeholder else "none fitted", "?",
+                              "Arduino Mega" if not placeholder else NOT_FITTED, "?",
                               f"block {title(block)}" if block else "no block yet (PLACEHOLDER)", placeholder,
                               (ident,)))
     for e in entries("foul_ir"):
         ident, turnout = str(e["id"]).strip(), str(e.get("turnout", "")).strip()
         out.append(SensorSpec(f"ir:{ident}", f"Foul IR {ident}", "ir",
                               "IR foul sensor: a turnout throws only when it says the turnout is clear",
-                              "none fitted" if e.get("placeholder", False) else "Arduino Mega", "?",
+                              NOT_FITTED if e.get("placeholder", False) else "Arduino Mega", "?",
                               f"turnout {turnout}" if turnout else "no turnout yet",
                               bool(e.get("placeholder", False)), (ident,)))
     for e in entries("siding_ir"):
@@ -667,7 +677,7 @@ def occupancy_specs(path: pathlib.Path, diagram, index: Optional[Index] = None) 
         end = str(e.get("end", "")).strip()
         out.append(SensorSpec(f"ir:{ident}", f"Siding IR {ident}", "ir",
                               "IR sensor in a bypass: stops a yielding train before it leaves the siding",
-                              "none fitted" if e.get("placeholder", False) else "Arduino Mega", "?",
+                              NOT_FITTED if e.get("placeholder", False) else "Arduino Mega", "?",
                               f"block {title(block)}" + (f", end {end}" if end else ""),
                               bool(e.get("placeholder", False)), (ident,)))
     return out
@@ -724,7 +734,7 @@ def popover_lines(spec: Optional[SensorSpec], refs: Sequence[Ref]) -> List[Tuple
     """(label, value) lines for the small info popover on the Monitor tab (readings are added by the window)."""
     if spec is None:
         return [("What", "not in the cross-reference index")]
-    lines = [("What", spec.what), ("Wired to", f"{spec.board}, {spec.pin}"), ("Serves", spec.serves),
+    lines = [("What", spec.what), ("Wired to", wired_to(spec)), ("Serves", spec.serves),
              ("Status", "PLACEHOLDER: not wired or not known yet" if spec.placeholder else "in use")]
     counts = {c: sum(1 for r in refs if r.category == c) for c in CATEGORIES}
     used = ", ".join(f"{CATEGORY_SHORT[c]} {n}" for c, n in counts.items() if n)

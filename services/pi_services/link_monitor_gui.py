@@ -223,10 +223,10 @@ def key_markup(state: lm.MonitorState) -> str:
     layout = state.layout
     if layout is None:
         return ""
-    parts = [_span("KEY", None, True)]
+    parts = [_span("KEY", None, True, "small")]
     for colour, meaning in lp.KEY + lp.FOCUS_KEY:
         parts.append(_span("━━ ", colour, True, "small") + _span(meaning, DIM, size="small"))
-    return "   ".join(parts) + "\n" + occupancy_key_markup()
+    return "  ".join(parts) + "\n" + occupancy_key_markup()
 
 
 def occupancy_key_markup() -> str:
@@ -234,7 +234,7 @@ def occupancy_key_markup() -> str:
     parts = [_span("OCCUPANCY FROM", None, True, "small")]
     for tag, colour, meaning in lp.OCCUPANCY_KEY:
         parts.append(_span(tag, colour, True, "small") + " " + _span(meaning, DIM, size="small"))
-    return "   ".join(parts)
+    return "  ".join(parts)
 
 
 def halt_markup(text: str) -> str:
@@ -422,7 +422,7 @@ def sensor_xref_markup(spec: Optional[lx.SensorSpec]) -> str:
     """What a sensor is and where it is wired, for the Sensors tab details."""
     if spec is None:
         return ""
-    lines = [_span("WIRED TO  ", DIM) + _esc(f"{spec.board}, {spec.pin}"), _span("SERVES  ", DIM) + _esc(spec.serves)]
+    lines = [_span("WIRED TO  ", DIM) + _esc(lx.wired_to(spec)), _span("SERVES  ", DIM) + _esc(spec.serves)]
     if spec.placeholder:
         lines.append(_span("PLACEHOLDER: not wired, or not known yet.", ls.PLACEHOLDER_GREY, True))
     lines.append(_span("Double-click the row to see where this sensor is used.", DIM))
@@ -2065,7 +2065,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         name = spec.name if spec is not None else key
         lines = [_span("WHERE THIS SENSOR IS USED", DIM, True), _span(name, None, True, "large")]
         if spec is not None:
-            lines.append(_esc(f"{spec.what[:1].upper()}{spec.what[1:]}. Wired to {spec.board}, {spec.pin}. "
+            lines.append(_esc(f"{spec.what[:1].upper()}{spec.what[1:]}. Wired to {lx.wired_to(spec)}. "
                               f"Serves {spec.serves}."))
             if spec.placeholder:
                 lines.append(_span("PLACEHOLDER: not wired, or not known yet.", ls.PLACEHOLDER_GREY, True))
@@ -2609,13 +2609,14 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                 "- Supervised lap: " + (f"**running** (pid {', '.join(map(str, laps))})" if laps else "not running"),
                 "> KITT LINK is not a safety device: look at the layout."]
 
-    def console_order(qty: int, name: str, new: bool) -> str:
+    def console_order(qty: int, name: str, new: bool) -> Tuple[bool, str]:
         """The Console calls this only once the fridge rules allow the order or the person typed yes to a
-        partial order (kitt_admin.Console), so a partial order is accepted here."""
+        partial order (kitt_admin.Console), so a partial order is accepted here. The same queue and rules as
+        the Orders tab's order box."""
         result = queue.place(users, name, qty, lad.order_by(pi_user, "Console"), new=new, choice=bo.CHOICE_PARTIAL)
         if result.ok:
             orders_changed()
-        return ka.md_escape(result.message)
+        return result.ok, ka.md_escape(result.message)
 
     def console_stats() -> List[str]:
         stats = lst.load_stats(args.data_dir, args.webapp_data)

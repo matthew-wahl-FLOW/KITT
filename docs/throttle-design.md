@@ -60,6 +60,15 @@ python3 -m services.pi_services.throttle_gui --loco 6313
   counts every block as UNKNOWN and keeps its HALT. `throttle_modes.refuse_automation` is the
   check for anything automatic: every block it uses must be KNOWN clear. See
   [commissioning.md](commissioning.md) for what makes a detector trusted.
+- **Release a beer train from its order (throttle debug, 2026-12-11):** when the loco is a beer train
+  working on an order in the beer queue (`beer_orders.py`), throttle debug shows the warning "This beer
+  train is on an order. Releasing it ends KITT's control of the order: there may be beer on the train
+  or in the elevator." with a CONFIRM box and **Release train from its order**. With CONFIRM typed the
+  order becomes "released mid-order" (shown in red on KITT LINK's Orders tab, "check for beer on the
+  train / in the elevator") and the train is free to drive. The release is logged in the beer queue's
+  log and in `throttle_audit.jsonl`. In admin mode the Orders tab can then put the order back in the
+  queue or cancel it. The window reads the queue (`services/data/beer_queue.json`) at most every 2 s;
+  it changes only that one order. Outside throttle debug the button is not shown.
 - **Semi-auto direction:** the loco runs in the direction it last reported. Until it has reported
   one, semi-auto cannot start it.
 - **Debug:** extra locos can be added, and a warning appears when any moving loco heads into a block
@@ -236,7 +245,8 @@ is in admin mode, without any password being passed (`services/pi_services/admin
   environment (`KITT_ADMIN_TOKEN`), never on the command line (other users can read command lines
   with `ps`). The Throttle window takes it out of its environment at once.
 - **The Throttle window checks** the token when DEBUG is chosen, before each debug-only action (raw
-  command, adding a loco, switching the right-of-way rules off, overriding a HALT, a speed-up) and
+  command, adding a loco, switching the right-of-way rules off, overriding a HALT, releasing a beer
+  train from its order, a speed-up) and
   every 2 s. It accepts it only if the file is a plain file of this user that nobody else can read,
   names this user, has not expired, the KITT LINK process that wrote it still runs, and the hash
   matches. A tampered, missing or old token is refused.

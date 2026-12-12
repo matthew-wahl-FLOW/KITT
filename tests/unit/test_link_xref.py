@@ -55,7 +55,7 @@ class IndexTests(unittest.TestCase):
         self.assertIn("pin 24", b1.pin)
         self.assertIn("west curve", b1.serves)
         self.assertTrue(specs["block:north_main"].placeholder)
-        self.assertEqual(specs["block:north_main"].board, "none fitted")
+        self.assertEqual(specs["block:north_main"].board, lx.NOT_FITTED)
         for name in ("T1", "T2", "T3", "T4"):
             self.assertTrue(specs[f"turnout:{name}"].placeholder)     # turnouts_reported = false on the oval
         self.assertTrue(specs["device:ir"].placeholder)

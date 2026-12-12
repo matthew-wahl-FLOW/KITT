@@ -270,7 +270,8 @@ class ConsoleData:
 
     status, locos, stats: () -> text (one string or a list of lines).
     users: () -> the saved user names.
-    order: (qty, name, new) -> text. ``new`` is True when the name is to be added as a new user;
+    order: (qty, name, new) -> text, or (ok, text) to colour the reply green or red. ``new`` is True when
+    the name is to be added as a new user;
     otherwise ``name`` is the saved name, spelled as saved. It is called only once the fridge rules
     allow the order (or the person typed yes to a partial order).
     order_check: (qty) -> None if the order may go ahead, else (kind, allowed, message) from the beer
@@ -280,7 +281,7 @@ class ConsoleData:
     status: Optional[Callable[[], Lines]] = None
     locos: Optional[Callable[[], Lines]] = None
     users: Optional[Callable[[], Sequence[str]]] = None
-    order: Optional[Callable[[int, str, bool], Lines]] = None
+    order: Optional[Callable[[int, str, bool], Union[Lines, Tuple[bool, Lines]]]] = None
     stats: Optional[Callable[[], Lines]] = None
     order_check: Optional[Callable[[int], Optional[Tuple[str, int, str]]]] = None
 
@@ -543,9 +544,12 @@ class Console:
 
     def _place(self, qty: int, name: str, new: bool, now: float) -> ConsoleResult:
         try:
-            return self._result(self.data.order(qty, name, new), now)
+            reply = self.data.order(qty, name, new)
         except Exception as exc:
             return self._error(f"The order failed: {md_escape(exc)}", now)
+        if isinstance(reply, tuple) and len(reply) == 2 and isinstance(reply[0], bool):
+            return self._result(reply[1], now, kind=KIND_OK if reply[0] else KIND_ERROR)
+        return self._result(reply, now)
 
     def _clear(self, _args: List[str], now: float) -> ConsoleResult:
         return self._result(None, now, ACTION_CLEAR)

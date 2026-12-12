@@ -62,6 +62,7 @@ import time
 from typing import Callable, Dict, List, Optional, Tuple
 
 from services.pi_services import admin_token as at
+from services.pi_services import beer_orders as bo
 from services.pi_services import link_layout as lay
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
@@ -78,6 +79,7 @@ DRY_RUN = True                    # this version can only show what it would sen
 AUDIT = lm.REPO / "services" / "data" / "throttle_audit.jsonl"
 ZONES_FILE = "automation.toml"
 TICK_MS = 200
+ORDER_CHECK_S = 2.0       # the beer queue is read again at most this often (release from order)
 FUNCTION_NAMES = {6313: {0: "Lights", 1: "Bell", 2: "Horn", 8: "Mute"}}
 DEFAULT_FUNCTIONS = (0, 1, 2, 3, 4, 5, 6, 7, 8)
 HISTORY = 400
@@ -162,7 +164,8 @@ class ThrottleSession:
     def __init__(self, cab: int, state: lm.MonitorState, roster, zones: Dict[int, tm.RouteZones],
                  gate: ta.Gate, audit: Optional[pathlib.Path] = AUDIT,
                  clock: Callable[[], float] = time.time,
-                 admin_check: Optional[Callable[[], Tuple[bool, str]]] = None) -> None:
+                 admin_check: Optional[Callable[[], Tuple[bool, str]]] = None,
+                 beer_queue: Optional[bo.BeerQueue] = None) -> None:
         self.cab = cab
         self.state = state
         self.roster = roster
@@ -198,6 +201,10 @@ class ThrottleSession:
         self.occupancy: Optional[oc.Report] = None
         self.occupancy_note = ""                    # why there is no report, or why it is old
         self.occ_override: Optional[oc.Override] = None   # throttle debug: that HALT overridden with CONFIRM
+        # The beer queue (beer_orders.py), for "Release train from its order" in throttle debug; None: no queue.
+        self.beer_queue = beer_queue
+        self._order: Optional[bo.QueuedOrder] = None
+        self._order_at: Optional[float] = None     # clock() when the queue was last read
 
     # admin mode (throttle debug opens only from KITT LINK in admin mode)
     def admin(self, force: bool = False) -> Tuple[bool, str]:
@@ -234,6 +241,43 @@ class ThrottleSession:
         self._audit("debug ended", reason=why)
         return (f"Throttle debug ended: {why}. Every loco driven here was stopped (speed 0)"
                 + ("; back to full control." if self.mode == tm.FULL else "; no mode: the controls are locked."))
+
+    # beer orders (beer_orders.py): throttle debug may take a beer train off its order
+    def beer_order(self, force: bool = False) -> Optional[bo.QueuedOrder]:
+        """The open order this window's loco is working on as a beer train, or None. The queue file is read
+        again at most every ORDER_CHECK_S, or now if ``force``. A queue that cannot be read gives None."""
+        if self.beer_queue is None:
+            return None
+        now = self.clock()
+        if force or self._order_at is None or now - self._order_at >= ORDER_CHECK_S or now < self._order_at:
+            try:
+                self._order = self.beer_queue.order_for_train(self.cab)
+            except Exception:                     # a damaged queue file never breaks the throttle
+                self._order = None
+            self._order_at = now
+        return self._order
+
+    def release_from_order(self, confirm: str = "") -> Tuple[bool, str]:
+        """Throttle debug only: take this beer train off the order it is working on, after the warning and
+        typed CONFIRM. The order is marked for attention (beer may be on the train or in the elevator)."""
+        dropped = self.check_admin(force=True)
+        if dropped:
+            return False, dropped
+        if self.mode != tm.DEBUG:
+            return False, "a beer train can be released from its order only in throttle debug"
+        order = self.beer_order(force=True)
+        if order is None:
+            return False, f"{self.cab} is not working on a beer order"
+        if confirm.strip() != tm.CONFIRM_WORD:
+            return False, bo.RELEASE_WARNING
+        try:
+            text = self.beer_queue.release_mid_order(order.id, self.gate.user, confirmed=True)
+        except (bo.QueueError, OSError, ValueError) as exc:
+            return False, f"Not released: {exc}"
+        self._order, self._order_at = None, self.clock()
+        self.last_action = self.clock()
+        self._audit("release from order", order=order.id, train=self.cab)
+        return True, text
 
     # occupancy (occupancy.py through KITT LINK; small functions so the rest reads as before)
     def set_occupancy(self, report: Optional[oc.Report], note: str = "") -> None:
@@ -856,7 +900,8 @@ def run(args) -> int:
     token_path = at.default_path()
     pi_user = getpass.getuser()
     admin_check = (lambda: at.check(token, token_path, pi_user)) if token else None
-    session = ThrottleSession(args.loco, state, roster, zones, ta.Gate(), admin_check=admin_check)
+    session = ThrottleSession(args.loco, state, roster, zones, ta.Gate(), admin_check=admin_check,
+                              beer_queue=bo.BeerQueue(args.data_dir))   # only read for the release button
     session.set_occupancy(*lo.read_report(args.data_dir, time.time()))
     entry = roster.get(args.loco)
 
@@ -1005,6 +1050,20 @@ def run(args) -> int:
     halt_confirm.show()
     halt_button.show()
     left.pack_start(halt_row, False, False, 0)
+    release_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)   # debug only, beer train on an order
+    release_note = Gtk.Label(xalign=0)
+    release_note.set_line_wrap(True)
+    release_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    release_confirm = Gtk.Entry(placeholder_text=f"type {tm.CONFIRM_WORD}")
+    release_button = Gtk.Button(label="Release train from its order")
+    release_row.pack_start(release_confirm, False, False, 0)
+    release_row.pack_start(release_button, False, False, 0)
+    release_box.pack_start(release_note, False, False, 0)
+    release_box.pack_start(release_row, False, False, 0)
+    release_box.set_no_show_all(True)
+    for widget in (release_note, release_row, release_confirm, release_button):
+        widget.show()
+    left.pack_start(release_box, False, False, 0)
     raw_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     raw = Gtk.Entry(placeholder_text="raw DCC-EX command, e.g. <s>")
     raw.set_width_chars(28)
@@ -1135,6 +1194,11 @@ def run(args) -> int:
         else:
             yield_label.hide()
         row_row.set_visible(able.row_switch)
+        order = session.beer_order() if session.mode == tm.DEBUG else None
+        release_box.set_visible(order is not None)
+        if order is not None:
+            release_note.set_markup(_span(f"{args.loco} is on order {order.id} for {order.name} ({order.state}). ",
+                                          AMBER, True) + _span(bo.RELEASE_WARNING, AMBER))
         row_switch.set_active(session.row_rules_on)
         # The speed control stays usable while yielding: slowing down is never refused, and the session
         # refuses any move the right-of-way plan forbids. It and the direction show what was last accepted.
@@ -1281,6 +1345,13 @@ def run(args) -> int:
         act(ok, text)
 
     halt_button.connect("clicked", halt_clicked)
+
+    def release_clicked(_b) -> None:
+        ok, text = session.release_from_order(release_confirm.get_text())
+        release_confirm.set_text("")
+        act(ok, text)
+
+    release_button.connect("clicked", release_clicked)
     raw.connect("changed", lambda e: raw_verdict.set_markup(
         _span("{}: {}".format(*tm.classify_raw(e.get_text())), DIM) if e.get_text().strip() else ""))
     add_button.connect("clicked", lambda _b: act(*session.add_loco(int(add_combo.get_active_text())))

@@ -227,6 +227,15 @@ class ConsoleTests(AdminBase):
         self.assertEqual(self.c.feed(GOOD).kind, ka.KIND_OK)
         self.assertEqual(self.c.feed("exit").kind, ka.KIND_OK)
 
+    def test_an_order_reply_with_ok_is_coloured(self) -> None:
+        """KITT LINK's order callback answers (ok, text): the Console colours it green or red."""
+        replies = iter([(True, "Order 7 queued."), (False, "Not ordered: the queue file is damaged.")])
+        self.c.data.order = lambda qty, name, new: next(replies)
+        first = self.c.feed("order 2 Sam Lee")
+        self.assertEqual((first.lines, first.kind), (["Order 7 queued."], ka.KIND_OK))
+        second = self.c.feed("order 2 Sam Lee")
+        self.assertEqual((second.lines, second.kind), (["Not ordered: the queue file is damaged."], ka.KIND_ERROR))
+
     def test_names_are_escaped_so_they_show_as_typed(self) -> None:
         from services.pi_services import link_admin as lad
 

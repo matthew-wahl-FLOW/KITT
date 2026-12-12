@@ -536,6 +536,48 @@ class SessionTests(unittest.TestCase):
                   for b in self.state.layout.diagram.blocks}
         return oc.Report(blocks, {}, (), halt, self.clock.t)
 
+    def test_throttle_debug_releases_a_beer_train_from_its_order_after_the_warning_and_confirm(self) -> None:
+        from services.pi_services import beer_orders as bo
+        from services.pi_services import kitt_users as ku
+
+        data = pathlib.Path(self.tmp.name) / "data"
+        seed = pathlib.Path(self.tmp.name) / "staff.json"
+        seed.write_text(json.dumps({"staff": ["Pat Example"]}))
+        users = ku.Users(data, seed_file=seed)
+        queue = bo.BeerQueue(data)
+        placed = queue.place(users, "Pat Example", 3, "test")
+        self.assertTrue(placed.ok, placed.message)
+        queue.step()                                                       # 6313 takes the order
+        self.session.beer_queue = queue
+        self.assertEqual(self.session.beer_order(force=True).id, placed.order_id)
+        self.assertTrue(self.session.choose(tm.FULL, GOOD)[0])
+        self.assertFalse(self.session.release_from_order("CONFIRM")[0])     # throttle debug only
+        self.session.leave()
+        self.assertTrue(self.session.choose(tm.DEBUG, GOOD, "CONFIRM")[0])
+        ok, text = self.session.release_from_order("")
+        self.assertFalse(ok)
+        self.assertEqual(text, bo.RELEASE_WARNING)                          # the warning first
+        self.assertEqual(queue.load().orders[placed.order_id].train, 6313)
+        ok, text = self.session.release_from_order("CONFIRM")
+        self.assertTrue(ok, text)
+        order = queue.load().orders[placed.order_id]
+        self.assertEqual((order.state, order.train), (bo.RELEASED, None))
+        self.assertIsNone(self.session.beer_order(force=True))
+        self.assertFalse(self.session.release_from_order("CONFIRM")[0])     # nothing left to release
+        records = [json.loads(line) for line in self.audit.read_text().splitlines()]
+        self.assertTrue(any(r["action"] == "release from order" and r["order"] == placed.order_id for r in records))
+        self.admin_on = False                                              # admin mode ended in KITT LINK
+        self.assertFalse(self.session.release_from_order("CONFIRM")[0])
+        self.assertNotEqual(self.session.mode, tm.DEBUG)
+
+    def test_a_damaged_beer_queue_never_breaks_the_throttle(self) -> None:
+        class Broken:
+            def order_for_train(self, train):
+                raise ValueError("damaged queue file")
+
+        self.session.beer_queue = Broken()
+        self.assertIsNone(self.session.beer_order(force=True))
+
     def test_the_occupancy_engine_holds_the_one_halt_latch(self) -> None:
         self.feed("<l 6313 0 128 0>")
         self.place(c6313=("west_curve", "south_main"))                    # heading north
