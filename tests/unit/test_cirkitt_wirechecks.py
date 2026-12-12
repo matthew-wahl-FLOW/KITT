@@ -16,8 +16,9 @@ def parts():
         return cm.parse_part({"id": ident, "title": ident, "pins": [{"name": n, "type": t} for n, t in pins], **extra}, ident)
     return {p.id: p for p in (
         part("psu", [("V_POS", "power_out"), ("V_NEG", "passive")]),
-        part("station", [("IN_POS", "power_in"), ("IN_NEG", "passive"), ("OUT_1", "power_out"), ("OUT_2", "power_out")],
-             ratings={"wire_awg": [16, 28]}),
+        part("station", [("IN_POS", "power_in"), ("IN_NEG", "passive"), ("OUT_1", "power_out"), ("OUT_2", "power_out"),
+                         ("JACK", "power_in")],
+             ratings={"wire_awg": [16, 28], "terminal_pins": ["IN_POS", "IN_NEG", "OUT_1", "OUT_2"]}),
         part("rail", [("RAIL_1", "passive"), ("RAIL_2", "passive")]),
     )}
 
@@ -69,6 +70,29 @@ class WireCheckTests(unittest.TestCase):
         self.assertIn("too thick", by_check(results, "W1")["terminal gauge"].text)
         self.assertIn("too thin", by_check(results, "W2")["terminal gauge"].text)
         self.assertNotIn("terminal gauge", by_check(results, "W3"))
+
+    def test_terminal_gauge_only_on_terminal_pins(self) -> None:
+        w = wiring(("W1", "psu:V_POS", "csb1:JACK", {"awg": 12, "current_a": 1.0}))
+        self.assertNotIn("terminal gauge", by_check(wc.run(w), "W1"))
+        self.assertEqual(cm.load_parts()["ex-csb1"].terminal_pins, ("TRACK_A_1", "TRACK_A_2", "TRACK_B_1", "TRACK_B_2"))
+        with self.assertRaises(cm.ModelError):
+            cm.parse_part({"id": "x", "title": "x", "pins": [{"name": "A", "type": "input"}],
+                           "ratings": {"terminal_pins": ["B"]}}, "x")
+
+    def test_bundle_derating_from_the_link(self) -> None:
+        """A wire on a link that records a bundle is derated like the link: no OK here while the link warns."""
+        data = load_bench.bench()
+        data["links"][1].update(bundle=5)                  # psu -> csb1
+        system = ls.parse_system(data)
+        w = cm.parse_wiring(system, parts(), [("bench.toml", {
+            "schema_version": 1,
+            "place": [{"id": "psu", "part": "psu", "ref": "PS1"}, {"id": "csb1", "part": "station", "ref": "U1"},
+                      {"id": "track", "part": "rail", "ref": "TR1"}],
+            "wires": [{"id": "W1", "from": "psu:V_POS", "to": "csb1:IN_POS", "awg": 22, "current_a": 2.5,
+                       "link": "psu -> csb1"}]})])
+        got = by_check(wc.run(w), "W1")["wire current"]
+        self.assertEqual(got.verdict, cc.WARN)              # 2.5 A > 3 A x 0.76 = 2.28 A
+        self.assertIn("5 in a bundle", got.text)
 
     def test_missing_facts_are_named(self) -> None:
         w = wiring(("W1", "psu:V_POS", "csb1:IN_POS", {}))

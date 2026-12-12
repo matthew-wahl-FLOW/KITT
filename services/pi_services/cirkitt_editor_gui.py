@@ -61,6 +61,8 @@ def parse_current(text: str) -> Optional[float]:
     if not words:
         return None
     number = float(words[0])
+    if not math.isfinite(number):
+        raise ValueError("a current must be a finite number")
     unit = words[1] if len(words) > 1 else "a"
     if unit not in ("a", "ma"):
         raise ValueError(f"unknown unit {unit!r} (use A or mA)")

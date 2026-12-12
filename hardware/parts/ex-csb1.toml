@@ -12,6 +12,7 @@ notes = [
 [ratings]
 v_in = [10.0, 25.0]          # full guide; the product page says 12-25 V
 wire_awg = [16, 28]          # what the track terminals accept
+terminal_pins = ["TRACK_A_1", "TRACK_A_2", "TRACK_B_1", "TRACK_B_2"]   # not the barrel jack or USB
 
 [[pins]]
 name = "PWR_IN_POS"

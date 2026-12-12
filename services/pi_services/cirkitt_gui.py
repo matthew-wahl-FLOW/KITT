@@ -142,9 +142,9 @@ class Model:
 def render_png(scene: Optional[cs.Scene], width: int, height: int, scale: float, offset: Tuple[float, float],
                picked: Optional[Tuple[str, str]] = None, family: str = "Sans", error: str = "",
                flags: Optional[Dict[str, str]] = None) -> bytes:
-    """``flags``: wire id -> its worst per-wire check (cirkitt_wirechecks): WARN and FAIL get a halo."""
     """The Design drawing as PNG bytes, drawn with pycairo. (GTK's own Cairo hand-over needs
-    python3-gi-cairo, which is not installed; a PNG shown in a Gtk.Image needs nothing extra.)"""
+    python3-gi-cairo, which is not installed; a PNG shown in a Gtk.Image needs nothing extra.)
+    ``flags``: wire id -> its worst per-wire check (cirkitt_wirechecks): WARN and FAIL get a halo."""
     import cairo
     surface = cairo.ImageSurface(cairo.FORMAT_RGB24, max(1, width), max(1, height))
     cr = cairo.Context(surface)
