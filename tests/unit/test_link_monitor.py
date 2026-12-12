@@ -439,7 +439,7 @@ VIEWER_MODULES = ("link_monitor.py", "link_decode.py", "link_tap.py", "link_layo
 # The one device the viewer may open: a usbmon node, read-only, in this one function.
 USBMON_OPEN = ("link_usbmon.py", "_open_readonly")
 FORBIDDEN_IMPORTS = {"serial", "pty", "services.pi_services.lap_scheduler", "services.pi_services.supervised_lap",
-                     "services.pi_services.dispatcher", "services.pi_services.rfid_bridge",
+                     "services.pi_services.dispatcher", "services.pi_services.mega_feed",
                      "services.pi_services.train_orchestrator", "fcntl"}
 FORBIDDEN_NAMES = {"send_command", "SerialTransport", "SupervisedSerialTransport", "open_serial_lines",
                    "DryRunTransport", "Dispatcher", "_write_all", "openpty"}

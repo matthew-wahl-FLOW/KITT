@@ -600,15 +600,16 @@ Decoded lines include `<p0>`/`<p1 MAIN>` (power), `<0>`/`<1 MAIN>` (power comman
 
 The Pi only sees the Mega's USB port, so the right pane can show:
 
-- **Pi → Mega**: anything the bridge writes (it writes nothing today), plus port open/close.
-- **Mega → Pi**: `READY`, `TAG <id>` and `ERR <reason>` from `rfid_reader_mega.ino`.
+- **Pi → Mega**: nothing (`mega_feed` only reads), plus port open/close.
+- **Mega → Pi**: `READY`, `TAG <id>` and `ERR <reason>` from
+  `firmware/arduino/rfid_reader_mega` (see its README), and `OCC` lines from a block detector sketch.
 - **Reader → Mega**: only what the Mega forwards. The reader talks to the Mega on its own serial
   line (Serial1/Serial2), which the Pi cannot see. A Mega sketch that prints each burst of reader
   bytes as `BYTES: 02 30 41 ... 03` (the format of `rfid_raw_dump.ino`) has them shown in purple
   and decoded: *reader → Mega: tag frame 0A1B2C3D4E, checksum ok* (or *checksum BAD*, or *no
   complete tag frame*). The reader never receives anything from the Mega.
 
-Nothing reaches the pane until `rfid_bridge.py` has the tap hook ([below](#rfid-bridge-hook-to-add-on-pr-20)),
+Nothing reaches the pane unless `mega_feed` holds the Mega's port ([below](#rfid-reader-mega)),
 and the reader bytes also need the Mega sketch to forward them. The empty pane says so.
 
 ## Track diagram
@@ -844,7 +845,7 @@ Nothing in the code changes. In the layout folder:
    through the rfid link (see *Mega block detector* below).
 2. **RFID.** In `diagram.toml`, set `[rfid] block` to the block the reader sits in and list each
    tag under `[rfid.tags]` (`"0A1B2C3D4E" = "6313"`). An unlisted tag is shown by its number. The
-   reader's lines reach the monitor once the PR 20 tap hook (below) is in `rfid_bridge.py`.
+   reader's lines reach the monitor while `mega_feed` runs (see *RFID reader (Mega)* below).
 3. **Turnouts.** `[turnouts]` IDs must match the sketch. Then set `turnouts_reported = true`
    (above).
 
@@ -902,7 +903,7 @@ and a train name only when a tag or an occupied neighbour gives one.
 - **Power the CSB1 has not reported.** usbmon shows what crosses the cable. If power was switched
   before the monitor started and nothing has been said since, it reads NOT REPORTED YET. Only a
   sense circuit on the rails shows the rails themselves.
-- **The Arduino/RFID link, until PR 20 gets the tap hook** (below). `mega_feed` taps the Mega's lines
+- **The Arduino/RFID link while `mega_feed` is not running.** `mega_feed` taps the Mega's lines
   while it runs; without it running, nothing from the Mega is seen.
 - **The reader's own serial line**, unless the Mega forwards its bytes (see
   [RFID pane](#rfid-pane-pi--mega--reader)).
@@ -1008,40 +1009,20 @@ It runs `deploy/link-monitor/run-link-monitor.sh`. The `.desktop` file names the
 
 Do not create `~/.config/labwc/autostart` for this; the XDG autostart entry is enough.
 
-## RFID bridge hook (to add on PR 20)
+## RFID reader (Mega)
 
-`services/pi_services/rfid_bridge.py` lives on the unmerged PR 20 branch.
-When it lands, add the tap to `open_serial_lines` (about 15 lines):
+The RFID reader is a Seeed Grove 125 kHz reader on an Arduino Mega running
+`firmware/arduino/rfid_reader_mega` (wiring, flashing and frame format are in its README). It prints
+`TAG <id>` once per tag read. `mega_feed` reads the Mega's port, with an exclusive lock, and passes
+every line to the monitor; no separate RFID program is needed:
 
-```python
-from services.pi_services import link_tap as lt
-
-def open_serial_lines(path: str, baud: int, tap=lt.NULL_TAP) -> Iterator[str]:
-    ...
-    fd = os.open(path, os.O_RDONLY | os.O_NOCTTY)
-    lt.safe_emit(tap, "open", path, f"{baud} baud")
-    try:
-        ...
-            if not chunk:
-                lt.safe_emit(tap, "linkdown", "", f"{path} closed (EOF)")
-                raise EOFError(f"{path} closed")
-            ...
-                line = raw.decode("ascii", errors="replace").rstrip("\r")
-                lt.safe_emit(tap, "rx", line)
-                yield line
-    except OSError as exc:
-        lt.safe_emit(tap, "linkdown", "", str(exc))
-        raise
-    finally:
-        os.close(fd)
-        lt.safe_emit(tap, "close", path)
+```bash
+python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
 ```
 
-and in `main()`: `open_serial_lines(args.port, args.baud, tap=lt.LinkTap("rfid", program="rfid_bridge"))`.
-
-Also note: `open_serial_lines` opens the Mega port **without `flock`**, unlike the CSB1 transports.
-Two programs could open the reader at once and each would see only part of the byte stream. Adding
-`fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)` after the open would match `SerialTransport`.
+The Mega runs one sketch at a time: the RFID sketch or the BD20 block detector sketch. A combined
+sketch is not built yet; the monitor reads `TAG` and `OCC` lines from the same link, so one would
+need no change here.
 
 ## Tests
 
