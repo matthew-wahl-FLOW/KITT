@@ -430,10 +430,14 @@ Steps 2-6 touch none of `supervised_lap.py`, `lap_scheduler.py`, `dccex_serial.p
 `supervised_drive.py` (the supervised drive build owns them), and every PR keeps the Throttle window
 in dry run. Each PR updates the docs it changes (`docs/link-monitor.md`, `docs/throttle-design.md`).
 Any step that edits `link_monitor_gui.py` (4, 6, and the plan marking in 5) waits for the KITT LINK
-restyle session to merge. Each step that changes KITT LINK gets a versioned desktop icon once it is
-merged to GitHub main (owner rule, 2026-12-11): tag `kitt-link-vX.Y`, a worktree
-`.claude/worktrees/run-vX.Y`, and `~/Desktop/kitt-link-vX.Y.desktop` with `Name=KITT-LINK vX.Y`. Old
-icons stay. No mode or permission here involves JMRI or the EX-WebThrottle, which are being removed
+restyle session to merge. Each step that makes a major change to KITT LINK gets a versioned desktop
+icon once it is merged to GitHub main (owner rules, 2026-12-11 and 2026-12-12): tag
+`kitt-link-vERA.MAJOR`, a worktree `.claude/worktrees/run-vERA.MAJOR`, and
+`~/Desktop/kitt-link-vERA.MAJOR.desktop` with `Name=KITT-LINK vERA.MAJOR`. Old icons stay; small
+fixes get no version; `git ls-remote --tags origin 'kitt-link-v*'` gives the next free number. Steps
+2-6 keep the Throttle window in dry run, so they stay in era 4 (can drive trains) and bump the second
+number. Arming the Throttle window (after step 8) and the widening of step 9 newly let KITT LINK send
+commands, so each starts a new era. No mode or permission here involves JMRI or the EX-WebThrottle, which are being removed
 from KITT (only DecoderPro stays on the Pi, for programming decoders).
 
 1. **This document** (design only).
