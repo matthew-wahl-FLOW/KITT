@@ -15,8 +15,8 @@ Commands, from the repo root:
 
 `run-now` runs one lap through the same path as a scheduled run, at any time of day (dry run).
 `supervised --drive --simulate` practises the supervised drive (supervised_drive.py) against a stand-in for the
-CSB1: no port or device is opened. `supervised --drive` drives loco 6313 for real, with a person at the
-layout (docs/supervised-drive.md).
+CSB1: no port or device is opened. `supervised --drive` drives loco 6313 (or `--loco 645`) for real, with a
+person at the layout (docs/supervised-drive.md).
 `serve --times` tests the scheduling itself at a time you choose.
 
 Fail-closed choices:
@@ -786,9 +786,9 @@ def main(argv: Optional[list] = None) -> int:
                             "101; any other loco: the Pi reserves block 1 and starts SEQUENCE 201 for it, and does "
                             "not set the turnouts (check turnouts 1 and 2 by eye)")
     p_sup.add_argument("--drive", action="store_true",
-                       help="supervised drive instead of a lap: you set loco 6313's speed from the keyboard "
-                            "(forward only, top step 24, test track only; see docs/supervised-drive.md). Practise with "
-                            "--simulate first")
+                       help="supervised drive instead of a lap: you set the loco's speed from the keyboard "
+                            "(loco 6313 up to step 24 or --loco 645 up to step 60; forward only, test track only; "
+                            "see docs/supervised-drive.md). Practise with --simulate first")
     p_sup.add_argument("--simulate", action="store_true",
                        help="with --drive: practise against a stand-in for the CSB1 inside the program; no port "
                             "or device is opened")
