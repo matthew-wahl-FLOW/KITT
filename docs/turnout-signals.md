@@ -109,7 +109,7 @@ Channel order on each board: P red, P yellow, P green, M red, M yellow, M green,
 order as header pins 2-10 on the signal). One board per turnout means each turnout's cable goes to one board and no
 turnout is split across boards. The 28 spare channels could also carry the 12 block-signal LEDs if the owner moves
 them off direct Mega pins. 0x40/0x41 stay with the block-signal draft, 0x44/0x45 are held for a fridge sensor, and
-0x58-0x5B are EPICAC's. The 50 Hz servo board belongs to Block Controller Hut (0x42 proposed, to agree with Pin Map).
+0x58-0x5B are EPICAC's. The 50 Hz servo board is 0x4C and the Pi temperature bar's board 0x42 (Pin Map's hut-0 proposal); the servo board's OE stays tied on, separate from A13.
 Every PCA9685 also answers the All Call address 0x70, so one write there would change every board, including the servo
 board's 50 Hz prescale. The firmware clears ALLCALL (MODE1 bit 0) on each light board at start-up and never writes to 0x70.
 
