@@ -161,9 +161,11 @@ asking the owner to confirm the block lights on a PCA9685.
   about 270 Ω. Which breakout KITT will buy is not recorded yet: check it before choosing the resistor.
 - **Dark when the Mega is lost.** A PCA9685 keeps showing its last pattern for as long as it has power, even
   when the Mega resets or dies. A stale "steady" would claim an occupancy nobody is watching. So the board's
-  OE pin has a pull-up to 5 V (about 10 kΩ), and `kitt_mega` holds OE low only while it runs. A reset, the
-  bootloader or a dead Mega lets OE go high and every output turns off. This can share the turnout stop lights'
-  OE line on A13 (designed the same way) or have its own pin: the Pin Map session decides.
+  OE pin has a pull-up to 5 V, and `kitt_mega` holds OE low only while it runs. A reset, the bootloader or a
+  dead Mega lets OE go high and every output turns off. Proposed: share the turnout stop lights' OE line on A13
+  (they agree, docs/turnout-signals.md; the Pin Map session has the final say). With five boards on that line,
+  the one pull-up must win against every breakout's own OE pull-down (if it has one) in parallel, so its value
+  comes from the chosen breakout's schematic, not "10 kΩ per board".
 - **Blinking stays in `kitt_mega`.** It switches channels fully on or off for the steady, fast blink and wink
   patterns and runs the 5 s watchdog, exactly as with direct pins. The output mode (MODE2: open drain or
   totem pole, inverted or not, for an LED between the supply and the output) is the Mega Firmware session's,
