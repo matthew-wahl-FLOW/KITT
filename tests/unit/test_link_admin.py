@@ -177,13 +177,34 @@ class OrderAndUsersTests(unittest.TestCase):
         self.users.rename("Jordan Hale", "Jordan H", by="admin")
         totals = self.users.totals()
         rows = {r[0]: r for r in lad.user_rows(totals)}
-        self.assertEqual(rows["Alex Moss"][1:5], ("2", "2", "3 in 1 order(s)", "-1"))
-        self.assertTrue(rows["Jordan H"][6])
+        self.assertEqual(rows["Alex Moss"][1:6], ("Not set", "2", "2", "3 in 1 order(s)", "-1"))
+        self.assertTrue(rows["Jordan H"][8])
         self.assertIn("2 beers all time", lad.totals_line(totals))
         lines = lad.audit_lines(self.data / ku.AUDIT_FILE)
         self.assertTrue(lines[0].endswith("rename: name Jordan Hale → name Jordan H"), lines)
         self.assertIn("adjust_total", lines[1])
         self.assertEqual(lad.audit_lines(self.data / "missing.jsonl"), [])
+
+    def test_user_rows_category_filter_and_category_line(self) -> None:
+        lad.place_order(self.users, 3, "Alex Moss", False, "test")
+        self.users.set_category("Alex Moss", ku.SPECIAL_GUEST, by="admin")
+        self.users.set_category("Jordan Hale", ku.MEMBER, by="admin")
+        self.users.set_email("Jordan Hale", "pat@example.org", by="admin")
+        totals = self.users.totals()
+        rows = {r[0]: r for r in lad.user_rows(totals)}
+        self.assertEqual(rows["Alex Moss"][1], "Special guest (client)")
+        self.assertEqual((rows["Jordan Hale"][1], rows["Jordan Hale"][6]), ("Our organisation", "pat@example.org"))
+        self.assertEqual([r[0] for r in lad.user_rows(totals, ku.SPECIAL_GUEST)], ["Alex Moss"])
+        self.assertEqual([r[0] for r in lad.user_rows(totals, ku.GUEST)], [])
+        self.assertEqual(lad.category_filter(lad.ALL_CATEGORIES), None)
+        self.assertEqual(lad.category_filter(ku.NOT_SET), ku.NOT_SET)
+        self.assertEqual(lad.category_filter("nonsense"), None)
+        self.assertEqual([v for v, _ in lad.category_choices()], list(ku.CATEGORIES))
+        line = lad.category_line(totals.by_category())
+        self.assertIn("Special guest (client): 1 person, 3 beers (3 this week)", line)
+        self.assertIn("Our organisation: 1 person, 0 beers", line)
+        self.assertNotIn("Guest:", line)
+        self.assertEqual(lad.category_line([]), "By category: nobody saved yet.")
 
     def test_backup_rows_and_daily_backup_never_raise(self) -> None:
         lad.place_order(self.users, 1, "Alex Moss", False, "test")

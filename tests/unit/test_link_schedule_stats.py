@@ -185,6 +185,25 @@ class StatsTests(unittest.TestCase):
         stats = lst.load_stats(self.f.data, self.f.web, lsc.SKETCH, now=dt.datetime.now().astimezone())
         self.assertEqual(stats.all_time, [("Alex", 2), ("Web Only", 1), ("Kim", 0), ("Pat Example", 0), ("Sam", 0)])
 
+    def test_leaderboards_filtered_by_people_category(self) -> None:
+        from services.pi_services import kitt_users as ku
+
+        users = self.kitt_users()
+        users.set_category("Alex", ku.SPECIAL_GUEST, by="admin")
+        users.set_category("Sam", ku.MEMBER, by="admin")
+        users.place_order("Alex", 2, by="test")
+        users.place_order("Sam", 1, by="test")
+        now = dt.datetime.now().astimezone()
+        stats = lst.load_stats(self.f.data, self.f.web, lsc.SKETCH, now=now, category=ku.SPECIAL_GUEST)
+        self.assertEqual((stats.all_time, stats.weekly), ([("Alex", 2)], [("Alex", 2)]))
+        self.assertEqual(stats.beers, 3)                      # the tiles still count everyone
+        self.assertEqual(stats.category, ku.SPECIAL_GUEST)
+        self.assertEqual(lst.load_stats(self.f.data, self.f.web, lsc.SKETCH, now=now, category=ku.GUEST).all_time, [])
+        self.assertEqual(lst.load_stats(self.f.data, self.f.web, lsc.SKETCH, now=now,
+                                        category=ku.NOT_SET).all_time, [("Kim", 0)])
+        by = {c: all_time for c, _people, _week, all_time in stats.by_category}
+        self.assertEqual(by, {ku.MEMBER: 1, ku.GUEST: 0, ku.SPECIAL_GUEST: 2, ku.NOT_SET: 0})
+
     def test_web_app_beers_still_count_once_orders_exist(self) -> None:
         """The web app's /order keeps no quantity: its beers come from its leaderboards, never as 1 per order."""
         from services.orders.api import OrderService

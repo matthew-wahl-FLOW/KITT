@@ -376,24 +376,59 @@ def beer_trains(roster: Dict[int, llo.RosterLoco]) -> Tuple[int, ...]:
 def queue_heading(queue: bo.BeerQueue) -> str:
     """The line above the live queue."""
     built = "" if queue.delivery_built else " Delivery is not built yet, so orders wait in the queue."
-    return ("First come, first served; one order at a time (one fridge, one elevator). The beer trains are "
+    return ("Special guests' (clients') orders first, then first come, first served; one order at a time (one fridge, one elevator). The beer trains are "
             + (", ".join(map(str, queue.beer_trains)) or "none on the roster")
             + ": an order uses one that nobody is driving." + built)
 
 
 # -- Users & totals ----------------------------------------------------------------------------------
 
-def user_rows(totals: ku.Totals) -> List[Tuple[str, str, str, str, str, str, bool]]:
-    """(name, this week, all time, on orders, corrections, note, registered) per row, most beers first."""
+# The category filter on Users & totals and Statistics: (value, label). ALL_CATEGORIES shows everyone.
+ALL_CATEGORIES = "all"
+CATEGORY_FILTERS = ((ALL_CATEGORIES, "Everyone"), (ku.MEMBER, "Our organisation"), (ku.GUEST, "Guests"),
+                    (ku.SPECIAL_GUEST, "Special guests (clients)"), (ku.NOT_SET, "Category not set"))
+
+
+def category_filter(value: Optional[str]) -> Optional[str]:
+    """The category to filter on for a CATEGORY_FILTERS value: None for everyone (or an unknown value)."""
+    return value if value in ku.CATEGORIES + (ku.NOT_SET,) else None
+
+
+def category_choices() -> List[Tuple[str, str]]:
+    """(value, label) for the admin's category picker (Add user, Edit): the three categories."""
+    return [(c, ku.category_label(c)) for c in ku.CATEGORIES]
+
+
+def user_rows(totals: ku.Totals, category: Optional[str] = None
+              ) -> List[Tuple[str, str, str, str, str, str, str, str, bool]]:
+    """(name, category, this week, all time, on orders, corrections, email, note, registered) per row,
+    most beers first. ``category``: only that category (None: everyone)."""
     rows = []
     for r in totals.rows:
+        if category is not None and r.category != category:
+            continue
         note = "" if r.registered else "not a saved user (web app order)"
         corrections = f"{r.adjusted:+d}" if r.adjusted else ""
         on_orders = f"{r.ordered} in {r.orders} order(s)"
         if r.web or r.web_orders:
             on_orders += f"; web app {r.web}" + (f" ({r.web_orders} order(s))" if r.web_orders else "")
-        rows.append((r.name, str(r.week), str(r.all_time), on_orders, corrections, note, r.registered))
+        label = ku.category_label(r.category) if r.registered else ""
+        rows.append((r.name, label, str(r.week), str(r.all_time), on_orders, corrections, r.email, note,
+                     r.registered))
     return rows
+
+
+def category_line(by_category: Iterable[Tuple[str, int, int, int]]) -> str:
+    """Beers per category (kitt_users.Totals.by_category), for Users & totals, Statistics and the Console:
+    "Our organisation: 3 people, 12 beers (2 this week) · ..."; categories nobody is in are left out."""
+    parts = []
+    for category, people, week, all_time in by_category:
+        if not people and not all_time:
+            continue
+        who = f"{people} {'person' if people == 1 else 'people'}, " if people else ""
+        parts.append(f"{ku.category_label(category)}: {who}{all_time} beer{'' if all_time == 1 else 's'} "
+                     f"({week} this week)")
+    return "By category: " + (" · ".join(parts) if parts else "nobody saved yet") + "."
 
 
 def totals_line(totals: ku.Totals) -> str:

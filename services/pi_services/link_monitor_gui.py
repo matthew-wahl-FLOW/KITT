@@ -14,11 +14,13 @@
 - Wiring: the power and logic wiring drawings, a draft with placeholders;
 - Schedule: every timed or automatic job and the train it drives; a job opens a side panel with its
   description and, behind "Show code", its EX-RAIL code read-only, sensor and turnout ids clickable;
-- Statistics: beers, volume, delivery distance, the leaderboards (every saved user, 0 too) and the test
-  laps, and a button that opens the Orders tab;
+- Statistics: beers, volume, delivery distance, the leaderboards (every saved user, 0 too; one people
+  category only if picked) with the beers per category, the test laps, and a button that opens the
+  Orders tab;
 - Orders: the Order beer box (a saved name or a new one, 1 to 24 beers, recorded through the order
   service), the fridge line, the big-order question and the live beer queue with Cancel (OrdersTab,
-  beer_orders.py). Delivery is not built yet, so orders wait in the queue;
+  beer_orders.py). Each order says who it is for and their category; a special guest's (client's)
+  order is served before the others. Delivery is not built yet, so orders wait in the queue;
 - Console: a few KITT commands (kitt_admin.Console). It is not a shell. Typing ``sudo`` there (and
   nowhere else) asks for the Pi password: admin mode turns on only if the Pi accepts it (PAM service
   "sudo") and the user is in the Pi's "sudo" group. KITT LINK's own light look and colours, with
@@ -33,8 +35,10 @@ after 15 min idle):
 - Test & routes: every route under a descriptive name, the last one run and quick-access pins; the
   supervised lap in a terminal on the tab, with a Stop button; a live readout of both links and every
   sensor. While a lap runs, this tab stays shown even outside admin mode, so STOP LAP stays in view;
-- Users & totals: Add user at the top; select a user, then "Edit <name>" to rename or delete them or
-  correct a total (recorded as a correction, with a reason); backups (Backup now, Restore) and the
+- Users & totals: Add user at the top (it asks for a category); a Show filter by people category; select
+  a user, then "Edit <name>" to rename or delete them, set their category (our organisation, guest,
+  special guest (client)), save a member's organisation email, or correct a total (recorded as a
+  correction, with a reason); backups (Backup now, Restore) and the
   newest admin changes. Every change goes to the audit log;
 - Roster: the same roster view as the read-only Roster window, with edit controls: a loco's train
   type, its own priority, and the priority of each type (each change logged). The source of each
@@ -716,6 +720,7 @@ def mute_markup(muted: bool, reach: ldb.MuteReach, laps: List[int], sent: Option
 # -- Orders tab (beer_orders.py): its own class, so it stays apart from the rest of the window ------------
 
 OK_GREEN, BAD_RED, WARN_AMBER = "#1A7F37", "#C62828", "#B45309"
+SPECIAL_GOLD = "#8A6100"        # a special guest's (client's) order on the Orders tab: served first
 
 
 class OrdersTab:
@@ -1157,7 +1162,7 @@ class OrdersTab:
             colour = BAD_RED if row.attention else (OK_GREEN if row.state in (bo.IN_PROGRESS,) or
                                                    row.state.startswith("dispensing") else None)
             self._cell(row.position, 0, index, None, True)
-            self._cell(row.name, 1, index, None, True)
+            self._cell(row.for_whom, 1, index, SPECIAL_GOLD if row.category == ku.SPECIAL_GUEST else None, True)
             self._cell(str(row.ordered), 2, index, xalign=1.0)
             self._cell(str(row.delivered), 3, index, xalign=1.0)
             self._cell(str(row.outstanding), 4, index, None, True, 1.0)
@@ -1192,6 +1197,11 @@ def add_user_dialog(Gtk, window, users: ku.Users, by: str, allowed: Callable[[],
     entry.set_width_chars(36)
     entry.set_activates_default(True)
     box.pack_start(entry, False, False, 0)
+    box.pack_start(Gtk.Label(label="Category:", xalign=0), False, False, 0)
+    category = Gtk.ComboBoxText()
+    for value, label in lad.category_choices():
+        category.append(value, label)
+    box.pack_start(category, False, False, 0)
     note = Gtk.Label(xalign=0)
     note.set_line_wrap(True)
     box.pack_start(note, False, False, 0)
@@ -1207,10 +1217,16 @@ def add_user_dialog(Gtk, window, users: ku.Users, by: str, allowed: Callable[[],
             if saved is not None:
                 note.set_markup(_span(f"{name} is already saved as {saved}. Type a different name.", BAD_RED, True))
                 continue
+            chosen = category.get_active_id()
+            if not chosen:
+                note.set_markup(_span("Pick a category: our organisation, guest or special guest (client).",
+                                      BAD_RED, True))
+                continue
             if not allowed():          # admin mode may have re-locked while the dialog was open
                 return False, "Admin mode is off: nothing was changed. Type sudo on the Console tab."
             try:
-                return True, f"Added {users.add(name, by=by, audited=True)}."
+                added = users.add(name, by=by, audited=True, category=chosen)
+                return True, f"Added {added} ({ku.category_label(users.category(added)).lower()})."
             except (ku.UserError, OSError) as exc:
                 note.set_markup(_span(str(exc), BAD_RED, True))
     finally:
@@ -2626,6 +2642,19 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     to_orders_note.set_markup(_span("Orders are placed and followed on the Orders tab; they are counted here.", DIM))
     to_orders_row.pack_start(to_orders_note, False, False, 0)
     stats_page.pack_start(to_orders_row, False, False, 0)
+    stats_filter_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    stats_filter_row.pack_start(Gtk.Label(label="Leaderboards show"), False, False, 0)
+    stats_filter = Gtk.ComboBoxText()
+    for value, label in lad.CATEGORY_FILTERS:
+        stats_filter.append(value, label)
+    stats_filter.set_active_id(lad.ALL_CATEGORIES)
+    stats_filter.set_tooltip_text("One people category only: our organisation, guests, special guests (clients). "
+                                  "The tiles always count everyone.")
+    stats_filter_row.pack_start(stats_filter, False, False, 0)
+    stats_categories = Gtk.Label(xalign=0)
+    stats_categories.set_line_wrap(True)
+    stats_filter_row.pack_start(stats_categories, True, True, 8)
+    stats_page.pack_start(stats_filter_row, False, False, 0)
     boards =Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10, homogeneous=True)
     board_stores = {}
     for key, heading in (("weekly", "LEADERBOARD · THIS WEEK"), ("all_time", "LEADERBOARD · ALL TIME"),
@@ -2809,6 +2838,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         for title, board in (("This week", stats.weekly), ("All time", stats.all_time)):
             top = ", ".join(f"{ka.md_escape(name)} {count}" for name, count in board[:5])
             lines.append(f"- {title}: {top or 'none yet'}")
+        lines.append(f"- {ka.md_escape(lad.category_line(stats.by_category))}")
         lines.append(f"- Test laps: {stats.laps_completed} completed, {stats.laps_stopped} cancelled or stopped")
         return lines + [ka.md_escape(p) for p in stats.problems]
 
@@ -3070,16 +3100,24 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                                      "capitals is refused. Logged.")
     users_top.pack_start(add_user_button, False, False, 0)
     users_top.pack_start(users_head, True, True, 0)
+    users_filter = Gtk.ComboBoxText()
+    for value, label in lad.CATEGORY_FILTERS:
+        users_filter.append(value, label)
+    users_filter.set_active_id(lad.ALL_CATEGORIES)
+    users_filter.set_tooltip_text("Show one people category only. The totals line below counts everyone.")
+    users_top.pack_end(users_filter, False, False, 0)
+    users_top.pack_end(Gtk.Label(label="Show"), False, False, 0)
     users_left.pack_start(users_top, False, False, 0)
-    # name, this week, all time, on orders, corrections, note, registered
-    user_store = Gtk.ListStore(str, str, str, str, str, str, bool)
+    # name, category, this week, all time, on orders, corrections, email, note, registered
+    user_store = Gtk.ListStore(str, str, str, str, str, str, str, str, bool)
     user_table = Gtk.TreeView(model=user_store)
-    for index, heading in enumerate(("Name", "This week", "All time", "On orders", "Corrections", "Note")):
+    for index, heading in enumerate(("Name", "Category", "This week", "All time", "On orders", "Corrections",
+                                     "Organisation email", "Note")):
         renderer = Gtk.CellRendererText()
         column = Gtk.TreeViewColumn(heading, renderer, text=index)
         column.set_resizable(True)
-        column.set_expand(index in (0, 5))
-        if index in (1, 2, 4):
+        column.set_expand(index in (0, 7))
+        if index in (2, 3, 5):
             renderer.set_property("xalign", 1.0)
         user_table.append_column(column)
     user_scroll = Gtk.ScrolledWindow()
@@ -3092,7 +3130,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     edit_title = Gtk.Label(xalign=0)
     selected_bar.pack_start(edit_title, False, False, 0)
     edit_user_button = Gtk.Button(label="Edit")
-    edit_user_button.set_tooltip_text("Shows rename, record a correction and delete for this user.")
+    edit_user_button.set_tooltip_text("Shows rename, category, organisation email, record a correction and delete "
+                                      "for this user.")
     edit_user_button.set_no_show_all(True)
     selected_bar.pack_start(edit_user_button, False, False, 0)
     users_left.pack_start(selected_bar, False, False, 0)
@@ -3120,9 +3159,27 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     edit_grid.attach(adjust_spin, 1, 1, 1, 1)
     edit_grid.attach(reason_entry, 2, 1, 1, 1)
     edit_grid.attach(adjust_button, 3, 1, 2, 1)
+    category_combo = Gtk.ComboBoxText()
+    for value, label in lad.category_choices():
+        category_combo.append(value, label)
+    category_button = Gtk.Button(label="Set category")
+    category_button.set_tooltip_text("Our organisation, guest, or special guest (client): a special guest's beer "
+                                     "orders are served before everyone else's. Logged.")
+    edit_grid.attach(Gtk.Label(label="Category", xalign=0), 0, 2, 1, 1)
+    edit_grid.attach(category_combo, 1, 2, 2, 1)
+    edit_grid.attach(category_button, 3, 2, 2, 1)
+    email_entry = Gtk.Entry()
+    email_entry.set_placeholder_text("organisation email (members only; empty removes it)")
+    email_entry.set_hexpand(True)
+    email_button = Gtk.Button(label="Save email")
+    email_button.set_tooltip_text("Only a member of our organisation has an organisation email. Kept on the Pi "
+                                  "only. Logged.")
+    edit_grid.attach(Gtk.Label(label="Organisation email", xalign=0), 0, 3, 1, 1)
+    edit_grid.attach(email_entry, 1, 3, 2, 1)
+    edit_grid.attach(email_button, 3, 3, 1, 1)
     edit_done_button = Gtk.Button(label="Done")
     edit_done_button.set_tooltip_text("Hides these controls again.")
-    edit_grid.attach(edit_done_button, 4, 2, 1, 1)
+    edit_grid.attach(edit_done_button, 4, 3, 1, 1)
     edit_frame.add(edit_grid)
     edit_frame.set_no_show_all(True)        # shown only after "Edit <name>" is clicked
     edit_grid.show_all()
@@ -3212,7 +3269,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     def chosen_user() -> Optional[str]:
         name = ui.get("user")
         row = next((r for r in user_store if r[0] == name), None)
-        return name if row is not None and row[6] else None
+        return name if row is not None and row[8] else None
 
     def rename_clicked(_button) -> None:
         old = chosen_user()
@@ -3258,6 +3315,34 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         adjust_spin.set_value(0)
         reason_entry.set_text("")
         users_done(True, f"Correction {record['delta']:+d} for {name} recorded ({record['reason']}).")
+
+    def category_clicked(_button) -> None:
+        name = chosen_user()
+        chosen = category_combo.get_active_id()
+        if name is None or not chosen or not admin_allowed(users_result):
+            return
+        had_email = users.email(name)
+        try:
+            category = users.set_category(name, chosen, by=session.user)
+        except (ku.UserError, OSError) as exc:
+            users_done(False, f"Category not set: {exc}")
+            return
+        message = f"{name} is now {ku.category_label(category).lower()}."
+        if had_email and category != ku.MEMBER:
+            message += " Their organisation email was removed (members only)."
+        email_entry.set_text(users.email(name))
+        users_done(True, message)
+
+    def email_clicked(_button) -> None:
+        name = chosen_user()
+        if name is None or not admin_allowed(users_result):
+            return
+        try:
+            email = users.set_email(name, email_entry.get_text(), by=session.user)
+        except (ku.UserError, OSError) as exc:
+            users_done(False, f"Email not saved: {exc}")
+            return
+        users_done(True, f"Organisation email for {name} saved." if email else f"Organisation email for {name} removed.")
 
     def backup_now_clicked(_button) -> None:
         if not admin_allowed(backup_note):
@@ -3309,6 +3394,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             return
         ui["editing"] = name
         rename_entry.set_text(name)
+        category_combo.set_active_id(users.category(name) or None)
+        email_entry.set_text(users.email(name))
         refresh_users_edit()
 
     def edit_done_clicked(_button) -> None:
@@ -3330,8 +3417,11 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         admin_on = session.is_admin()
         can = name is not None and admin_on
         for widget in (rename_entry, rename_button, delete_button, adjust_spin, reason_entry, adjust_button,
-                       edit_user_button):
+                       edit_user_button, category_combo, category_button):
             widget.set_sensitive(can)
+        member = can and next((r[1] for r in user_store if r[0] == name), "") == ku.category_label(ku.MEMBER)
+        for widget in (email_entry, email_button):
+            widget.set_sensitive(member)            # an organisation email is for members only
         add_user_button.set_sensitive(admin_on)
         # shown in admin mode (a --snapshot-admin picture draws them too, never usable); usable only in admin mode
         show = name is not None and admin_view()
@@ -3353,7 +3443,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
 
     def refresh_users() -> None:
         totals = users.totals()
-        rows = lad.user_rows(totals)
+        rows = lad.user_rows(totals, lad.category_filter(users_filter.get_active_id()))
         if [list(r) for r in user_store] != [list(r) for r in rows]:
             selection = user_table.get_selection()
             selection.handler_block(user_handler)       # rebuilding must not look like a new pick
@@ -3367,6 +3457,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             finally:
                 selection.handler_unblock(user_handler)
         users_total.set_markup(_span(lad.totals_line(totals), None, True)
+                               + "\n" + _span(lad.category_line(totals.by_category()), DIM)
                                + "".join("\n" + _span(p, "#C62828", True) for p in totals.problems))
         backups = lad.backup_rows(kb.list_backups(data_dir))
         if [list(r) for r in backup_store] != [list(r) for r in backups]:
@@ -3391,6 +3482,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     rename_button.connect("clicked", rename_clicked)
     delete_button.connect("clicked", delete_clicked)
     adjust_button.connect("clicked", adjust_clicked)
+    category_button.connect("clicked", category_clicked)
+    email_button.connect("clicked", email_clicked)
+    users_filter.connect("changed", lambda _c: refresh_users())
     backup_now_button.connect("clicked", backup_now_clicked)
     restore_button.connect("clicked", restore_clicked)
 
@@ -4000,7 +4094,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
 
     def refresh_stats() -> None:
         refresh_names()
-        stats = lst.load_stats(args.data_dir, args.webapp_data)
+        stats = lst.load_stats(args.data_dir, args.webapp_data,
+                               category=lad.category_filter(stats_filter.get_active_id()))
+        stats_categories.set_markup(_span(lad.category_line(stats.by_category), DIM))
         for label, (title, value, note) in zip(tile_labels, stats_tiles(stats)):
             empty = value in ("0", "—")
             label.set_markup(_span(title, DIM, True) + "\n" + _span(value, DIM if empty else "#0B6E99", True, "xx-large")
@@ -4025,6 +4121,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             footer.append(_span("Last supervised lap: ", DIM) + _esc(stats.last_lap))
         footer += [_span(p, "#C62828", True) for p in stats.problems]
         stats_footer.set_markup("\n".join(footer))
+
+    stats_filter.connect("changed", lambda _c: refresh_stats())
 
     def refresh_locos(now: float) -> List[LocoRow]:
         rows = loco_rows(state, roster, now, route_names, admin_view())
@@ -4366,6 +4464,10 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     if args.snapshot is not None and getattr(args, "pick_user", None):   # snapshots: a user picked on Users & totals
         ui["user"] = args.pick_user
         ui["editing"] = args.pick_user if getattr(args, "edit_user", False) else None
+        if ui["editing"]:
+            rename_entry.set_text(args.pick_user)
+            category_combo.set_active_id(users.category(args.pick_user) or None)
+            email_entry.set_text(users.email(args.pick_user))
     if args.snapshot is not None:                        # TEST ONLY: sensors, where-used and Schedule pictures
         snapshot_picks(args)
     refresh(clock(), force=True)
