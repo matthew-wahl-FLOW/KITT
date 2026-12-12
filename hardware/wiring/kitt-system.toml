@@ -11,6 +11,13 @@
 # Positions are SVG units (x, y = top-left corner). w and h default to 190 x 60.
 # A link's `via` points route it; without them it runs from side to side with one bend.
 # `live` names what KITT LINK can watch for that item (see link_system.py LIVE_KEYS).
+#
+# Electrical facts (optional) for Cirkitt Designer's gauge and load checks
+# (python3 -m services.pi_services.cirkitt_checks; docs/cirkitt-designer.md). Leave a fact out until
+# it is known: the checks then say what is missing, never guess it. On devices: supply_v, supply_a
+# (a supply's output and rating), draw_a (worst-case draw). On links: net (dc, ac, dcc, logic),
+# volts, awg, colour, length_m (one way), bundle, current_a, fuse_a, trip_a, resistor_ohm,
+# resistor_w, led_vf, led_if_a, pin_limit_a. See hardware/wiring/README.md.
 
 schema_version = 1
 title = "KITT system (draft)"
@@ -33,6 +40,7 @@ notes = ["Not recorded yet: which outlet or power strip feeds the layout."]
 id = "psu_pi"
 title = "Pi power supply"
 spec = "5 V USB-C, rating ?"
+supply_v = 5.0                         # from the spec above; rating not recorded
 kind = "power"
 status = "placeholder"
 x = 240
@@ -43,6 +51,7 @@ notes = ["Not recorded yet: model and rating (the Pi 5 wants 5.1 V 5 A for full 
 id = "psu_csb1"
 title = "CSB1 power supply"
 spec = "12 V DC (BOM), amps ?"
+supply_v = 12.0                        # the BOM; rating not recorded
 kind = "power"
 status = "placeholder"
 x = 240
@@ -114,14 +123,16 @@ notes = ["Listed in the BOM \"for locomotives\". Whether and how it is connected
 [[devices]]
 id = "mega"
 title = "Arduino Mega 2560"
-spec = "sensor shield, mega_io"
+spec = "sensor shield, kitt_mega"
 kind = "controller"
 status = "known"
 live = "mega"
 x = 920
 y = 90
 notes = [
-    "Sketch firmware/arduino/mega_io. USB serial /dev/ttyACM0, 115200 baud.",
+    "Sketch firmware/arduino/kitt_mega: BD20 detector, RFID reader and track-power lamp in one. USB serial /dev/ttyACM0, 115200 baud.",
+    "Pins: 17 RFID (RX2), 24 BD20 B1, 31 yellow, 32 red, 33 green. Kept free: 18, 19 (Serial1), 20, 21 (I2C).",
+    "Only mega_feed opens its port; the lap's lamp letters go through mega_feed.",
     "Powered from the Pi's USB port. Nothing on it connects to a rail or the CSB1.",
 ]
 
@@ -205,14 +216,17 @@ notes = ["Reads the tag on a passing train. Placed in the block named by diagram
 [[devices]]
 id = "power_leds"
 title = "Track-power lights"
-spec = "green 22, red 23"
+spec = "green 33, red 32, yellow 31"
 kind = "output"
 status = "known"
 x = 1140
 y = 112
 w = 200
 h = 44
-notes = ["Driven by mega_io: G green steady, R red steady, F red flashing, O dark."]
+notes = [
+    "Driven by kitt_mega: G green, B green blinking, R red, F red flashing (unknown, the power-up state), Y yellow, O dark.",
+    "No letter for 3 s while lit: red flashing. Yellow (short) has no source on the Pi yet.",
+]
 
 [[devices]]
 id = "ir"
@@ -318,6 +332,7 @@ kind = "power"
 name = "mains"
 label = "mains: ?"
 status = "placeholder"
+net = "ac"
 
 [[links]]
 from = "mains"
@@ -326,6 +341,7 @@ kind = "power"
 name = "mains"
 label = "mains: ?"
 status = "placeholder"
+net = "ac"
 
 [[links]]
 from = "mains"
@@ -334,6 +350,7 @@ kind = "power"
 name = "mains"
 label = "mains: ?"
 status = "placeholder"
+net = "ac"
 
 [[links]]
 from = "psu_pi"
@@ -342,6 +359,7 @@ kind = "power"
 name = "5 V"
 label = "5 V USB-C: ?"
 status = "placeholder"
+net = "dc"
 
 [[links]]
 from = "psu_csb1"
@@ -350,6 +368,7 @@ kind = "power"
 name = "12 V"
 label = "12 V DC: route ?"
 status = "placeholder"
+net = "dc"
 
 [[links]]
 from = "estop"
@@ -358,6 +377,7 @@ kind = "power"
 name = "12 V"
 label = "12 V DC in: ?"
 status = "placeholder"
+net = "dc"
 
 [[links]]
 from = "pi"
@@ -366,6 +386,8 @@ kind = "power"
 name = "5 V USB"
 label = "5 V over the USB cable"
 status = "known"
+net = "dc"
+volts = 5.0
 via = [[895, 135]]
 
 [[links]]
@@ -375,6 +397,8 @@ kind = "power"
 name = "track B"
 label = "track B (PROG) -> feeders ?"
 status = "known"
+net = "dcc"
+trip_a = 0.25                          # DCC-EX: PROG trips at 250 mA
 live = "track:prog"
 
 [[links]]
@@ -384,6 +408,8 @@ kind = "power"
 name = "track A"
 label = "track A (MAIN) -> feeders ?"
 status = "known"
+net = "dcc"
+trip_a = 5.0                           # DCC-EX: MAIN trips at about 5000 mA on the CSB1
 live = "track:main"
 
 [[links]]
@@ -393,6 +419,8 @@ kind = "power"
 name = "B1 feed"
 label = "B1 feeder through sense loop: rail ?"
 status = "known"
+net = "dcc"
+trip_a = 5.0                           # track A's trip
 via = [[1015, 510], [1240, 510]]
 
 [[links]]
@@ -402,6 +430,8 @@ kind = "power"
 name = "B2-B6 feeds"
 label = "B2-B6 feeders: ?"
 status = "placeholder"
+net = "dcc"
+trip_a = 5.0
 via = [[1118, 472], [1118, 582]]
 
 [[links]]
@@ -411,6 +441,8 @@ kind = "power"
 name = "5 V"
 label = "V (5 V) red, G black"
 status = "known"
+net = "dc"
+volts = 5.0
 via = [[1100, 70]]
 
 [[links]]
@@ -420,6 +452,7 @@ kind = "power"
 name = "LED V+"
 label = "LED supply: ?"
 status = "placeholder"
+net = "dc"
 via = [[775, 730]]
 
 [[links]]
@@ -490,9 +523,12 @@ live = "rfid"
 from = "mega"
 to = "power_leds"
 kind = "logic"
-name = "22, 23"
-label = "pins 22 / 23 -> 220 ohm -> LED"
+name = "31, 32, 33"
+label = "pins 33 green / 32 red / 31 yellow -> 220 ohm -> LED"
 status = "known"
+volts = 5.0                            # a Mega output pin, high
+resistor_ohm = 220.0                   # from the label above
+pin_limit_a = 0.020                    # Arduino: 20 mA recommended per pin (40 mA absolute maximum)
 
 [[links]]
 from = "mega"

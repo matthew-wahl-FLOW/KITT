@@ -95,6 +95,7 @@ from services.pi_services import link_decode as ld
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
 from services.pi_services import link_occupancy as lo
+from services.pi_services import link_firmware as lfw
 from services.pi_services import link_plan as lp
 from services.pi_services import link_roster as lr
 from services.pi_services import link_roster_view as lrv
@@ -119,7 +120,8 @@ DIM = "#8A8A8A"
 READER_COLOUR = "#7B3FA0"     # bytes the RFID reader sent to the Mega, forwarded by the Mega
 EMPTY_NOTES = {
     "csb1": "no traffic seen",
-    "rfid": ("no traffic seen. Pi ↔ Mega lines appear once the RFID bridge has the tap hook (PR 20);\n"
+    "rfid": ("no line seen since KITT LINK started. Pi ↔ Mega lines appear while mega_feed holds the Mega's port;\n"
+             "the RFID sketch prints only when a tag is read.\n"
              "reader → Mega bytes also need the Mega sketch to forward them as BYTES: lines."),
 }
 HOLDER_COLOURS = {"green": "#1A7F37", "dim": DIM, "bold yellow": "#B45309"}
@@ -168,6 +170,9 @@ def header_markup(state: lm.MonitorState, now: float) -> Tuple[str, str]:
     status += "   " + _span(f"filter: {state.filter}", None if state.filter != "all" else DIM, state.filter != "all")
     if state.log_error:
         status += "   " + _span(state.log_error, "#B45309")
+    firmware = lfw.top_bar_text(state.firmware.attention(now))     # KITT LINK checks the firmware (view only)
+    if firmware:
+        status += "   " + _span(firmware, "#B45309", True)
 
     last = state.last
 
@@ -3507,7 +3512,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                   EYE_DROP: "occupancy_unidentified_train_removed"}
 
     def eye_refused(event: str, reason: str, **extra) -> None:
-        """A refused check by eye is logged too (docs/permission-modes.md); nothing changed, so not strict."""
+        """A refused check by eye is logged too (refused admin actions are logged); nothing changed, so not
+        strict."""
         session.audit("admin_action_refused", action=event, reason=reason, **extra)
 
     def eye_apply(choice) -> Tuple[bool, str]:

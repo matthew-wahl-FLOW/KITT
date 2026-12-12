@@ -5,6 +5,7 @@ halts a correct run. Pure logic: no window, no device, no clock. Then KITT LINK'
 (link_occupancy.py), fed with made-up tapped lines, and the files it shares, in a temporary folder."""
 
 import pathlib
+from dataclasses import replace
 import random
 import tempfile
 import unittest
@@ -21,6 +22,15 @@ DIAGRAM = lay.load_layout(OVAL)
 TRACK = DIAGRAM.signals
 BLOCKS = list(DIAGRAM.blocks)
 ALL_STRAIGHT = {"T1": oc.STRAIGHT, "T2": oc.STRAIGHT, "T3": oc.STRAIGHT, "T4": oc.STRAIGHT}
+
+
+def oval_with_b1_commissioned():
+    """The oval's occupancy.toml as it will be once B1's BD20 passes its loco on/off retest. The file itself
+    has B1 uncommissioned (owner, 2026-12-12: the BD20 is unwired); these tests exercise the engine's logic
+    around a trusted detector, so they use this copy."""
+    cfg = oc.load_config(OVAL / oc.CONFIG_FILE, BLOCKS)
+    b1 = cfg.detectors["west_curve"]
+    return replace(cfg, detectors={**cfg.detectors, "west_curve": replace(b1, commissioned=True)})
 
 
 def config(detected=(), uncommissioned=(), readers=None, pairs=(), reversing=(), reference="north_main.B",
@@ -75,13 +85,24 @@ class Rig:
 
 
 class ConfigTests(unittest.TestCase):
-    def test_the_oval_file_loads_and_the_test_track_detector_is_commissioned(self) -> None:
+    def test_the_oval_file_loads_and_the_test_track_detector_is_uncommissioned(self) -> None:
         cfg = oc.load_config(OVAL / oc.CONFIG_FILE, BLOCKS, list(DIAGRAM.turnouts))
         self.assertEqual(list(cfg.detectors), ["west_curve"])
         det = cfg.detectors["west_curve"]
-        self.assertTrue(det.commissioned)
+        self.assertFalse(det.commissioned)          # owner 2026-12-12: the BD20 is unwired until retested
         self.assertEqual(det.sensor, "mega:B1")
-        self.assertIn("accepted by owner 2026-12-11", det.notes.lower())
+        self.assertIn("uncommissioned 2026-12-12", det.notes.lower())
+
+    def test_the_oval_b1_detector_clear_is_not_trusted_but_occupied_is(self) -> None:
+        # With the BD20 unplugged, the Mega's pull-up reports B1 CLEAR: that must not clear west_curve.
+        cfg = oc.load_config(OVAL / oc.CONFIG_FILE, BLOCKS, list(DIAGRAM.turnouts))
+        rig = Rig(cfg)
+        report = rig.step([("west_curve", False)])
+        self.assertEqual(report.blocks["west_curve"].state, oc.UNKNOWN)
+        self.assertIn("not commissioned", report.blocks["west_curve"].reason)
+        report = rig.step([("west_curve", True)])
+        self.assertEqual(report.blocks["west_curve"].state, oc.OCCUPIED)
+        self.assertIn(oc.SENSOR, report.blocks["west_curve"].source)
         self.assertEqual(cfg.parking, "")                         # not defined yet
         self.assertTrue(all(r.placeholder for r in cfg.readers.values()))
         self.assertTrue(all(p.placeholder for p in cfg.pairs))
@@ -448,9 +469,8 @@ class SensorTrustTests(unittest.TestCase):
         self.assertEqual(report.blocks["west_curve"].state, oc.UNKNOWN)
         self.assertIn("stale", report.blocks["west_curve"].reason)
 
-    def test_the_test_track_today(self) -> None:
-        cfg = oc.load_config(OVAL / oc.CONFIG_FILE, BLOCKS)
-        rig = Rig(cfg)
+    def test_the_test_track_once_b1_is_commissioned(self) -> None:
+        rig = Rig(oval_with_b1_commissioned())
         report = rig.step([("west_curve", False)])
         self.assertEqual(len(report.unknown_blocks()), 5)
         self.assertIn("Occupancy unknown in 5 blocks", oc.unknown_line(report))
@@ -662,14 +682,16 @@ class ReversingTests(unittest.TestCase):
 
 class HelperTests(unittest.TestCase):
     def test_automatic_runs_need_every_block_known_clear(self) -> None:
-        rig = Rig(oc.load_config(OVAL / oc.CONFIG_FILE, BLOCKS))
+        today = Rig(oc.load_config(OVAL / oc.CONFIG_FILE, BLOCKS)).step([("west_curve", False)])
+        self.assertIn("west_curve is UNKNOWN", oc.refuse_automatic(today, ["west_curve"]))   # B1 uncommissioned
+        rig = Rig(oval_with_b1_commissioned())
         report = rig.step([("west_curve", False)])
         self.assertEqual(oc.refuse_automatic(report, ["west_curve"]), "")
         self.assertIn("north_main is UNKNOWN", oc.refuse_automatic(report, ["west_curve", "north_main"]))
         self.assertIn("no occupancy report", oc.refuse_automatic(None, ["west_curve"]))
 
     def test_siding_rules(self) -> None:
-        cfg = oc.load_config(OVAL / oc.CONFIG_FILE, BLOCKS)
+        cfg = oval_with_b1_commissioned()
         rig = Rig(cfg)
         report = rig.step([("west_curve", False)])
         advice = oc.siding_rule(cfg, "north_bypass", "B", "east_curve", report)
@@ -694,7 +716,8 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(kinds.count("direction pair"), 1)
         self.assertEqual(kinds.count("turnout IR"), 4)
         self.assertEqual(kinds.count("siding IR"), 4)
-        self.assertEqual(steps[0].status, oc.COMMISSIONED)
+        self.assertEqual(steps[0].status, oc.PENDING)          # B1 uncommissioned until its retest (2026-12-12)
+        self.assertEqual(oc.commissioning_checklist(oval_with_b1_commissioned())[0].status, oc.COMMISSIONED)
         self.assertTrue(all(s.trigger and s.expect for s in steps))
 
     def test_the_sign_off_table_lists_every_sensor(self) -> None:
@@ -703,7 +726,7 @@ class HelperTests(unittest.TestCase):
         for step in oc.commissioning_checklist(cfg):
             self.assertIn(f"| {step.sensor} |", doc, step.sensor)
         lines = oc.checklist_text(cfg)
-        self.assertTrue(lines[0].startswith("1. DETECTOR mega:B1 (west_curve) - COMMISSIONED"))
+        self.assertTrue(lines[0].startswith("1. DETECTOR mega:B1 (west_curve) - PENDING"))
         self.assertTrue(any(line.strip().startswith("Expect:") for line in lines))
 
     def test_report_and_halt_survive_a_round_trip(self) -> None:
@@ -897,6 +920,39 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(written, [])
         self.assertFalse(track.drop_train("?99", True, "Pat Example", 103.0)[0])
 
+    def test_an_unidentified_train_is_removed_once_its_detector_reads_clear(self) -> None:
+        # B1 commissioned here, whatever the oval's occupancy.toml says today: only a commissioned
+        # detector's CLEAR proves the train left the block.
+        state, track = tracker(self.dir)
+        cfg = track.config
+        cfg = replace(cfg, detectors={**cfg.detectors,
+                                      "west_curve": replace(cfg.detectors["west_curve"], commissioned=True)})
+        track = lo.Tracker(state.layout.diagram, cfg, self.dir, {}, True, False)
+        line(state, "rfid", "OCC B1 CLEAR", 100.0)
+        track.feed(state, 100.2)
+        line(state, "rfid", "OCC B1 OCCUPIED", 101.0)
+        track.feed(state, 101.2)
+        self.assertTrue(track.acknowledge(True, "Pat Example", 102.0)[0])
+        key, _ = track.unidentified()[0]
+        line(state, "rfid", "OCC B1 CLEAR", 103.0)             # it left B1: KITT now has it in the blocks beyond
+        track.feed(state, 106.0)                               # after the 1 s clear hold-off
+        self.assertNotIn("west_curve", dict(track.unidentified())[key])
+        written = []
+        ok, message, record = track.drop_train(key, True, "Pat Example", 107.0, log=written.append)
+        self.assertTrue(ok, message)
+        self.assertEqual(written, [record])
+        self.assertEqual(record["train"], key)
+        self.assertEqual(track.unidentified(), [])
+        self.assertNotIn(key, track.report.trains)
+
+    def test_an_admin_change_keeps_the_csb1_not_visible_warning(self) -> None:
+        state, track = tracker(self.dir)
+        track.feed(state, 100.0)
+        track.csb1_blind = "no usbmon"
+        ok, message, _ = track.confirm_clear("north_main", True, "Pat Example", 101.0)
+        self.assertTrue(ok, message)
+        self.assertTrue(track.report.warnings[0].startswith("CSB1 link not visible"))
+
     def test_an_old_report_counts_every_block_unknown_but_keeps_the_halt(self) -> None:
         state, track = tracker(self.dir)
         line(state, "rfid", "OCC B1 CLEAR", 100.0)
@@ -972,8 +1028,8 @@ class TrackerTests(unittest.TestCase):
         state, track = tracker(None)
         line(state, "rfid", "OCC B1 CLEAR", 100.0)
         report = track.feed(state, 100.0)
-        self.assertIn("Occupancy unknown in 5 blocks", lo.unknown_text(report))
-        self.assertEqual(lo.plan_marks(report)["west_curve"], (oc.CLEAR, oc.SENSOR))
+        self.assertIn("Occupancy unknown in 6 blocks", lo.unknown_text(report))   # B1's CLEAR is not trusted
+        self.assertEqual(lo.plan_marks(report)["west_curve"][0], oc.UNKNOWN)
         self.assertEqual(lo.halt_banner(report), "")
         self.assertEqual(lo.unknown_text(None), "")
 

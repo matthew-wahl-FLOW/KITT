@@ -128,7 +128,7 @@ malformed request fails even while HALTED.
   simulated power OFF until an injected `<p1>`.
   `fail_next_send` simulates `link_down` or `partial` for tests.
 - `dccex_serial.SerialTransport`. Opens with `O_RDWR|O_NOCTTY|O_NONBLOCK`, takes `flock`, and sets
-  raw 8N1 with `VMIN=0`, `VTIME=0`, like `rfid_bridge.open_serial_lines`. It does not open the
+  raw 8N1 with `VMIN=0`, `VTIME=0`. It does not open the
   device and sends nothing unless `arm_live=True` is passed explicitly. `read_line(0.0)` still runs
   one `select()`, so a reply already waiting on the port is read. EOF or EIO raises `LinkDown`.
 
@@ -165,8 +165,8 @@ Facts checked against the repo before writing:
   or direction command, and sequence 201 had no DONE. Both are now fixed by the lap test
   (docs/lap-test.md): route 101 is at lines 76-82, sequence 201 at 87-117. No SENSOR() call declares
   aliases 40-42 (lines 18-20). POWEROFF is commented out inside AUTOSTART (line 159).
-- Confirmed: rfid_bridge.py (open PR 20, not on main) has a termios reader. Its output side wrote to
-  a program KITT no longer uses and needs redoing before it merges.
+- Confirmed: the RFID reader's lines reach KITT through mega_feed.py (a termios reader with an
+  exclusive lock), not through a separate bridge. PR 20's bridge was closed on 2026-12-11.
 - Confirmed: DEPLOYMENT_READINESS.md:30 data flow, 135-137 (EX-CSB1 port), 229-230 (sensor
   uncertainty defaults to STOP), 231-233 (safe stop), 70 (validate e-stop wiring).
   docs/SAFETY.md:22-23 and CONTRIBUTING.md:17-18 match the design.
@@ -185,9 +185,9 @@ Corrections to the design record:
    not compile; they now set turnouts with CLOSE/THROW. The sketch was compiled against
    CommandStation-EX 5.6.6 for AVR at the time. It has since been built for the CSB1's ESP32 and
    flashed (lap-test.md, "Flashed build").
-3. Open question 16 says the RFID bridge reads through another program's server. That is wrong.
-   The bridge reads the Mega's own USB serial port (`/dev/kitt/rfid0` by default, rfid_bridge.py:217).
-   The CSB1 port is separate.
+3. Open question 16 says the RFID reader is read through another program's server. That is wrong.
+   mega_feed.py reads the Mega's own USB serial port (`/dev/ttyACM0` by default). The CSB1 port is
+   separate.
 4. docs/SAFETY.md:11 is a checklist item (e-stop wiring is present and tested). It does not say the
    hardware e-stop is the only verified stop. Cite DEPLOYMENT_READINESS.md:70 instead.
 5. myConfig.h:9-10 says the automation starts with POWEROFF. The sketch does not, because line 112
