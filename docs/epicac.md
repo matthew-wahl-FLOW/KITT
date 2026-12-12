@@ -86,7 +86,7 @@ the lamp (~13 mA) use about 70 mA.
 | Method | Mega pins | Lights | Notes |
 |---|---|---|---|
 | Direct, one pin per light | up to 14 | ~14 | Uses every spare pin; nothing left for the full layout. Not advised. |
-| **PCA9685** boards on the I2C bus already planned for signals (D20/D21) | **0 new** | 16 per board; 4 boards = 64 | Smooth fades (a soft bulb-like glow). LED power from a separate 5 V. Addresses 0x42+ (0x40/0x41 are the signal boards). |
+| **PCA9685** boards on the I2C bus already planned for signals (D20/D21) | **0 new** | 16 per board; 4 boards = 64 | Smooth fades (a soft bulb-like glow). LED power from a separate 5 V. Addresses 0x58-0x5B (up to 4 boards; the blue row uses spare channels). Not 0x42-0x47: SHT3x/SHT4x temperature sensors (a fridge option) sit at 0x44/0x45; 0x40/0x41 are the signal boards; 0x48-0x4F, 0x50-0x57, 0x5C and 0x60+ are common sensor, EEPROM and DAC addresses. |
 | **MAX7219** on the SPI pins D51/D52/D53 | 3 | 64 per chip; 8 chips = 512 | Hard on/off blink. LED power from a separate 5 V. |
 | 74HC595 shift registers | 3 | 8 per chip, chain as long as wanted | Cheapest chips, most soldering (one resistor per light). |
 | WS2812B addressable LEDs | 1 | — | **Not on the shared Mega**: sending to them switches interrupts off, which loses RFID bytes and letters from the Pi. |
