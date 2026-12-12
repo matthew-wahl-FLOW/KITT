@@ -205,7 +205,21 @@ port open can reset a board.
 - **Bootloader gap:** the Mega reset gap found on 2026-12-11 (a reset while letters flow leaves the
   board stuck in its bootloader) needs a full-size answer, because a bus with 20-plus boards must not
   hang on one board.
-- **ASK Block Controller Hut:** the board model, the bus, addressing, and the report message format.
+- **Block Controller Hut's proposal (2026-12-12, not decided by the owner):** full text in
+  `docs/full-layout-block-control.md` on its branch.
+  - **Board and bus:** a Mega 2560 per hut, on an RS-485 daisy chain over Cat5e. The Pi is the only
+    master and polls each hut through an isolated USB–RS-485 adapter, about 4 ms per hut.
+  - **Addressing:** a 5-bit DIP switch, plus the hut's serial number, so a duplicate address shows up
+    at start-up.
+  - **Never a false CLEAR:** a hut that misses three polls marks its blocks UNKNOWN and its turnouts
+    FOULED. A presence wire in each detector and IR plug makes an unplugged sensor read UNKNOWN.
+    After a reset, a hut stays UNKNOWN until it has read every detector twice.
+  - **Bootloader gap:** the bus runs on Serial1, so its traffic can't wedge the bootloader (which
+    listens only on USB).
+  - **Turnouts:** it recommends option (a) in section 4. Throwbar switches give each turnout's
+    position.
+  - **Runner-up bus:** CAN.
+- **ASK Block Controller Hut:** the report message format, once the owner picks the bus.
 - **ASK Hardware Architecture & Pin Map:** how `inventory.toml` scales from one Mega to many boards
   (board id per row), and a per-hut pin template.
 
