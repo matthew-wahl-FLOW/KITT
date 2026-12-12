@@ -10,8 +10,8 @@ holds:
   ``pullups`` lists the part's pins that have a pull-up (the sketch's ``INPUT_PULLUP``, or a fitted
   resistor).
 - ``[[wires]]``: one wire from ``place:PIN`` to ``place:PIN``, with ``net``, ``colour``, ``awg``,
-  ``length_m``, ``status`` and, optionally, ``link = "<from> -> <to>"``: the system link this wire
-  details.
+  ``length_m``, ``current_a`` (when known or measured), ``status`` and, optionally,
+  ``link = "<from> -> <to>"``: the system link this wire details.
 
 Which board pin each device uses, the sketch constant behind it, and how far each device has got
 (planned ... confirmed working) are the device inventory's (``hardware/wiring/inventory.toml``,
@@ -64,6 +64,8 @@ class Part:
     bridges: Tuple[Tuple[str, str], ...] = ()
     datasheet: str = ""
     notes: Tuple[str, ...] = ()
+    wire_awg: Optional[Tuple[int, int]] = None     # [ratings] wire_awg: the gauges its terminals take (thick, thin)
+    terminal_pins: Tuple[str, ...] = ()           # [ratings] terminal_pins: the pins wire_awg applies to; () = all
 
     def pin(self, name: str) -> Optional[Pin]:
         for pin in self.pins:
@@ -98,6 +100,7 @@ class Wire:
     link: Optional[Tuple[str, str]] = None
     source: str = ""
     notes: Tuple[str, ...] = ()
+    current_a: Optional[float] = None      # running current through this wire, when known or measured
 
 
 @dataclass(frozen=True)
@@ -198,8 +201,21 @@ def parse_part(data: dict, where: str) -> Part:
         if (not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(p, str) and p in seen for p in pair)):
             raise ModelError(f"{where}: each bridge must be two of the part's pin names")
         bridges.append((pair[0], pair[1]))
+    ratings = data.get("ratings", {})
+    if not isinstance(ratings, dict):
+        raise ModelError(f"{where}: ratings must be a table")
+    wire_awg = ratings.get("wire_awg")
+    if wire_awg is not None:
+        if (not isinstance(wire_awg, list) or len(wire_awg) != 2
+                or not all(isinstance(g, int) and not isinstance(g, bool) for g in wire_awg)):
+            raise ModelError(f"{where}: ratings.wire_awg must be [thickest, thinnest] gauges, e.g. [16, 28]")
+        wire_awg = (min(wire_awg), max(wire_awg))
+    terminal_pins = _texts(ratings, "terminal_pins", f"{where} ratings")
+    unknown = [p for p in terminal_pins if p not in seen]
+    if unknown:
+        raise ModelError(f"{where}: ratings.terminal_pins names pins the part does not have: {', '.join(unknown)}")
     return Part(ident, _text(data, "title", where), tuple(pins), tuple(bridges),
-                _text(data, "datasheet", where, ""), _texts(data, "notes", where))
+                _text(data, "datasheet", where, ""), _texts(data, "notes", where), wire_awg, terminal_pins)
 
 
 def load_parts(folder: pathlib.Path = PARTS_DIR) -> Dict[str, Part]:
@@ -282,7 +298,8 @@ def parse_wiring(system: ls.System, parts: Dict[str, Part], files: Sequence[Tupl
         if link is not None and not any((l.src, l.dst) == link for l in system.links):
             raise ModelError(f"{where}: there is no link {link[0]} -> {link[1]} in kitt-system.toml")
         wires.append(Wire(ident, ends[0], ends[1], _text(raw, "net", where, ""), _text(raw, "colour", where, ""),
-                          awg, _number(raw, "length_m", where), status, link, name, _texts(raw, "notes", where)))
+                          awg, _number(raw, "length_m", where), status, link, name, _texts(raw, "notes", where),
+                          _number(raw, "current_a", where)))
     return Wiring(system, parts, places, tuple(wires), tuple(name for name, _ in files))
 
 

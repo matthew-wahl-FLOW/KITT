@@ -31,6 +31,7 @@ from services.pi_services import cirkitt_inventory as cinv
 from services.pi_services import kitt_inventory as ki
 from services.pi_services import cirkitt_model as cm
 from services.pi_services import cirkitt_scene as cs
+from services.pi_services import cirkitt_wirechecks as wc
 from services.pi_services import link_admin as lad
 from services.pi_services import link_system as ls
 
@@ -40,6 +41,8 @@ LATER = {"Test": "Test (passive commissioning steps) comes in step 9 of docs/cir
 VERDICT_COLOURS = {cc.FAIL: "#C62828", ce.ERROR: "#C62828", cc.WARN: "#B45309", cc.OK: "#1A7F37",
                    cc.CANNOT: "#5F5F5F", cc.SKIP: "#8A8A8A", ce.INFO: "#8A8A8A"}
 VERDICT_ORDER = {v: i for i, v in enumerate((ce.ERROR, cc.FAIL, cc.WARN, cc.CANNOT, cc.OK, ce.INFO, cc.SKIP))}
+# Halo around a wire whose own checks found a problem (rgba).
+HALOS = {cc.FAIL: (0.78, 0.16, 0.16, 0.35), cc.WARN: (0.95, 0.60, 0.05, 0.35)}
 HEADER = ("CIRKITT DESIGNER · DEVELOPER PREVIEW",
           "Shown because KITT LINK was started with --cirkitt-preview (a placeholder until developer mode "
           "exists). Edits go to a draft, never to the repository's files. Draft wiring with placeholders: "
@@ -58,6 +61,9 @@ def simulate_rows(system: Optional[ls.System], wiring: Optional[cm.Wiring], inve
     if wiring is not None:
         for f in ce.run_erc(wiring):
             rows.append((f.level, f.subject, f.rule, f.text))
+        for r in wc.run(wiring):
+            detail = r.text if not r.missing else r.text + " Needs: " + "; ".join(r.missing)
+            rows.append((r.verdict, r.subject, r.check, detail))
     for f in cinv.run(wiring, inventory):
         rows.append((f.level, f.subject, f.rule, f.text))
     return sorted(rows, key=lambda row: VERDICT_ORDER.get(row[0], 99))
@@ -72,6 +78,7 @@ class Model:
         self.draft: Optional[ed.Draft] = None
         self.editing = False
         self.stages: Dict[str, str] = {}
+        self.wire_flags: Dict[str, str] = {}      # wire id -> worst per-wire check
         self.system: Optional[ls.System] = None
         self.wiring: Optional[cm.Wiring] = None
         self.scene: Optional[cs.Scene] = None
@@ -98,6 +105,7 @@ class Model:
         try:
             self.wiring = self.draft.wiring() if (self.editing and self.draft) else cm.load_wiring(self.system_path)
             self.scene = cs.build_scene(self.wiring, stages)
+            self.wire_flags = wc.worst_by_wire(wc.run(self.wiring))
         except cm.ModelError as exc:
             self.wiring, self.scene = None, None
             self.error = self.error or str(exc)
@@ -126,15 +134,18 @@ class Model:
         try:
             self.wiring = self.draft.wiring()
             self.scene = cs.build_scene(self.wiring, self.stages)
+            self.wire_flags = wc.worst_by_wire(wc.run(self.wiring))
             self.error = ""
         except Exception as exc:
             self.wiring, self.scene, self.error = None, None, f"{type(exc).__name__}: {exc}"
 
 
 def render_png(scene: Optional[cs.Scene], width: int, height: int, scale: float, offset: Tuple[float, float],
-               picked: Optional[Tuple[str, str]] = None, family: str = "Sans", error: str = "") -> bytes:
+               picked: Optional[Tuple[str, str]] = None, family: str = "Sans", error: str = "",
+               flags: Optional[Dict[str, str]] = None) -> bytes:
     """The Design drawing as PNG bytes, drawn with pycairo. (GTK's own Cairo hand-over needs
-    python3-gi-cairo, which is not installed; a PNG shown in a Gtk.Image needs nothing extra.)"""
+    python3-gi-cairo, which is not installed; a PNG shown in a Gtk.Image needs nothing extra.)
+    ``flags``: wire id -> its worst per-wire check (cirkitt_wirechecks): WARN and FAIL get a halo."""
     import cairo
     surface = cairo.ImageSurface(cairo.FORMAT_RGB24, max(1, width), max(1, height))
     cr = cairo.Context(surface)
@@ -163,6 +174,13 @@ def render_png(scene: Optional[cs.Scene], width: int, height: int, scale: float,
         picked_wire = picked[1] if picked and picked[0] == "wire" else None
         picked_place = picked[1] if picked and picked[0] == "place" else None
         for trace in scene.traces:
+            halo = HALOS.get((flags or {}).get(trace.wire, ""))
+            if halo is not None:
+                cr.set_source_rgba(*halo)
+                cr.set_line_width(trace.width + 10)
+                cr.set_dash([])
+                path(trace.points)
+                cr.stroke()
             if trace.wire == picked_wire:
                 cr.set_source_rgba(1.0, 0.85, 0.2, 0.8)
                 cr.set_line_width(trace.width + 6)
@@ -310,7 +328,7 @@ class Canvas:
             self.scale, self.offset = fit_view(self.model.scene, width, height)
         try:
             data = render_png(self.model.scene, width, height, self.scale, self.offset, self.picked, self.family,
-                              self.model.error)
+                              self.model.error, self.model.wire_flags)
         except Exception as exc:          # never a traceback per mouse move: show why instead
             message = (f"The drawing cannot be shown: {type(exc).__name__}: {exc}\n"
                        "It is tried again on the next change, Reload files or Fit drawing.")
@@ -459,10 +477,10 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
     details.set_margin_start(8)
     side.add(details)
     design_top.pack2(side, False, False)
-    schedule = Gtk.ListStore(str, str, str, str, str, str, str, str)
+    schedule = Gtk.ListStore(str, str, str, str, str, str, str, str, str, str)
     schedule_view = Gtk.TreeView(model=schedule)
-    for i, heading in enumerate(("Wire", "From", "To", "Net", "Colour", "Gauge", "Length", "Status")):
-        column = Gtk.TreeViewColumn(heading, Gtk.CellRendererText(), text=i)
+    for i, heading in enumerate(("Wire", "From", "To", "Net", "Colour", "Gauge", "Length", "Status", "Checks")):
+        column = Gtk.TreeViewColumn(heading, Gtk.CellRendererText(), text=i, **({"foreground": 9} if i == 8 else {}))
         column.set_resizable(True)
         schedule_view.append_column(column)
 
@@ -661,7 +679,8 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
         results.clear()
         if model.wiring is not None:
             for row in cs.schedule_rows(model.wiring):
-                schedule.append(list(row))
+                verdict = model.wire_flags.get(row[0], "")
+                schedule.append(list(row) + [verdict, VERDICT_COLOURS.get(verdict, "#202020")])
         for verdict, item, check, detail in simulate_rows(model.system, model.wiring, model.inventory):
             results.append([verdict, item, check, detail, VERDICT_COLOURS.get(verdict, "#202020")])
         if model.error:

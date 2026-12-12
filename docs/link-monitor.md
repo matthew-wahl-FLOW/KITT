@@ -555,6 +555,11 @@ python3 -m services.pi_services.link_monitor --gui --cirkitt-preview --tab cirki
   never written: **Save draft** keeps the draft on the Pi (`services/data/cirkitt/draft/`, not in
   git; Edit draft resumes it after a restart), **Export patch…** writes a `.patch` to apply in a
   worktree for a pull request, **Discard draft** deletes the saved draft.
+- **Per-wire checks** run on every wire, live while editing (`cirkitt_wirechecks`): current against
+  the gauge, voltage drop on each conductor (half a circuit's allowance each), terminal gauges a part
+  can take (the EX-CSB1's 16-28 AWG), and a note when track power is not red/black. A wire with a
+  WARN gets an amber halo in the drawing and a FAIL a red one; the wire schedule's **Checks** column
+  and the Simulate list give the details.
 - **Reload files** re-reads the files after an edit.
 
 ### Roster tab
