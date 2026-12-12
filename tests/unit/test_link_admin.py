@@ -275,5 +275,31 @@ class ConsoleLookTests(unittest.TestCase):
         for colour in link:
             self.assertIn(colour, gui)
 
+    def test_ui_font_only_when_d_din_is_installed(self) -> None:
+        self.assertEqual(lad.ui_font(["DejaVu Sans", "D-DIN", "Nunito Sans"]), "D-DIN")
+        self.assertEqual(lad.ui_font(["d-din"]), "D-DIN")
+        self.assertIsNone(lad.ui_font(["DejaVu Sans", "Nunito Sans"]))
+        self.assertIsNone(lad.ui_font(["D-DIN Condensed", "D-DIN Exp"]))   # only the plain family counts
+
+    def test_ui_font_css_keeps_terminal_views_monospace(self) -> None:
+        css = lad.ui_font_css("D-DIN").decode()
+        self.assertIn('* { font-family: "D-DIN"; }', css)
+        for selector in (".monospace", "textview.monospace text", "." + lad.MONO_CLASS):
+            self.assertIn(selector, css)
+        self.assertTrue(css.rstrip().endswith("{ font-family: monospace; }"))
+
+    def test_svg_font(self) -> None:
+        self.assertEqual(lad.svg_font_family("sans-serif"), "D-DIN, sans-serif")
+        self.assertEqual(lad.svg_font_family("DejaVu Sans, sans-serif"), "D-DIN, DejaVu Sans, sans-serif")
+        self.assertEqual(lad.svg_font_family("D-DIN, sans-serif"), "D-DIN, sans-serif")
+        self.assertEqual(lad.svg_font_family(None), "D-DIN, sans-serif")
+        svg = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" font-family="sans-serif"><text/></svg>'
+        self.assertIn('font-family="D-DIN, sans-serif"', lad.svg_with_font(svg))
+        bare = '<svg width="10"><g font-family="x"/></svg>'
+        out = lad.svg_with_font(bare)
+        self.assertTrue(out.startswith('<svg width="10" font-family="D-DIN, sans-serif">'))
+        self.assertIn('<g font-family="x"/>', out)         # only the root changes
+        self.assertEqual(lad.svg_with_font("not svg"), "not svg")
+
 if __name__ == "__main__":
     unittest.main()

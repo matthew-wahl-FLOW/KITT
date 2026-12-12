@@ -344,7 +344,40 @@ def leaderboard_rows(rows: List[Tuple[str, int]]) -> List[Tuple[str, str, str]]:
 
 
 CONTROL_COLOURS = {llo.AUTOMATION: "#0B6E99", llo.MANUAL: "#1A7F37", llo.UNKNOWN_CONTROL: DIM}
-LOCO_PANEL_WIDTH = 190
+LOCO_PANEL_WIDTH = 110
+def snapshot_size(text: Optional[str]) -> Tuple[int, int]:
+    """--snapshot-size WIDTHxHEIGHT (test only), else DEFAULT_SIZE; a bad or silly value also gives the default."""
+    try:
+        width, height = (int(v) for v in (text or "").lower().split("x"))
+    except ValueError:
+        return DEFAULT_SIZE
+    return (width, height) if 640 <= width <= 4000 and 400 <= height <= 3000 else DEFAULT_SIZE
+
+
+def svg_origin(svg: str) -> Tuple[float, float]:
+    """The top-left of an SVG's viewBox (0, 0 when it has none): a cropped plan's drawing units start there."""
+    match = re.search(r'viewBox="\s*(-?[0-9.]+)[ ,]+(-?[0-9.]+)', svg[:2000])
+    try:
+        return (float(match.group(1)), float(match.group(2))) if match else (0.0, 0.0)
+    except ValueError:
+        return (0.0, 0.0)
+
+
+UI_FONT_ACTIVE = [False]        # set once D-DIN is found (apply_ui_font); the drawings then use it too
+
+
+def apply_ui_font(window, Gtk) -> Optional[str]:
+    """D-DIN on every KITT LINK widget except terminal-type views (link_admin.ui_font_css), when the Pi has
+    it; otherwise nothing changes. Returns the family used, or None. ``Gtk``: the caller's gi module (this
+    file imports GTK only inside run_gui). Shared with the Throttle window."""
+    family = lad.ui_font(f.get_name() for f in window.get_pango_context().list_families())
+    if family is None:
+        return None
+    css = Gtk.CssProvider()
+    css.load_from_data(lad.ui_font_css(family))
+    Gtk.StyleContext.add_provider_for_screen(window.get_screen(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION - 1)
+    UI_FONT_ACTIVE[0] = True
+    return family
 
 
 @dataclass
@@ -393,14 +426,21 @@ def loco_rows(state: lm.MonitorState, roster, now: float, names: Optional[Dict[i
 
 
 def loco_cell_markup(row: LocoRow) -> str:
-    """One loco in the narrow panel beside the plan: three short lines instead of eight columns."""
-    first = _span(str(row.cab), None, True) + _span(row.label[len(str(row.cab)):], DIM)
-    second = _esc(" · ".join(p for p in (row.kind, f"{row.speed} {row.direction}".strip()) if p))
-    third = (_span(row.control, CONTROL_COLOURS.get(row.control_level, DIM), True) + _span(" · " + row.where, DIM)
-             + (_span(" · " + row.age, DIM) if row.age else ""))
-    lines = [first, second, third]
+    """One loco in the tiny panel beside the plan: its number in its control colour, then speed and
+    direction. Everything else is in the row's tooltip and on the train's card."""
+    first = _span(str(row.cab), CONTROL_COLOURS.get(row.control_level, None), True)
+    second = _span(f"{row.speed} {row.direction}".strip() or "—", DIM, size="small")
+    return first + "\n" + second
+
+
+def loco_tooltip(row: LocoRow) -> str:
+    """The tiny panel's row tooltip (markup): what the three-line row used to say, then the history."""
+    lines = [_span(row.label, None, True) + (_span(" · " + row.kind, DIM) if row.kind else ""),
+             _esc(" · ".join(p for p in (f"{row.speed} {row.direction}".strip(), row.control, row.where, row.age) if p))]
     if row.route and row.route != "—":
         lines.append(_span(row.route, "#0B6E99"))
+    if row.history:
+        lines += ["", _esc(row.history)]
     return "\n".join(lines)
 
 
@@ -1246,6 +1286,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             self._size = (0, 0)
             self._shown: Tuple[str, Tuple[int, int]] = ("", (0, 0))
             self._scale = 1.0
+            self._origin = (0.0, 0.0)
             self._drawn = (0, 0)       # pixel size of the picture as drawn
             self._on_click = on_click
             if on_click is not None:
@@ -1258,7 +1299,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             left = (alloc.width - self._drawn[0]) / 2
             top = (alloc.height - self._drawn[1]) / 2
             if self._scale > 0:
-                self._on_click((event.x - left) / self._scale, (event.y - top) / self._scale)
+                self._on_click((event.x - left) / self._scale + self._origin[0],
+                               (event.y - top) / self._scale + self._origin[1])
             return True
 
         def to_widget(self, x: float, y: float) -> Optional[Tuple[float, float]]:
@@ -1266,10 +1308,12 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             if self._scale <= 0 or self._drawn == (0, 0):
                 return None
             width, height = self._size
+            x, y = x - self._origin[0], y - self._origin[1]
             return ((width - self._drawn[0]) / 2 + x * self._scale, (height - self._drawn[1]) / 2 + y * self._scale)
 
         def set_svg(self, svg: str) -> None:
-            self.svg = svg
+            self.svg = lad.svg_with_font(svg) if UI_FONT_ACTIVE[0] and svg else svg
+            self._origin = svg_origin(svg)          # a cropped viewBox (lp.panel_svg) starts here
             self._render()
 
         def _on_size(self, _widget, alloc) -> None:
@@ -1391,9 +1435,10 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     # -- the window --
     window = Gtk.OffscreenWindow() if args.snapshot is not None else Gtk.Window(title="KITT LINK")
     if args.snapshot is not None:
-        window.set_size_request(*DEFAULT_SIZE)
+        window.set_size_request(*snapshot_size(getattr(args, "snapshot_size", None)))
     else:
         window.set_default_size(*DEFAULT_SIZE)
+    apply_ui_font(window, Gtk)
     outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     outer.set_border_width(6)
     window.add(outer)
@@ -1455,9 +1500,11 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
 
     top = Gtk.Frame()
     top_title = Gtk.Label(xalign=0)
-    top.set_label_widget(top_title)
-    top_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-    top_box.set_border_width(4)
+    top_head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    top_head.pack_start(top_title, False, False, 0)
+    top.set_label_widget(top_head)
+    top_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+    top_box.set_border_width(0)
     # Clicking a train's ID on the plan shows its info card beside it, over the top half (Gtk.Overlay).
     plan_overlay = Gtk.Overlay()
     card = Gtk.Frame()
@@ -1488,29 +1535,38 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     card.set_no_show_all(True)
     card_box.show_all()
     plan_overlay.add_overlay(card)
-    plan_column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    # The track plan fills the quadrant: nothing sits under it. The key opens from a button in the panel's
+    # title line; the occupancy and picked-loco lines float over the plan's bottom edge.
+    plan_stack = Gtk.Overlay()
     plan_view = PlanView(on_click=lambda x, y: plan_clicked(x, y))
-    plan_column.pack_start(plan_view, True, True, 0)
-    # The key: a short wrapped line under the plan, outside any scrolled window, so it is always in view.
+    plan_stack.add(plan_view)
     key_label = Gtk.Label(xalign=0)
     key_label.set_line_wrap(True)
     key_label.set_line_wrap_mode(Pango.WrapMode.WORD)
+    key_label.set_max_width_chars(70)
     key_label.set_markup(key_markup(state))
-    # The key folds away (one click shows it), so the plan gets the space.
-    key_expander = Gtk.Expander()
-    key_expander.set_label_widget(Gtk.Label(label="Key"))
-    key_expander.add(key_label)
-    key_expander.set_expanded(False)
-    plan_column.pack_start(key_expander, False, False, 0)
-    occ_label = Gtk.Label(xalign=0)       # "Occupancy unknown in N blocks", under the plan and its key
-    occ_label.set_line_wrap(True)
-    occ_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-    plan_column.pack_start(occ_label, False, False, 0)
+    key_label.set_margin_start(8)
+    key_label.set_margin_end(8)
+    key_label.set_margin_top(6)
+    key_label.set_margin_bottom(6)
+    key_button = Gtk.MenuButton(label="Key")
+    key_button.set_relief(Gtk.ReliefStyle.NONE)
+    key_button.set_tooltip_text("What the colours and [S] [L] [?] tags on the plan mean")
+    key_popover = Gtk.Popover()
+    key_popover.add(key_label)
+    key_label.show()
+    key_button.set_popover(key_popover)
+    top_head.pack_start(key_button, False, False, 0)
+    # The occupancy and picked-loco notes sit in the title line, one line each (full text on hover), so
+    # nothing covers the plan.
+    occ_label = Gtk.Label(xalign=0)       # "Occupancy unknown in N blocks"
     loco_info = Gtk.Label(xalign=0)
-    loco_info.set_line_wrap(True)
-    loco_info.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-    plan_column.pack_start(loco_info, False, False, 0)
-    top_box.pack_start(plan_column, True, True, 0)
+    for note_label in (occ_label, loco_info):
+        note_label.set_ellipsize(Pango.EllipsizeMode.END)
+        note_label.set_single_line_mode(True)
+        note_label.connect("notify::label", lambda lab, _p: lab.set_tooltip_markup(lab.get_label() or None))
+        top_head.pack_start(note_label, True, True, 0)
+    top_box.pack_start(plan_stack, True, True, 0)
     # -- the locomotives, in a panel at the plan's side that folds away: click highlights, double click controls --
     data_dir = pathlib.Path(args.data_dir)
     overrides_path = data_dir / llo.OVERRIDES.name
@@ -1540,8 +1596,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     loco_panel.set_size_request(LOCO_PANEL_WIDTH, -1)
     loco_head = Gtk.Label(xalign=0)
     loco_head.set_line_wrap(True)
-    loco_head.set_max_width_chars(22)
-    loco_head.set_markup(_span("LOCOMOTIVES", None, True))
+    loco_head.set_max_width_chars(12)
+    loco_head.set_markup(_span("LOCOS", None, True, "small"))
     loco_head.set_tooltip_text("Click: show it and its clear path. Double-click: control it. Esc: clear. "
                                "Point at a row: its history. Click a train on the plan: its card.")
     loco_panel.pack_start(loco_head, False, False, 0)
@@ -1557,10 +1613,11 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     loco_table.get_style_context().add_class("kitt-locos")     # a light pick colour, so the dim text stays readable
     loco_table.set_tooltip_column(11)       # each row: the loco's model, train type and history
     picture_column = Gtk.TreeViewColumn("", Gtk.CellRendererPixbuf(), pixbuf=0)
+    picture_column.set_visible(False)       # the panel is tiny: number and speed only (details in the tooltip)
     loco_table.append_column(picture_column)
     loco_renderer = Gtk.CellRendererText()
     loco_renderer.set_property("wrap-mode", Pango.WrapMode.WORD_CHAR)
-    loco_renderer.set_property("wrap-width", LOCO_PANEL_WIDTH - 80)
+    loco_renderer.set_property("wrap-width", LOCO_PANEL_WIDTH - 12)
     loco_table.append_column(Gtk.TreeViewColumn("Loco", loco_renderer, markup=12))
     loco_scroll = Gtk.ScrolledWindow()
     loco_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -1568,9 +1625,10 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     loco_panel.pack_start(loco_scroll, True, True, 0)
     loco_empty = Gtk.Label(xalign=0, yalign=0)
     loco_empty.set_line_wrap(True)
-    loco_empty.set_max_width_chars(22)
-    loco_empty.set_markup(_span("No locomotive reported yet. The CSB1 reports a loco when a throttle or an "
-                                "automation drives it.", DIM))
+    loco_empty.set_max_width_chars(12)
+    loco_empty.set_markup(_span("none reported yet", DIM, size="small"))
+    loco_empty.set_tooltip_text("No locomotive reported yet. The CSB1 reports a loco when a throttle or an "
+                                "automation drives it.")
     loco_panel.pack_start(loco_empty, False, False, 0)
     loco_revealer.add(loco_panel)
     top_box.pack_start(loco_revealer, False, False, 0)
@@ -1581,7 +1639,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     def loco_toggled(button) -> None:
         shown = button.get_active()
         loco_revealer.set_reveal_child(shown)
-        loco_toggle_label.set_markup(_span(("▸  " if shown else "◂  ") + "LOCOMOTIVES", None, True, "small"))
+        loco_toggle_label.set_markup(_span(("▸ " if shown else "◂ ") + "LOCOS", None, True, "small"))
         loco_toggle.set_tooltip_text("Hide the locomotives panel" if shown else "Show the locomotives panel")
 
     loco_toggle.connect("toggled", loco_toggled)
@@ -2555,6 +2613,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     console_prompt = Gtk.Label(xalign=0)
     console_entry = Gtk.Entry()
     console_entry.set_has_frame(True)
+    console_entry.get_style_context().add_class(lad.MONO_CLASS)   # terminal-type: keeps monospace
     console_row.pack_start(console_prompt, False, False, 0)
     console_row.pack_start(console_entry, True, True, 0)
     console_term.pack_start(console_row, False, False, 0)
@@ -3617,8 +3676,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                 focus, note = loco_focus(state, roster, ui["loco"], now)
             marks = loco_marks(state, roster, now, ui["loco"])
             ui["marks"] = lp.mark_positions(plan_text, marks)
-            plan_view.set_svg(lp.styled_svg(plan_text, state.layout, focus, marks,
-                                            lo.plan_marks(occ.report if occ is not None else None)))
+            plan_view.set_svg(lp.panel_svg(lp.styled_svg(plan_text, state.layout, focus, marks,
+                                                         lo.plan_marks(occ.report if occ is not None else None))))
             loco_info.set_markup(_span(ui["note"] or note, "#8E24AA" if note and not ui["note"] else DIM)
                                  if (ui["note"] or note) else
                                  _span(roster_problem, "#B45309") if roster_problem else "")
@@ -3795,7 +3854,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     def refresh_locos(now: float) -> List[LocoRow]:
         rows = loco_rows(state, roster, now, route_names, admin_view())
         values = [[picture(r.picture), r.cab, r.label, r.speed, r.direction, r.route, r.control,
-                   CONTROL_COLOURS[r.control_level], r.where, r.age, r.kind, _esc(r.history), loco_cell_markup(r)]
+                   CONTROL_COLOURS[r.control_level], r.where, r.age, r.kind, loco_tooltip(r), loco_cell_markup(r)]
                   for r in rows]
         if [v[1] for v in values] != [row[1] for row in loco_store]:
             selected = ui["loco"]

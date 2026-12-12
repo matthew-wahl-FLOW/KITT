@@ -116,6 +116,55 @@ CONSOLE_FONTS = ("JetBrains Mono", "DejaVu Sans Mono")   # the lap terminal's fo
 CONSOLE_FONT_FALLBACK = "Monospace"
 CONSOLE_FONT_SIZE = 11
 
+# -- KITT LINK's font: D-DIN everywhere except terminal-type windows -----------------------------------
+
+# Owner, 2026-12-11: "make the font of all of kitt-link except terminal type windows to be D-DIN".
+# D-DIN (Datto, SIL Open Font License 1.1) is not part of Raspberry Pi OS: until it is installed
+# (docs/link-monitor.md, "Font") KITT LINK keeps the desktop font, with no message.
+UI_FONT = "D-DIN"
+# Terminal-type views keep monospace: anything GTK marks .monospace (the CSB1/Mega link panes, the Console
+# output, the throttle's "would send" list) and anything given the kitt-mono class (the Console prompt and
+# input, the throttle's raw command box). The code views and the lap terminal set their own font.
+MONO_CLASS = "kitt-mono"
+
+
+def ui_font(families: Iterable[str]) -> Optional[str]:
+    """UI_FONT when fontconfig has that exact family (not only D-DIN Condensed or Expanded), else None."""
+    return UI_FONT if any(f.strip().lower() == UI_FONT.lower() for f in families) else None
+
+
+def ui_font_css(family: str) -> bytes:
+    """CSS that sets ``family`` on every widget and puts monospace back on terminal-type views. Apply it
+    just below application priority, so a widget's own font rule (code views, the lap terminal) still wins."""
+    return (f'* {{ font-family: "{family}"; }}'
+            f" .monospace, .monospace *, textview.monospace text, .{MONO_CLASS}, .{MONO_CLASS} *"
+            " { font-family: monospace; }").encode("utf-8")
+
+
+def svg_font_family(existing: Optional[str]) -> str:
+    """An SVG's font-family with UI_FONT first; renderers fall back to the rest when it is missing."""
+    rest = (existing or "sans-serif").strip()
+    return rest if rest.split(",")[0].strip().strip("'\"").lower() == UI_FONT.lower() else f"{UI_FONT}, {rest}"
+
+
+_SVG_OPEN = re.compile(r"<svg\b[^>]*>")
+_FONT_ATTR = re.compile(r'font-family="([^"]*)"')
+
+
+def svg_with_font(svg: str) -> str:
+    """``svg`` with UI_FONT first in its root font-family (the track plan, System and Wiring drawings)."""
+    opening = _SVG_OPEN.search(svg)
+    if opening is None:
+        return svg
+    tag = opening.group(0)
+    attr = _FONT_ATTR.search(tag)
+    if attr is not None:
+        tag = tag[:attr.start(1)] + svg_font_family(attr.group(1)).replace('"', "'") + tag[attr.end(1):]
+    else:
+        tag = tag[:-1] + f' font-family="{svg_font_family(None)}">'
+    return svg[:opening.start()] + tag + svg[opening.end():]
+
+
 # Span tags console_spans returns; the GUI makes one GtkTextTag for each.
 H1, H2, H3, BOLD, CODE, BULLET, QUOTE, NUMBER, STRING = ("h1", "h2", "h3", "bold", "code", "bullet", "quote",
                                                          "number", "string")

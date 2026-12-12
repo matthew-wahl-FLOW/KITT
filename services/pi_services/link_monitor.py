@@ -1067,6 +1067,9 @@ def build_parser() -> argparse.ArgumentParser:
     # --edit-user its edit controls opened (drawn only; nothing can be changed in a snapshot).
     p.add_argument("--pick-user", help=argparse.SUPPRESS)
     p.add_argument("--edit-user", action="store_true", help=argparse.SUPPRESS)
+    # TEST ONLY, with --snapshot: the picture's size as WIDTHxHEIGHT (e.g. 1920x1040, the Pi's screen less
+    # its panel), instead of the window's default size.
+    p.add_argument("--snapshot-size", help=argparse.SUPPRESS)
     return p
 
 

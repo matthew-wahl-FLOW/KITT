@@ -304,6 +304,56 @@ def _source_tag(el: ET.Element, source: str) -> None:
     tag.text = f" [{SOURCE_TAGS.get(source, '?')}]"
 
 
+def _num(value: Optional[str]) -> Optional[float]:
+    try:
+        return float(value) if value is not None else None
+    except ValueError:
+        return None
+
+
+def panel_svg(svg_text: str, pad: float = 12.0) -> str:
+    """The plan cropped for KITT LINK's Monitor panel, so the track fills it: the legend row is dropped (the
+    panel's Key button says the same) and the viewBox shrinks to the drawn track and its labels (the
+    board's rectangles across, the topmost label to the bottom of the drawing above the legend). The
+    viewBox keeps drawing units, so click positions only need its origin added (PlanView does)."""
+    try:
+        root = ET.fromstring(svg_text)
+    except ET.ParseError:
+        return svg_text
+    box = [_num(v) for v in (root.get("viewBox") or "").replace(",", " ").split()]
+    if len(box) != 4 or any(v is None for v in box):
+        return svg_text
+    vx, vy, vw, vh = box
+    legend_top = None
+    for child in list(root):
+        if child.get("data-legend") == "true":
+            ys = [_num(el.get(a)) for el in child.iter() for a in ("y", "y1", "y2", "cy")]
+            ys = [y for y in ys if y is not None]
+            if ys:
+                legend_top = min(ys) if legend_top is None else min(legend_top, min(ys))
+            root.remove(child)
+    rects = []
+    for el in root.iter(_tag("rect")):
+        x, y, w, h = (_num(el.get(a)) for a in ("x", "y", "width", "height"))
+        if w is None or h is None or (w >= vw and h >= vh):        # the white page behind everything
+            continue
+        rects.append((x or 0.0, y or 0.0, w, h))
+    tops = [_num(el.get("y")) for el in root.iter(_tag("text"))]
+    tops = [t - 14 for t in tops if t is not None]                  # a 12 px label's top is about 14 above
+    if not rects:
+        return ET.tostring(root, encoding="unicode")
+    left = max(vx, min(r[0] for r in rects) - pad)
+    right = min(vx + vw, max(r[0] + r[2] for r in rects) + pad)
+    top = max(vy, min([r[1] for r in rects] + tops) - 2)
+    bottom = vy + vh if legend_top is None else min(vy + vh, legend_top - pad)
+    if right - left < 10 or bottom - top < 10:
+        return ET.tostring(root, encoding="unicode")
+    root.set("viewBox", f"{left:g} {top:g} {right - left:g} {bottom - top:g}")
+    root.set("width", f"{right - left:g}")
+    root.set("height", f"{bottom - top:g}")
+    return ET.tostring(root, encoding="unicode")
+
+
 def styled_svg(svg_text: str, state: lay.LayoutState, focus: Optional[Focus] = None,
                locos: Tuple[LocoMark, ...] = (), occupancy: Optional[Mapping[str, Tuple[str, str]]] = None) -> str:
     """A copy of the plan coloured for ``state``, with ``focus`` (a picked loco) and every active
