@@ -26,7 +26,13 @@ RFID, its direction is known, and no unknown or assumed turnout is on the way); 
 the same report file as ``approaching``.
 
 This module only works things out. It never opens a serial port: ``mega_feed``, the Mega's one port owner,
-sends the line ``encode`` makes (the kitt_mega side is coordinated with the Mega firmware session).
+calls ``LightsSource.next_command`` and sends the line (the Mega Firmware session owns kitt_mega and mega_feed).
+
+The line, agreed with the Mega Firmware session 2026-12-12: exactly "L" + one digit per light + "\n", light 2
+then light 3 of each block in the data file's order; 0 dark, 1 steady, 2 fast blink, 3 unknown. kitt_mega
+applies it only when every digit arrives (else "BAD lights", lights unchanged), answers "OK lights <digits>",
+and shows every light UNKNOWN at power-up and after 5 s with no line ("WATCHDOG lights"). Its READY line
+lists the pins in Arduino numbers: "lights 54,55,...".
 
 Which blocks have lights, in the order the Mega's pins are listed, is in the layout's data file
 ``kitt/layouts/oval-4x8/block_lights.toml``.
@@ -65,7 +71,6 @@ SHOWN = {OFF: "dark", ON: "STEADY", APPROACHING: "fast blink", UNKNOWN: "wink (u
 APPROACHING_KEY = lo.APPROACHING_KEY          # the report file's list of blocks a train is about to enter
 LIGHTS_PREFIX = "L"                      # Pi -> Mega: "L" + two digits per block (light 2, light 3) + "\n"
 MAX_BLOCKS = 16
-SEND_EVERY_S = 1.0                       # the Mega's watchdog shows UNKNOWN after 5 s with no line
 
 _LIGHTS_RE = re.compile(r"\blights\s+([A-Za-z]?\d+(?:,[A-Za-z]?\d+)*)")
 _LABEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,15}$")
@@ -207,13 +212,29 @@ def parse_light_pins(ready: str) -> Optional[Tuple[str, ...]]:
 
 # -- what mega_feed calls ---------------------------------------------------------------------------
 
-class LightSource:
-    """The next block-lights line for mega_feed to send, at most once every ``SEND_EVERY_S``.
+def light_pins(caps) -> Optional[Tuple[str, ...]]:
+    """The block-light pins from ``caps``: a READY line (text), a mapping with a "lights" entry, or a
+    sequence of pins. None when the firmware has no block lights."""
+    if caps is None:
+        return None
+    if isinstance(caps, str):
+        return parse_light_pins(caps)
+    if isinstance(caps, Mapping):
+        found = caps.get("lights")
+        return tuple(str(p) for p in found) if found else None
+    pins = tuple(str(p) for p in caps)
+    return pins or None
 
-    ``next_line(pins)`` never raises. It returns None when there is nothing to send: the Mega's firmware
-    lists no light pins, or the last line went out less than ``SEND_EVERY_S`` ago. Otherwise a line, with
-    every light UNKNOWN whenever something is wrong (the data file, the report, the pin count): ``problem``
-    then says why, for KITT LINK ("" when all is well).
+
+class LightsSource:
+    """What mega_feed calls (the same shape as pi_temp_bar.BarSource): the next block-lights line to send.
+
+    ``next_command(caps)`` never raises. It returns None when the Mega's firmware has no block lights (its
+    READY line lists no "lights" pins). Otherwise exactly one line, "L" + two digits per block + "\n", with
+    every light UNKNOWN whenever something is wrong (the data file, KITT LINK's report, the pin count):
+    ``problem`` then says why, in words for KITT LINK ("" when all is well). It has no timer of its own:
+    mega_feed calls it at most once a second, right after a line from the Mega, never before READY or during
+    a DTR recovery.
     """
 
     def __init__(self, config_path: pathlib.Path = CONFIG_PATH, data_dir: Optional[pathlib.Path] = DATA_DIR,
@@ -223,7 +244,6 @@ class LightSource:
         self.clock = clock
         self.problem = ""
         self.states: List[Tuple[str, str]] = []
-        self._last_sent: Optional[float] = None
 
     def compute(self, pin_count: int) -> Tuple[List[Tuple[str, str]], str]:
         """(states for ``pin_count`` // 2 blocks, problem)."""
@@ -242,16 +262,15 @@ class LightSource:
                 problem = problem or f"not in the occupancy report: {', '.join(missing)}"
         return lights(report, ahead, config.ids), problem
 
-    def next_line(self, pins: Optional[Sequence[str]], force: bool = False) -> Optional[str]:
+    def next_command(self, caps) -> Optional[str]:
+        pins: Optional[Tuple[str, ...]] = None
         try:
+            pins = light_pins(caps)
             if not pins:
                 self.problem = "the Mega's firmware has no block lights"
-                return None
-            now = self.clock()
-            if not force and self._last_sent is not None and 0 <= now - self._last_sent < SEND_EVERY_S:
+                self.states = []
                 return None
             self.states, self.problem = self.compute(len(pins))
-            self._last_sent = now
             return encode(self.states)
         except Exception as exc:          # never take mega_feed down; the Mega shows UNKNOWN on its own
             self.problem = f"block lights: {exc}"
@@ -281,9 +300,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         return 1
-    source = LightSource(args.config, args.data_dir)
+    source = LightsSource(args.config, args.data_dir)
     while True:
-        line = source.next_line(tuple(str(i) for i in range(2 * len(config.blocks))), force=True) or ""
+        line = source.next_command(tuple(str(i) for i in range(2 * len(config.blocks)))) or ""
         print("\n".join(table(config, source.states)))
         print(f"line for the Mega: {line.strip()}" + (f"   ({source.problem})" if source.problem else ""))
         if not args.watch:

@@ -162,46 +162,51 @@ class SourceTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def source(self) -> bl.LightSource:
-        return bl.LightSource(bl.CONFIG_PATH, self.dir, clock=lambda: self.now[0])
+    def source(self) -> bl.LightsSource:
+        return bl.LightsSource(bl.CONFIG_PATH, self.dir, clock=lambda: self.now[0])
 
     PINS = tuple(f"P{i}" for i in range(12))
 
     def test_no_light_pins_sends_nothing(self) -> None:
         src = self.source()
-        self.assertIsNone(src.next_line(None))
-        self.assertIsNone(src.next_line(()))
-        self.assertIn("no block lights", src.problem)
+        for caps in (None, (), {}, {"lights": []}, "READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31"):
+            self.assertIsNone(src.next_command(caps), caps)
+            self.assertIn("no block lights", src.problem)
+
+    def test_caps_as_a_ready_line_or_a_mapping(self) -> None:
+        ready = "READY kitt_mega 2 occ B1:24 lamp 33,32,31 bar 2,3 lights 54,55,56,57,58,59,60,61,22,23,30,49"
+        self.assertEqual(len(bl.light_pins(ready)), 12)
+        self.assertEqual(bl.light_pins({"lights": [54, 55]}), ("54", "55"))
+        self.assertEqual(self.source().next_command(ready), "L" + "3" * 12 + "\n")
 
     def test_no_report_sends_all_unknown(self) -> None:
         src = self.source()
-        self.assertEqual(src.next_line(self.PINS), "L" + "3" * 12 + "\n")
+        self.assertEqual(src.next_command(self.PINS), "L" + "3" * 12 + "\n")
         self.assertTrue(src.problem)
 
     def test_pin_count_mismatch_sends_unknown_for_the_mega_pins(self) -> None:
         src = self.source()
-        self.assertEqual(src.next_line(self.PINS[:4]), "L3333\n")
+        self.assertEqual(src.next_command(self.PINS[:4]), "L3333\n")
         self.assertIn("4 block-light pins", src.problem)
 
-    def test_report_and_rate_limit(self) -> None:
+    def test_report_to_line(self) -> None:
         blocks = [block("west_curve", oc.OCCUPIED, oc.SENSOR_LOGIC, ["6313"]),
                   block("east_curve", oc.UNKNOWN, oc.UNKNOWN)] + [block(b, oc.UNKNOWN, oc.UNKNOWN) for b in SIX[2:]]
         body = oc.report_to_dict(report(blocks, ts=100.0))
         body[bl.APPROACHING_KEY] = ["east_curve"]
         lo.write_json_atomic(self.dir / lo.REPORT_FILE, body)
         src = self.source()
-        self.assertEqual(src.next_line(self.PINS), "L11" + "22" + "33" * 4 + "\n")
+        self.assertEqual(src.next_command(self.PINS), "L11" + "22" + "33" * 4 + "\n")
         self.assertEqual(src.problem, "")
-        self.now[0] += 0.5
-        self.assertIsNone(src.next_line(self.PINS))           # at most once a second
-        self.now[0] += 0.6
-        self.assertIsNotNone(src.next_line(self.PINS))
+        self.now[0] += lo.REPORT_STALE_S + 1                   # KITT LINK stopped writing: all unknown
+        self.assertEqual(src.next_command(self.PINS), "L" + "3" * 12 + "\n")
+        self.assertIn("old", src.problem)
 
     def test_a_bad_data_file_sends_all_unknown(self) -> None:
         bad = self.dir / "bad.toml"
         bad.write_text("schema_version = 2\n")
-        src = bl.LightSource(bad, self.dir, clock=lambda: 100.0)
-        self.assertEqual(src.next_line(self.PINS), "L" + "3" * 12 + "\n")
+        src = bl.LightsSource(bad, self.dir, clock=lambda: 100.0)
+        self.assertEqual(src.next_command(self.PINS), "L" + "3" * 12 + "\n")
         self.assertIn("schema_version", src.problem)
 
 
