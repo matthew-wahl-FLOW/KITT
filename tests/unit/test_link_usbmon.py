@@ -80,7 +80,7 @@ class CaptureTests(unittest.TestCase):
     def test_csb1_replies_and_commands_whoever_holds_the_port(self) -> None:
         cap, fake = capture(self)
         fake.records = [
-            record("S", BULK_OUT, b"<s>", ts=10.0),          # a program (e.g. the WebThrottle) asks for status
+            record("S", BULK_OUT, b"<s>", ts=10.0),          # a program (e.g. DecoderPro) asks for status
             record("C", BULK_OUT, ts=10.0),                  # completion of the OUT: no data
             record("S", BULK_IN, ts=10.0),                   # IN submitted: no data yet
             record("C", BULK_IN, b"<p", ts=10.1),            # a reply split across two transfers
@@ -139,7 +139,7 @@ class MonitorWithUsbmonTests(unittest.TestCase):
     def setUp(self) -> None:
         self.state = lm.MonitorState()
         self.state.usb, self.fake = capture(self)
-        self.state.untapped["csb1"] = ["chromium"]       # the WebThrottle has the port, untapped
+        self.state.untapped["csb1"] = ["chromium"]       # another program has the port, untapped
 
     class Source:
         def __init__(self, events):

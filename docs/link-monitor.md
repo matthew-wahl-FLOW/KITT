@@ -300,8 +300,8 @@ is its own program and owns the CSB1 port; KITT LINK never writes to the CSB1.
   terminal. The lap then kills its tasks, e-stops, turns track power off and says whether the CSB1
   confirmed it. Only processes whose command line is `lap_scheduler supervised` are signalled. If
   one can't be signalled (another user's lap), the tab says **COULD NOT STOP** and which process.
-- The start button is off while a lap is already running, while another program (the WebThrottle,
-  JMRI, a throttle) holds the CSB1 port, and in `--demo` or `--replay`.
+- The start button is off while a lap is already running, while another program (DecoderPro, a
+  throttle, anything else) holds the CSB1 port, and in `--demo` or `--replay`.
 - Closing KITT LINK while a lap runs on the tab asks first. "Stop the lap and close" sends it
   Ctrl-C, then keeps the window open on the lap's last lines (power off confirmed or not). Close it
   again once you've read them. If the lap hasn't ended after 30 s, KITT LINK closes anyway, and the
@@ -328,7 +328,7 @@ and the next press brings it back. Nothing else changes: route, speed, direction
 and EX-RAIL tasks carry on.
 
 - **Which locos:** those with `mute = <function>` in `kitt/locos/roster.toml`, set only once it has
-  been read from the decoder or its JMRI roster entry (6313: F8), and only where a program sends it.
+  been read from the decoder or its DecoderPro roster entry (6313: F8), and only where a program sends it.
   Today that's the supervised lap, for 6313 only. Beside the button KITT LINK names every other
   loco: **not reached yet** (its mute function is checked, but nothing sends it yet) or
   **skipped** (no checked mute function, including any loco the CSB1 reports that isn't in the
@@ -586,7 +586,7 @@ kernel copy of the CSB1's USB traffic, which needs no change to any program that
   you are, with *↓ N newer line(s) below* in the corner; scroll back to the bottom to follow again.
   Long lines wrap, indented under the line text.
 - **Who holds each port**, under each pane title. Found by reading the `/proc/<pid>/fd` symlinks; the
-  device itself is never opened. If JMRI (java) holds the port the pane says *traffic not visible*.
+  device itself is never opened. If DecoderPro (java) holds the port the pane says *traffic not visible*.
   A holder that is not sending tap events is shown as *not tapped, traffic not visible*.
 - **Keys**: `p` pause (the panes freeze, the header keeps updating), `f` filter (all → no noise →
   important only), `q` quit. There are no other keys.
@@ -708,8 +708,8 @@ last 30 minutes, with:
 - speed and direction, from the CSB1's `<l …>` reports;
 - the automated route driving it: a `</ START n>` of a route that sends that loco out, in the flashed
   sketch. It ends at `</ KILL ALL>`, an e-stop, power off, a CSB1 restart or the lap's length plus 20 s;
-- who controls it: automation, manual with the program that last sent it `<t …>` (WebThrottle when
-  a browser has the port), or unknown;
+- who controls it: automation, manual with the program that last sent it `<t …>` (*another program (name)*
+  when a program KITT does not tap has the port), or unknown;
 - where it is.
 
 **Where a loco is.** The block an RFID tag last labelled with it, using `tag` in the roster or
@@ -786,7 +786,7 @@ loco is on it, from what the CSB1 says to any program (with usbmon, whichever ha
 
 | Seen | Shown |
 |---|---|
-| `<r 6313>`, the reply to an address read `<R>` (for example `R` typed in the WebThrottle's Direct Command box, or a DecoderPro read) | **6313 on it** (red, thick) |
+| `<r 6313>`, the reply to an address read `<R>` (for example a DecoderPro read) | **6313 on it** (red, thick) |
 | `<r -1>`: nothing answered the address read | empty |
 | `<* TRACK B NORMAL (after ...) 41mA *>` after power-on, at least `min_ma` (10) | **loco on it** (red; the number is kept if it was read before) |
 | the same, below `min_ma` | empty |
@@ -802,14 +802,14 @@ manager replies (`<= B PROG>`). The monitor itself never sends anything.
 Nobody has to type `R`: `services/pi_services/prog_reader.py` asks the CSB1 (`<R>`) by itself, but
 only when that is possible and useful:
 
-- once each time the CSB1 port becomes free (no WebThrottle, JMRI or KITT lap has it open),
+- once each time the CSB1 port becomes free (no program has it open: not DecoderPro, not a KITT lap, not anything else),
   including at start-up;
 - again as soon as the port is free after the CSB1 reported current on the programming track at
-  power-on (seen over usbmon while, say, the WebThrottle had the port): something may be new on it.
+  power-on (seen over usbmon while, say, DecoderPro had the port): something may be new on it.
 
 It never reads on a timer: a decoder answers a read by pulsing its motor, so the loco would jolt
-every time. A read holds the port for about a second, in exclusive mode, so a WebThrottle that
-connects in that second gets "port busy" (connect again) instead of silently losing its replies. It
+every time. A read holds the port for about a second, in exclusive mode, so another program that
+opens the port in that second gets "port busy" (try again) instead of silently losing its replies. It
 never reads while `lap_scheduler`, `supervised_lap`, the dispatcher or the orchestrator runs, and
 after finding the port busy it waits 30 s. `<R>` is the only command it sends; it was added to
 `ALLOWED_PATTERNS` on 2026-12-09 at the owner's request (exactly `<R>`; `<R cv ...>` stays refused).
@@ -865,8 +865,8 @@ names tag `0A1B2C3D4E` as 6313, so the demo shows a train going round. The title
 
 ## Seeing the CSB1 whoever has the port (usbmon)
 
-The monitor never opens the CSB1's serial port, and a program that opens it itself (the DCC-EX
-WebThrottle in Chromium over Web Serial, JMRI, a terminal) bypasses KITT's tap. To see that
+The monitor never opens the CSB1's serial port, and a program that opens it itself (DecoderPro while
+programming, a browser, a terminal) bypasses KITT's tap. To see that
 traffic anyway, the monitor reads the kernel's USB monitor: `services/pi_services/link_usbmon.py`
 opens `/dev/usbmonN` (N = the CSB1 adapter's bus) **read-only**, keeps only the CH340 adapter's
 (`1a86:7523`) bulk transfers, and splits them into `<...>` lines: data the CSB1 sent is `←`, data
@@ -906,8 +906,8 @@ and a train name only when a tag or an occupied neighbour gives one.
 
 ## What it cannot show
 
-- **JMRI traffic, or a browser throttle's, without usbmon.** When JMRI (DecoderPro) or the DCC-EX
-  WebThrottle in Chromium (Web Serial) holds a port, its traffic does not pass through KITT's
+- **Another program's traffic, without usbmon.** When another program (DecoderPro, a browser, a
+  terminal) holds a port, its traffic does not pass through KITT's
   code. With usbmon set up (above) the CSB1's traffic is still seen; without it the header says
   NOT VISIBLE and names the program. The RFID Mega is not watched over USB.
 - **Power the CSB1 has not reported.** usbmon shows what crosses the cable. If power was switched
@@ -995,8 +995,8 @@ The window uses `rich`, which is installed on the Pi from Debian (`python3-rich`
 
 The Pi desktop is Wayland/labwc. `deploy/link-monitor/kitt-link-monitor.desktop` opens the
 graphical window (`--gui`) once at login. **Closing it (or `q`) keeps it closed**: nothing reopens it
-on top of the window you are using (it used to be restarted by `lwrespawn`, which covered the
-DCC-EX WebThrottle). Reopen it from the menu (Accessories / Utilities: *KITT Link Monitor*), or it
+on top of the window you are using (it used to be restarted by `lwrespawn`, which covered
+other windows). Reopen it from the menu (Accessories / Utilities: *KITT Link Monitor*), or it
 opens again at the next login. Starting it while it is already open does nothing. Install it, or
 update it after a change, with:
 
@@ -1021,7 +1021,7 @@ Do not create `~/.config/labwc/autostart` for this; the XDG autostart entry is e
 
 ## RFID bridge hook (to add on PR 20)
 
-`services/pi_services/rfid_bridge.py` lives on the unmerged branch `feature/rfid-reader-jmri`.
+`services/pi_services/rfid_bridge.py` lives on the unmerged PR 20 branch.
 When it lands, add the tap to `open_serial_lines` (about 15 lines):
 
 ```python
