@@ -199,6 +199,26 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(got["PSU", "supply load"].verdict, cc.CANNOT)
         self.assertTrue(any(fact.startswith("P2 ") and "awg" in fact for fact in report.facts_to_record()))
 
+    def test_a_supply_fed_by_dc_is_never_counted_as_zero(self) -> None:
+        """A 5 V converter on the 12 V supply: its input current is unknown, so the 12 V wire and the
+        12 V supply's load cannot be checked (they must not read OK on 0 A)."""
+        data = bench()
+        data["devices"].append(device("buck", "power", 540, supply_v=5.0, supply_a=1.0))
+        data["devices"].append(device("servo", "output", 620, draw_a=0.5))
+        data["links"] += [link("psu", "buck", net="dc", awg=22, length_m=0.5),
+                          link("buck", "servo", net="dc", awg=22, length_m=0.5)]
+        got, _ = results(data)
+        feed = got["P4", "wire current"]
+        self.assertEqual(feed.verdict, cc.CANNOT)
+        self.assertTrue(any("current into BUCK, a supply" in fact for fact in feed.missing))
+        self.assertEqual(got["PSU", "supply load"].verdict, cc.CANNOT)
+        self.assertEqual(got["BUCK", "supply load"].verdict, cc.OK)         # 0.5 A of 1 A
+        self.assertEqual(got["P5", "wire current"].verdict, cc.OK)
+        data["links"][4]["current_a"] = 0.3                                  # measured: now it adds up
+        got, _ = results(data)
+        self.assertEqual(got["P4", "wire current"].verdict, cc.OK)
+        self.assertIn("2.00 A", got["PSU", "supply load"].text)             # 0.2 + 1.5 + 0.3
+
     def test_feeders_need_their_own_current(self) -> None:
         data = bench()
         data["devices"].append(device("bd20", "sensor", 540))
@@ -257,7 +277,7 @@ class RealFileTests(unittest.TestCase):
 class CirkittStaticSafetyTests(tlm.StaticSafetyTests):
     """Cirkitt's modules obey the same rules as KITT LINK's viewer: no serial, no command path,
     no device opened."""
-    MODULES = ("cirkitt_wire.py", "cirkitt_checks.py")
+    MODULES = ("cirkitt_wire.py", "cirkitt_checks.py", "cirkitt_model.py", "cirkitt_erc.py")
 
     def _trees(self):
         import ast
