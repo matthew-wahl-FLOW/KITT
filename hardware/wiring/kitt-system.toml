@@ -148,7 +148,9 @@ id = "mega"
 title = "Arduino Mega 2560"
 spec = "sensor shield, kitt_mega"
 kind = "controller"
-regulator_v = 5.0                      # LD1117S50 5 V regulator (schematic MEGA2560_Rev3e); its safe dissipation not recorded
+regulator_v = 5.0                      # LD1117S50 5 V regulator (schematic MEGA2560_Rev3e)
+regulator_w = 0.77                     # DERIVED: (125 - 40 C) / 110 C/W, ST LD1117 DocID2572 Rev 38 Tables 1-2 (SOT-223 RthJA,
+                                       # no copper condition stated; 40 C ambient assumed). A lower bound; Arduino publish none.
 status = "known"
 live = "mega"
 x = 920
