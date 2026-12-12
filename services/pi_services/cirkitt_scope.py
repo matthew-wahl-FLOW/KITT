@@ -8,8 +8,10 @@ channel it reports min, max, peak-to-peak, mean, RMS and frequency (from crossin
 picks a volts- or amps-per-division from the 1-2-5 sequence. A trigger finds the first rising crossing
 of a level, as a scope does, so a repeating wave stands still.
 
-Until the DCC packet generator exists, the DCC waveform is a run of "1" bits: 58 us per half-bit
-(NMRA S-9.1). Advice only: a simulation of the recorded wiring, not a measurement.
+The DCC signal is a run of "1" bits (58 us half-bits, NMRA S-9.1) or real packets from cirkitt_dcc
+(``signal``: one of cirkitt_dcc.SIGNALS). The first voltage channel is decoded back into packets
+(``decoded``), as a DCC sniffer would, and the error byte is checked. Advice only: a simulation of
+the recorded wiring, not a measurement.
 
 Text only: no GUI toolkit, no device. Python 3.11 compatible. Standard library only.
 """
@@ -21,11 +23,13 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from services.pi_services import cirkitt_circuit as ccir
+from services.pi_services import cirkitt_dcc as dcc
 from services.pi_services import cirkitt_mna as mna
 from services.pi_services import cirkitt_model as cm
 
 ONE_HALF_BIT_S = 58e-6                         # NMRA S-9.1 nominal "1" half-bit
-WINDOWS_S = (0.5e-3, 1e-3, 2e-3, 5e-3)         # time windows the panel offers
+WINDOWS_S = (0.5e-3, 1e-3, 2e-3, 5e-3, 10e-3, 20e-3)   # time windows the panel offers
+MAX_STEP_S = 2e-6                               # fine enough to time a 58 us half-bit for the decoder
 DIVISIONS = 10                                  # across the screen
 STEPS_PER_WINDOW = 1000
 
@@ -68,6 +72,8 @@ class ScopeResult:
     per_div: Dict[str, float] = field(default_factory=dict)
     notes: List[str] = field(default_factory=list)
     error: str = ""
+    decoded: List[dcc.Decoded] = field(default_factory=list)      # packets read back from a voltage channel
+    signal: str = ""
 
 
 def measure(values: Sequence[float], t: Sequence[float]) -> Readout:
@@ -112,9 +118,16 @@ def channels_for(wiring: cm.Wiring) -> List[Channel]:
 
 
 def run(wiring: cm.Wiring, channels: Sequence[Channel], window_s: float = 1e-3,
-        wave: Callable[[float], float] = ones_wave, steps: int = STEPS_PER_WINDOW) -> ScopeResult:
+        wave: Optional[Callable[[float], float]] = None, steps: Optional[int] = None,
+        signal: str = "1 bits only") -> ScopeResult:
+    """``signal``: a name from cirkitt_dcc.SIGNALS (ignored when ``wave`` is given)."""
+    if wave is None:
+        packets = dcc.SIGNALS.get(signal)
+        wave = ones_wave if packets is None else dcc.waveform(packets)
+    if steps is None:
+        steps = max(STEPS_PER_WINDOW, math.ceil(window_s / MAX_STEP_S))
     built = ccir.build(wiring, dcc_wave=wave)
-    result = ScopeResult([], {}, list(channels), notes=list(built.notes))
+    result = ScopeResult([], {}, list(channels), notes=list(built.notes), signal=signal)
     probes = []
     for ch in channels:
         if ch.kind == "i":
@@ -155,6 +168,8 @@ def run(wiring: cm.Wiring, channels: Sequence[Channel], window_s: float = 1e-3,
         result.readouts[label] = measure(values, trace.t)
         peak = max(abs(result.readouts[label].minimum), abs(result.readouts[label].maximum))
         result.per_div[label] = per_division(peak)
+        if ch.kind == "v" and not result.decoded and result.readouts[label].peak_to_peak > 1.0:
+            result.decoded = dcc.decode_edges(dcc.edges_of(values, trace.t))
     return result
 
 
@@ -169,6 +184,8 @@ def format_value(value: float, unit: str) -> str:
 
 def readout_text(result: ScopeResult) -> List[str]:
     lines = []
+    if result.decoded:
+        lines.append("Decoded: " + "; ".join(f"{p.start_s * 1e3:.2f} ms {p.text()}" for p in result.decoded))
     for ch in result.channels:
         label = ch.label or ch.ref
         r = result.readouts.get(label)
