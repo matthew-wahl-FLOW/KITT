@@ -109,6 +109,12 @@ class SketchTests(unittest.TestCase):
             self.assertEqual(len(jobs), 1, f"pin {pin}: {jobs}")
             self.assertNotIn(pin, RESERVED, f"pin {pin}: {jobs}")
 
+    def test_the_rfid_rx_pin_idles_high_without_a_reader(self) -> None:
+        port = re.search(r"#define RFID_SERIAL (Serial\d)", self.code).group(1)
+        self.assertEqual(self.int_const("kRfidRxPin"), SERIAL_PINS[port][1])
+        setup = self.code[self.code.index("void setup()"):]
+        self.assertLess(setup.index("RFID_SERIAL.begin"), setup.index("pinMode(kRfidRxPin, INPUT_PULLUP);"))
+
     def test_the_hello_line_states_the_pins(self) -> None:
         hello = self.hello()
         pins = self.pins()

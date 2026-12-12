@@ -16,7 +16,7 @@ shown as an RFID reader error.
 | Pin | Direction | Connected to | Notes |
 |---|---|---|---|
 | 0, 1 | USB | the Pi | USB serial, 115200 baud |
-| 17 (RX2) | in | RFID reader TX (yellow wire) | Serial2, 9600 baud |
+| 17 (RX2) | in, pull-up | RFID reader TX (yellow wire) | Serial2, 9600 baud. The pull-up keeps it quiet with no reader plugged in |
 | 16 (TX2) | (out) | not connected | claimed by Serial2; the reader is never sent anything |
 | 24 | in, pull-up | BD20 OUT, block B1 (west curve) | open collector: LOW = occupied |
 | 31 | out | 220 Ω → yellow LED → GND | track short (nothing sends it yet) |
@@ -109,7 +109,9 @@ arduino-cli upload -p /dev/ttyACM0 --fqbn arduino:avr:mega:cpu=atmega2560 firmwa
    followed by Enter. Check each LED and the reply. After `G`, wait 3 s with nothing sent:
    `WATCHDOG flash`, and the lamp flashes red.
 3. **Detector:** put a loco (or a resistor wheelset) on B1: `OCC B1 OCCUPIED`. Lift it off: `OCC B1 CLEAR`.
-4. **RFID:** hold a tag at the reader: one `TAG <10 hex digits>` line. Hold it there: no second line.
+4. **RFID** (only once the reader is connected; as of 2026-12-12 it is not): first check whether the yellow wire is
+   on pin 17 or 19 (see above). Hold a tag at the reader: one `TAG <10 hex digits>` line. Hold it there: no second
+   line. With no reader plugged in there should be no `TAG` or `ERR` lines at all.
 5. **Through the Pi:** with `mega_feed` running, run a supervised lap from KITT LINK (Test & routes). The
    lamp follows the CSB1's power reports, and the sensors keep reporting during the lap.
 

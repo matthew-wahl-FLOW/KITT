@@ -8,8 +8,9 @@
 //
 // Pin map (the only pins this sketch touches):
 //   0, 1    USB serial to the Pi (115200 baud)
-//   17      RX2 (Serial2) <- RFID reader TX (yellow wire), 9600 baud. Pin 16 (TX2) is claimed by Serial2
-//           and left unconnected: the reader is never sent anything.
+//   17      RX2 (Serial2) <- RFID reader TX (yellow wire), 9600 baud. Internal pull-up on, so the line idles
+//           high when no reader is plugged in. Pin 16 (TX2) is claimed by Serial2 and left unconnected:
+//           the reader is never sent anything.
 //   24      <- BD20 OUT for block B1 (west curve). INPUT_PULLUP; the BD20 output is open-collector,
 //           LOW = occupied, floating = clear.
 //   31      -> 220 ohm -> yellow lamp LED -> GND
@@ -70,6 +71,7 @@ unsigned long lastReportMs = 0;
 // Frame (RDM6300-style; verify on the bench): STX 0x02, 10 ASCII hex ID chars, 2 ASCII hex checksum
 // chars, ETX 0x03. Checksum = XOR of the five ID bytes.
 #define RFID_SERIAL Serial2
+const uint8_t kRfidRxPin = 17;              // RX2: must match RFID_SERIAL
 const unsigned long kReaderBaud = 9600;
 const unsigned long kRepeatHoldMs = 1500;   // the same tag within this window is one read
 const uint8_t kStx = 0x02;
@@ -275,6 +277,7 @@ void setup() {
 
   Serial.begin(kUsbBaud);
   RFID_SERIAL.begin(kReaderBaud);
+  pinMode(kRfidRxPin, INPUT_PULLUP);   // idle high with the reader unplugged, so noise is not read as frames
   Serial.println(kHello);
   for (uint8_t i = 0; i < kDetectorCount; i++) printOcc(detectors[i]);
 }
