@@ -13,5 +13,6 @@ Comment=Read-only view of the Pi's serial links to the CSB1 and the RFID Mega. N
 #   Exec=/usr/bin/lxterminal --no-remote --geometry=132x40 --title=KITT-LINK -e /home/flowtrain/KITT/deploy/link-monitor/run-link-monitor.sh
 Exec=/home/flowtrain/KITT/deploy/link-monitor/run-link-monitor.sh --gui
 Terminal=false
+Icon=kitt-link
 Categories=Utility;
 X-GNOME-Autostart-enabled=true
