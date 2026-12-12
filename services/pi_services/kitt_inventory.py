@@ -71,6 +71,7 @@ MEGA_LED = "D13"
 MEGA_USB_MA = 500        # the board's resettable polyfuse on USB power
 MAESTRO_CHANNELS = 12    # Pololu Mini Maestro 12
 PCA9685_CHANNELS = tuple(f"CH{n}" for n in range(16))   # LED0-LED15 on the NXP PCA9685
+PCA9685_ALLCALL = 0x70   # MODE1 ALLCALL is on at power-up: every PCA9685 also answers 0x70 (NXP datasheet)
 
 ERROR, CONFLICT, WARN, NOTE = "ERROR", "CONFLICT", "WARN", "NOTE"
 
@@ -422,6 +423,11 @@ def check(inv: Inventory, system: Optional[ls.System] = None, sketch_text: Optio
     for addr, ids in sorted(owners.items()):
         if len(ids) > 1:
             out.append(Finding(CONFLICT, f"I2C address 0x{addr:02X} is used twice: {', '.join(ids)}"))
+    pcas = [i.id for i in inv.items if is_pca9685(i, inv)]
+    if pcas and PCA9685_ALLCALL in owners:
+        out.append(Finding(WARN, f"0x{PCA9685_ALLCALL:02X} ({', '.join(owners[PCA9685_ALLCALL])}) is also the All Call "
+                                 f"address every PCA9685 answers at power-up ({', '.join(pcas)}): the sketch must "
+                                 "clear MODE1 ALLCALL on each PCA9685"))
 
     channels: Dict[Tuple[str, str], List[str]] = {}
     for item in inv.items:
@@ -754,6 +760,13 @@ def shopping_text(inv: Inventory) -> str:
     out += [f"  {i.id:22} {i.stage:10} {i.title}{'  (open question)' if i.questions else ''}" for i in have] \
         or ["  none"]
     return "\n".join(out)
+
+
+def is_pca9685(item: Item, inv: Inventory) -> bool:
+    """A PCA9685 board: a channel's driver, or an item with an address whose part or title says PCA9685."""
+    if any(u.board == "pca9685" and u.driver == item.id for i in inv.items for u in i.pins):
+        return True
+    return bool(item.i2c) and "PCA9685" in f"{item.part_choice} {item.title}".upper()
 
 
 def pca9685_use(inv: Inventory) -> Dict[str, List[Tuple[str, str]]]:

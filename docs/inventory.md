@@ -117,7 +117,8 @@ The checks, for the Mega 2560:
   inventory does not list;
 - more servos than the Mini Maestro 12's 12 channels;
 - the same I2C address on two items, or an item with addresses that does not claim D20/D21;
-- the same PCA9685 channel twice, or a channel on a board that is not an item or has no address.
+- the same PCA9685 channel twice, or a channel on a board that is not an item or has no address;
+- any item at 0x70 while a PCA9685 is on the bus (a warning: every PCA9685 answers All Call 0x70 until the sketch clears MODE1 ALLCALL).
 
 When the sketch is not in the checkout (`kitt_mega` is in PR 64, not yet on main), the firmware
 check is skipped with a note. Pass `--sketch <file>` to check against another copy.
