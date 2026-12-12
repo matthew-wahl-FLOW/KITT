@@ -17,7 +17,8 @@
 # it is known: the checks then say what is missing, never guess it. On devices: supply_v, supply_a
 # (a supply's output and rating), draw_a (worst-case draw). On links: net (dc, ac, dcc, logic),
 # volts, awg, colour, length_m (one way), bundle, current_a, fuse_a, trip_a, resistor_ohm,
-# resistor_w, led_vf, led_if_a, pin_limit_a. See hardware/wiring/README.md.
+# resistor_w, led_vf, led_if_a, pin_limit_a, into. On a board with its own linear regulator:
+# regulator_v, regulator_w. See hardware/wiring/README.md.
 
 schema_version = 1
 title = "KITT system (draft)"
@@ -147,6 +148,9 @@ id = "mega"
 title = "Arduino Mega 2560"
 spec = "sensor shield, kitt_mega"
 kind = "controller"
+regulator_v = 5.0                      # LD1117S50 5 V regulator (schematic MEGA2560_Rev3e)
+regulator_w = 0.77                     # DERIVED: (125 - 40 C) / 110 C/W, ST LD1117 DocID2572 Rev 38 Tables 1-2 (SOT-223 RthJA,
+                                       # no copper condition stated; 40 C ambient assumed). A lower bound; Arduino publish none.
 status = "known"
 live = "mega"
 x = 920
@@ -452,6 +456,7 @@ label = "5 V over the USB cable"
 status = "known"
 net = "dc"
 volts = 5.0
+into = "rail"                          # USB 5 V reaches +5V through fuse F1, not the regulator (schematic Rev3e)
 via = [[895, 135]]
 
 [[links]]

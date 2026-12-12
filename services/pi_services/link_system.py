@@ -80,6 +80,8 @@ class DeviceElec:
     supply_v: Optional[float] = None     # a supply's output voltage
     supply_a: Optional[float] = None     # a supply's current rating
     draw_a: Optional[float] = None       # what the device itself draws, worst case
+    regulator_v: Optional[float] = None  # output of its own linear regulator (an Arduino's 5 V)
+    regulator_w: Optional[float] = None  # that regulator's safe dissipation, as cited
 
 
 @dataclass(frozen=True)
@@ -100,9 +102,12 @@ class LinkElec:
     led_vf: Optional[float] = None
     led_if_a: Optional[float] = None
     pin_limit_a: Optional[float] = None  # the driving pin's recommended limit
+    into: str = ""                       # on a power link into a device with a regulator: which
+                                         # input it feeds, "regulator" (VIN/barrel) or "rail" (5V pin, USB)
 
 
 NETS = ("dc", "ac", "dcc", "logic")
+INPUTS = ("regulator", "rail")
 NO_DEVICE_ELEC, NO_LINK_ELEC = DeviceElec(), LinkElec()
 
 
@@ -190,7 +195,8 @@ def _amount(raw: dict, key: str, where: str) -> Optional[float]:
 
 def _device_elec(raw: dict, where: str) -> DeviceElec:
     return DeviceElec(_amount(raw, "supply_v", where), _amount(raw, "supply_a", where),
-                      _amount(raw, "draw_a", where))
+                      _amount(raw, "draw_a", where), _amount(raw, "regulator_v", where),
+                      _amount(raw, "regulator_w", where))
 
 
 def _link_elec(raw: dict, where: str) -> LinkElec:
@@ -203,12 +209,15 @@ def _link_elec(raw: dict, where: str) -> LinkElec:
     bundle = raw.get("bundle")
     if bundle is not None and (isinstance(bundle, bool) or not isinstance(bundle, int) or bundle < 1):
         raise SystemError_(f"{where}: bundle must be a whole number of wires, 1 or more")
+    into = _str(raw, "into", where, "")
+    if into and into not in INPUTS:
+        raise SystemError_(f"{where}: into must be one of {', '.join(INPUTS)}")
     return LinkElec(net, _amount(raw, "volts", where), awg, _str(raw, "colour", where, ""),
                     _amount(raw, "length_m", where), bundle, _amount(raw, "current_a", where),
                     _amount(raw, "fuse_a", where), _amount(raw, "trip_a", where),
                     _amount(raw, "resistor_ohm", where), _amount(raw, "resistor_w", where),
                     _amount(raw, "led_vf", where), _amount(raw, "led_if_a", where),
-                    _amount(raw, "pin_limit_a", where))
+                    _amount(raw, "pin_limit_a", where), into)
 
 
 def parse_system(data: dict) -> System:
