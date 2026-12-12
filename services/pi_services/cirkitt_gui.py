@@ -24,6 +24,8 @@ from typing import Callable, List, Optional, Tuple
 from services.pi_services import cirkitt_build as cb
 from services.pi_services import cirkitt_checks as cc
 from services.pi_services import cirkitt_erc as ce
+from services.pi_services import cirkitt_inventory as cinv
+from services.pi_services import kitt_inventory as ki
 from services.pi_services import cirkitt_model as cm
 from services.pi_services import cirkitt_scene as cs
 from services.pi_services import link_admin as lad
@@ -40,8 +42,10 @@ HEADER = ("CIRKITT DESIGNER · READ ONLY · DEVELOPER PREVIEW",
           "exists). Draft wiring with placeholders: do not wire from this.")
 
 
-def simulate_rows(system: Optional[ls.System], wiring: Optional[cm.Wiring]) -> List[Tuple[str, str, str, str]]:
-    """(verdict, item, check, detail) from the load checks and the ERC, worst first."""
+def simulate_rows(system: Optional[ls.System], wiring: Optional[cm.Wiring], inventory=None
+                  ) -> List[Tuple[str, str, str, str]]:
+    """(verdict, item, check, detail) from the load checks, the ERC and the inventory cross-checks,
+    worst first."""
     rows: List[Tuple[str, str, str, str]] = []
     if system is not None:
         for r in cc.run_checks(system).results:
@@ -50,6 +54,8 @@ def simulate_rows(system: Optional[ls.System], wiring: Optional[cm.Wiring]) -> L
     if wiring is not None:
         for f in ce.run_erc(wiring):
             rows.append((f.level, f.subject, f.rule, f.text))
+    for f in cinv.run(wiring, inventory):
+        rows.append((f.level, f.subject, f.rule, f.text))
     return sorted(rows, key=lambda row: VERDICT_ORDER.get(row[0], 99))
 
 
@@ -61,6 +67,8 @@ class Model:
         self.system: Optional[ls.System] = None
         self.wiring: Optional[cm.Wiring] = None
         self.scene: Optional[cs.Scene] = None
+        self.inventory: Optional[ki.Inventory] = None
+        self.inventory_error = ""
         self.error = ""
         self.reload()
 
@@ -74,8 +82,13 @@ class Model:
         except Exception as exc:      # a malformed file must not take KITT LINK down
             self.system, self.error = None, f"{type(exc).__name__}: {exc}"
         try:
+            self.inventory, self.inventory_error = cinv.load()
+        except Exception as exc:      # as above
+            self.inventory, self.inventory_error = None, f"{type(exc).__name__}: {exc}"
+        stages = {place: item.stage for place, item in cinv.stage_by_place(self.inventory).items()}
+        try:
             self.wiring = cm.load_wiring(self.system_path)
-            self.scene = cs.build_scene(self.wiring)
+            self.scene = cs.build_scene(self.wiring, stages)
         except cm.ModelError as exc:
             self.wiring, self.scene = None, None
             self.error = self.error or str(exc)
@@ -147,6 +160,16 @@ def render_png(scene: Optional[cs.Scene], width: int, height: int, scale: float,
             cr.stroke()
             cr.set_dash([])
             text(box.x + 6, box.y + 4, f"{box.ref}  {box.title}", 11, edge, bold=True)
+            if box.stage:
+                fill, ink = cinv.STAGE_RGB.get(box.stage, ((0.9, 0.9, 0.9), (0.3, 0.3, 0.3)))
+                word = box.stage.upper()
+                cr.select_font_face(family, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+                cr.set_font_size(9)
+                width = cr.text_extents(word).x_advance + 8
+                cr.rectangle(box.x + box.w - width - 4, box.y + 18, width, 13)
+                cr.set_source_rgb(*fill)
+                cr.fill()
+                text(box.x + box.w - width, box.y + 19, word, 9, ink, bold=True)
             text(box.x + 6, box.y + 19, box.part + ("  PLACEHOLDER" if box.placeholder else ""), 9, (0.45, 0.45, 0.45))
             for mark in box.pins.values():
                 cr.set_source_rgb(*edge)
@@ -371,7 +394,9 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
             details.set_text("Click a part or a wire for its details.\n\nMouse wheel zooms, drag pans.")
             return
         kind, ident = picked
-        lines = cs.place_details(model.wiring, ident) if kind == "place" else cs.wire_details(model.wiring, ident)
+        item = cinv.stage_by_place(model.inventory).get(ident) if kind == "place" else None
+        lines = (cs.place_details(model.wiring, ident, item) if kind == "place"
+                 else cs.wire_details(model.wiring, ident))
         details.set_text("\n".join(lines))
         if kind == "wire":
             for row in schedule:
@@ -408,10 +433,62 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
     schedule_scroll = Gtk.ScrolledWindow()
     schedule_scroll.set_size_request(-1, 150)
     schedule_scroll.add(schedule_view)
-    design = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
-    design.pack1(design_top, True, False)
-    design.pack2(schedule_scroll, False, False)
+    wiring_view = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
+    wiring_view.pack1(design_top, True, False)
+    wiring_view.pack2(schedule_scroll, False, False)
+    # Design holds two views: the wiring drawing, and the device inventory with the Mega pin map.
+    design = Gtk.Notebook()
+    design.append_page(wiring_view, Gtk.Label(label="Wiring"))
+    devices = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    devices_note = Gtk.Label(xalign=0)
+    devices_note.set_line_wrap(True)
+    devices_note.set_selectable(True)
+    devices.pack_start(devices_note, False, False, 0)
+    devices_split = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+    device_store = Gtk.ListStore(str, str, str, str, str, str, str, str)
+    device_view = Gtk.TreeView(model=device_store)
+    for i, heading in enumerate(("Device", "Stage", "Since", "Board", "Pins", "Title", "Evidence")):
+        renderer = Gtk.CellRendererText()
+        column = Gtk.TreeViewColumn(heading, renderer, text=i, foreground=7)
+        column.set_resizable(True)
+        device_view.append_column(column)
+    device_scroll = Gtk.ScrolledWindow()
+    device_scroll.add(device_view)
+    devices_split.pack1(device_scroll, True, False)
+    pin_store = Gtk.ListStore(str, str, str)
+    pin_view = Gtk.TreeView(model=pin_store)
+    for i, heading in enumerate(("Mega pin", "Can do", "Used by")):
+        column = Gtk.TreeViewColumn(heading, Gtk.CellRendererText(), text=i)
+        column.set_resizable(True)
+        pin_view.append_column(column)
+    pin_scroll = Gtk.ScrolledWindow()
+    pin_scroll.set_size_request(360, -1)
+    pin_scroll.add(pin_view)
+    devices_split.pack2(pin_scroll, False, False)
+    devices.pack_start(devices_split, True, True, 0)
+    design.append_page(devices, Gtk.Label(label="Devices & pins"))
     panels.append_page(design, Gtk.Label(label="Design"))
+
+    def fill_devices() -> None:
+        device_store.clear()
+        pin_store.clear()
+        inv = model.inventory
+        if inv is None:
+            devices_note.set_text(f"Device inventory not read: {model.inventory_error}")
+            return
+        for row in ki.device_rows(inv):
+            device_store.append([str(row["id"]), str(row["stage_label"]), str(row["stage_date"] or "-"),
+                                 str(row["board"]), str(row["pins"]), str(row["title"]) + (" ?" if row["unsure"] else ""),
+                                 str(row["evidence"]), cinv.STAGE_HEX.get(str(row["stage"]), "#202020")])
+        for pin, can, used in ki.pin_map_rows(inv):
+            pin_store.append([pin, can, used])
+        counts = ", ".join(f"{n} {ki.STAGE_LABELS[stage]}" for stage, n, _units in ki.stage_counts(inv) if n)
+        lines = [f"{len(inv.items)} devices in hardware/wiring/inventory.toml: {counts}.",
+                 *ki.verdict(ki.capacity(inv)),
+                 "Pins marked * are proposed, not in the firmware. The inventory owns stages and pin assignments; "
+                 "Cirkitt checks the wiring against them (Simulate)."]
+        devices_note.set_text("\n".join(lines))
+
 
     # -- Simulate --
     results = Gtk.ListStore(str, str, str, str, str)
@@ -529,7 +606,7 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
         if model.wiring is not None:
             for row in cs.schedule_rows(model.wiring):
                 schedule.append(list(row))
-        for verdict, item, check, detail in simulate_rows(model.system, model.wiring):
+        for verdict, item, check, detail in simulate_rows(model.system, model.wiring, model.inventory):
             results.append([verdict, item, check, detail, VERDICT_COLOURS.get(verdict, "#202020")])
         if model.error:
             status.set_markup(f'<span foreground="#C62828" weight="bold">Cannot read the wiring: </span>'
@@ -539,6 +616,7 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
             status.set_text(f"{len(model.wiring.places)} parts, {len(model.wiring.wires)} wires from {files} "
                             f"and {model.system_path.name}.")
         fill_build()
+        fill_devices()
         show_details(None)
         canvas.picked = None
         canvas.fit()
@@ -550,7 +628,18 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
     reload_button.connect("clicked", reload)
     fit_button.connect("clicked", lambda *_a: canvas.fit())
     refill()
-    return page, {"reload": reload, "pick": canvas.pick, "panels": panels, "model": model}
+    def open_view(name: str) -> bool:
+        """Open a panel by name, or "Devices" for Design's Devices & pins view. False if unknown."""
+        if name == "Devices":
+            panels.set_current_page(PANELS.index("Design"))
+            design.set_current_page(1)
+            return True
+        if name in PANELS:
+            panels.set_current_page(PANELS.index(name))
+            return True
+        return False
+
+    return page, {"reload": reload, "pick": canvas.pick, "panels": panels, "model": model, "open": open_view}
 
 
 def _escape(text: str) -> str:
