@@ -5,9 +5,12 @@ The CSB1 reports main-track power as ``<p1 MAIN>`` (on) and ``<p0 MAIN>`` (off).
 Any other power line, such as an overload ``<p2 MAIN>``, is unknown. Unknown is never shown as on.
 
 The letters are the ones firmware/arduino/mega_io/mega_io.ino understands:
-  G  track power on          (the CSB1 said on)
-  R  track power off         (the CSB1 said off)
-  F  unknown, red flashing   (nothing heard yet, or the feed has stopped)
+  G  track power on, no train known running    (solid green)
+  B  track power on, a train known running     (green blinking, 0.5 s on and off)
+  R  track power off                           (solid red)
+  F  unknown, red flashing                     (the default; nothing heard yet, or the feed has stopped)
+
+A train is known to be running from the moment the lap sees it start until its stop sequence begins.
 
 Yellow (short) is not produced: no short source is wired, and the CSB1's overload line is unverified.
 
@@ -40,6 +43,7 @@ class Belief(enum.Enum):
 
 
 LETTER = {Belief.ON: "G", Belief.OFF: "R", Belief.UNKNOWN: "F"}
+BLINK_GREEN = "B"   # track on and a train known to be running
 
 
 def main_track_power(line: str) -> Optional[Belief]:
@@ -66,6 +70,7 @@ class PowerBelief:
 
     def __init__(self) -> None:
         self.belief = Belief.UNKNOWN
+        self.running = False   # a train of this lap is known to be running
 
     def feed(self, line: str) -> bool:
         """Takes one CSB1 line. Returns True if the belief changed."""
@@ -77,8 +82,15 @@ class PowerBelief:
 
     def reset(self) -> None:
         self.belief = Belief.UNKNOWN
+        self.running = False
+
+    def set_running(self, running: bool) -> None:
+        """True while the lap's train is known to be running. It only changes the letter while track power is on."""
+        self.running = running
 
     def letter(self) -> str:
+        if self.belief is Belief.ON and self.running:
+            return BLINK_GREEN
         return LETTER[self.belief]
 
 
@@ -229,3 +241,17 @@ class LampTap:
                 self._lamp.show(self.belief.letter())
         except Exception:
             pass
+
+
+def running_reporter(belief: PowerBelief, lamp) -> Callable[[bool], None]:
+    """The lap's callback: True when its train starts, False when its stop sequence begins. It shows the
+    belief's letter on the lamp. Never raises, so a lamp fault cannot change the lap."""
+
+    def report(running: bool) -> None:
+        try:
+            belief.set_running(running)
+            lamp.show(belief.letter())
+        except Exception:
+            pass
+
+    return report

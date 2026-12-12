@@ -20,13 +20,15 @@
 //   OCC B1 CLEAR
 // Track-power lights, one command letter per line, each answered with one line:
 //   G  green steady      (track power on)       -> "OK green"
+//   B  green blinking    (track on, train known running) -> "OK blink"  (0.5 s on, 0.5 s off)
 //   R  red steady        (track power off)      -> "OK red"
 //   F  red flashing      (track power unknown)  -> "OK flash"  (0.5 s on, 0.5 s off)
 //   Y  yellow steady     (track short)          -> "OK yellow"
 //   O  all dark                                 -> "OK dark"
 //   anything else                               -> "ERR"
+// At power-up the lamps show red flashing (unknown) until a command arrives.
 //
-// Watchdog: while green, red or yellow is lit and no command has arrived for 3 s, the lamps go to red
+// Watchdog: while green (solid or blinking), red or yellow is lit and no command has arrived for 3 s, the lamps go to red
 //   flashing (unknown) and the Mega prints "WATCHDOG flash". The Pi repeats its letter every second.
 
 const uint8_t kBd20Pin = 24;
@@ -40,7 +42,7 @@ const unsigned long kReportMs = 1000;   // occupancy line this often, changed or
 const unsigned long kFlashMs = 500;
 const unsigned long kWatchdogMs = 3000;   // lit lamps go to red flashing after this long with no command
 
-enum Mode { DARK, GREEN_ON, RED_ON, RED_FLASH, YELLOW_ON };
+enum Mode { DARK, GREEN_ON, RED_ON, RED_FLASH, YELLOW_ON, GREEN_FLASH };
 
 Mode mode = DARK;
 bool flashLit = false;
@@ -63,7 +65,8 @@ void printOcc(bool occ) {
 }
 
 void applyLeds() {
-  digitalWrite(kGreenPin, mode == GREEN_ON ? HIGH : LOW);
+  bool green = (mode == GREEN_ON) || (mode == GREEN_FLASH && flashLit);
+  digitalWrite(kGreenPin, green ? HIGH : LOW);
   bool red = (mode == RED_ON) || (mode == RED_FLASH && flashLit);
   digitalWrite(kRedPin, red ? HIGH : LOW);
   digitalWrite(kYellowPin, mode == YELLOW_ON ? HIGH : LOW);
@@ -83,7 +86,7 @@ void setup() {
   pinMode(kYellowPin, OUTPUT);
   Serial.begin(kUsbBaud);
 
-  setMode(DARK);
+  setMode(RED_FLASH);   // at power-up the state is unknown: red flashing until the Pi says otherwise
   occupied = readOccupied();
   rawLast = occupied;
   rawSinceMs = millis();
@@ -97,7 +100,7 @@ void setup() {
 void loop() {
   unsigned long now = millis();
 
-  if (mode == RED_FLASH && now - lastToggleMs >= kFlashMs) {
+  if ((mode == RED_FLASH || mode == GREEN_FLASH) && now - lastToggleMs >= kFlashMs) {
     lastToggleMs = now;
     flashLit = !flashLit;
     applyLeds();
@@ -117,7 +120,8 @@ void loop() {
     printOcc(occupied);
   }
 
-  if ((mode == GREEN_ON || mode == RED_ON || mode == YELLOW_ON) && now - lastCommandMs >= kWatchdogMs) {
+  if ((mode == GREEN_ON || mode == GREEN_FLASH || mode == RED_ON || mode == YELLOW_ON) &&
+      now - lastCommandMs >= kWatchdogMs) {
     setMode(RED_FLASH);   // no command for a while: the Pi may be gone, so show unknown
     Serial.println(F("WATCHDOG flash"));
   }
@@ -128,6 +132,7 @@ void loop() {
       case 'G': lastCommandMs = millis(); setMode(GREEN_ON); Serial.println(F("OK green")); break;
       case 'R': lastCommandMs = millis(); setMode(RED_ON); Serial.println(F("OK red")); break;
       case 'F': lastCommandMs = millis(); if (mode != RED_FLASH) setMode(RED_FLASH); Serial.println(F("OK flash")); break;
+      case 'B': lastCommandMs = millis(); if (mode != GREEN_FLASH) setMode(GREEN_FLASH); Serial.println(F("OK blink")); break;
       case 'Y': lastCommandMs = millis(); setMode(YELLOW_ON); Serial.println(F("OK yellow")); break;
       case 'O': lastCommandMs = millis(); setMode(DARK); Serial.println(F("OK dark")); break;
       case '\n':

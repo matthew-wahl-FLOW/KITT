@@ -345,7 +345,7 @@ class SupervisedLap:
     def __init__(self, transport, lap_ms: int, *, ask: Ask, say: Callable[[str], None],
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                  logger: Optional[logging.Logger] = None, mute: Optional[bool] = None,
-                 control=None) -> None:
+                 control=None, on_running=None) -> None:
         """mute: True sends MUTE_ON and False MUTE_OFF once track power is on, before GO; None sends neither.
         Muting touches only F8: the lap's speed, route and other functions are unchanged.
 
@@ -358,6 +358,7 @@ class SupervisedLap:
         self._t = transport
         self._mute = mute
         self._control = control
+        self._on_running = on_running   # told when this lap's train starts and stops (the track-power lamp)
         self._requested: Optional[bool] = None   # newest MUTE button request not yet applied
         self._live = False          # the lap has started and is being watched: requests are sent
         self._stopping = False
@@ -373,6 +374,15 @@ class SupervisedLap:
         self.stop_ok: Optional[bool] = None
         self.power_off_confirmed = False
         self.sent: List[str] = []
+
+    def _report_running(self, running: bool) -> None:
+        """Tell the track-power lamp whether this lap's train is known to be running. Never raises."""
+        if self._on_running is None:
+            return
+        try:
+            self._on_running(running)
+        except Exception:
+            pass
 
     def _say(self, msg: str) -> None:
         try:  # output must never stop the run or the stop sequence (closed terminal, broken pipe)
@@ -440,6 +450,7 @@ class SupervisedLap:
         Sets stop_ok and power_off_confirmed. Never raises."""
         self._stopping = True
         self._live = False
+        self._report_running(False)
         ok = True
         power_off_sent = False
         saved = {}
@@ -558,6 +569,7 @@ class SupervisedLap:
         if not any(line.startswith(f"<l {LAP_LOCO} ") for line in started):
             raise Aborted("no sign the lap started (block 1 may be held, or the sketch is not flashed)")
         self._live = True     # the lap has started: from here a MUTE button request is sent while it is watched
+        self._report_running(True)
         self._apply_mute()
         total = expected_run_s(self._lap_ms) + MARGIN_S
         self._say(f"Lap started. Watching for {total:.0f} s. Press Ctrl-C to stop the train at any time.")

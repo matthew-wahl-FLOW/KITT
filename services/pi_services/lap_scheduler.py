@@ -676,10 +676,12 @@ def cmd_supervised(args) -> int:
                 print(f"Track-power lamp on {args.lamp_port}: it shows the CSB1's main-track report during this lap.")
             except OSError as exc:
                 print(f"Track-power lamp not running ({exc}). The lap runs without it.")
+        belief = pl.PowerBelief()   # what the CSB1 last said about main-track power, and whether a train runs
         transport = dcc.SupervisedSerialTransport(
             port, baud, dmap.site.command_timeout_s, allowed_commands=sl.SUPERVISED_COMMANDS, arm_live=True,
-            tap=pl.LampTap(lt.LinkTap("csb1", program="lap_scheduler supervised"), lamp))
-        runner = sl.SupervisedLap(transport, lap_ms, ask=ask_with_default, say=print, mute=mute, control=control)
+            tap=pl.LampTap(lt.LinkTap("csb1", program="lap_scheduler supervised"), lamp, belief))
+        runner = sl.SupervisedLap(transport, lap_ms, ask=ask_with_default, say=print, mute=mute, control=control,
+                                  on_running=pl.running_reporter(belief, lamp))
         result, code = "error", 2
         try:
             result = runner.run()

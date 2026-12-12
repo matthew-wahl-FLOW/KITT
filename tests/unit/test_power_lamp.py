@@ -200,5 +200,50 @@ class MegaLampTests(unittest.TestCase):
         lamp.close()
 
 
+class RunningTests(unittest.TestCase):
+    def test_green_blinks_only_while_a_train_is_known_running(self):
+        belief = pl.PowerBelief()
+        belief.feed("<p1 MAIN>")
+        self.assertEqual(belief.letter(), "G")
+        belief.set_running(True)
+        self.assertEqual(belief.letter(), "B")
+        belief.set_running(False)
+        self.assertEqual(belief.letter(), "G")
+
+    def test_running_does_not_show_while_unknown_or_off(self):
+        belief = pl.PowerBelief()
+        belief.set_running(True)
+        self.assertEqual(belief.letter(), "F")
+        belief.feed("<p0 MAIN>")
+        self.assertEqual(belief.letter(), "R")
+
+    def test_reset_clears_running(self):
+        belief = pl.PowerBelief()
+        belief.feed("<p1 MAIN>")
+        belief.set_running(True)
+        belief.reset()
+        self.assertEqual(belief.letter(), "F")
+        belief.feed("<p1 MAIN>")
+        self.assertEqual(belief.letter(), "G")
+
+    def test_running_reporter_blinks_green_then_back_to_solid(self):
+        lamp = FakeLamp()
+        belief = pl.PowerBelief()
+        tap = pl.LampTap(FakeInner(), lamp, belief)
+        report = pl.running_reporter(belief, lamp)
+        tap.emit("rx", "<p1 MAIN>")
+        report(True)
+        report(False)
+        self.assertEqual(lamp.shown, ["G", "B", "G"])
+
+    def test_a_failing_lamp_does_not_stop_the_running_report(self):
+        class BrokenLamp:
+            def show(self, letter):
+                raise RuntimeError("lamp broke")
+
+        report = pl.running_reporter(pl.PowerBelief(), BrokenLamp())
+        report(True)   # must not raise
+
+
 if __name__ == "__main__":
     unittest.main()

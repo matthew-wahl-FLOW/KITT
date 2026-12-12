@@ -108,9 +108,29 @@ def answers(*items):
     return lambda prompt, default="": next(it)
 
 
-def runner(transport, clock, *replies, say=lambda msg: None):
+def runner(transport, clock, *replies, say=lambda msg: None, on_running=None):
     return sl.SupervisedLap(transport, LAP_MS, ask=answers(*replies), say=say, clock=clock,
-                            sleep=lambda s: None, logger=QUIET)
+                            sleep=lambda s: None, logger=QUIET, on_running=on_running)
+
+
+class RunningReportTests(unittest.TestCase):
+    """The lamp is told when the lap's train is known to be running: from the start evidence until the stop."""
+
+    def test_running_is_reported_from_start_until_stop(self) -> None:
+        clock = FakeClock(100.0)
+        reports = []
+        r = runner(FakeTransport(clock), clock, "ON", "GO", on_running=reports.append)
+        self.assertEqual(r.run(), "completed")
+        self.assertEqual(reports, [True, False])
+
+    def test_a_failing_report_does_not_stop_the_lap(self) -> None:
+        clock = FakeClock(100.0)
+
+        def broken(running):
+            raise RuntimeError("lamp broke")
+
+        r = runner(FakeTransport(clock), clock, "ON", "GO", on_running=broken)
+        self.assertEqual(r.run(), "completed")
 
 
 class PreflightTests(unittest.TestCase):
