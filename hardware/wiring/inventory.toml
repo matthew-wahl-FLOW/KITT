@@ -233,7 +233,7 @@ confirm = [
 
 [[items]]
 id = "psu_acc"
-title = "5 V supply for the LED driver boards and servos"
+title = "5 V driver and servo supply (LED driver boards, servos)"
 kind = "power"
 board = "none"
 device = "psu_acc"
