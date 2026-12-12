@@ -7,8 +7,9 @@
 #
 # The Mega (kitt_mega, PR 64) is placed with the BD20's wires and the Pi temperature bar's (planned:
 # 10 LEDs on D2-D11, kit resistors of a value still to be confirmed). Its pin ASSIGNMENTS live in the
-# device inventory (inventory.toml); these are the wires. NOT HERE YET: the RFID reader's and the
-# track-power lamp's wires (to add from kitt_mega's pins: RFID TX to D17, lamp on D31-D33).
+# device inventory (inventory.toml); these are the wires. The track-power lamp (D33 green, D32 red,
+# D31 yellow through 220 ohm, confirmed working) is known; the RFID reader (TX to D17, Serial2) is a
+# placeholder: not connected yet, and pin 17 vs 19 is still open.
 #
 #   python3 -m services.pi_services.cirkitt_erc --nets
 
@@ -50,7 +51,7 @@ id = "mega"
 part = "arduino-mega-2560"
 ref = "U1"
 status = "known"
-pullups = ["D24"]
+pullups = ["D24", "D17"]
 notes = ["kitt_mega sets INPUT_PULLUP on D24 (the BD20 output) and on D17 (RFID RX2)."]
 
 [[place]]
@@ -212,6 +213,61 @@ ref = "D10"
 title = "Temp bar LED 10 (red, blinks when very hot)"
 status = "placeholder"
 of = "temp_bar"
+
+[[place]]
+id = "lamp_r_green"
+part = "resistor"
+ref = "R11"
+title = "Track-power lamp green resistor, 220 ohm"
+status = "known"
+of = "power_leds"
+
+[[place]]
+id = "lamp_led_green"
+part = "led"
+ref = "D11"
+title = "Track-power lamp green LED"
+status = "known"
+of = "power_leds"
+
+[[place]]
+id = "lamp_r_red"
+part = "resistor"
+ref = "R12"
+title = "Track-power lamp red resistor, 220 ohm"
+status = "known"
+of = "power_leds"
+
+[[place]]
+id = "lamp_led_red"
+part = "led"
+ref = "D12"
+title = "Track-power lamp red LED"
+status = "known"
+of = "power_leds"
+
+[[place]]
+id = "lamp_r_yellow"
+part = "resistor"
+ref = "R13"
+title = "Track-power lamp yellow resistor, 220 ohm"
+status = "known"
+of = "power_leds"
+
+[[place]]
+id = "lamp_led_yellow"
+part = "led"
+ref = "D13"
+title = "Track-power lamp yellow LED"
+status = "known"
+of = "power_leds"
+
+[[place]]
+id = "rfid"
+part = "grove-rfid-125khz"
+ref = "U6"
+status = "placeholder"
+notes = ["Not connected yet (owner, 2026-12-12). Lead colours from kitt-system.toml (Grove: TX yellow, VCC red, GND black)."]
 
 # -- wires ----------------------------------------------------------------------------------------
 
@@ -501,4 +557,101 @@ id = "W038"
 from = "bar_led10:K"
 to = "mega:GND2"
 net = "GND"
+status = "placeholder"
+
+[[wires]]
+id = "W039"
+from = "mega:D33"
+to = "lamp_r_green:1"
+net = "LAMP_GREEN"
+link = "mega -> power_leds"
+status = "known"
+notes = ["kitt_mega kGreenPin = 33. Colour and length not recorded."]
+
+[[wires]]
+id = "W040"
+from = "lamp_r_green:2"
+to = "lamp_led_green:A"
+net = "LAMP_GREEN_A"
+status = "known"
+
+[[wires]]
+id = "W041"
+from = "lamp_led_green:K"
+to = "mega:GND3"
+net = "GND"
+status = "known"
+
+[[wires]]
+id = "W042"
+from = "mega:D32"
+to = "lamp_r_red:1"
+net = "LAMP_RED"
+link = "mega -> power_leds"
+status = "known"
+notes = ["kitt_mega kRedPin = 32. Colour and length not recorded."]
+
+[[wires]]
+id = "W043"
+from = "lamp_r_red:2"
+to = "lamp_led_red:A"
+net = "LAMP_RED_A"
+status = "known"
+
+[[wires]]
+id = "W044"
+from = "lamp_led_red:K"
+to = "mega:GND3"
+net = "GND"
+status = "known"
+
+[[wires]]
+id = "W045"
+from = "mega:D31"
+to = "lamp_r_yellow:1"
+net = "LAMP_YELLOW"
+link = "mega -> power_leds"
+status = "known"
+notes = ["kitt_mega kYellowPin = 31. Colour and length not recorded."]
+
+[[wires]]
+id = "W046"
+from = "lamp_r_yellow:2"
+to = "lamp_led_yellow:A"
+net = "LAMP_YELLOW_A"
+status = "known"
+
+[[wires]]
+id = "W047"
+from = "lamp_led_yellow:K"
+to = "mega:GND3"
+net = "GND"
+status = "known"
+
+[[wires]]
+id = "W048"
+from = "rfid:TX"
+to = "mega:D17"
+net = "RFID_TX"
+colour = "yellow"
+link = "mega -> rfid"
+status = "placeholder"
+notes = ["kitt_mega kRfidRxPin = 17 (Serial2 RX, 9600 baud). Open question: pin 17 or 19 (rfid_line_probe settles it)."]
+
+[[wires]]
+id = "W049"
+from = "rfid:VCC"
+to = "mega:5V"
+net = "5V"
+colour = "red"
+link = "mega -> rfid"
+status = "placeholder"
+
+[[wires]]
+id = "W050"
+from = "rfid:GND"
+to = "mega:GND4"
+net = "GND"
+colour = "black"
+link = "mega -> rfid"
 status = "placeholder"
