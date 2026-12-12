@@ -313,11 +313,15 @@ class Tracker:
 
     def _apply(self, detectors, reads, resets, turnouts, trains, now: float) -> None:
         inputs = oc.Inputs(tuple(detectors), tuple(reads), turnouts, trains, tuple(resets))
-        self.state, self.report = oc.update(self.topo, self.state, inputs, now)
-        if self.csb1_blind and self.report is not None:
-            why = f"CSB1 link not visible ({self.csb1_blind}): its detectors count as UNKNOWN"
-            self.report = oc.Report(self.report.blocks, self.report.trains, (why,) + tuple(self.report.warnings),
-                                    self.report.halt, self.report.ts)
+        self.state, report = oc.update(self.topo, self.state, inputs, now)
+        self.report = self._with_blind(report)
+
+    def _with_blind(self, report: Optional[oc.Report]) -> Optional[oc.Report]:
+        """The report with the "CSB1 link not visible" warning first, while it cannot be seen."""
+        if not self.csb1_blind or report is None:
+            return report
+        why = f"CSB1 link not visible ({self.csb1_blind}): its detectors count as UNKNOWN"
+        return oc.Report(report.blocks, report.trains, (why,) + tuple(report.warnings), report.halt, report.ts)
 
     # the latch and the shared report
     def _save(self, now: float) -> None:
@@ -387,7 +391,7 @@ class Tracker:
             except OSError as exc:
                 return False, f"Cannot write the admin audit log ({exc}), so nothing was changed: {unchanged}", None
         self.state = new
-        self.report = oc.report(self.topo, self.state, now, self._turnouts_now)
+        self.report = self._with_blind(oc.report(self.topo, self.state, now, self._turnouts_now))
         try:
             self._save(now)
         except OSError as exc:

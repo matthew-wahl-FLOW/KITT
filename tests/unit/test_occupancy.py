@@ -920,6 +920,39 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(written, [])
         self.assertFalse(track.drop_train("?99", True, "Pat Example", 103.0)[0])
 
+    def test_an_unidentified_train_is_removed_once_its_detector_reads_clear(self) -> None:
+        # B1 commissioned here, whatever the oval's occupancy.toml says today: only a commissioned
+        # detector's CLEAR proves the train left the block.
+        state, track = tracker(self.dir)
+        cfg = track.config
+        cfg = replace(cfg, detectors={**cfg.detectors,
+                                      "west_curve": replace(cfg.detectors["west_curve"], commissioned=True)})
+        track = lo.Tracker(state.layout.diagram, cfg, self.dir, {}, True, False)
+        line(state, "rfid", "OCC B1 CLEAR", 100.0)
+        track.feed(state, 100.2)
+        line(state, "rfid", "OCC B1 OCCUPIED", 101.0)
+        track.feed(state, 101.2)
+        self.assertTrue(track.acknowledge(True, "Pat Example", 102.0)[0])
+        key, _ = track.unidentified()[0]
+        line(state, "rfid", "OCC B1 CLEAR", 103.0)             # it left B1: KITT now has it in the blocks beyond
+        track.feed(state, 106.0)                               # after the 1 s clear hold-off
+        self.assertNotIn("west_curve", dict(track.unidentified())[key])
+        written = []
+        ok, message, record = track.drop_train(key, True, "Pat Example", 107.0, log=written.append)
+        self.assertTrue(ok, message)
+        self.assertEqual(written, [record])
+        self.assertEqual(record["train"], key)
+        self.assertEqual(track.unidentified(), [])
+        self.assertNotIn(key, track.report.trains)
+
+    def test_an_admin_change_keeps_the_csb1_not_visible_warning(self) -> None:
+        state, track = tracker(self.dir)
+        track.feed(state, 100.0)
+        track.csb1_blind = "no usbmon"
+        ok, message, _ = track.confirm_clear("north_main", True, "Pat Example", 101.0)
+        self.assertTrue(ok, message)
+        self.assertTrue(track.report.warnings[0].startswith("CSB1 link not visible"))
+
     def test_an_old_report_counts_every_block_unknown_but_keeps_the_halt(self) -> None:
         state, track = tracker(self.dir)
         line(state, "rfid", "OCC B1 CLEAR", 100.0)
