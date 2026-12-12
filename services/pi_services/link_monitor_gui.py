@@ -344,7 +344,7 @@ def leaderboard_rows(rows: List[Tuple[str, int]]) -> List[Tuple[str, str, str]]:
 
 
 CONTROL_COLOURS = {llo.AUTOMATION: "#0B6E99", llo.MANUAL: "#1A7F37", llo.UNKNOWN_CONTROL: DIM}
-LOCO_PANEL_WIDTH = 260
+LOCO_PANEL_WIDTH = 190
 
 
 @dataclass
@@ -1462,7 +1462,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     plan_overlay = Gtk.Overlay()
     card = Gtk.Frame()
     card.get_style_context().add_class("kitt-card")
-    card.set_halign(Gtk.Align.START)
+    card.set_halign(Gtk.Align.END)          # over the locomotives side, so the track plan stays in view
     card.set_valign(Gtk.Align.START)
     card_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     card_box.set_border_width(8)
@@ -1496,7 +1496,12 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     key_label.set_line_wrap(True)
     key_label.set_line_wrap_mode(Pango.WrapMode.WORD)
     key_label.set_markup(key_markup(state))
-    plan_column.pack_start(key_label, False, False, 0)
+    # The key folds away (one click shows it), so the plan gets the space.
+    key_expander = Gtk.Expander()
+    key_expander.set_label_widget(Gtk.Label(label="Key"))
+    key_expander.add(key_label)
+    key_expander.set_expanded(False)
+    plan_column.pack_start(key_expander, False, False, 0)
     occ_label = Gtk.Label(xalign=0)       # "Occupancy unknown in N blocks", under the plan and its key
     occ_label.set_line_wrap(True)
     occ_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
@@ -1535,13 +1540,12 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     loco_panel.set_size_request(LOCO_PANEL_WIDTH, -1)
     loco_head = Gtk.Label(xalign=0)
     loco_head.set_line_wrap(True)
-    loco_head.set_max_width_chars(30)
-    loco_head.set_markup(_span("LOCOMOTIVES", None, True) + "\n"
-                         + _span("click: show it and its clear path · double-click: control it · Esc: clear · "
-                                 "point at a row: its history · "
-                                 "click a train on the plan: its card", DIM, size="small"))
+    loco_head.set_max_width_chars(22)
+    loco_head.set_markup(_span("LOCOMOTIVES", None, True))
+    loco_head.set_tooltip_text("Click: show it and its clear path. Double-click: control it. Esc: clear. "
+                               "Point at a row: its history. Click a train on the plan: its card.")
     loco_panel.pack_start(loco_head, False, False, 0)
-    roster_open_button = Gtk.Button(label="View entire roster")
+    roster_open_button = Gtk.Button(label="Roster")
     roster_open_button.set_tooltip_text("Opens the roster in its own window: view only.")
     roster_open_button.set_halign(Gtk.Align.START)
     loco_panel.pack_start(roster_open_button, False, False, 0)
@@ -1556,7 +1560,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     loco_table.append_column(picture_column)
     loco_renderer = Gtk.CellRendererText()
     loco_renderer.set_property("wrap-mode", Pango.WrapMode.WORD_CHAR)
-    loco_renderer.set_property("wrap-width", LOCO_PANEL_WIDTH - 110)
+    loco_renderer.set_property("wrap-width", LOCO_PANEL_WIDTH - 80)
     loco_table.append_column(Gtk.TreeViewColumn("Loco", loco_renderer, markup=12))
     loco_scroll = Gtk.ScrolledWindow()
     loco_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -1564,7 +1568,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     loco_panel.pack_start(loco_scroll, True, True, 0)
     loco_empty = Gtk.Label(xalign=0, yalign=0)
     loco_empty.set_line_wrap(True)
-    loco_empty.set_max_width_chars(30)
+    loco_empty.set_max_width_chars(22)
     loco_empty.set_markup(_span("No locomotive reported yet. The CSB1 reports a loco when a throttle or an "
                                 "automation drives it.", DIM))
     loco_panel.pack_start(loco_empty, False, False, 0)
@@ -1588,7 +1592,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             return None
         if path not in pictures:
             try:
-                pictures[path] = GdkPixbuf.Pixbuf.new_from_file_at_size(path, 84, 24)
+                pictures[path] = GdkPixbuf.Pixbuf.new_from_file_at_size(path, 60, 18)
             except GLib.Error:
                 pictures[path] = None
         return pictures[path]
