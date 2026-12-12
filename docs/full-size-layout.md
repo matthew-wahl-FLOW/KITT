@@ -68,8 +68,17 @@ everything.
   (docs/cirkitt-designer.md). Every block gets Cirkitt's predicted "quarter test", and then the real
   one: a coin across the rails must trip that district's protection.
 - **Programming track:** stays on the CSB1's output B, at a spot the owner chooses near the enclosure.
-- **ASK Cirkitt Designer:** a district-level model (booster → district bus → block feeders), so the
-  gauge, voltage-drop and quarter-test checks run on the full layout's runs, not just the oval's.
+- **Cirkitt Designer (answered 2026-12-12):** the wiring model can already describe a district: the
+  booster as a place whose part drives DCC, the bus as a chain of wires between terminal strips (each
+  segment with its gauge and length), feeders from each terminal strip to its rail section, and each
+  block's trains as a load. The per-wire checks and the solver then give gauge, voltage drop and
+  current out to the far end of a run. Three gaps are on Cirkitt's list:
+  - rail resistance per metre, measured on the layout or taken from a cited source, never guessed;
+  - a "coin across the rails at X" short test over the whole path, compared with the booster's
+    trip current (at least twice the trip);
+  - generic terminal-strip and bus-bar parts.
+
+  None of these are needed until the layout model exists.
 - **ASK Central Control Enclosure:** whether boosters live in the enclosure (long bus runs out to each
   district) or out at the districts (the DCC signal and a supply run out instead).
 
