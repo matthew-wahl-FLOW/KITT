@@ -10,7 +10,9 @@ The firmware is firmware/arduino/kitt_mega (all three jobs in one sketch); the s
 Writing: the only bytes ever sent to the Mega are the lamp letters G B R F Y O and the question ``?``
 (kitt_mega answers it with its READY line). The letters come from one client at a time on a Unix socket
 (``power_lamp.lamp_socket_path()``), which is the supervised lap's ``--lamp`` (power_lamp.FeedLamp).
-Anything else a client sends is dropped. The lap repeats its letter every second; mega_feed forwards each one,
+Anything else a client sends is dropped. After the port opens, nothing at all is written until the Mega's
+start-up line (READY) has been read, except one ``?`` 3 s later: the Mega's bootloader runs for about a
+second after a reset, and a byte arriving then can keep it in the bootloader, so the sketch never starts. The lap repeats its letter every second; mega_feed forwards each one,
 so the Mega's 3-second watchdog shows red flashing if the lap, this program or the USB link stops. When the
 client disconnects, mega_feed sends F (red flashing, unknown) at once. When the Mega restarts (a READY line),
 the client's current letter is sent again.
@@ -57,6 +59,7 @@ LAMP_FIRMWARE = ("kitt_mega", "mega_io")   # sketches with the track-power lamp
 HELLO_QUERY = "?"          # kitt_mega answers with its READY line
 HELLO_WAIT_S = 3.0         # no READY this long after opening the port: ask once
 FRESH_S = 3 * pl.HEARTBEAT_S   # a client letter older than this is not sent again after a Mega restart
+NO_READY = "(no READY yet)"    # why a letter is held: the firmware has not said what it is since the port opened
 CLIENT_MAX_BYTES = 64      # a client line longer than this is not a letter: drop the client
 
 
@@ -103,6 +106,7 @@ class LampRelay:
         self._tapped: Optional[str] = None    # the letter last shown on the monitor
         self._last_ok: Optional[str] = None   # the Mega's last "OK ..." reply, shown once
         self._refused_for: Optional[str] = None
+        self._asked = False                   # "?" sent since the port opened, and no READY yet
         self.firmware: Optional[Tuple[str, Optional[int]]] = None
 
     # ---- the port -----------------------------------------------------------------------------
@@ -113,6 +117,7 @@ class LampRelay:
             self._last_ok = None
             self._tapped = None
             self._refused_for = None
+            self._asked = False
         timer = threading.Timer(self._hello_wait_s, self._ask_hello, args=(fd,))
         timer.daemon = True
         timer.start()
@@ -130,11 +135,16 @@ class LampRelay:
                 self._last_ok = None
                 self._tapped = None
                 self._refused_for = None
+                self._asked = False
                 fresh = self._letter is not None and self._clock() - self._letter_ts <= FRESH_S
                 letter = self._letter
             if fresh:
-                self._write(letter)   # the Mega restarted with its lamp at red flashing: show the letter again
+                self._write(letter)   # the Mega (re)started with its lamp at red flashing: show the letter now
             return True
+        if line == "ERR":
+            with self._lock:
+                if self._asked:
+                    return False      # an older sketch (mega_io) answering "?": not an RFID reader error
         if line.startswith("OK "):
             with self._lock:
                 if line == self._last_ok:
@@ -168,17 +178,27 @@ class LampRelay:
             if fd is None:
                 return
             name = self.firmware[0] if self.firmware else None
-            if text in pl.LAMP_LETTERS and name is not None and name not in LAMP_FIRMWARE:
-                if self._refused_for != name:
-                    self._refused_for = name
-                    lt.safe_emit(self._tap, "refused", text, f"the Mega runs {name}, which has no lamp")
-                return
+            if text in pl.LAMP_LETTERS:
+                if name is None:
+                    # Nothing but "?" before the READY line: a byte during the bootloader's wait can stop the
+                    # sketch from starting. The letter is kept and sent when READY arrives (mega_line).
+                    if self._refused_for != NO_READY:
+                        self._refused_for = NO_READY
+                        lt.safe_emit(self._tap, "refused", text, "held until the Mega's start-up line (READY)")
+                    return
+                if name not in LAMP_FIRMWARE:
+                    if self._refused_for != name:
+                        self._refused_for = name
+                        lt.safe_emit(self._tap, "refused", text, f"the Mega runs {name}, which has no lamp")
+                    return
             try:
                 os.write(fd, (text + "\n").encode("ascii"))
             except OSError:
                 return   # the port is failing: the reader reports it, and the Mega's watchdog shows unknown
             show = text != self._tapped
             self._tapped = text
+            if text == HELLO_QUERY:
+                self._asked = True
         if show:
             note = "ask which firmware runs" if text == HELLO_QUERY else "track-power lamp"
             lt.safe_emit(self._tap, "tx", text, note)
@@ -382,9 +402,11 @@ def main(argv: Optional[list] = None) -> int:
         try:
             server.start()
         except OSError as exc:
-            print(f"mega_feed: lamp socket {server.path} not served ({exc})", file=sys.stderr)
-            tap.close()
-            return 1
+            # The sensors matter more than the lamp: keep reading the Mega, write nothing to it.
+            print(f"mega_feed: lamp socket {server.path} not served ({exc}); running without the lamp",
+                  file=sys.stderr)
+            lt.safe_emit(tap, "refused", "", f"lamp socket not served: {exc}")
+            relay, server = None, None
 
     def request_stop(signum: int, frame: object) -> None:
         stop.set()

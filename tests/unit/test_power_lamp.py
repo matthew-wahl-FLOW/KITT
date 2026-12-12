@@ -6,6 +6,7 @@ No hardware. Nothing here opens a serial port; socket pairs stand in for mega_fe
 import os
 import pathlib
 import socket
+import time
 import unittest
 from unittest import mock
 
@@ -227,6 +228,26 @@ class FeedLampTests(unittest.TestCase):
             lamp.close()
             second_theirs.close()
         self.theirs, self.ours = socket.socketpair()   # for tearDown
+
+    def test_show_and_close_never_wait_for_the_socket(self):
+        class StuckSocket:
+            """A mega_feed that never reads: every send hangs."""
+            def settimeout(self, t):
+                pass
+
+            def sendall(self, data):
+                time.sleep(2)
+
+            def close(self):
+                pass
+
+        lamp = pl.FeedLamp("fake.sock", connect_fn=lambda path: StuckSocket(), heartbeat_s=30)
+        lamp.open()
+        start = time.monotonic()
+        for letter in "GBRGF":
+            lamp.show(letter)
+        lamp.close()
+        self.assertLess(time.monotonic() - start, 0.1)   # the stop sequence is never held up by the lamp
 
     def test_lamp_socket_path(self):
         with mock.patch.dict(os.environ, {pl.LAMP_SOCKET_ENV: "/x/y.sock"}):

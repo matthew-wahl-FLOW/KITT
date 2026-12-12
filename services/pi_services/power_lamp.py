@@ -29,6 +29,7 @@ import os
 import re
 import socket
 import threading
+import time
 from typing import Callable, Optional
 
 POWER_LINE = re.compile(r"^<p([0-9])(?:\s+([^\s>]+))?\s*>$")
@@ -96,6 +97,7 @@ LAMP_LETTERS = "GBRFYO"   # every letter the Mega's lamp takes; mega_feed forwar
 LAMP_SOCKET_ENV = "KITT_MEGA_LAMP_SOCKET"
 LAMP_SOCKET_NAME = "kitt-mega-lamp.sock"
 HEARTBEAT_S = 1.0   # the lamp repeats its letter this often; the Mega's watchdog trips after 3 s without one
+SEND_TIMEOUT_S = 0.5   # a send to mega_feed that takes longer fails; the sender reconnects
 
 
 def lamp_socket_path() -> str:
@@ -131,10 +133,10 @@ class FeedLamp:
     connects to mega_feed's lamp socket and sends it letters; mega_feed writes them to the Mega and sends
     the current letter again when the Mega restarts.
 
-    show() sends a letter only when it differs from the one last sent. A heartbeat repeats the letter every
-    second, so the Mega's watchdog shows red flashing within 3 s if the lap, mega_feed or the Mega stops.
-    If the connection drops, the heartbeat reconnects. Nothing here raises into the caller after open(),
-    so a missing feed or Mega cannot change what the transport does.
+    show() and close() never block and never raise: they only note the letter and wake a sender thread,
+    so lamp I/O can never delay the lap or its stop sequence. The sender writes each change at once and
+    repeats the letter every second, so the Mega's watchdog shows red flashing within 3 s if the lap,
+    mega_feed or the Mega stops. If the connection drops, the sender reconnects.
     """
 
     def __init__(self, path: Optional[str] = None, connect_fn: Callable[[str], socket.socket] = connect_feed,
@@ -142,10 +144,8 @@ class FeedLamp:
         self._path = path or lamp_socket_path()
         self._connect_fn = connect_fn
         self._heartbeat_s = heartbeat_s
-        self._sock: Optional[socket.socket] = None
         self._letter = "F"   # unknown until the CSB1 says otherwise
-        self._sent: Optional[str] = None
-        self._lock = threading.Lock()
+        self._wake = threading.Event()
         self._stop = threading.Event()
 
     @property
@@ -153,66 +153,63 @@ class FeedLamp:
         return self._path
 
     def open(self) -> None:
-        """Connect to mega_feed and start the heartbeat. Raises OSError if mega_feed is not there."""
+        """Connect to mega_feed and start the sender. Raises OSError if mega_feed is not there."""
         sock = self._connect_fn(self._path)
-        with self._lock:
-            self._sock = sock
-            self._sent = None
+        sock.settimeout(SEND_TIMEOUT_S)
         self._stop = threading.Event()
-        threading.Thread(target=self._beat, args=(self._stop,), name="power-lamp-beat", daemon=True).start()
-        self._send(self._letter)
+        self._wake = threading.Event()
+        threading.Thread(target=self._run, args=(sock, self._stop, self._wake), name="power-lamp-sender",
+                         daemon=True).start()
+        self._wake.set()
 
     def show(self, letter: str) -> None:
         if len(letter) != 1 or letter not in LAMP_LETTERS:
             return
         self._letter = letter
-        self._send(letter)
+        self._wake.set()
 
     def close(self) -> None:
-        """Show unknown and disconnect: nothing is reading the CSB1 any more. mega_feed also shows unknown
-        when the connection closes, so a lap that dies without calling this still leaves red flashing."""
+        """Show unknown and disconnect: nothing is reading the CSB1 any more. The sender sends F and closes
+        the socket; mega_feed also shows unknown when the connection closes, so a lap that dies without
+        calling this still leaves red flashing."""
         self._letter = "F"
-        self._send("F")
         self._stop.set()
-        with self._lock:
-            sock, self._sock = self._sock, None
-        if sock is not None:
-            try:
-                sock.close()
-            except OSError:
-                pass
+        self._wake.set()
 
-    def _send(self, letter: str, force: bool = False) -> None:
-        with self._lock:
-            sock = self._sock
-            if sock is None or (letter == self._sent and not force):
-                return
-            try:
-                sock.sendall((letter + "\n").encode())
-                self._sent = letter
-            except OSError:
-                self._sock = None   # mega_feed went away: the heartbeat tries to reconnect
-                try:
-                    sock.close()
-                except OSError:
-                    pass
-
-    def _beat(self, stop: threading.Event) -> None:
-        """Repeat the current letter, so the Mega's watchdog sees the Pi is still there. Reconnect if needed."""
-        while not stop.wait(self._heartbeat_s):
-            with self._lock:
-                connected = self._sock is not None
-            if not connected:
+    def _run(self, sock: Optional[socket.socket], stop: threading.Event, wake: threading.Event) -> None:
+        sent: Optional[str] = None
+        sent_at = 0.0
+        while True:
+            wake.wait(self._heartbeat_s)
+            wake.clear()
+            stopping = stop.is_set()
+            letter = self._letter
+            if sock is None and not stopping:
                 try:
                     sock = self._connect_fn(self._path)
+                    sock.settimeout(SEND_TIMEOUT_S)
+                    sent = None
                 except OSError:
-                    continue
-                with self._lock:
-                    if stop.is_set():
-                        sock.close()
-                        return
-                    self._sock, self._sent = sock, None
-            self._send(self._letter, force=True)
+                    sock = None
+            now = time.monotonic()
+            if sock is not None and (letter != sent or now - sent_at >= self._heartbeat_s * 0.9 or stopping):
+                try:
+                    sock.sendall((letter + "\n").encode())
+                    sent, sent_at = letter, now
+                except OSError:
+                    _close_quietly(sock)   # mega_feed went away: reconnect on the next beat
+                    sock = None
+            if stopping:
+                if sock is not None:
+                    _close_quietly(sock)
+                return
+
+
+def _close_quietly(sock: socket.socket) -> None:
+    try:
+        sock.close()
+    except OSError:
+        pass
 
 
 class NullLamp:

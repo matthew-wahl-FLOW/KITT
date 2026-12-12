@@ -925,9 +925,11 @@ program has to hold the Mega's port and tap its lines:
 python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
 ```
 
-`mega_feed` sends every line the Mega prints (`TAG` and `OCC`) to the monitor. The only thing it sends
-back is the track-power lamp's letters (see [RFID reader (Mega)](#rfid-reader-mega)). It holds the port
-exclusively: it is the Mega's one owner, and opening the port resets the Mega. The block's channel is the `mega` occupancy of `west_curve` in `block_signals.toml`.
+`mega_feed` sends every line the Mega prints (`TAG` and `OCC`) to the monitor. It also writes to the
+Mega: the track-power lamp's letters during a supervised lap, and `?` once if the Mega's start-up line
+was missed (see [RFID reader (Mega)](#rfid-reader-mega)). It writes nothing until the Mega's `READY`
+line has been read after each port opening, so a byte never lands during the bootloader's wait after a
+reset. It holds the port exclusively: it is the Mega's one owner, and opening the port resets the Mega. The block's channel is the `mega` occupancy of `west_curve` in `block_signals.toml`.
 A cleared block drops its train label, as a CSB1 report does. The monitor shows the block as occupied,
 and a train name only when a tag or an occupied neighbour gives one.
 
@@ -1075,7 +1077,8 @@ python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
 
 `kitt_mega` runs the BD20 detector, the RFID reader and the track-power lamp at once. `mega_feed` is
 the Mega's only owner: the supervised lap's `--lamp` sends its letters to `mega_feed`'s lamp socket
-instead of opening the port. `mega_feed --no-lamp` reads only and writes nothing.
+instead of opening the port. `mega_feed --no-lamp` reads only and writes nothing; if the lamp socket
+cannot be served (another `mega_feed` holds it, or the path is taken), it carries on the same way.
 
 ## Tests
 
