@@ -251,7 +251,7 @@ svg text { font-family: var(--font-mono); }
     <div class="sheet">
       <h2>Fans: pin, driver and wiring</h2>
       <ul>
-        <li><b>Mega pin D30</b>, a plain digital output. It is free in the device inventory and in <code>kitt_mega</code>. Every PWM pin is already used or proposed: D2–D13 for the bar and D44–D46 for the block lights. So the fans switch on and off, with no speed control.</li>
+        <li><b>Mega pin A14</b>, used as a plain digital output. It is unclaimed in the device inventory, in <code>kitt_mega</code> and in every proposal so far. D44 and then D30 went to the block lights. Every PWM pin is already used or proposed, so the fans switch on and off, with no speed control.</li>
         <li><b>Driver</b>: one logic-level N-MOSFET for all three fans, for example an IRLZ44N, with a 220 Ω gate resistor. A 10 kΩ pull-up from the gate to the Mega's 5 V keeps the fans <b>on</b> while the Mega boots or resets. The sketch turns them off only when it knows it is cool.</li>
         <li><b>Flyback diode</b> across the fans: a 1N5819 (or 1N4148), with the cathode on +12 V.</li>
         <li><b>Load</b>: 3 × 0.12 A = 0.36 A at 12 V. The fans' + goes to 12 V and their − to the MOSFET drain. The source goes to GND, shared with the Mega.</li>

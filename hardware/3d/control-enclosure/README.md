@@ -53,7 +53,7 @@ openscad -D 'view="assembled"' --imgsize=1400,1000 --camera=240,140,120,60,0,25,
 
 ## Fans (proposed, not wired)
 
-Mega **D30** (plain digital; D44 is proposed for block lights and every PWM pin is taken) drives one logic-level N-MOSFET
+Mega **A14** (used as a plain digital output; D44 and D30 are proposed for the block lights, and every PWM pin is taken) drives one logic-level N-MOSFET
 (for example an IRLZ44N) for all three fans. It has a 220 Ω gate resistor, a 10 kΩ gate pull-up to the Mega's 5 V (so the
 fans are ON at power-up and during a reset), and a 1N5819 flyback diode across the fans. Unknown = fans on: at power-up and on a
 watchdog. The fan output needs a kitt_mega change, which belongs to the Mega Firmware session and goes to Mom as a major change first. The load is 3 × 0.12 A = 0.36 A at 12 V. The fans switch
