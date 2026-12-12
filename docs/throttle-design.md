@@ -121,7 +121,8 @@ three modes. This page says how, and what stays protected in every mode.
   interlock on.
 - **Switching the turnout interlock off (full control) asks for the password again.**
 - **Debug's raw commands come in three tiers** (below): allowed, allowed after a second typed
-  confirmation, and blocked even in debug.
+  confirmation, and blocked even in debug. **Changed 2026-12-11:** anything not on the first two lists
+  is blocked, and a stop latches track power off until the person types ON.
 - **Testing goes bench first, then the oval** (the oval is the test track: one person), mode by
   mode, then the full layout with two people and the e-stop (below).
 
@@ -162,12 +163,12 @@ KITT LINK (view only)  --click a loco-->  starts the Throttle window (its own pr
 | HALT on a detection no train accounts for | **always** | **always** | **always**; may be overridden with CONFIRM for the locos driven here |
 | Right-of-way rules (give way, no overtaking) | on | on | on; may be switched off |
 | Signals (stop before a red) | on | on | off |
-| Raw DCC-EX commands | no | no | three tiers, logged (below); speed, turnout and route-start commands still checked |
+| Raw DCC-EX commands | no | no | only commands on the lists below, logged; anything else blocked; speed, turnout and route-start commands still checked |
 | Times out | when you hand back | 10 min idle | 15 min, then back to full control if the Pi login password unlocked it in this window, else no mode; the same at once when admin mode ends in KITT LINK |
 | E-stop button, deadman, stop on fault | **always** | **always** | **always** |
 
 **Always on, in every mode:**
-- **E-stop button:** sends `<!>`, then turns track power off.
+- **E-stop button:** sends `<!>`, then turns track power off. Power then stays off until the person types `ON` (Clear stop).
 - **Deadman:** if the Throttle window closes, hangs or stops sending its heartbeat for 2 s, the
   service stops that loco.
 - **Stop on fault:** any CSB1 track fault or overload stops driving and needs a fresh start.
@@ -293,47 +294,64 @@ on who drives the route:
 
 ## Debug: raw DCC-EX commands
 
-Reflashing cannot happen through a DCC-EX command (it goes through the USB bootloader with a
-separate tool), so the raw-command box cannot do it. What it can do falls into three tiers. Every
-command, refused or sent, goes in the audit log.
+**Hardened 2026-12-11** (`docs/permission-modes.md`, gaps 1 and 12-15): the box sends only commands
+on the lists below. **Anything else is blocked**, never "confirm and hope". The lists were checked
+against CommandStation-EX 5.6.6, the CSB1's firmware, and `tests/unit/test_throttle_raw.py` pins the
+tier of every command letter it understands. Reflashing cannot happen through a DCC-EX command (it
+goes through the USB bootloader with a separate tool). Every command, refused or sent, goes in the
+audit log.
+
+The CSB1 reads a command as its letter and then the parameters split on any run of spaces, so
+`<t  6313 50 1 >` is the same command as `<t 6313 50 1>`, and `<!R>` the same as `<! R>`. The window
+checks every command in that form and sends that form.
 
 **Allowed (logged):**
-- driving and functions: `<t …>`, `<F …>`, `<!>`;
+- driving and functions: `<t …>` and `<F cab fn 0|1>`, **only for a loco driven in this window** (the
+  window's own or one added with "Also drive this loco"), so leaving debug stops it. Stopping any
+  loco (`<t cab 0 dir>`) always works. Speed still goes through block protection, the HALT and right of way;
+- stops: `<!>`, `<! P>` (e-stop and hold);
 - turnouts: `<T id 0|1|T|C|X>`, refused unless the turnout's IR foul sensor confirms it clear;
-- routes: `</ START id>` and `</ START cab id>`, refused when the route sets turnouts (every route in
-  today's sketch does) or is not in the flashed sketch; `</ PAUSE>`, `</ KILL …>`, `</ RESERVE n>`;
-- track power: `<0>`, `<1 MAIN>`, `<0 MAIN>`, `<1 PROG>`, `<0 PROG>`;
-- every read and status query: `<s>`, `<R>`, `<V …>`, `<Q>`, `<J …>`, `<D CABS>` and the like.
+- routes: `</ START id>`, refused when the route sets turnouts (every route in today's sketch does),
+  sends a loco out (SENDLOCO), or is not in the flashed sketch; `</ PAUSE>`, `</ KILL ALL>`, `</ KILL n>`;
+- track power off: `<0>`, `<0 MAIN>`, `<0 PROG>`, `<0 A-H>`;
+- reads: `<s>`, `<R>`, `<V cv value>`, `<Q>`, `<c>`, `<#>`, `<=>`, `<T>`, `<S>`, `<Z>`, `</>`, `<J x>`,
+  `<D CABS>`, `<t cab>`, `<! Q>`.
 
 **Allowed after a second typed confirmation** (the window shows what the command does and asks you
 to type CONFIRM):
 
 | Command | What it does |
 |---|---|
-| `<w cab cv val>`, `<b …>`, `<W …>`, `<B …>` | Write decoder CVs. CV1 changes the address (the loco "disappears"); CV8 = 8 resets the decoder |
-| `<D RESET>` | Reboots the CSB1: power drops, every sequence stops |
-| `<= X MODE>` (except DC modes) | Changes what a track output is (MAIN, PROG, NONE) |
-| `<1 JOIN>` | Joins the programming track to the main: PROG goes live at full power |
-| `<T id …>`, `<S …>` definitions | Define turnouts or sensors |
+| `<1>`, `<1 MAIN>`, `<1 PROG>`, `<1 A-H>` | Track power on. **Refused while a stop is latched** (below) |
+| `<C RESET>` | Reboots the CSB1: power drops, every sequence stops |
+| `<= X MAIN>`, `<= X PROG>`, `<= X OFF>`, `<= X NONE>` | Changes what a track output is |
+| `<w cab cv val>`, `<b cab cv bit val>`, `<W cv val>`, `<B cv bit val>` | Writes a decoder CV, **except** the protected CVs below |
 
-**Blocked, even in debug:** do these deliberately from a laptop, not from a throttle window.
+**Blocked, even in debug:** do these deliberately from a laptop or DecoderPro, not from a throttle window.
 
 | Command | Why |
 |---|---|
-| `<e>` | Erases the CSB1's stored settings. No undo |
-| `<E>` | Saves current definitions permanently: makes a temporary mistake permanent |
-| `<= X DC …>`, `<= X DCX …>` | Puts DC on the rails: every loco runs uncontrolled |
-| `<a …>` | Drives an accessory decoder directly: it can move points with no IR foul check |
-| `<Z …>` (except the `<Z>` list) | Drives or defines a CSB1 output pin, which can move points with no IR foul check |
-| `</ RESUME>`, `</ FREE n>`, `</ LATCH n>`, `</ UNLATCH n>` | Let waiting EX-RAIL sequences go on, which can throw turnouts with no IR foul check (until the IR sensors are fitted) |
-| `<t …>`, `<T id x>`, `</ START …>` in a form the throttle cannot parse | Cannot be checked for block protection, right of way or the IR foul check |
-
-The CSB1 reads a command as its letter and then the parameters split on any run of spaces, so
-`<t  6313 50 1 >` is the same command as `<t 6313 50 1>`. The window checks every command in that
-form and sends that form.
+| `<e>`, `<E>` | Erases the CSB1's stored settings; saves current definitions permanently |
+| `<= X DC …>`, `DCX`, `DC_INV`, `BOOST…`, `EXT`, `AUTO`, `INV`, `MAIN_INV`, `MAIN_AUTO` | Any track mode other than MAIN, PROG or off: DC runs every loco uncontrolled |
+| `<1 JOIN>` | Joins the programming track to the main: PROG goes live at full power |
+| `<! R>` | Releases the CSB1's e-stop lock |
+| `<a …>`, `<A …>`, `<M …>`, `<P …>` | Accessory or raw DCC packets: they can drive any loco or move any points with no check |
+| `<z …>`, `<Z n …>`, `<D SERVO/ANOUT/HAL/TT …>`, `<o …>`, `<I …>` | Drive pins, servos, outputs or a turntable directly: points can move with no IR foul check |
+| `<T id>`, `<T id …definition…>`, `<S id …>` | Delete or define turnouts and sensors: the IR check or a block's detector would then read the wrong thing |
+| CV writes to CV 1-8, 17-19, 23-25, 29, 65-95; `<W addr>` | Address, consist, direction, speed steps and speed table, trims, momentum, decoder reset |
+| `<m …>` | Changes a loco's momentum: a stop could then coast |
+| `<- …>`, `<^ …>` | Forget a loco (its speed stops being refreshed); make or break a consist |
+| `</ START cab id>` | Starts a sequence driving a loco with no block protection, HALT or right-of-way check |
+| `</ RESUME>`, `</ FREE n>`, `</ FREEALL>`, `</ LATCH n>`, `</ UNLATCH n>`, `</ RESERVE n>` | Let waiting EX-RAIL sequences go on (they can throw turnouts with no IR foul check), or reserve a block only a blocked FREE could release |
+| `</ RED/AMBER/GREEN n>` | Sets a signal by hand |
 | `<+ …>` | WiFi/AT passthrough to the radio module |
+| `<t …>`, `<T id x>`, `</ START …>`, CV writes in a form the throttle cannot parse | Cannot be checked |
+| anything else | Not on the throttle's list of commands it can check |
 
-Anything the box does not recognise is treated as the confirmation tier, not the allowed tier.
+**A stop latches the power off.** The EMERGENCY STOP button, or a raw `<!>` or `<! P>`, latches a stop
+in the window: no raw command turns track power back on until the person types `ON` under EMERGENCY
+STOP and presses **Clear stop** (a fresh start). The latch and its clearing go in the audit. The stop on
+a CSB1 fault, when it is built, will set the same latch.
 
 ## Testing
 
