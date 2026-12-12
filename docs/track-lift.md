@@ -241,17 +241,25 @@ other reads.
 Board: an Arduino-class board in C++ like `kitt_mega` (flashed with `arduino-cli`, same toolchain),
 not the MicroPython ESP32 sketched in `firmware/lift_controller/`. That draft is a placeholder and is
 not a base for the build (section 13). Which Arduino (Uno R3/R4, Nano Every, a second Mega) is
-decided with the Hardware Architecture & Pin Map session from the signal count in section 11.
+decided with the Hardware Architecture & Pin Map session from the signal count in section 11 and the USB identity rule in section 6.2 (a genuine board with its own serial number, never a CH340 clone).
 
 ### 6.2 One port owner: `lift_feed`
 
 Same pattern as `mega_feed`:
 
 - `lift_feed` is the **only** program that opens the lift board's USB serial port, with `flock`.
-  It finds the port by its `/dev/serial/by-id/...` name, never `/dev/ttyACM1`: with two Arduinos on
-  the Pi, `ttyACM0`/`ttyACM1` can swap at boot, and the Mega and the lift must never be confused.
+  It finds the port by its `/dev/serial/by-id/...` name, never `/dev/ttyACM1` or `/dev/ttyUSB1`:
+  `ttyACM*` and `ttyUSB*` numbers can swap at boot, and the CSB1, the Mega and the lift must never
+  be confused.
+- **USB identity rule for the board** (from EPICAC, `docs/epicac.md` 3.2): no CH340-based clone,
+  because it shares the CSB1's USB id `1a86:7523` and usually has no serial number, so its by-id name
+  isn't unique. The board must have its own USB serial number, so its by-id name is unique: a genuine
+  Arduino (a Nano Every is `2341:0058`; a second genuine Mega shares the first Mega's id but not its
+  serial number). The owner reads the by-id name once the board is plugged in, and it goes in the
+  config; it is never searched for.
 - It sends **nothing until the board's `READY lift ...` line** has been read (the bootloader gap,
-  2026-12-11), except one `?` after a few seconds.
+  2026-12-11), except one `?` after a few seconds. A READY that doesn't name the lift sketch means the
+  wrong board: `lift_feed` sends nothing and closes the port.
 - Clients talk to it on a Unix socket (`$XDG_RUNTIME_DIR/kitt-lift.sock`), **one commanding client
   at a time**; any number of read-only listeners (KITT LINK through `link_tap`).
 - It forwards only an exact allowlist; anything else is dropped and logged:
@@ -285,6 +293,8 @@ Same pattern as `mega_feed`:
   open the real port, like `prog_reader`.
 
 KITT LINK stays view only: it shows the lift's state from the tap and never sends anything.
+Once the board is chosen, its USB id and serial number go to the EPICAC session, so EPICAC's "lift"
+activity group can show Pi-to-lift traffic (read only, through usbmon).
 
 ### 6.3 Beer-order light row (proposed, pending the owner)
 
@@ -476,7 +486,7 @@ style (printed parts plus small machine screws, heat-set inserts).
 | Status LEDs | out | 2 | |
 | Beer-order light row | out (PWM) | 1+ | section 6.3, if approved |
 | USB serial to the Pi | — | — | `lift_feed` |
-| **Total** | | **22–26** | fits a Mega easily; too many for an Uno/Nano (20 I/O) |
+| **Total** | | **22–26** | fits a genuine Mega easily; a genuine Nano Every (22 I/O) only without the optional rows |
 
 The two lift rows already in `hardware/wiring/inventory.toml` (`lift_limit_up` on Mega A8,
 `lift_limit_down` on A9, `lift_drive` with 3 digital pins) predate this design and should follow Q1:
