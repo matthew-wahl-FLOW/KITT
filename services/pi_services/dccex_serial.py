@@ -196,6 +196,11 @@ class SerialTransport:
     def armed(self) -> bool:
         return self._armed
 
+    def fileno(self) -> Optional[int]:
+        """The open port's file descriptor, or None. For the supervised drive's guardian, which shares the open
+        port (subprocess pass_fds) and never opens it itself."""
+        return self._fd
+
     def open(self) -> None:
         """Open and configure the device. Raises TransportNotArmed unless armed."""
         if not self._armed:
