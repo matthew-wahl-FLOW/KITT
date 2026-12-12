@@ -34,7 +34,10 @@ openscad -D 'view="assembled"' --imgsize=1400,1000 --camera=240,140,120,60,0,25,
 - **Electronics storey**, 100 to 230 mm: the Mega, the Maestro and two spare Mega spaces at the front under the west lid. The Pi 5
   and the hubs sit at the back under the fans. The CSB1 is on the east side, with the future EX-MotorShield8874 stacked on it.
 - **Roof**: two gravity lids lift off, with no tools. The fixed rear strip carries the cooling tower.
-- **Downspouts**: three on the rear wall and one on the east wall. All low-voltage wiring runs down the outside.
+- **Downspouts**: hollow U-channels with snap covers, one wiring group each (Test Table Wiring, PR 106). East wall, 62 mm from
+  the front: DCC trunks, 22 x 15 mm outside, about 16 % fill with nine 16 AWG wires. Rear wall at 40 mm: B1's feed through its
+  BD20. Rear at 230 mm: logic (Mega). Rear at 360 mm: servo (Maestro). Rear channels are 16 x 12 mm. The mains cord leaves at
+  the rear-west corner.
 - **Status face**: one removable panel, 98 x 166 mm, in the tower front, facing the person at the table. Left: the Pi temperature
   bar, 10 LEDs up the edge, LED 1 at the bottom, Mega D2-D11. Top: the track-power lamp, D33 green, D32 red and D31 yellow. Below
   them: EPICAC's 8 x 8 grid and the blue beer-order row. Behind it are two keyed IDC plugs, so the face comes off: a 2 x 8 for the bar

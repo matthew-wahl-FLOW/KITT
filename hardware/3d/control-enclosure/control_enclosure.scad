@@ -95,12 +95,12 @@ module main_walls() {
         for (y = [30 : 26 : D - 30]) vent_yz(y, deck_top + 10, 18, 16);
         corrugate_yz(0, D, deck_z, H, 0, 1);
         // REAR: cable scuppers (slots under the eave that feed the downspouts)
-        for (x = spout_x_rear) translate([x - 7, D - wall - 1, H - 30]) cube([14, wall + 2, 18]);
+        for (x = spout_x_rear) translate([x - spout_inside(spout_rear_size)[0] / 2, D - wall - 1, H - 30]) cube([spout_inside(spout_rear_size)[0], wall + 2, 18]);
         // REAR: power cord exit at floor level, west end
         translate([20, D - wall - 1, floor_t]) cube([24, wall + 2, 14]);
         corrugate_xz(0, W, 0, H, D, -1);
-        // EAST: scupper for the east downspout (track bus from the CSB1)
-        for (y = spout_y_east) translate([W - wall - 1, y - 7, H - 30]) cube([wall + 2, 14, 18]);
+        // EAST: scupper for the east downspout (DCC trunks from the CSB1)
+        for (y = spout_y_east) translate([W - wall - 1, y - spout_inside(spout_east_size)[0] / 2, H - 30]) cube([wall + 2, spout_inside(spout_east_size)[0], 18]);
         // EAST: opening from the power room into the annex (lower band)
         translate([W - wall - 1, AY0 + 10, floor_t]) cube([wall + 2, AD - 20, power_room_h_allow - 6]);
         // EAST: louvres in the exposed lower band (power room, passive)
@@ -240,24 +240,35 @@ module rear_strip() {
 // ---------------------------------------------------------------------------------------------
 // Cable downspouts: U-channel with a snap-on cover, hopper head at the scupper. They carry all
 // low-voltage wiring (track bus, sensors, servos, fan, lights) down the outside to the table.
+// One group per downspout (Test Table Wiring, PR 106): east = DCC trunks, rear 40 = B1 feed via
+// its BD20, rear 230 = logic (Mega), rear 360 = servo (Maestro). Mains stays at the rear-west corner.
+// [outside width along the wall, outside depth off the wall]; walls 1.6, snap cover 1.2.
 spout_x_rear = [40, 230, 360];
-spout_y_east = [62];         // east wall, front section (the west wall is the power panel: keep it clear)
-module downspout_rear(x) {
+spout_y_east = [62];          // east wall, front section (the west wall is the power panel: keep it clear)
+spout_rear_size = [16, 12];   // inside 12.8 x 9.2 = 118 mm2
+spout_east_size = [22, 15];   // DCC: 9 x 16 AWG (about 2.3 mm OD each, as bought) = 37 mm2 in 229 mm2 inside, 16 % fill
+spout_t = 1.6;  spout_cover = 1.2;
+function spout_inside(sz) = [sz[0] - 2 * spout_t, sz[1] - spout_t - spout_cover];
+// Downspout in local axes: u along the wall, v away from the wall (v = 0 at the wall face), z up.
+module downspout(sz) {
+    w = sz[0]; d = sz[1];
     color(C_SPOUT) {
-        box([x - 8, D + 1.2, 0], [x + 8, D + 13, H - 34]);                 // channel
-        box([x - 11, D + 1.2, H - 34], [x + 11, D + 16, H - 10]);          // hopper head
-        box([x - 9, D + 1.2, 6], [x + 9, D + 14, 12]);                     // strap
-        box([x - 9, D + 1.2, H / 2], [x + 9, D + 14, H / 2 + 6]);
+        difference() {   // U-channel, open face against the wall... closed by the wall; cover on the outside
+            translate([-w / 2, 0, 0]) cube([w, d, H - 34]);
+            translate([-w / 2 + spout_t, -1, -1]) cube([w - 2 * spout_t, d - spout_cover + 1, H - 34 + 2]);
+        }
+        difference() {   // hopper head at the scupper
+            translate([-w / 2 - 3, 0, H - 34]) cube([w + 6, d + 3, 24]);
+            translate([-w / 2 + spout_t, -1, H - 34 - 1]) cube([w - 2 * spout_t, d - spout_cover + 1, 24]);
+        }
+        for (z = [6, H / 2]) difference() {   // straps
+            translate([-w / 2 - 1, 0, z]) cube([w + 2, d + 1, 6]);
+            translate([-w / 2 + spout_t, -1, z - 1]) cube([w - 2 * spout_t, d - spout_cover + 1, 8]);
+        }
     }
 }
-module downspout_east(y) {
-    color(C_SPOUT) {
-        box([W + 1.2, y - 8, 0], [W + 13, y + 8, H - 34]);
-        box([W + 1.2, y - 11, H - 34], [W + 16, y + 11, H - 10]);
-        box([W + 1.2, y - 9, 6], [W + 14, y + 9, 12]);
-        box([W + 1.2, y - 9, H / 2], [W + 14, y + 9, H / 2 + 6]);
-    }
-}
+module downspout_rear(x) { translate([x, D + 1.2, 0]) downspout(spout_rear_size); }
+module downspout_east(y) { translate([W + 1.2, y, 0]) rotate([0, 0, -90]) mirror([1, 0, 0]) downspout(spout_east_size); }
 
 // ---------------------------------------------------------------------------------------------
 // Inside: base, deck tiles, power storey contents, electronics on sleds
