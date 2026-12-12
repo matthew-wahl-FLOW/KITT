@@ -339,6 +339,7 @@ class FakeGuardianProc:
         self.returncode = None
         self.killed = False
         self.pid = -1          # no /proc entry: the stopped-state check finds nothing
+        self.hangs = False     # wait() times out until killed (a stopped or stuck guardian)
 
     def poll(self):
         return self.returncode
@@ -348,6 +349,8 @@ class FakeGuardianProc:
         self.returncode = -9
 
     def wait(self, timeout=None):
+        if self.returncode is None and self.hangs:
+            raise sd.subprocess.TimeoutExpired("drive_guardian", timeout)
         return self.returncode
 
 
@@ -1044,7 +1047,30 @@ class GuardedPortTests(unittest.TestCase):
                             g.check()
                     else:
                         g.check()
+            proc.hangs = True              # SIGSTOPped: it would never exit by itself
+            inner = g.inner
             g.close()
+            self.assertTrue(proc.killed)   # killed, so it no longer holds the CSB1 in exclusive mode
+            self.assertIs(inner.unlocked, True)
+
+    def test_a_released_guardian_that_does_not_exit_is_killed(self) -> None:
+        g = sd.GuardedPort(sd.FakeCSB1(PLAN.commands), 6313, None, launcher=self.launcher())
+        with mock.patch.object(sd, "_raise_own_oom_score"):
+            g.open()
+        proc = self.launched[0][3]
+        g.release()
+        proc.hangs = True
+        g.close()
+        self.assertTrue(proc.killed)
+
+    def test_an_unreleased_running_guardian_is_left_to_stop_the_train(self) -> None:
+        g = sd.GuardedPort(sd.FakeCSB1(PLAN.commands), 6313, None, launcher=self.launcher())
+        with mock.patch.object(sd, "_raise_own_oom_score"):
+            g.open()
+        proc = self.launched[0][3]
+        proc.hangs = True
+        g.close()
+        self.assertFalse(proc.killed)
 
     def test_no_ready_closes_the_port_and_sends_nothing(self) -> None:
         inner = sd.FakeCSB1(PLAN.commands)

@@ -1178,6 +1178,7 @@ class GuardedPort:
         self._control: Optional[socket.socket] = None
         self.proc = None
         self.released = False
+        self.stopped = False      # check() found the guardian stopped (SIGSTOP): it can do nothing useful
 
     def open(self) -> None:
         self.inner.open()
@@ -1238,6 +1239,7 @@ class GuardedPort:
         except (OSError, ValueError, IndexError):
             return              # it may have just exited: the next poll() sees that
         if state in ("T", "t"):
+            self.stopped = True
             raise GuardianLost("the drive guardian is stopped (SIGSTOP), so it could not stop the train")
 
     def release(self) -> None:
@@ -1252,7 +1254,7 @@ class GuardedPort:
     def close(self) -> None:
         # Not released and the guardian still running: it is about to send the stop sequence on this same open
         # port, so leave the flock in place for it (TIOCEXCL also stays until its last close).
-        unlock = self.released or not self.guardian_running()
+        unlock = self.released or self.stopped or not self.guardian_running()
         try:
             self.inner.close(unlock=unlock)
         finally:
@@ -1263,9 +1265,17 @@ class GuardedPort:
                 except OSError:
                     pass
             proc = self.proc
-            if proc is not None and self.released:
+            if proc is not None and (self.released or self.stopped):
+                # Released, it exits at once. Stopped, it never would, and would keep the CSB1 in exclusive
+                # mode. Either way it can do nothing useful: kill it if it has not exited within 1 s.
                 try:
-                    proc.wait(timeout=1.0)    # it exits at once; reap it
+                    proc.wait(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=1.0)
+                    except BaseException:
+                        pass
                 except BaseException:
                     pass
 

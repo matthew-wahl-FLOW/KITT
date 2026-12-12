@@ -162,7 +162,8 @@ CSB1 cannot be reset by a new open.
 
 - At start the guardian sends KITT LINK one event ("drive guardian waiting: sends nothing unless the drive
   ends without a confirmed stop"), so KITT LINK counts it as a tapped holder of the port and keeps showing
-  the CSB1 as live. After that, while the drive runs, it only waits. It does not read the port, so it cannot
+  the CSB1 as live. A KITT LINK started later, which never saw that event, recognises the guardian from its
+  command line instead. After that, while the drive runs, it only waits. It does not read the port, so it cannot
   take the CSB1's replies away from the drive.
 - When the drive's own stop sequence has run and the CSB1 confirmed power off, the drive releases the
   guardian, which exits without sending anything.
@@ -181,6 +182,8 @@ CSB1 cannot be reset by a new open.
   tick and before every command it sends except the stop sequence. So once ON is typed, power is not
   switched on if the guardian has gone. If it has, the drive runs its own stop sequence.
 - The drive asks the out-of-memory killer to pick the drive before the guardian.
+- When the drive closes the port, a guardian that was released or found stopped is killed if it has not
+  exited within 1 s, so it cannot keep the CSB1 port in exclusive mode.
 
 ## The gap when the Pi stops (accepted for the test track only)
 
