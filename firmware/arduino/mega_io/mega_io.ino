@@ -1,4 +1,5 @@
 // mega_io.ino
+// SUPERSEDED by firmware/arduino/kitt_mega (this plus the RFID reader). Kept for bench tests only.
 // All sensor and light work for KITT on the one Arduino Mega 2560:
 //   * the NCE BD20 block detector for B1 (west curve), read on pin 24;
 //   * the track-power status lights: green on pin 33, red on pin 32, yellow on pin 31.

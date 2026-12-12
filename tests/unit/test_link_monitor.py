@@ -364,7 +364,7 @@ class DecodeTableTests(unittest.TestCase):
         ("csb1", "close", "/dev/ttyUSB0", "port closed", ld.LINK, False),
         ("csb1", "linkdown", "<0>", "LINK DOWN while sending <0>", ld.LINK, False),
         ("rfid", "rx", "TAG 0a1b2c3d4e", "tag 0A1B2C3D4E read", ld.TAG, False),
-        ("rfid", "rx", "READY rfid_reader_mega", "reader started/restarted", ld.RESTART, False),
+        ("rfid", "rx", "READY rfid_reader_mega", "Mega started/restarted", ld.RESTART, False),
         ("rfid", "rx", "ERR checksum", "failed its checksum", ld.ERROR, False),
         ("rfid", "rx", "ERR something_new", "reader error: something_new", ld.ERROR, False),
         ("rfid", "rx", "hello", "", ld.OTHER, False),

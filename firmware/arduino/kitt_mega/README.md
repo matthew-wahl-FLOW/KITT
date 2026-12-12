@@ -1,0 +1,117 @@
+# kitt_mega: KITT's one Arduino Mega sketch
+
+Arduino C++ for the Arduino Mega 2560 on `/dev/ttyACM0`. It does three jobs at once:
+
+- **block occupancy** from the NCE BD20 detector on block B1 (`OCC` lines);
+- **tag reads** from the Seeed Grove 125 kHz RFID reader (`TAG` / `ERR` lines);
+- **the track-power lamp**, driven by single letters from the Pi.
+
+It replaces three single-purpose sketches that each needed the whole Mega: `mega_io` (lamp + BD20),
+`bd20_occupancy` and `rfid_reader_mega`. Its lines use the same formats as those sketches, so the Pi's readers
+needed no change, apart from one: a bad lamp command now prints `BAD 0xNN` instead of `ERR`, so it is never
+shown as an RFID reader error.
+
+## Pin map
+
+| Pin | Direction | Connected to | Notes |
+|---|---|---|---|
+| 0, 1 | USB | the Pi | USB serial, 115200 baud |
+| 17 (RX2) | in | RFID reader TX (yellow wire) | Serial2, 9600 baud |
+| 16 (TX2) | (out) | not connected | claimed by Serial2; the reader is never sent anything |
+| 24 | in, pull-up | BD20 OUT, block B1 (west curve) | open collector: LOW = occupied |
+| 31 | out | 220 Ω → yellow LED → GND | track short (nothing sends it yet) |
+| 32 | out | 220 Ω → red LED → GND | track power off / unknown |
+| 33 | out | 220 Ω → green LED → GND | track power on |
+| 18, 19 | | **kept free** | Serial1. PR 62's `rfid_reader_mega` read the reader on pin 19 |
+| 20, 21 | | **kept free** | I2C, for the signal drivers (PCA9685) |
+
+Reader VCC → 5V and GND → G. BD20 GND → G. Nothing here connects to a rail, the EX-CSB1 or the track.
+The Mega is powered from the Pi's USB port.
+
+**Pin 17 or pin 19?** The wiring file (`hardware/wiring/kitt-system.toml`) and the bench sketches
+(`rfid_raw_dump`, `rfid_loopback`) put the reader's yellow wire on pin 17, so this sketch reads Serial2.
+`rfid_reader_mega` read Serial1 (pin 19). If tags do not show on the bench, check which pin the yellow wire
+is on. To use pin 19, change `#define RFID_SERIAL Serial2` to `Serial1` and update the README, the READY line
+and the wiring file.
+
+**PLACEHOLDER:** blocks B2–B6 have no detector fitted. Each new BD20 gets a row in `detectors[]`, its own
+free pin, and matching entries in the READY line, this table and the wiring file.
+
+## Serial protocol (USB, 115200 baud)
+
+Mega → Pi, one line each:
+
+| Line | When |
+|---|---|
+| `READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31` | at start-up, and in reply to `?`. `1` is the protocol version |
+| `OCC B1 OCCUPIED` / `OCC B1 CLEAR` | after a change (debounced 50 ms), and every block once a second |
+| `TAG 0A1B2C3D4E` | a tag read. The same tag within 1.5 s counts as one read |
+| `ERR frame_length` / `ERR checksum` / `ERR frame_overflow` | a bad frame from the RFID reader |
+| `OK green` / `OK blink` / `OK red` / `OK flash` / `OK yellow` / `OK dark` | reply to each lamp letter |
+| `WATCHDOG flash` | the lamp went to red flashing: no letter for 3 s while lit |
+| `BAD 0xNN` | a byte from the Pi that is not a command |
+
+Pi → Mega, one character each (line ends and spaces ignored):
+
+| Letter | Lamp |
+|---|---|
+| `G` | green steady: track power on |
+| `B` | green blinking: track power on, a train known to be running |
+| `R` | red steady: track power off |
+| `F` | red flashing: unknown. Also the state at power-up |
+| `Y` | yellow steady: short (nothing on the Pi sends it yet) |
+| `O` | all dark |
+| `?` | print the READY line again, without a restart |
+
+**Watchdog:** while green, blinking green, red or yellow is lit and no letter has arrived for 3 s, the lamp goes
+to red flashing. The Pi repeats its letter every second.
+
+## Who talks to the Mega
+
+Opening the Mega's port resets it, so the port has **one owner: `mega_feed`**
+(`services/pi_services/mega_feed.py`). It holds an exclusive lock, passes every line to KITT LINK, and is the
+only program that writes to the Mega. It writes only the six lamp letters and `?`.
+
+The supervised lap's `--lamp` (`power_lamp.FeedLamp`) never opens the port. It connects to `mega_feed`'s lamp
+socket (`$XDG_RUNTIME_DIR/kitt-mega-lamp.sock`, mode 0600, one client at a time) and sends letters there:
+
+```
+CSB1 <p1 MAIN> → lap (LampTap, PowerBelief) → FeedLamp → lamp socket → mega_feed → /dev/ttyACM0 → kitt_mega
+```
+
+- The lap sends each change at once, and repeats its letter every second.
+- `mega_feed` forwards only `G B R F Y O`, and drops anything else.
+- When the lap disconnects (it ends or crashes), `mega_feed` sends `F` at once.
+- When the Mega restarts (a `READY` line), `mega_feed` sends the lap's current letter again.
+- If the lap, `mega_feed` or the USB link stops, the Mega's watchdog shows red flashing within 3 s.
+- If `mega_feed` reads `READY` from a sketch without a lamp (`rfid_reader_mega`, `bd20_occupancy`), it sends no
+  letters and KITT LINK shows them as refused.
+
+`mega_feed` sends `?` once if no `READY` line arrives within 3 s of opening the port.
+
+## Build and flash
+
+`/dev/ttyUSB0` is the EX-CSB1. **Do not upload to it.** On the KITT Pi the Mega is `/dev/ttyACM0`. Flashing resets
+the Mega and replaces whatever it runs now. Stop `mega_feed` first, because it holds the port. Upload with track
+power off and no lap running.
+
+```bash
+arduino-cli compile --fqbn arduino:avr:mega:cpu=atmega2560 firmware/arduino/kitt_mega
+arduino-cli upload -p /dev/ttyACM0 --fqbn arduino:avr:mega:cpu=atmega2560 firmware/arduino/kitt_mega
+```
+
+## Bench check
+
+1. After the upload the lamp flashes red. Start the feed: `python3 -m services.pi_services.mega_feed`.
+   KITT LINK's RFID pane shows `Mega started/restarted (kitt_mega 1 ...)` and `OCC B1 ...` once a second.
+2. **Lamp:** stop the feed, then open the port by hand:
+   `arduino-cli monitor -p /dev/ttyACM0 -c baudrate=115200`. Type `G`, `B`, `R`, `F`, `Y`, `O`, `?`, each
+   followed by Enter. Check each LED and the reply. After `G`, wait 3 s with nothing sent:
+   `WATCHDOG flash`, and the lamp flashes red.
+3. **Detector:** put a loco (or a resistor wheelset) on B1: `OCC B1 OCCUPIED`. Lift it off: `OCC B1 CLEAR`.
+4. **RFID:** hold a tag at the reader: one `TAG <10 hex digits>` line. Hold it there: no second line.
+5. **Through the Pi:** with `mega_feed` running, run a supervised lap from KITT LINK (Test & routes). The
+   lamp follows the CSB1's power reports, and the sensors keep reporting during the lap.
+
+Tests: `tests/unit/test_kitt_mega_sketch.py` (reads the sketch as text), `tests/unit/test_mega_feed.py`,
+`tests/unit/test_power_lamp.py`.

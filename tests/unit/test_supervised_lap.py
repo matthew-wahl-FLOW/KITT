@@ -1073,31 +1073,38 @@ class CommandLineTests(unittest.TestCase):
             argv = ["supervised", "--map", str(EXAMPLE_MAP), "--port", "/dev/ttyUSB0",
                     "--log", str(self.log), "--mute-state", str(self.mute_state), *extra]
             if lamp:
-                argv.append("--lamp")      # MegaLamp is mocked in every test that asks for the lamp
+                argv.append("--lamp")      # FeedLamp is mocked in every test that asks for the lamp
             code = ls.main(argv)
         return code, out.getvalue(), err.getvalue(), made
 
     def test_lamp_failure_does_not_stop_the_lap(self) -> None:
-        with mock.patch.object(ls.pl, "MegaLamp") as lamp_cls:
-            lamp_cls.return_value.open.side_effect = OSError("held by another program")
+        with mock.patch.object(ls.pl, "FeedLamp") as lamp_cls:
+            lamp_cls.return_value.open.side_effect = ConnectionRefusedError("mega_feed is not running")
             code, out, _, _ = self.run_cli(["N", "y", "ON", "GO"], lamp=True)
         self.assertEqual(code, 0)
         self.assertIn("Track-power lamp not running", out)
         self.assertEqual(self.transport.sent, CLEAR + [sl.POWER_ON, sl.MUTE_OFF, sl.START] + STOP)
 
     def test_no_lamp_unless_asked(self) -> None:
-        with mock.patch.object(ls.pl, "MegaLamp") as lamp_cls:
+        with mock.patch.object(ls.pl, "FeedLamp") as lamp_cls:
             code, out, _, _ = self.run_cli(["N", "y", "ON", "GO"])
         self.assertEqual(code, 0)
         lamp_cls.assert_not_called()                 # the Mega's port stays with the sensor feed
         self.assertNotIn("Track-power lamp", out)
 
     def test_lamp_is_released_at_the_end_of_the_lap(self) -> None:
-        with mock.patch.object(ls.pl, "MegaLamp") as lamp_cls:
+        with mock.patch.object(ls.pl, "FeedLamp") as lamp_cls:
             code, _, _, _ = self.run_cli(["N", "y", "ON", "GO"], lamp=True)
         self.assertEqual(code, 0)
+        lamp_cls.assert_called_once_with(None)         # mega_feed's default lamp socket, never the Mega's port
         lamp_cls.return_value.open.assert_called_once()
         lamp_cls.return_value.close.assert_called_once()
+
+    def test_lamp_socket_can_be_chosen(self) -> None:
+        with mock.patch.object(ls.pl, "FeedLamp") as lamp_cls:
+            code, _, _, _ = self.run_cli(["N", "y", "ON", "GO"], extra=("--lamp-socket", "/tmp/x.sock"), lamp=True)
+        self.assertEqual(code, 0)
+        lamp_cls.assert_called_once_with("/tmp/x.sock")
 
     def test_full_supervised_run(self) -> None:
         code, out, _, made = self.run_cli(["N", "y", "ON", "GO"])

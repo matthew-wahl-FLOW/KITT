@@ -46,8 +46,9 @@ and microcontrollers. DecoderPro on the Pi is used only for programming decoders
 - `pi_services/sensor_gateway.py` - Sensor normalization scaffold.
 - `pi_services/loadcell_monitor.py` - Load cell monitoring scaffold.
 - `pi_services/display_dashboard.py` - Pi display dashboard scaffold.
-- `pi_services/mega_feed.py` - Reads the Arduino Mega (RFID reader, block detector) and passes its
-  lines to KITT LINK. Sends nothing to the Mega. Sketch: `firmware/arduino/rfid_reader_mega`.
+- `pi_services/mega_feed.py` - The Arduino Mega's one port owner. Reads it (RFID reader, block
+  detector) and passes its lines to KITT LINK; relays the supervised lap's track-power lamp letters to it
+  (nothing else is sent). Sketch: `firmware/arduino/kitt_mega`.
 
 ## Running Locally
 Each module can be executed directly:

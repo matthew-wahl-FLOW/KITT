@@ -688,13 +688,14 @@ def cmd_supervised(args) -> int:
             return 1
         lamp = pl.NullLamp()
         if args.lamp:
-            candidate = pl.MegaLamp(args.lamp_port)
+            candidate = pl.FeedLamp(args.lamp_socket)
             try:
                 candidate.open()
                 lamp = candidate
-                print(f"Track-power lamp on {args.lamp_port}: it shows the CSB1's main-track report during this lap.")
+                print("Track-power lamp on, through mega_feed: it shows the CSB1's main-track report during this lap.")
             except OSError as exc:
-                print(f"Track-power lamp not running ({exc}). The lap runs without it.")
+                print(f"Track-power lamp not running (mega_feed not reachable at {candidate.path}: {exc}). "
+                      "The lap runs without it.")
         belief = pl.PowerBelief()   # what the CSB1 last said about main-track power, and whether a train runs
         transport = dcc.SupervisedSerialTransport(port, baud, dmap.site.command_timeout_s,
                                                   allowed_commands=plan.commands, arm_live=True,
@@ -799,11 +800,10 @@ def main(argv: Optional[list] = None) -> int:
                             "101; any other loco: the Pi reserves block 1 and starts SEQUENCE 201 for it, and does "
                             "not set the turnouts (check turnouts 1 and 2 by eye)")
     p_sup.add_argument("--lamp", action="store_true",
-                       help="drive the track-power lamp on the Mega (mega_io.ino) during the lap. Off by default: "
-                            "the lamp takes the Mega's port from the sensor feed for the whole lap, and opening it "
-                            "resets the Mega")
-    p_sup.add_argument("--lamp-port", default="/dev/ttyACM0",
-                       help="--lamp: the Mega's serial port (default: %(default)s)")
+                       help="drive the track-power lamp on the Mega (kitt_mega.ino) during the lap, through mega_feed, "
+                            "which holds the Mega's port. If mega_feed is not running, the lap runs without the lamp")
+    p_sup.add_argument("--lamp-socket", default=None,
+                       help="--lamp: mega_feed's lamp socket (default: as power_lamp.lamp_socket_path)")
     p_sup.add_argument("--drive", action="store_true",
                        help="supervised drive instead of a lap: you set loco 6313's speed from the keyboard "
                             "(forward only, top step 24, test track only; see docs/supervised-drive.md). Practise with "

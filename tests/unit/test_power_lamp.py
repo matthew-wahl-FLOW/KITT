@@ -1,11 +1,13 @@
 """Tests for the track-power lamp's belief: which CSB1 lines count as main-track power, and the letter sent.
 
-No hardware. Nothing here opens a port.
+No hardware. Nothing here opens a serial port; socket pairs stand in for mega_feed.
 """
 
 import os
+import pathlib
 import socket
 import unittest
+from unittest import mock
 
 from services.pi_services import power_lamp as pl
 
@@ -124,25 +126,31 @@ class LampTapTests(unittest.TestCase):
         self.assertEqual(lamp.shown, ["G"])
 
 
-class MegaLampTests(unittest.TestCase):
-    """A socket pair stands in for the Mega's port: 'theirs' plays the Mega, 'ours' is the lamp's end."""
+class FeedLampTests(unittest.TestCase):
+    """A socket pair stands in for mega_feed's lamp socket: 'theirs' plays mega_feed, 'ours' is the lamp's end."""
 
     def setUp(self):
         self.ours, self.theirs = socket.socketpair()
         self.theirs.settimeout(2)
         self.pending = b""
-        self.lamp = pl.MegaLamp("fake-mega", open_fn=lambda path: os.dup(self.ours.fileno()), heartbeat_s=30)
+        self.connects = []
+        self.lamp = pl.FeedLamp("fake.sock", connect_fn=self.connect, heartbeat_s=30)
+
+    def connect(self, path):
+        self.connects.append(path)
+        return self.ours.dup()
 
     def tearDown(self):
         self.lamp.close()
         self.theirs.close()
         self.ours.close()
 
-    def line(self):
+    def line(self, end=None):
+        end = end or self.theirs
         while b"\n" not in self.pending:
-            chunk = self.theirs.recv(64)
+            chunk = end.recv(64)
             if not chunk:
-                raise AssertionError("port closed")
+                raise AssertionError("socket closed")
             self.pending += chunk
         text, self.pending = self.pending.split(b"\n", 1)
         return text.decode()
@@ -157,6 +165,7 @@ class MegaLampTests(unittest.TestCase):
 
     def test_opening_shows_unknown_then_each_change_once(self):
         self.lamp.open()
+        self.assertEqual(self.connects, ["fake.sock"])
         self.assertEqual(self.line(), "F")
         self.lamp.show("G")
         self.assertEqual(self.line(), "G")
@@ -165,39 +174,72 @@ class MegaLampTests(unittest.TestCase):
         self.lamp.show("R")
         self.assertEqual(self.line(), "R")
 
-    def test_ready_line_sends_the_current_letter_again(self):
+    def test_only_lamp_letters_are_sent(self):
         self.lamp.open()
         self.assertEqual(self.line(), "F")
-        self.lamp.show("G")
-        self.assertEqual(self.line(), "G")
-        self.theirs.sendall(b"READY mega_io B1 pin 24 power 33 32 31\n")
-        self.assertEqual(self.line(), "G")
+        for junk in ("X", "<1>", "", "GG", "?"):
+            self.lamp.show(junk)
+        self.assert_nothing_written()
 
     def test_the_letter_is_repeated_while_open(self):
-        lamp = pl.MegaLamp("fake-mega", open_fn=lambda path: os.dup(self.ours.fileno()), heartbeat_s=0.05)
+        lamp = pl.FeedLamp("fake.sock", connect_fn=self.connect, heartbeat_s=0.05)
         lamp.open()
         try:
             self.assertEqual([self.line(), self.line(), self.line()], ["F", "F", "F"])
         finally:
             lamp.close()
 
-    def test_close_shows_unknown_and_releases_the_port(self):
+    def test_close_shows_unknown_and_disconnects(self):
         self.lamp.open()
         self.assertEqual(self.line(), "F")
         self.lamp.show("G")
         self.assertEqual(self.line(), "G")
         self.lamp.close()
+        self.ours.close()   # the test's own copy; the lamp's copy is closed by close()
         self.assertEqual(self.line(), "F")
+        self.assertEqual(self.theirs.recv(64), b"")   # end of file: mega_feed sees the client go
 
-    def test_a_port_that_will_not_open_raises_oserror_and_the_lamp_stays_quiet(self):
-        def busy(path):
-            raise OSError("held by another program")
+    def test_a_feed_that_is_not_running_raises_oserror_and_the_lamp_stays_quiet(self):
+        def refused(path):
+            raise ConnectionRefusedError("mega_feed is not running")
 
-        lamp = pl.MegaLamp("fake-mega", open_fn=busy)
+        lamp = pl.FeedLamp("fake.sock", connect_fn=refused)
         with self.assertRaises(OSError):
             lamp.open()
         lamp.show("G")  # must not raise: the lamp is simply not running
         lamp.close()
+
+    def test_the_heartbeat_reconnects_after_the_feed_restarts(self):
+        second_ours, second_theirs = socket.socketpair()
+        second_theirs.settimeout(2)
+        ends = [self.ours.dup(), second_ours]
+        lamp = pl.FeedLamp("fake.sock", connect_fn=lambda path: ends.pop(0), heartbeat_s=0.05)
+        try:
+            lamp.open()
+            self.assertEqual(self.line(), "F")
+            lamp.show("G")
+            self.theirs.close()   # mega_feed stops
+            self.ours.close()
+            got = b""
+            while b"G\n" not in got:   # the next mega_feed gets the current letter from the heartbeat
+                got += second_theirs.recv(64)
+        finally:
+            lamp.close()
+            second_theirs.close()
+        self.theirs, self.ours = socket.socketpair()   # for tearDown
+
+    def test_lamp_socket_path(self):
+        with mock.patch.dict(os.environ, {pl.LAMP_SOCKET_ENV: "/x/y.sock"}):
+            self.assertEqual(pl.lamp_socket_path(), "/x/y.sock")
+        env = {k: v for k, v in os.environ.items() if k != pl.LAMP_SOCKET_ENV}
+        env["XDG_RUNTIME_DIR"] = "/run/user/1234"
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(pl.lamp_socket_path(), "/run/user/1234/kitt-mega-lamp.sock")
+
+    def test_nothing_here_opens_a_serial_port(self):
+        source = pathlib.Path(pl.__file__).read_text()
+        for name in ("os.open", "termios", "fcntl", "/dev/tty"):
+            self.assertNotIn(name, source)
 
 
 class RunningTests(unittest.TestCase):

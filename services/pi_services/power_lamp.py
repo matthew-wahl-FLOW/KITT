@@ -4,7 +4,7 @@ The CSB1 reports main-track power as ``<p1 MAIN>`` (on) and ``<p0 MAIN>`` (off).
 ``<p0>`` means the same. Lines for other outputs (``<p1 A>``) are not main-track power and are ignored.
 Any other power line, such as an overload ``<p2 MAIN>``, is unknown. Unknown is never shown as on.
 
-The letters are the ones firmware/arduino/mega_io/mega_io.ino understands:
+The letters are the ones the Mega's lamp understands (firmware/arduino/kitt_mega, and the older mega_io):
   G  track power on, no train known running    (solid green)
   B  track power on, a train known running     (green blinking, 0.5 s on and off)
   R  track power off                           (solid red)
@@ -14,9 +14,10 @@ A train is known to be running from the moment the lap sees it start until its s
 
 Yellow (short) is not produced: no short source is wired, and the CSB1's overload line is unverified.
 
-PowerBelief opens no port. MegaLamp opens the Mega's serial port, and only while a supervised lap runs
-(lap_scheduler supervised). LampTap sits in the lap's transport tap and passes the CSB1's replies to the
-belief. Outside a lap nothing drives the lamp, and the end of the lap shows unknown.
+Nothing here opens a serial port. The Mega's port has one owner, mega_feed (opening the port resets the
+Mega). FeedLamp connects to mega_feed's lamp socket, and only while a supervised lap runs (lap_scheduler
+supervised); mega_feed forwards the letters to the Mega. LampTap sits in the lap's transport tap and passes
+the CSB1's replies to the belief. Outside a lap nothing drives the lamp, and the end of the lap shows unknown.
 
 Python 3.11 compatible. Standard library only.
 """
@@ -24,13 +25,10 @@ Python 3.11 compatible. Standard library only.
 from __future__ import annotations
 
 import enum
-import fcntl
 import os
 import re
-import select
-import termios
+import socket
 import threading
-import tty
 from typing import Callable, Optional
 
 POWER_LINE = re.compile(r"^<p([0-9])(?:\s+([^\s>]+))?\s*>$")
@@ -94,119 +92,131 @@ class PowerBelief:
         return LETTER[self.belief]
 
 
-MEGA_BAUD = termios.B115200
-READY_PREFIX = "READY mega_io"
+LAMP_LETTERS = "GBRFYO"   # every letter the Mega's lamp takes; mega_feed forwards nothing else
+LAMP_SOCKET_ENV = "KITT_MEGA_LAMP_SOCKET"
+LAMP_SOCKET_NAME = "kitt-mega-lamp.sock"
 HEARTBEAT_S = 1.0   # the lamp repeats its letter this often; the Mega's watchdog trips after 3 s without one
 
 
-def open_mega(path: str) -> int:
-    """Open the Mega's port for reading and writing: raw, 115200 baud, with an exclusive lock. Returns the fd.
+def lamp_socket_path() -> str:
+    """Where mega_feed listens for lamp letters. mega_feed and the lap both use this, so they agree."""
+    override = os.environ.get(LAMP_SOCKET_ENV)
+    if override:
+        return override
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime:
+        return os.path.join(runtime, LAMP_SOCKET_NAME)
+    run_user = f"/run/user/{os.getuid()}"
+    if os.path.isdir(run_user):
+        return os.path.join(run_user, LAMP_SOCKET_NAME)
+    return f"/tmp/kitt-mega-lamp-{os.getuid()}.sock"
 
-    Raises OSError if the port is missing, or another program (the link monitor's Mega feed) holds it.
-    """
-    fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+
+def connect_feed(path: str) -> socket.socket:
+    """Connect to mega_feed's lamp socket. Raises OSError if mega_feed is not running or refuses."""
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        tty.setraw(fd)
-        attrs = termios.tcgetattr(fd)
-        attrs[4] = attrs[5] = MEGA_BAUD
-        termios.tcsetattr(fd, termios.TCSANOW, attrs)
-    except termios.error as exc:
-        os.close(fd)
-        raise OSError(f"{path} is not a usable serial port: {exc}") from exc
+        sock.settimeout(1.0)
+        sock.connect(path)
     except BaseException:
-        os.close(fd)
+        sock.close()
         raise
-    return fd
+    return sock
 
 
-class MegaLamp:
-    """The track-power lamp's link to the Mega. Held only while a supervised lap runs.
+class FeedLamp:
+    """The track-power lamp's link to the Mega, through mega_feed. Held only while a supervised lap runs.
 
-    show() writes a letter only when it differs from the one last written. The Mega restarts when its
-    port opens, so the current letter is sent again when its READY line arrives. A reader thread drains
-    the Mega's output, because the Mega blocks if nothing reads it. Nothing here raises into the caller,
-    so a missing or busy Mega cannot change what the transport does.
+    mega_feed is the only program that opens the Mega's port (opening it resets the Mega). This class
+    connects to mega_feed's lamp socket and sends it letters; mega_feed writes them to the Mega and sends
+    the current letter again when the Mega restarts.
+
+    show() sends a letter only when it differs from the one last sent. A heartbeat repeats the letter every
+    second, so the Mega's watchdog shows red flashing within 3 s if the lap, mega_feed or the Mega stops.
+    If the connection drops, the heartbeat reconnects. Nothing here raises into the caller after open(),
+    so a missing feed or Mega cannot change what the transport does.
     """
 
-    def __init__(self, path: str, open_fn: Callable[[str], int] = open_mega, heartbeat_s: float = HEARTBEAT_S) -> None:
-        self._path = path
-        self._open_fn = open_fn
+    def __init__(self, path: Optional[str] = None, connect_fn: Callable[[str], socket.socket] = connect_feed,
+                 heartbeat_s: float = HEARTBEAT_S) -> None:
+        self._path = path or lamp_socket_path()
+        self._connect_fn = connect_fn
         self._heartbeat_s = heartbeat_s
-        self._fd: Optional[int] = None
+        self._sock: Optional[socket.socket] = None
         self._letter = "F"   # unknown until the CSB1 says otherwise
         self._sent: Optional[str] = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
 
+    @property
+    def path(self) -> str:
+        return self._path
+
     def open(self) -> None:
-        """Open the port and start the reader and the heartbeat. Raises OSError if the port is missing or busy."""
-        fd = self._open_fn(self._path)
-        stop = threading.Event()
-        self._fd = fd
-        self._stop = stop
-        threading.Thread(target=self._drain, args=(fd, stop), name="power-lamp-drain", daemon=True).start()
-        threading.Thread(target=self._beat, args=(stop,), name="power-lamp-beat", daemon=True).start()
-        self._write(self._letter)
+        """Connect to mega_feed and start the heartbeat. Raises OSError if mega_feed is not there."""
+        sock = self._connect_fn(self._path)
+        with self._lock:
+            self._sock = sock
+            self._sent = None
+        self._stop = threading.Event()
+        threading.Thread(target=self._beat, args=(self._stop,), name="power-lamp-beat", daemon=True).start()
+        self._send(self._letter)
 
     def show(self, letter: str) -> None:
+        if len(letter) != 1 or letter not in LAMP_LETTERS:
+            return
         self._letter = letter
-        self._write(letter)
+        self._send(letter)
 
     def close(self) -> None:
-        """Show unknown and release the port: nothing is reading the CSB1 any more."""
+        """Show unknown and disconnect: nothing is reading the CSB1 any more. mega_feed also shows unknown
+        when the connection closes, so a lap that dies without calling this still leaves red flashing."""
         self._letter = "F"
-        self._write("F")
+        self._send("F")
         self._stop.set()
         with self._lock:
-            fd, self._fd = self._fd, None
-        if fd is not None:
+            sock, self._sock = self._sock, None
+        if sock is not None:
             try:
-                os.close(fd)
+                sock.close()
             except OSError:
                 pass
 
-    def _write(self, letter: str, force: bool = False) -> None:
+    def _send(self, letter: str, force: bool = False) -> None:
         with self._lock:
-            fd = self._fd
-            if fd is None or (letter == self._sent and not force):
+            sock = self._sock
+            if sock is None or (letter == self._sent and not force):
                 return
             try:
-                os.write(fd, (letter + "\n").encode())
+                sock.sendall((letter + "\n").encode())
                 self._sent = letter
             except OSError:
-                pass   # the Mega is gone or busy: nothing new shows, and the lap goes on
+                self._sock = None   # mega_feed went away: the heartbeat tries to reconnect
+                try:
+                    sock.close()
+                except OSError:
+                    pass
 
     def _beat(self, stop: threading.Event) -> None:
-        """Repeat the current letter, so the Mega's watchdog sees the Pi is still there."""
+        """Repeat the current letter, so the Mega's watchdog sees the Pi is still there. Reconnect if needed."""
         while not stop.wait(self._heartbeat_s):
-            self._write(self._letter, force=True)
-
-    def _drain(self, fd: int, stop: threading.Event) -> None:
-        buf = b""
-        while not stop.is_set():
-            try:
-                ready, _, _ = select.select([fd], [], [], 0.2)
-                if not ready:
+            with self._lock:
+                connected = self._sock is not None
+            if not connected:
+                try:
+                    sock = self._connect_fn(self._path)
+                except OSError:
                     continue
-                chunk = os.read(fd, 256)
-            except BlockingIOError:
-                continue
-            except (OSError, ValueError):
-                return
-            if not chunk:
-                return
-            buf += chunk
-            while b"\n" in buf:
-                line, buf = buf.split(b"\n", 1)
-                if line.strip().decode(errors="replace").startswith(READY_PREFIX):
-                    with self._lock:
-                        self._sent = None   # the Mega restarted, so its lamps are dark: send the letter again
-                    self._write(self._letter)
+                with self._lock:
+                    if stop.is_set():
+                        sock.close()
+                        return
+                    self._sock, self._sent = sock, None
+            self._send(self._letter, force=True)
 
 
 class NullLamp:
-    """Stands in for MegaLamp when the lamp is not wanted, or its port could not be opened."""
+    """Stands in for FeedLamp when the lamp is not wanted, or its port could not be opened."""
 
     def show(self, letter: str) -> None:
         return None

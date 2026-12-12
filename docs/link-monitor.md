@@ -600,9 +600,11 @@ Decoded lines include `<p0>`/`<p1 MAIN>` (power), `<0>`/`<1 MAIN>` (power comman
 
 The Pi only sees the Mega's USB port, so the right pane can show:
 
-- **Pi → Mega**: nothing (`mega_feed` only reads), plus port open/close.
-- **Mega → Pi**: `READY`, `TAG <id>` and `ERR <reason>` from
-  `firmware/arduino/rfid_reader_mega` (see its README), and `OCC` lines from a block detector sketch.
+- **Pi → Mega**: the track-power lamp's letters during a supervised lap (each change once; the
+  once-a-second repeats are sent but not shown), `?` if the Mega's start-up line was missed, plus port
+  open/close. Nothing else is ever sent to the Mega.
+- **Mega → Pi**: `READY`, `TAG <id>`, `ERR <reason>`, `OCC` and the lamp's `OK <colour>` /
+  `WATCHDOG flash` lines from `firmware/arduino/kitt_mega` (see its README).
 - **Reader → Mega**: only what the Mega forwards. The reader talks to the Mega on its own serial
   line (Serial1/Serial2), which the Pi cannot see. A Mega sketch that prints each burst of reader
   bytes as `BYTES: 02 30 41 ... 03` (the format of `rfid_raw_dump.ino`) has them shown in purple
@@ -880,7 +882,7 @@ off in the monitor.
 
 ## Mega block detector (B1 on the oval)
 
-A BD20 on an Arduino Mega reports through `firmware/arduino/bd20_occupancy` (pin 24): `OCC B1 OCCUPIED`
+A BD20 on an Arduino Mega reports through `firmware/arduino/kitt_mega` (pin 24): `OCC B1 OCCUPIED`
 or `OCC B1 CLEAR` on each change, and once a second. The monitor takes these from the rfid link, so a
 program has to hold the Mega's port and tap its lines:
 
@@ -888,9 +890,9 @@ program has to hold the Mega's port and tap its lines:
 python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
 ```
 
-`mega_feed` sends every line the Mega prints (`TAG` and `OCC`) to the monitor and sends nothing back.
-It holds the port exclusively, so the lamp controller (`block_signals run`) cannot read the same port
-while it runs. The block's channel is the `mega` occupancy of `west_curve` in `block_signals.toml`.
+`mega_feed` sends every line the Mega prints (`TAG` and `OCC`) to the monitor. The only thing it sends
+back is the track-power lamp's letters (see [RFID reader (Mega)](#rfid-reader-mega)). It holds the port
+exclusively: it is the Mega's one owner, and opening the port resets the Mega. The block's channel is the `mega` occupancy of `west_curve` in `block_signals.toml`.
 A cleared block drops its train label, as a CSB1 report does. The monitor shows the block as occupied,
 and a train name only when a tag or an occupied neighbour gives one.
 
@@ -1012,7 +1014,7 @@ Do not create `~/.config/labwc/autostart` for this; the XDG autostart entry is e
 ## RFID reader (Mega)
 
 The RFID reader is a Seeed Grove 125 kHz reader on an Arduino Mega running
-`firmware/arduino/rfid_reader_mega` (wiring, flashing and frame format are in its README). It prints
+`firmware/arduino/kitt_mega` (pin map, protocol and flashing are in its README). It prints
 `TAG <id>` once per tag read. `mega_feed` reads the Mega's port, with an exclusive lock, and passes
 every line to the monitor; no separate RFID program is needed:
 
@@ -1020,9 +1022,9 @@ every line to the monitor; no separate RFID program is needed:
 python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
 ```
 
-The Mega runs one sketch at a time: the RFID sketch or the BD20 block detector sketch. A combined
-sketch is not built yet; the monitor reads `TAG` and `OCC` lines from the same link, so one would
-need no change here.
+`kitt_mega` runs the BD20 detector, the RFID reader and the track-power lamp at once. `mega_feed` is
+the Mega's only owner: the supervised lap's `--lamp` sends its letters to `mega_feed`'s lamp socket
+instead of opening the port. `mega_feed --no-lamp` reads only and writes nothing.
 
 ## Tests
 

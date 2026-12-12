@@ -9,7 +9,8 @@ Mega's port and passes every line to KITT LINK, which:
   `diagram.toml`, or `tag` in `kitt/locos/roster.toml`);
 - uses the tag to say where a loco is (Locos panel).
 
-Nothing is sent back to the Mega, and the Mega drives nothing.
+**Superseded by `firmware/arduino/kitt_mega`,** which reads the reader the same way and also runs the BD20
+detector and the track-power lamp. Keep this sketch for bench tests of the reader alone.
 
 This folder is Arduino C++. It is not MicroPython. The `firmware/*/*.ino` files
 elsewhere in `firmware/` are MicroPython.
@@ -17,9 +18,9 @@ elsewhere in `firmware/` are MicroPython.
 ## One sketch per Mega
 
 The Mega on `/dev/ttyACM0` runs one sketch at a time. Flashing this one replaces whatever it runs
-now, for example the BD20 block detector sketch (`bd20_occupancy`, `OCC` lines). A combined sketch
-that prints both `TAG` and `OCC` lines is not built yet. KITT LINK reads both kinds of line from the
-same link, so one would work without changes on the Pi.
+now. For normal running flash `firmware/arduino/kitt_mega`, which prints the same `TAG` and `ERR` lines
+together with `OCC` and the lamp. This bench sketch listens on pin 19 (Serial1); the wiring file and
+`kitt_mega` have the reader on pin 17 (Serial2).
 
 ## Wiring
 

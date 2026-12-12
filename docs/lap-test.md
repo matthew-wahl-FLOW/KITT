@@ -176,8 +176,10 @@ not affected: they stay route 101 with 6313.
 ## Track-power lamp (`--lamp`)
 
 `--lamp` drives the track-power LEDs on the Arduino Mega during the lap, from the CSB1's main-track
-report (`<p1 MAIN>` / `<p0 MAIN>`). The Mega must run `firmware/arduino/mega_io/mega_io.ino`. Its port is
-`--lamp-port` (default `/dev/ttyACM0`). Its letters:
+report (`<p1 MAIN>` / `<p0 MAIN>`). The Mega must run `firmware/arduino/kitt_mega` (the older `mega_io` also
+works), and `mega_feed` must be running: it is the only program that opens the Mega's port, and the lap sends
+its letters to `mega_feed`'s lamp socket (`--lamp-socket`, default `$XDG_RUNTIME_DIR/kitt-mega-lamp.sock`).
+Its letters:
 
 - flashing red: unknown (the default, at power-up, and after the lap);
 - solid green: track power on, no train known to be running;
@@ -187,12 +189,16 @@ report (`<p1 MAIN>` / `<p0 MAIN>`). The Mega must run `firmware/arduino/mega_io/
 
 Nothing is shown as on unless the CSB1 said so.
 
-On the command line it is **off by default**: the lamp holds the Mega's serial port for the whole lap, so
-the sensor feed (`mega_feed`) can't read the Mega meanwhile, and opening the port resets the Mega. KITT
-LINK's Test & routes lap always passes `--lamp`. If the lamp can't open its port, the lap prints a note
-and runs without it.
+On the command line it is **off by default**. KITT LINK's Test & routes lap always passes `--lamp`. The
+lap never opens the Mega's port, so the sensors keep reporting during the lap and the Mega is not reset.
+If `mega_feed` is not running, the lap prints a note and runs without the lamp.
 
-Code: `services/pi_services/power_lamp.py`. Tests: `tests/unit/test_power_lamp.py`.
+The lap repeats its letter every second and `mega_feed` forwards each one. If the lap, `mega_feed` or the
+USB link stops, the Mega's 3-second watchdog shows red flashing. When the lap ends or disconnects,
+`mega_feed` sends red flashing at once.
+
+Code: `services/pi_services/power_lamp.py` (FeedLamp) and `services/pi_services/mega_feed.py` (LampRelay,
+LampServer). Tests: `tests/unit/test_power_lamp.py`, `tests/unit/test_mega_feed.py`.
 
 ## Serial port and track power
 
