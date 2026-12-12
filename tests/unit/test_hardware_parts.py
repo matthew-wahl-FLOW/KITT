@@ -78,7 +78,7 @@ class EveryPartTests(unittest.TestCase):
                 for s in sources:
                     self.assertIsInstance(s, str)
                     self.assertRegex(s, r"https?://|survey on KITT's Pi", s)
-                    self.assertRegex(s, r"20\d\d|rev|release|[Vv]ersion|commit|07/01/02", f"no revision or date: {s}")
+                    self.assertRegex(s, r"(?i)20\d\d|rev|release|version|commit|07/01/02", f"no revision or date: {s}")
                 self.assertTrue(raw.get("licence"), "say whether the source may be copied")
 
     def test_connectors_agree_with_pins(self):
@@ -257,6 +257,46 @@ class MaestroTests(unittest.TestCase):
         self.assertEqual([conns["J_SERVO"][3 * c] for c in range(12)], [f"CH{c}_SIG" for c in range(12)])
         pins = pins_by_name(raw)
         self.assertEqual((pins["VIN"]["v_min"], pins["VIN"]["v_max"]), (5.0, 16.0))
+
+
+class CandidateAndChipTests(unittest.TestCase):
+    def setUp(self):
+        self.parts = raw_parts()
+
+    def test_candidates_say_so(self):
+        # Owner/Mom: never guess a model; a part not chosen is labelled a candidate everywhere it shows.
+        for pid, raw in self.parts.items():
+            if raw.get("candidate"):
+                with self.subTest(part=pid):
+                    self.assertIn("CANDIDATE", raw["title"])
+                    self.assertTrue(any(n.startswith("CANDIDATE") for n in raw.get("notes", [])))
+
+    def test_inventory_does_not_trust_candidates(self):
+        inv = ki.load()
+        for item in inv.items:
+            if item.part and self.parts.get(item.part, {}).get("candidate"):
+                with self.subTest(item=item.id):
+                    self.assertIn(item.stage, ("planned", "acquired"))
+
+    def test_optocoupler_pinouts(self):
+        conn = {c["id"]: c["pins"] for c in self.parts["optocoupler-6n137"]["connectors"]}
+        self.assertEqual(conn["DIP8"], ["NC1", "ANODE", "CATHODE", "NC4", "GND", "VO", "VE", "VCC"])
+        conn = {c["id"]: c["pins"] for c in self.parts["optocoupler-h11l1"]["connectors"]}
+        self.assertEqual(conn["DIP6"], ["ANODE", "CATHODE", "NC3", "VO", "GND", "VCC"])
+        for pid in ("optocoupler-6n137", "optocoupler-h11l1"):
+            self.assertEqual(pins_by_name(self.parts[pid])["VO"]["type"], "open_collector")
+
+    def test_pca9685(self):
+        chip = self.parts["nxp-pca9685"]
+        order = next(c for c in chip["connectors"] if c["id"] == "TSSOP28")["pins"]
+        self.assertEqual(len(order), 28)
+        self.assertEqual((order[22], order[24], order[13], order[27]), ("OE", "EXTCLK", "VSS", "VDD"))   # pins 23, 25, 14, 28
+        board = self.parts["adafruit-pca9685-815"]
+        pins = pins_by_name(board)
+        self.assertEqual(sum(1 for n in pins if n.endswith("_PWM")), 16)
+        for n, p in pins.items():
+            x, y = p["xy"]
+            self.assertTrue(0 <= x <= board["mechanical"]["size_mm"][0] and 0 <= y <= board["mechanical"]["size_mm"][1], n)
 
 
 if __name__ == "__main__":

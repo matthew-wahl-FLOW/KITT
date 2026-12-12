@@ -1,0 +1,39 @@
+id = "diode-1n4148"
+title = "1N4148 small-signal diode, DO-35: CANDIDATE reverse diode across an optocoupler LED"
+candidate = true
+datasheet = "https://www.vishay.com/docs/81857/1n4148.pdf"
+sources = [
+    "VI: https://www.vishay.com/docs/81857/1n4148.pdf : Vishay 1N4148 document 81857 Rev. 1.6, 07-Nov-2024, pp.1-2",
+    "ON: https://www.onsemi.com/pdf/datasheet/1n914-d.pdf : onsemi 1N91x/1N4x48, 1N914/D Rev. 6, September 2024, p.2",
+]
+licence = "Vishay and onsemi datasheets: no licence to copy. Link only."
+notes = [
+    "CANDIDATE: the reverse-protection diode in the Kuffer/OpenDCC DCC input circuit the NmraDcc author links (https://mrrwa.org/dcc-decoder-interface/); the ISE ARD-DCCSHIELD uses an amber LED instead. Nothing chosen.",
+    "Cathode marked by a black band (VI p.1; ON p.1).",
+    "VRRM 100 V (both). VF max 1.0 V at 10 mA (both). IF(AV) 150 mA (VI) vs 200 mA (ON): use 150 mA. IF DC 300 mA. Surge 2 A for 1 us (VI); 1 A for 1 s, 4 A for 1 ms (ON). Ptot 500 mW. trr 4 ns max.",
+]
+
+[[connectors]]
+id = "DO35"
+kind = "DO-35 axial"
+pins = ["A", "K"]
+
+[[pins]]
+name = "A"
+number = "1"
+type = "passive"
+i_max_a = 0.15
+connector = "DO35"
+position = 1
+notes = ["Anode."]
+
+[[pins]]
+name = "K"
+number = "2"
+type = "passive"
+connector = "DO35"
+position = 2
+notes = ["Cathode (black band)."]
+
+[footprint]
+kicad = ""

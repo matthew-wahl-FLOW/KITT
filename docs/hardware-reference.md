@@ -1,6 +1,6 @@
 # KITT hardware reference
 
-Every piece of hardware plugged into KITT, the part file that describes it, and where each fact
+Every piece of hardware plugged into KITT (and the candidates for what comes next), the part file that describes it, and where each fact
 comes from. The owner asked for it on 2026-12-12: "we need to have a full understanding of all our
 sensors and how they are wired ... can't have any errors in this". Cirkitt Designer reads the part
 files (`hardware/parts/*.toml`); the device inventory (`hardware/wiring/inventory.toml`) says how far
@@ -38,7 +38,7 @@ is a power-only device. The Mini Maestro 12 is not plugged in.
 | Mega Sensor Shield v1.3 | — | candidates only (Keyestudio KS0006 prints "MEGA Sensor Shield V1.3") | **Not identified.** Needs a photo of both sides; no part file until then |
 | EX-CSB1 | `ex-csb1` | [Full guide](https://dcc-ex.com/mkdocs-test/support/ex-csb1/ex-csb1-full-guide/); [schematic](https://dcc-ex.com/mkdocs-test/_static/images/schematics/csb1-schematic.pdf); [design files](https://github.com/DCC-EX/EX-CSB1) RevB; TI DRV8874 SLVSF66A | Power, track, RailSync, USB, OLED connectors. Corrected: the CH340C is on the board (USB-C), not an adapter. Open: shipped revision; barrel-jack polarity; 10-25 V vs 12-25 V |
 | NCE BD20 | `nce-bd20` | [NCE manual](https://ncedcc.zendesk.com/hc/en-us/article_attachments/200554199) rev 07/01/02; NCE price list 9-1-26 | Terminals 1-4, ratings, sensitivity and turn limits (at most 4 turns on a 5 A output). Open: dimensions, hole size |
-| Pololu Mini Maestro 12 | `pololu-mini-maestro-12` | [User's guide](https://www.pololu.com/docs/0J40) (PDF © 2001-2022); [dimension diagram](https://www.pololu.com/file/0J1173/mini-maestro-12-channel-usb-servo-controller-dimensions.pdf) 2017-07-10; product pages 1352/1353 | Every header pin, channel rows, servo power, jumper, holes. Open: whether KITT has one (1352 or 1353); servo-power polarity is from Pololu's labelled photo only |
+| Pololu Mini Maestro 12 | `pololu-mini-maestro-12` | [User's guide](https://www.pololu.com/docs/0J40) (PDF © 2001-2022); [dimension diagram](https://www.pololu.com/file/0J1173/mini-maestro-12-channel-usb-servo-controller-dimensions.pdf) 2017-07-10; product pages 1352/1353 | Every header pin, channel rows, servo power, jumper, holes. **Owner 2026-12-12: dropped from the design; the Maestro KITT owns is a spare/bench tool only.** Open: 1352 or 1353; servo-power polarity is from Pololu's labelled photo only |
 | Grove 125 kHz RFID reader | `grove-rfid-125khz` | [Seeed wiki](https://wiki.seeedstudio.com/Grove-125KHz_RFID_Reader/) (2022-01-06), Seeed product page and datasheet 113020002 | Grove pins, supply 4.75-5.25 V, UART 9600 8N1. Open: reader chip, current draw, output level, jumper default, holes |
 | Genesys USB 2.0 hub | `usb-hub-genesys-0610` | Pi survey; usb.ids; Genesys GL852G-60 datasheet rev 1.10 (default PID 0610) | Brand, model and power supply unknown |
 | Logitech Unifying receiver, keyboard, mouse | `logitech-unifying-receiver` | Pi survey; Logitech Unifying and MK540 pages | Logitech's MK540 page gives receiver C-U0007: the label will confirm. Keyboard and mouse models unknown |
@@ -46,6 +46,66 @@ is a power-only device. The Mini Maestro 12 is not plugged in.
 | Power supplies (Pi, CSB1) and the power bar | `psu-dc` (generic) | — | Models and ratings unknown: labels asked for. The Pi reports a 5 A USB-PD supply and 5.10 V |
 | Display, NVMe adapter, fan, case | — | Pi survey | Models unknown: labels asked for |
 | Cables | — | — | Not recorded yet |
+
+## Owner decisions this reference follows (2026-12-12, through Mom and Block Controller Hut)
+
+- **Every Arduino gets its own power supply** (the test-table Mega now, every hut Mega later). USB is
+  data only. The Arduino supplies plug into the same power bar as the CSB1. LED driver boards and
+  servos get their own 5 V supply.
+- **No Maestro in the design.** Turnout servos run from the Mega through a PCA9685 at 50 Hz
+  (ServoEasing), with the IR foul check on the Mega. The test table works like a full-size hut
+  ("hut 0").
+- **Turnouts by DCC accessory command:** each hut reads the track through an optocoupler and decodes
+  with NmraDcc (Block Controller Hut leads the design).
+
+## Candidates (nothing below is chosen or bought)
+
+Part files for candidates carry `candidate = true` and say CANDIDATE in the title. The inventory may
+point at them only from `planned` or `acquired` items (a test checks this).
+
+| Part | Part file | Sources | Notes |
+|---|---|---|---|
+| PCA9685 chip | `nxp-pca9685` | [NXP data sheet Rev. 4, 2015-04-16](https://www.nxp.com/docs/en/data-sheet/PCA9685.pdf) | Not a candidate: the owner chose PCA9685 boards. Power-up: all outputs LOW; OE high gives MODE2 OUTNE's state; 25 mA max per output, 12 mA guaranteed sink at 0.5 V; 50 Hz = prescale 121 (derived) |
+| PCA9685 board | `adafruit-pca9685-815` | [Adafruit design files rev C](https://github.com/adafruit/Adafruit-16-Channel-PWM-Servo-Driver-PCB) @32578c8; learn guide; product page | **Candidate**: KITT's board is not known. Exact outline, holes and every pad position (`xy`) for the hut CAD; 220 ohm output resistors; OE pulled low by 10 kohm; heights only from Adafruit's 3D model |
+| 6N137 optocoupler | `optocoupler-6n137` | onsemi HCPL2631M/D Rev. 3 (2024-10); Vishay 84732 Rev. 2.2 (2023-03-15) | **Candidate**. Pins agree; ratings differ (IF max 50 vs 20 mA). Needs a reverse diode on the LED (VR max 5 V) and a pull-up: Vishay say 330 ohm-4 kohm, the DCC circuits the NmraDcc author links use 10 kohm |
+| H11L1 optocoupler | `optocoupler-h11l1` | onsemi H11L3M/D Rev. 4 (2024-09); Isocom DB92224 | **Candidate**. Schmitt output; on at 1.6 mA; VR max 6 V |
+| 1N4148 diode | `diode-1n4148` | Vishay 81857 Rev. 1.6; onsemi 1N914/D Rev. 6 | **Candidate** reverse diode across the optocoupler LED |
+| MAX485 | `max485` | [MAX485 data sheet 19-0122 Rev 10](https://www.analog.com/media/en/technical-documentation/data-sheets/MAX1487-MAX491.pdf) | **Candidate**, chip only. The blue MAX485 module has no maker datasheet |
+| IR foul pair, throwbar position switch, bus modules, bucks | — | — | **Not chosen**: no part files until the owner picks (Block Controller Hut) |
+
+**DCC input circuit:** the NmraDcc library (v2.0.17, LGPL-2.1) publishes no schematic. Its author
+recommends [two circuits](https://mrrwa.org/dcc-decoder-interface/): Kuffer/OpenDCC (6N136, alt.
+6N137; 1.5 kohm series, 1N4148 reverse diode, 10 kohm pull-up) and the Iowa Scaled Engineering
+ARD-DCCSHIELD (6N137, 1 kohm, amber LED as the reverse diode, 10 kohm pull-up). The common
+"1 k + 1N4148 + 10 k + 6N137" matches neither exactly. NmraDcc's own list of tested chips does not
+include the Mega 2560; its examples use pin 2. Resistor wattage on the DCC side waits for a measured
+or cited track voltage.
+
+### Mega on its own supply
+
+- Plug: 5.5 mm sleeve negative, 2.1 mm centre pin positive; Mega 2560 Rev3 jack 7-12 V, 1 A
+  ([Arduino power page](https://docs.arduino.cc/learn/electronics/power-pins/), 2024-04-16).
+- The 5 V regulator is an LD1117S50 (SOT-223): 15 V absolute maximum in, 800 mA out minimum,
+  110 °C/W, 125 °C junction (ST DocID2572 Rev 38). **Derived:** 12 V in with 200 mA of 5 V load is
+  1.4 W, past the junction limit; 9 V in with 200 mA is 0.8 W. Safe dissipation is about 0.77 W at
+  40 °C (Cirkitt checks it as `regulator_w`). So a 9 V supply suits a Mega better than 12 V, and
+  5 V loads (lights, servos) belong on their own supply, as the owner decided.
+- With VIN above about 6.6 V (derived from the switch-over divider) the board runs from VIN and
+  ignores USB power, so USB stays data only.
+
+### Candidate supplies (Mean Well datasheets; the owner chooses)
+
+| For | Candidate | Output | Plug / terminals | Datasheet |
+|---|---|---|---|---|
+| Mega, 9 V | GST18A09-P1J | 9 V 2.0 A | P1J 5.5/2.1 mm centre +; desktop, IEC C14 inlet | [GST18A](https://www.meanwell.com/Upload/PDF/GST18A/GST18A-SPEC.PDF) (2026-04-03) |
+| Mega, 9 V (wall plug) | NGE18x09-P1J | 9 V 2 A | P1J; interchangeable mains plug (I), EU (E), US (U) | [NGE18](https://www.meanwell.com/Upload/PDF/NGE18/NGE18-SPEC.PDF) (2026-01-14) |
+| Mega, 12 V | GST18A12-P1J, NGE18x12-P1J | 12 V 1.5 A | P1J | as above |
+| 5 V, plug-in | GST25A05-P1J / GST40A05-P1J / NGE18x05-P1J | 5 V 4 / 5 / 3 A | P1J | [GST25A](https://www.meanwell.com/Upload/PDF/GST25A/GST25A-SPEC.PDF), [GST40A](https://www.meanwell.com/Upload/PDF/GST40A/GST40A-SPEC.PDF) |
+| 5 V, chassis | RS-25-5 / LRS-35-5 / LRS-50-5 / LRS-75-5 | 5 V 5 / 7 / 10 / 14 A | screw terminals, needs an enclosure and earth | [RS-25](https://www.meanwell.com/Upload/PDF/RS-25/RS-25-SPEC.PDF), [LRS-35](https://www.meanwell.com/Upload/PDF/LRS-35/LRS-35-SPEC.PDF), [LRS-50](https://www.meanwell.com/Upload/PDF/LRS-50/LRS-50-SPEC.PDF), [LRS-75](https://www.meanwell.com/Upload/PDF/LRS-75/LRS-75-SPEC.PDF) |
+| 5 V, DIN rail | HDR-60-5 | 5 V 6.5 A | DIN rail, screw terminals | [HDR-60](https://www.meanwell.com/Upload/PDF/HDR-60/HDR-60-SPEC.PDF) (2026-10-09) |
+
+Servo stall currents size the 5 V supply; they are not known until the servos are chosen. No part
+files are made for supplies until the owner picks; the generic `psu-dc` part takes the rating.
 
 ## Things that matter for wiring
 

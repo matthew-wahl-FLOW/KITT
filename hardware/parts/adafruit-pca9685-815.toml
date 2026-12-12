@@ -1,0 +1,684 @@
+id = "adafruit-pca9685-815"
+title = "Adafruit 16-Channel 12-bit PWM/Servo Driver, PCA9685 (product 815, design rev C): CANDIDATE, not chosen"
+candidate = true
+datasheet = "https://learn.adafruit.com/16-channel-pwm-servo-driver"
+sources = [
+    "AF: https://github.com/adafruit/Adafruit-16-Channel-PWM-Servo-Driver-PCB at commit 32578c83a5ba2946249b80b1aa1fb18ae4e61e7d (2026-06-10): 'Adafruit PCA9685 rev C.brd/.sch' (REV C, 2018-01-15): outline, holes, pads, nets, parts",
+    "LG: https://learn.adafruit.com/16-channel-pwm-servo-driver : Adafruit learn guide, pages pinouts, hooking-it-up, chaining-drivers, downloads (fab print), read 2026-12-12",
+    "P: https://www.adafruit.com/product/815 : product page, read 2026-12-12 (PCB re-silked 2022-12-20; dimensions 62.5 x 25.4 x 3 mm without headers)",
+    "CAD3D: https://github.com/adafruit/Adafruit_CAD_Parts at commit a10a6d887e04a46bbb77643cc5a6b1428a3089ad (2023-01-20), folder '815 Servo Driver 16 Channel': 3D model (heights only)",
+    "NXP: https://www.nxp.com/docs/en/data-sheet/PCA9685.pdf : NXP PCA9685 product data sheet Rev. 4, 16 April 2015 (document PCA9685 v.4, latest per https://www.nxp.com/products/PCA9685, read 2026-12-12): Table 3 pp.6-7 pinout, Table 6 p.16 MODE2, Table 7 pp.20-24, 7.4 + Table 11 pp.26-27 OE, Table 13 p.38 limiting values, Table 14 p.38 static characteristics, 7.3.5 p.25 prescale",
+]
+licence = "Adafruit PCB files CC BY-SA 3.0 (license.txt); CAD model MIT; fab print CC BY-NC-SA; NXP data sheet all rights reserved. Link only."
+notes = [
+    "CANDIDATE: KITT's PCA9685 board is not chosen (owner to say). Clones differ in outline, holes and resistors: nothing here applies to a clone.",
+    "Each output goes through a 220 ohm series resistor to its header PWM pin (AF rev C packs R11-R14; LG). OE has a 10 kohm pull-down to GND (AF R7), so outputs are enabled if OE is left open. SDA and SCL have 10 kohm pull-ups to VCC (AF). Address pins A0-A5 each have 10 kohm to GND; closing a jumper ties it to VCC; base address 0x40 (AF; LG). EXTCLK grounded (AF).",
+    "V+ is the servo supply only, not used by the chip (LG). The terminal block feeds V+ through a reverse-polarity P-MOSFET Q1 (AOD417 on rev C); the side V+ pins bypass it ('Side breakout pins are not!' on the bottom silk) (AF). Silk: 'VCC: 3-5V', 'V+: 6V Max', 'Freq.: 40-1000Hz'.",
+    "Empty footprint C2 for a bulk electrolytic on V+ (8 mm, 3.5 mm grid; - at (10.033, 21.209), + at (13.589, 21.209)) (AF). LG sizing rule: about 100 uF per servo.",
+    "Heights (CAD3D model, not a datasheet): board 1.57 mm; terminal block top 8.52 mm above the board top; 3x4 header pins 8.41 mm above the board top; Q1 2.60 mm. Maker part numbers for the terminal block and headers are not in the files, so no datasheet heights. P gives 3 mm thick without headers.",
+    "? The board length disagrees: 62.23 mm (AF outline, fab print 2.45 in) vs 62.5 mm (P). The CAD value is used here. No design file exists for the 2022 re-silk.",
+    "Pin coordinates `xy` are mm in the top view, origin the outline's bottom-left corner, servo headers along the bottom edge (AF rev C shifted by (1.905, 6.477)).",
+]
+# One conductor each: grounds; the V+ rail after Q1; VCC; the two side headers' SDA, SCL and OE.
+bridges = [
+    ["GND_L", "GND_R"],
+    ["GND_R", "TB_GND"],
+    ["TB_GND", "CH0_GND"],
+    ["CH0_GND", "CH1_GND"],
+    ["CH1_GND", "CH2_GND"],
+    ["CH2_GND", "CH3_GND"],
+    ["CH3_GND", "CH4_GND"],
+    ["CH4_GND", "CH5_GND"],
+    ["CH5_GND", "CH6_GND"],
+    ["CH6_GND", "CH7_GND"],
+    ["CH7_GND", "CH8_GND"],
+    ["CH8_GND", "CH9_GND"],
+    ["CH9_GND", "CH10_GND"],
+    ["CH10_GND", "CH11_GND"],
+    ["CH11_GND", "CH12_GND"],
+    ["CH12_GND", "CH13_GND"],
+    ["CH13_GND", "CH14_GND"],
+    ["CH14_GND", "CH15_GND"],
+    ["V_POS_L", "V_POS_R"],
+    ["V_POS_R", "CH0_V"],
+    ["CH0_V", "CH1_V"],
+    ["CH1_V", "CH2_V"],
+    ["CH2_V", "CH3_V"],
+    ["CH3_V", "CH4_V"],
+    ["CH4_V", "CH5_V"],
+    ["CH5_V", "CH6_V"],
+    ["CH6_V", "CH7_V"],
+    ["CH7_V", "CH8_V"],
+    ["CH8_V", "CH9_V"],
+    ["CH9_V", "CH10_V"],
+    ["CH10_V", "CH11_V"],
+    ["CH11_V", "CH12_V"],
+    ["CH12_V", "CH13_V"],
+    ["CH13_V", "CH14_V"],
+    ["CH14_V", "CH15_V"],
+    ["VCC_L", "VCC_R"],
+    ["SDA_L", "SDA_R"],
+    ["SCL_L", "SCL_R"],
+    ["OE_L", "OE_R"],
+]
+
+[ratings]
+v_in = [3.0, 5.0]            # VCC (logic), board silk 'VCC: 3-5V' (AF); the chip itself takes 2.3-5.5 V (NXP)
+
+[mechanical]
+size_mm = [62.23, 25.4]      # AF outline (P says 62.5 x 25.4)
+thickness_mm = 1.57          # CAD3D model
+origin = "top view, servo headers along the bottom edge, (0, 0) = the outline's bottom-left corner"
+holes = [
+    { x = 3.175, y = 3.175, d = 2.5 },
+    { x = 3.175, y = 22.225, d = 2.5 },
+    { x = 59.055, y = 3.175, d = 2.5 },
+    { x = 59.055, y = 22.225, d = 2.5 },
+]
+hole_notes = ["AF: four plated 2.5 mm holes (pad 3.2 mm), 55.88 x 19.05 mm apart; LG: 'Holes are 2.5mm diameter'. Corners rounded 3.175 mm."]
+
+[[connectors]]
+id = "J_L"
+kind = "1x6 0.1 in header, left end (JP3); pad 1 nearest the servo edge"
+pins = ["V_POS_L", "VCC_L", "SDA_L", "SCL_L", "OE_L", "GND_L"]
+
+[[connectors]]
+id = "J_R"
+kind = "1x6 0.1 in header, right end (JP4); pad 1 nearest the servo edge"
+pins = ["V_POS_R", "VCC_R", "SDA_R", "SCL_R", "OE_R", "GND_R"]
+
+[[connectors]]
+id = "J1"
+kind = "2-pin 3.5 mm terminal block for V+ (servo power), near the top edge"
+pins = ["TB_V_POS", "TB_GND"]
+
+[[connectors]]
+id = "SERVO"
+kind = "16 x 3-pin 0.1 in headers in groups of 4 (JP1, JP2, JP5, JP6): PWM row innermost, V+ middle, GND at the board edge"
+pins = ["CH0_PWM", "CH0_V", "CH0_GND", "CH1_PWM", "CH1_V", "CH1_GND", "CH2_PWM", "CH2_V", "CH2_GND", "CH3_PWM", "CH3_V", "CH3_GND", "CH4_PWM", "CH4_V", "CH4_GND", "CH5_PWM", "CH5_V", "CH5_GND", "CH6_PWM", "CH6_V", "CH6_GND", "CH7_PWM", "CH7_V", "CH7_GND", "CH8_PWM", "CH8_V", "CH8_GND", "CH9_PWM", "CH9_V", "CH9_GND", "CH10_PWM", "CH10_V", "CH10_GND", "CH11_PWM", "CH11_V", "CH11_GND", "CH12_PWM", "CH12_V", "CH12_GND", "CH13_PWM", "CH13_V", "CH13_GND", "CH14_PWM", "CH14_V", "CH14_GND", "CH15_PWM", "CH15_V", "CH15_GND"]
+
+[[pins]]
+name = "V_POS_L"
+number = "JP3-1"
+type = "passive"
+connector = "J_L"
+position = 1
+xy = [1.905, 6.477]
+notes = ["V+ rail after Q1: these pins bypass the reverse-polarity protection (AF)."]
+
+[[pins]]
+name = "VCC_L"
+number = "JP3-2"
+type = "power_in"
+connector = "J_L"
+position = 2
+xy = [1.905, 9.017]
+v_min = 3.0
+v_max = 5.0
+notes = ["Logic supply 3-5 V (silk), to the PCA9685 VDD (AF)."]
+
+[[pins]]
+name = "SDA_L"
+number = "JP3-3"
+type = "bidirectional"
+connector = "J_L"
+position = 3
+xy = [1.905, 11.557]
+v_max = 5.5
+notes = ["I2C data, 10 kohm pull-up to VCC on the board (AF)."]
+
+[[pins]]
+name = "SCL_L"
+number = "JP3-4"
+type = "input"
+connector = "J_L"
+position = 4
+xy = [1.905, 14.097]
+v_max = 5.5
+notes = ["I2C clock, 10 kohm pull-up to VCC on the board (AF)."]
+
+[[pins]]
+name = "OE_L"
+number = "JP3-5"
+type = "input"
+connector = "J_L"
+position = 5
+xy = [1.905, 16.637]
+v_max = 5.5
+notes = ["Output enable, active LOW, 10 kohm pull-down on the board (AF R7)."]
+
+[[pins]]
+name = "GND_L"
+number = "JP3-6"
+type = "passive"
+connector = "J_L"
+position = 6
+xy = [1.905, 19.177]
+notes = ["Ground."]
+
+[[pins]]
+name = "V_POS_R"
+number = "JP4-1"
+type = "passive"
+connector = "J_R"
+position = 1
+xy = [60.325, 6.477]
+notes = ["V+ rail after Q1: these pins bypass the reverse-polarity protection (AF)."]
+
+[[pins]]
+name = "VCC_R"
+number = "JP4-2"
+type = "passive"
+connector = "J_R"
+position = 2
+xy = [60.325, 9.017]
+notes = ["Same VCC net as VCC_L."]
+
+[[pins]]
+name = "SDA_R"
+number = "JP4-3"
+type = "bidirectional"
+connector = "J_R"
+position = 3
+xy = [60.325, 11.557]
+v_max = 5.5
+notes = ["I2C data, 10 kohm pull-up to VCC on the board (AF)."]
+
+[[pins]]
+name = "SCL_R"
+number = "JP4-4"
+type = "input"
+connector = "J_R"
+position = 4
+xy = [60.325, 14.097]
+v_max = 5.5
+notes = ["I2C clock, 10 kohm pull-up to VCC on the board (AF)."]
+
+[[pins]]
+name = "OE_R"
+number = "JP4-5"
+type = "input"
+connector = "J_R"
+position = 5
+xy = [60.325, 16.637]
+v_max = 5.5
+notes = ["Output enable, active LOW, 10 kohm pull-down on the board (AF R7)."]
+
+[[pins]]
+name = "GND_R"
+number = "JP4-6"
+type = "passive"
+connector = "J_R"
+position = 6
+xy = [60.325, 19.177]
+notes = ["Ground."]
+
+[[pins]]
+name = "TB_V_POS"
+number = "J1-1"
+type = "power_in"
+v_max = 6.0
+connector = "J1"
+position = 1
+xy = [29.315, 21.59]
+notes = ["V+ in, through the reverse-polarity MOSFET Q1 to the V+ rail (AF). Silk: 'V+: 6V Max'. LG recommends 5-6 V DC for servos."]
+
+[[pins]]
+name = "TB_GND"
+number = "J1-2"
+type = "passive"
+connector = "J1"
+position = 2
+xy = [32.815, 21.59]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH0_PWM"
+number = "0-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 1
+xy = [6.985, 6.477]
+notes = ["PCA9685 LED0 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH0_V"
+number = "0-V+"
+type = "passive"
+connector = "SERVO"
+position = 2
+xy = [6.985, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH0_GND"
+number = "0-GND"
+type = "passive"
+connector = "SERVO"
+position = 3
+xy = [6.985, 1.397]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH1_PWM"
+number = "1-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 4
+xy = [9.525, 6.477]
+notes = ["PCA9685 LED1 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH1_V"
+number = "1-V+"
+type = "passive"
+connector = "SERVO"
+position = 5
+xy = [9.525, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH1_GND"
+number = "1-GND"
+type = "passive"
+connector = "SERVO"
+position = 6
+xy = [9.525, 1.397]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH2_PWM"
+number = "2-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 7
+xy = [12.065, 6.477]
+notes = ["PCA9685 LED2 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH2_V"
+number = "2-V+"
+type = "passive"
+connector = "SERVO"
+position = 8
+xy = [12.065, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH2_GND"
+number = "2-GND"
+type = "passive"
+connector = "SERVO"
+position = 9
+xy = [12.065, 1.397]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH3_PWM"
+number = "3-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 10
+xy = [14.605, 6.477]
+notes = ["PCA9685 LED3 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH3_V"
+number = "3-V+"
+type = "passive"
+connector = "SERVO"
+position = 11
+xy = [14.605, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH3_GND"
+number = "3-GND"
+type = "passive"
+connector = "SERVO"
+position = 12
+xy = [14.605, 1.397]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH4_PWM"
+number = "4-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 13
+xy = [19.685, 6.477]
+notes = ["PCA9685 LED4 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH4_V"
+number = "4-V+"
+type = "passive"
+connector = "SERVO"
+position = 14
+xy = [19.685, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH4_GND"
+number = "4-GND"
+type = "passive"
+connector = "SERVO"
+position = 15
+xy = [19.685, 1.397]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH5_PWM"
+number = "5-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 16
+xy = [22.225, 6.477]
+notes = ["PCA9685 LED5 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH5_V"
+number = "5-V+"
+type = "passive"
+connector = "SERVO"
+position = 17
+xy = [22.225, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH5_GND"
+number = "5-GND"
+type = "passive"
+connector = "SERVO"
+position = 18
+xy = [22.225, 1.397]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH6_PWM"
+number = "6-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 19
+xy = [24.765, 6.477]
+notes = ["PCA9685 LED6 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH6_V"
+number = "6-V+"
+type = "passive"
+connector = "SERVO"
+position = 20
+xy = [24.765, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH6_GND"
+number = "6-GND"
+type = "passive"
+connector = "SERVO"
+position = 21
+xy = [24.765, 1.397]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH7_PWM"
+number = "7-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 22
+xy = [27.305, 6.477]
+notes = ["PCA9685 LED7 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH7_V"
+number = "7-V+"
+type = "passive"
+connector = "SERVO"
+position = 23
+xy = [27.305, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH7_GND"
+number = "7-GND"
+type = "passive"
+connector = "SERVO"
+position = 24
+xy = [27.305, 1.397]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH8_PWM"
+number = "8-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 25
+xy = [34.925, 6.477]
+notes = ["PCA9685 LED8 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH8_V"
+number = "8-V+"
+type = "passive"
+connector = "SERVO"
+position = 26
+xy = [34.925, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH8_GND"
+number = "8-GND"
+type = "passive"
+connector = "SERVO"
+position = 27
+xy = [34.925, 1.397]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH9_PWM"
+number = "9-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 28
+xy = [37.465, 6.477]
+notes = ["PCA9685 LED9 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH9_V"
+number = "9-V+"
+type = "passive"
+connector = "SERVO"
+position = 29
+xy = [37.465, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH9_GND"
+number = "9-GND"
+type = "passive"
+connector = "SERVO"
+position = 30
+xy = [37.465, 1.397]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH10_PWM"
+number = "10-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 31
+xy = [40.005, 6.477]
+notes = ["PCA9685 LED10 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH10_V"
+number = "10-V+"
+type = "passive"
+connector = "SERVO"
+position = 32
+xy = [40.005, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH10_GND"
+number = "10-GND"
+type = "passive"
+connector = "SERVO"
+position = 33
+xy = [40.005, 1.397]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH11_PWM"
+number = "11-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 34
+xy = [42.545, 6.477]
+notes = ["PCA9685 LED11 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH11_V"
+number = "11-V+"
+type = "passive"
+connector = "SERVO"
+position = 35
+xy = [42.545, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH11_GND"
+number = "11-GND"
+type = "passive"
+connector = "SERVO"
+position = 36
+xy = [42.545, 1.397]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH12_PWM"
+number = "12-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 37
+xy = [47.625, 6.477]
+notes = ["PCA9685 LED12 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH12_V"
+number = "12-V+"
+type = "passive"
+connector = "SERVO"
+position = 38
+xy = [47.625, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH12_GND"
+number = "12-GND"
+type = "passive"
+connector = "SERVO"
+position = 39
+xy = [47.625, 1.397]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH13_PWM"
+number = "13-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 40
+xy = [50.165, 6.477]
+notes = ["PCA9685 LED13 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH13_V"
+number = "13-V+"
+type = "passive"
+connector = "SERVO"
+position = 41
+xy = [50.165, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH13_GND"
+number = "13-GND"
+type = "passive"
+connector = "SERVO"
+position = 42
+xy = [50.165, 1.397]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH14_PWM"
+number = "14-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 43
+xy = [52.705, 6.477]
+notes = ["PCA9685 LED14 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH14_V"
+number = "14-V+"
+type = "passive"
+connector = "SERVO"
+position = 44
+xy = [52.705, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH14_GND"
+number = "14-GND"
+type = "passive"
+connector = "SERVO"
+position = 45
+xy = [52.705, 1.397]
+notes = ["Ground."]
+
+[[pins]]
+name = "CH15_PWM"
+number = "15-PWM"
+type = "output"
+i_max_a = 0.025
+connector = "SERVO"
+position = 46
+xy = [55.245, 6.477]
+notes = ["PCA9685 LED15 through 220 ohm (AF). 25 mA max per output (NXP; LG)."]
+
+[[pins]]
+name = "CH15_V"
+number = "15-V+"
+type = "passive"
+connector = "SERVO"
+position = 47
+xy = [55.245, 3.937]
+notes = ["Servo V+ rail."]
+
+[[pins]]
+name = "CH15_GND"
+number = "15-GND"
+type = "passive"
+connector = "SERVO"
+position = 48
+xy = [55.245, 1.397]
+notes = ["Ground."]
+
+[footprint]
+kicad = ""

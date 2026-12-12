@@ -1,7 +1,16 @@
 id = "resistor"
 title = "Resistor"
 generic = true
-notes = ["Value and power rating are recorded where the resistor is placed."]
+sources = [
+    "KOA: https://www.koaspeer.com/pdfs/CF.pdf : KOA Speer CF carbon film leaded resistors, catalogue pp.142-143 (2020): ratings table and derating curve p.143",
+    "VIB: https://www.vishay.com/docs/28766/mbxsma.pdf : Vishay Beyschlag MBA/MBB/MBE professional metal film, document 28766 revision 11-Jul-2018: p.1 specifications, p.2 operation modes, p.8 derating",
+]
+licence = "KOA and Vishay catalogues: no licence to copy. Link only."
+notes = [
+    "Value and power rating are recorded where the resistor is placed, from the resistor actually fitted.",
+    "How makers rate through-hole film resistors (examples, not a choice): KOA CF1/4 0.25 W and CFS1/2 0.50 W at 70 C ambient, derated linearly to 0 W at 155 C; maximum working voltage 300 V and 350 V (KOA p.143). Vishay MBB 0207: 0.4 W (standard mode, film up to 125 C) or 0.6 W (power mode, 155 C) at 70 C, derated linearly to 0 at 125 C or 155 C; 350 V maximum (VIB pp.1, 2, 8).",
+    "Dissipation is I x I x R (or V x V / R) for the current or voltage the resistor actually sees; Cirkitt compares it with the fitted part's derated rating. A resistor across the DCC rails needs a measured or cited track voltage first.",
+]
 
 [[pins]]
 name = "1"
