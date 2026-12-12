@@ -164,6 +164,7 @@ class Tracker:
         self._last_saved: Optional[str] = None
         self._saved_ts = -1e18
         self._halt_saved = json.dumps(oc.halt_to_dict(self.state.halt), sort_keys=True)
+        self._turnouts_now: Dict[str, Optional[str]] = {}    # as last fed, for a report after an admin change
         self._csb1: Dict[int, str] = {}
         self._mega: Dict[str, str] = {}
         for block, det in config.detectors.items():
@@ -264,6 +265,7 @@ class Tracker:
             self.started = True
             trains = self._trains(mstate, now)
             turnouts = self._turnouts(mstate.layout)
+            self._turnouts_now = turnouts
             if first and not lost:               # lines reloaded from the log, then live ones (or a replay)
                 old = [e for e in events if e.history]
                 events = [e for e in events if not e.history]
@@ -311,11 +313,15 @@ class Tracker:
 
     def _apply(self, detectors, reads, resets, turnouts, trains, now: float) -> None:
         inputs = oc.Inputs(tuple(detectors), tuple(reads), turnouts, trains, tuple(resets))
-        self.state, self.report = oc.update(self.topo, self.state, inputs, now)
-        if self.csb1_blind and self.report is not None:
-            why = f"CSB1 link not visible ({self.csb1_blind}): its detectors count as UNKNOWN"
-            self.report = oc.Report(self.report.blocks, self.report.trains, (why,) + tuple(self.report.warnings),
-                                    self.report.halt, self.report.ts)
+        self.state, report = oc.update(self.topo, self.state, inputs, now)
+        self.report = self._with_blind(report)
+
+    def _with_blind(self, report: Optional[oc.Report]) -> Optional[oc.Report]:
+        """The report with the "CSB1 link not visible" warning first, while it cannot be seen."""
+        if not self.csb1_blind or report is None:
+            return report
+        why = f"CSB1 link not visible ({self.csb1_blind}): its detectors count as UNKNOWN"
+        return oc.Report(report.blocks, report.trains, (why,) + tuple(report.warnings), report.halt, report.ts)
 
     # the latch and the shared report
     def _save(self, now: float) -> None:
@@ -337,17 +343,55 @@ class Tracker:
         """Clear the HALT latch (admin mode only). Returns (ok, message, audit record). ``log`` writes the
         record to the admin audit log BEFORE the latch is cleared: if it raises OSError, nothing is
         changed and the halt stays latched (logged or not done). Without ``log`` the caller writes it."""
-        new, ok, message, record = oc.acknowledge_halt(self.state, admin, by, now, note)
+        return self._admin_change(oc.acknowledge_halt(self.state, admin, by, now, note), now, log,
+                                  "KITT stays halted.")
+
+    # an admin's check by eye (Monitor tab, admin mode): logged or not done, like acknowledge
+    def confirm_clear(self, block: str, admin: bool, by: str, now: float,
+                      log: Optional[Callable[[dict], None]] = None) -> Tuple[bool, str, Optional[dict]]:
+        """An admin has looked: ``block`` is empty (occupancy.confirm_clear). Kept until KITT LINK closes."""
+        return self._admin_change(oc.confirm_clear(self.topo, self.state, block, admin, by, now), now, log,
+                                  f"{block} is not confirmed clear.")
+
+    def place_train(self, cab: int, block: str, direction: Optional[str], admin: bool, by: str, now: float,
+                    log: Optional[Callable[[dict], None]] = None) -> Tuple[bool, str, Optional[dict]]:
+        """An admin has looked: loco ``cab`` is in ``block``, heading ``direction`` (CW, CCW or None for
+        not known) (occupancy.place_train)."""
+        ok, message, record = self._admin_change(
+            oc.place_train(self.topo, self.state, cab, block, admin, by, now, direction or None), now, log,
+            f"{cab} is not placed.")
+        placed = self.state.trains.get(str(cab))
+        if ok and placed is not None and (placed.speed is None or placed.speed > 0):
+            message += (f" The CSB1 has not reported {cab} stopped, so KITT counts it as possibly moving: every "
+                        f"block it could reach stays occupied until the CSB1 reports it at speed 0.")
+        return ok, message, record
+
+    def drop_train(self, key: str, admin: bool, by: str, now: float,
+                   log: Optional[Callable[[dict], None]] = None) -> Tuple[bool, str, Optional[dict]]:
+        """An admin has looked: the unidentified train ``key`` ("?2") is not on the track
+        (occupancy.drop_train)."""
+        return self._admin_change(oc.drop_train(self.state, key, admin, by, now), now, log,
+                                  f"KITT still tracks {key}.")
+
+    def unidentified(self) -> List[Tuple[str, List[str]]]:
+        """[(key, blocks it may be in)] for every unidentified train KITT tracks ("?1" ...), for the
+        "not on the track" choice."""
+        return [(tr.key, sorted(tr.footprint())) for tr in self.state.trains.values() if tr.ghost]
+
+    def _admin_change(self, result, now: float, log: Optional[Callable[[dict], None]],
+                      unchanged: str) -> Tuple[bool, str, Optional[dict]]:
+        """Apply an admin call's (new state, ok, message, audit record). The record is written with ``log``
+        first; if that raises OSError nothing changes ("logged or not done")."""
+        new, ok, message, record = result
         if not ok:
             return False, message, None
         if log is not None and record is not None:
             try:
                 log(record)
             except OSError as exc:
-                return False, (f"Cannot write the admin audit log ({exc}), so nothing was changed: KITT stays "
-                               f"halted."), None
+                return False, f"Cannot write the admin audit log ({exc}), so nothing was changed: {unchanged}", None
         self.state = new
-        self.report = oc.report(self.topo, self.state, now, self._turnouts(None))
+        self.report = self._with_blind(oc.report(self.topo, self.state, now, self._turnouts_now))
         try:
             self._save(now)
         except OSError as exc:
