@@ -27,6 +27,8 @@ import tomllib
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from services.pi_services import cirkitt_wire as cw
+
 REPO = pathlib.Path(__file__).resolve().parents[2]
 DEFAULT_SYSTEM = REPO / "hardware" / "wiring" / "kitt-system.toml"
 DRAWINGS = {"system": "kitt-system.svg", "power": "kitt-power.svg", "logic": "kitt-logic.svg"}
@@ -73,6 +75,38 @@ class SystemError_(ValueError):
 
 
 @dataclass(frozen=True)
+class DeviceElec:
+    """Electrical facts about a device, for Cirkitt Designer's checks. None = not recorded."""
+    supply_v: Optional[float] = None     # a supply's output voltage
+    supply_a: Optional[float] = None     # a supply's current rating
+    draw_a: Optional[float] = None       # what the device itself draws, worst case
+
+
+@dataclass(frozen=True)
+class LinkElec:
+    """Electrical facts about a link (one wire or wire pair), for Cirkitt Designer. None or "" =
+    not recorded. Lengths are one way, in metres."""
+    net: str = ""                        # dc | ac | dcc | logic
+    volts: Optional[float] = None        # nominal; for dcc the peak track voltage
+    awg: Optional[int] = None
+    colour: str = ""                     # insulation colour(s) as bought, e.g. "red/black"
+    length_m: Optional[float] = None
+    bundle: Optional[int] = None         # current-carrying wires sharing the bundle or cable
+    current_a: Optional[float] = None    # expected running current, if measured or known
+    fuse_a: Optional[float] = None
+    trip_a: Optional[float] = None       # the booster output's short-circuit trip current
+    resistor_ohm: Optional[float] = None
+    resistor_w: Optional[float] = None
+    led_vf: Optional[float] = None
+    led_if_a: Optional[float] = None
+    pin_limit_a: Optional[float] = None  # the driving pin's recommended limit
+
+
+NETS = ("dc", "ac", "dcc", "logic")
+NO_DEVICE_ELEC, NO_LINK_ELEC = DeviceElec(), LinkElec()
+
+
+@dataclass(frozen=True)
 class Device:
     id: str
     title: str
@@ -86,6 +120,7 @@ class Device:
     live: str = ""
     sensor: bool = False
     notes: Tuple[str, ...] = ()
+    elec: DeviceElec = NO_DEVICE_ELEC
 
     def contains(self, px: float, py: float) -> bool:
         return self.x <= px <= self.x + self.w and self.y <= py <= self.y + self.h
@@ -101,6 +136,7 @@ class Link:
     status: str
     live: str = ""
     via: Tuple[Point, ...] = ()
+    elec: LinkElec = NO_LINK_ELEC
 
 
 @dataclass(frozen=True)
@@ -142,6 +178,39 @@ def _live_ok(live: str, where: str) -> str:
     return live
 
 
+def _amount(raw: dict, key: str, where: str) -> Optional[float]:
+    """An optional positive number (int or float), None when absent."""
+    if key not in raw:
+        return None
+    value = raw[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+        raise SystemError_(f"{where}: {key} must be a number above 0")
+    return float(value)
+
+
+def _device_elec(raw: dict, where: str) -> DeviceElec:
+    return DeviceElec(_amount(raw, "supply_v", where), _amount(raw, "supply_a", where),
+                      _amount(raw, "draw_a", where))
+
+
+def _link_elec(raw: dict, where: str) -> LinkElec:
+    net = _str(raw, "net", where, "")
+    if net and net not in NETS:
+        raise SystemError_(f"{where}: net must be one of {', '.join(NETS)}")
+    awg = raw.get("awg")
+    if awg is not None and (not isinstance(awg, int) or isinstance(awg, bool) or awg not in cw.GAUGES):
+        raise SystemError_(f"{where}: awg must be one of {', '.join(map(str, cw.GAUGES))}")
+    bundle = raw.get("bundle")
+    if bundle is not None and (isinstance(bundle, bool) or not isinstance(bundle, int) or bundle < 1):
+        raise SystemError_(f"{where}: bundle must be a whole number of wires, 1 or more")
+    return LinkElec(net, _amount(raw, "volts", where), awg, _str(raw, "colour", where, ""),
+                    _amount(raw, "length_m", where), bundle, _amount(raw, "current_a", where),
+                    _amount(raw, "fuse_a", where), _amount(raw, "trip_a", where),
+                    _amount(raw, "resistor_ohm", where), _amount(raw, "resistor_w", where),
+                    _amount(raw, "led_vf", where), _amount(raw, "led_if_a", where),
+                    _amount(raw, "pin_limit_a", where))
+
+
 def parse_system(data: dict) -> System:
     if data.get("schema_version") != 1:
         raise SystemError_("schema_version must be 1")
@@ -162,7 +231,7 @@ def parse_system(data: dict) -> System:
         device = Device(ident, _str(raw, "title", where), _str(raw, "spec", where, ""), kind, status,
                         _int(raw, "x", where), _int(raw, "y", where), _int(raw, "w", where, 190),
                         _int(raw, "h", where, 60), _live_ok(_str(raw, "live", where, ""), where),
-                        bool(raw.get("sensor", False)), tuple(notes))
+                        bool(raw.get("sensor", False)), tuple(notes), _device_elec(raw, where))
         if device.x + device.w > width or device.y < BANNER_H or device.y + device.h > height:
             raise SystemError_(f"{where}: {ident} is outside the drawing")
         devices[ident] = device
@@ -180,7 +249,8 @@ def parse_system(data: dict) -> System:
                                                 and all(isinstance(v, int) for v in p) for p in via):
             raise SystemError_(f"{where}: via must be a list of [x, y] points")
         links.append(Link(src, dst, kind, _str(raw, "name", where), _str(raw, "label", where), status,
-                          _live_ok(_str(raw, "live", where, ""), where), tuple((p[0], p[1]) for p in via)))
+                          _live_ok(_str(raw, "live", where, ""), where), tuple((p[0], p[1]) for p in via),
+                          _link_elec(raw, where)))
     return System(_str(data, "title", "top"), width, height, devices, tuple(links))
 
 
