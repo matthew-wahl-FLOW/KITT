@@ -9,9 +9,10 @@ pin's electrical type from the parts library:
   open-collector output with no pull-up (a BD20's LOGIC needs one);
 - no-connect pins stay unconnected; a wire joins two different pins;
 - the system level and the wiring agree: the wires that say they detail a link in
-  kitt-system.toml must join that link's two devices;
-- the firmware agrees: a pin claimed in ``[[firmware]]`` must be the number the sketch's constant
-  holds (``const uint8_t kBd20Pin = 24;`` or ``#define BD20_PIN 24``).
+  kitt-system.toml must join that link's two devices.
+
+Pin assignments and the firmware cross-check (a sketch's pin constants) belong to the device
+inventory (kitt_inventory.py), which owns the pin table.
 
 Results are ERROR, WARN, OK, CANNOT CHECK or INFO. Advice only: nothing here touches hardware.
 
@@ -27,7 +28,6 @@ from __future__ import annotations
 
 import argparse
 import pathlib
-import re
 import sys
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Set, Tuple
@@ -38,7 +38,6 @@ from services.pi_services import link_system as ls
 ERROR, WARN, OK, CANNOT, INFO = "ERROR", "WARN", "OK", "CANNOT CHECK", "INFO"
 LEVELS = (ERROR, WARN, OK, CANNOT, INFO)
 DRIVERS = ("output", "power_out", "bidirectional", "tri_state", "open_collector", "open_emitter")
-_CONST_RE = r"(?:const\s+[A-Za-z_][\w\s]*?\s+{name}\s*=\s*(\w+)\s*;|#define\s+{name}\s+(\w+))"
 
 
 @dataclass
@@ -142,53 +141,8 @@ def check_links(wiring: cm.Wiring) -> List[Finding]:
     return found
 
 
-def sketch_value(source: str, constant: str) -> Optional[str]:
-    """The value a sketch gives a pin constant, or None when it does not define it."""
-    text = re.sub(r"//[^\n]*|/\*.*?\*/", "", source, flags=re.S)
-    match = re.search(_CONST_RE.format(name=re.escape(constant)), text)
-    if match is None:
-        return None
-    return match.group(1) or match.group(2)
-
-
-def arduino_number(pin: str) -> Optional[str]:
-    """'D24' -> '24'; 'A0' -> 'A0' (a sketch may write A0 or 54 on a Mega); else None."""
-    if re.fullmatch(r"D\d{1,2}", pin):
-        return pin[1:]
-    if re.fullmatch(r"A\d{1,2}", pin):
-        return pin
-    return None
-
-
-def check_firmware(wiring: cm.Wiring, repo: pathlib.Path = ls.REPO) -> List[Finding]:
-    found: List[Finding] = []
-    claimed: Dict[cm.PinRef, str] = {}
-    for row in wiring.firmware:
-        subject = f"{row.place}:{row.pin} ({row.sketch} {row.constant})"
-        ref = (row.place, row.pin)
-        if ref in claimed and claimed[ref] != row.constant:
-            found.append(Finding(ERROR, "firmware", subject, f"the pin is also claimed by {claimed[ref]}."))
-        claimed[ref] = row.constant
-        path = repo / row.sketch
-        if not path.is_file():
-            found.append(Finding(CANNOT, "firmware", subject, f"{row.sketch} is not in this checkout."))
-            continue
-        value = sketch_value(path.read_text(errors="replace"), row.constant)
-        if value is None:
-            found.append(Finding(ERROR, "firmware", subject, f"{row.sketch} does not define {row.constant}."))
-            continue
-        expected = arduino_number(row.pin)
-        mega_analog = expected and expected.startswith("A") and value == str(54 + int(expected[1:]))
-        if value == expected or mega_analog or value == row.pin:
-            found.append(Finding(OK, "firmware", subject, f"the sketch says {value}, as wired."))
-        else:
-            found.append(Finding(ERROR, "firmware", subject,
-                                 f"the sketch says {value}, but the wiring puts it on {row.pin}."))
-    return found
-
-
-def run_erc(wiring: cm.Wiring, repo: pathlib.Path = ls.REPO) -> List[Finding]:
-    return check_nets(wiring) + check_links(wiring) + check_firmware(wiring, repo)
+def run_erc(wiring: cm.Wiring) -> List[Finding]:
+    return check_nets(wiring) + check_links(wiring)
 
 
 def render(wiring: cm.Wiring, findings: List[Finding], nets: bool = False) -> str:

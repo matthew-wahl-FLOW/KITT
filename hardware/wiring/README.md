@@ -100,8 +100,10 @@ tabs. Its `include` lists wiring files in this folder that go down to pins and w
   pull-up.
 - `[[wires]]`: `from = "csb1:TRACK_A_1"`, `to = "track_main:RAIL_1"`, plus `net`, `colour`, `awg`,
   `length_m`, `status` and `link = "csb1 -> track_main"` when the wire details a system link.
-- `[[firmware]]`: `{ place, pin, sketch, constant }`, a pin a sketch claims, checked against the
-  sketch.
+
+Which board pin each device uses (and the sketch constant behind it) and how far each device has got
+(planned, acquired, installed, tested, confirmed) are kept once, in the device inventory
+(`inventory.toml`), not in these files.
 
 Nets are worked out from the wires and never typed twice. Check everything with:
 

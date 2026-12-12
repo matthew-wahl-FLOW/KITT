@@ -40,7 +40,7 @@ def system() -> ls.System:
     })
 
 
-def wiring(wires, places=None, firmware=()):
+def wiring(wires, places=None):
     places = places if places is not None else [
         {"id": "psu", "part": "psu", "ref": "PS1"},
         {"id": "mega", "part": "board", "ref": "U1"},
@@ -49,7 +49,7 @@ def wiring(wires, places=None, firmware=()):
         {"id": "blk", "title": "Block rail", "part": "rail", "ref": "TR2"},
         {"id": "r1", "title": "Pull-up", "part": "resistor", "ref": "R1"},
     ]
-    data = {"schema_version": 1, "place": places, "firmware": list(firmware),
+    data = {"schema_version": 1, "place": places,
             "wires": [dict(zip(("id", "from", "to"), w[:3]), **(w[3] if len(w) > 3 else {})) for w in wires]}
     return cm.parse_wiring(system(), PARTS, [("bench.toml", data)])
 
@@ -98,6 +98,7 @@ class WiringFileTests(unittest.TestCase):
             ([], [{"id": "a", "part": "nothing", "ref": "X1", "title": "A"}]),
             ([], [{"id": "a", "part": "psu", "ref": "X1"}]),          # not a system device, so it needs a title
             ([], [{"id": "mega", "part": "board", "ref": "U1", "pullups": ["D99"]}]),
+            ([], [{"id": "mega", "part": "board", "ref": "U1", "status": "verified"}]),   # stage is the inventory's
         )
         for wires, places in cases:
             with self.assertRaises(cm.ModelError, msg=str((wires, places))):
@@ -130,7 +131,7 @@ class ErcTests(unittest.TestCase):
                    places=[{"id": "psu", "part": "psu", "ref": "PS1"},
                            {"id": "mega", "part": "board", "ref": "U1", "pullups": ["D2"]},
                            {"id": "det", "part": "detector", "ref": "U2"}])
-        findings = ce.run_erc(w, pathlib.Path("/nonexistent"))
+        findings = ce.run_erc(w)
         self.assertFalse([f for f in findings if f.level in (ce.ERROR, ce.WARN)], findings)
         self.assertEqual(levels(findings, "pull-up"), [ce.OK])
         self.assertEqual(levels(findings, "link detail"), [ce.OK, ce.INFO])
@@ -169,49 +170,6 @@ class ErcTests(unittest.TestCase):
         self.assertIn(ce.ERROR, levels(findings, "link detail"))
         findings = ce.run_erc(wiring([("W1", "track:RAIL", "det:SENSE_IN", {"link": "track -> det"})]))
         self.assertEqual(levels(findings, "link detail")[0], ce.OK)
-
-
-class FirmwareTests(unittest.TestCase):
-    SKETCH = """
-// const uint8_t kOldPin = 99;
-const uint8_t kBd20Pin = 24;   // BD20 LOGIC
-const int kAnalog = 54;
-/* #define LAMP 7 */
-#define LAMP_PIN 33
-"""
-
-    def run_rows(self, rows):
-        with tempfile.TemporaryDirectory() as tmp:
-            pathlib.Path(tmp, "s.ino").write_text(self.SKETCH)
-            places = [{"id": "mega", "part": "board", "ref": "U1"}]
-            board = PARTS["board"]
-            parts = dict(PARTS, board=cm.Part(board.id, board.title, board.pins + (
-                cm.Pin("D24", "D24", "bidirectional"), cm.Pin("D33", "D33", "bidirectional"),
-                cm.Pin("A0", "A0", "bidirectional"))))
-            data = {"schema_version": 1, "place": places,
-                    "firmware": [{"place": "mega", "pin": p, "sketch": s, "constant": c} for p, s, c in rows]}
-            w = cm.parse_wiring(system(), parts, [("fw.toml", data)])
-            return ce.check_firmware(w, pathlib.Path(tmp))
-
-    def test_sketch_values(self) -> None:
-        self.assertEqual(ce.sketch_value(self.SKETCH, "kBd20Pin"), "24")
-        self.assertEqual(ce.sketch_value(self.SKETCH, "LAMP_PIN"), "33")
-        self.assertIsNone(ce.sketch_value(self.SKETCH, "kOldPin"))
-        self.assertIsNone(ce.sketch_value(self.SKETCH, "LAMP"))
-
-    def test_firmware_agrees_or_not(self) -> None:
-        got = self.run_rows([("D24", "s.ino", "kBd20Pin"), ("D33", "s.ino", "LAMP_PIN"),
-                             ("A0", "s.ino", "kAnalog")])
-        self.assertEqual([f.level for f in got], [ce.OK, ce.OK, ce.OK])
-        got = self.run_rows([("D24", "s.ino", "LAMP_PIN")])
-        self.assertEqual(got[0].level, ce.ERROR)
-        self.assertIn("the sketch says 33", got[0].text)
-        got = self.run_rows([("D24", "s.ino", "kMissing"), ("D24", "gone.ino", "kBd20Pin")])
-        self.assertEqual([f.level for f in got], [ce.ERROR, ce.ERROR, ce.CANNOT])
-
-    def test_firmware_rows_must_name_a_real_pin(self) -> None:
-        with self.assertRaises(cm.ModelError):
-            wiring([], firmware=[{"place": "mega", "pin": "D99", "sketch": "s.ino", "constant": "k"}])
 
 
 class RealFileTests(unittest.TestCase):

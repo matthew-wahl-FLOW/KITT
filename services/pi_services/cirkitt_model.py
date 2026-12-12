@@ -12,8 +12,10 @@ holds:
 - ``[[wires]]``: one wire from ``place:PIN`` to ``place:PIN``, with ``net``, ``colour``, ``awg``,
   ``length_m``, ``status`` and, optionally, ``link = "<from> -> <to>"``: the system link this wire
   details.
-- ``[[firmware]]``: a pin a sketch claims, ``{ place, pin, sketch, constant }``, so the wiring and
-  the firmware can be cross-checked (cirkitt_erc.py).
+
+Which board pin each device uses, the sketch constant behind it, and how far each device has got
+(planned ... confirmed working) are the device inventory's (``hardware/wiring/inventory.toml``,
+kitt_inventory.py), not repeated here: one fact, one place.
 
 Nets are worked out from the wires (and from parts' ``bridges``), never typed twice. Design:
 docs/cirkitt-designer.md section 4.
@@ -34,7 +36,7 @@ from services.pi_services import link_system as ls
 PARTS_DIR = ls.REPO / "hardware" / "parts"
 PIN_TYPES = ("input", "output", "bidirectional", "tri_state", "passive", "power_in", "power_out",
              "open_collector", "open_emitter", "no_connect")
-STATUSES = (ls.KNOWN, ls.PLACEHOLDER, "verified")
+STATUSES = (ls.KNOWN, ls.PLACEHOLDER)     # how sure the drawing is; how far the hardware has got is the inventory's stage
 PinRef = Tuple[str, str]          # (place id, pin name)
 
 
@@ -98,15 +100,6 @@ class Wire:
 
 
 @dataclass(frozen=True)
-class FirmwarePin:
-    place: str
-    pin: str
-    sketch: str                    # repo-relative path of the sketch
-    constant: str
-    source: str = ""
-
-
-@dataclass(frozen=True)
 class Net:
     name: str                      # the wires' net name, or "N?<first pin>" when no wire names it
     pins: Tuple[PinRef, ...]
@@ -120,7 +113,6 @@ class Wiring:
     parts: Dict[str, Part]
     places: Dict[str, Place]
     wires: Tuple[Wire, ...]
-    firmware: Tuple[FirmwarePin, ...]
     files: Tuple[str, ...] = ()
 
     def part_of(self, place: str) -> Part:
@@ -224,7 +216,6 @@ def parse_wiring(system: ls.System, parts: Dict[str, Part], files: Sequence[Tupl
     refs: Dict[str, str] = {}
     wires: List[Wire] = []
     wire_ids = set()
-    firmware: List[FirmwarePin] = []
     raw_wires: List[Tuple[str, int, dict]] = []
     for name, data in files:
         if data.get("schema_version") != 1:
@@ -253,10 +244,6 @@ def parse_wiring(system: ls.System, parts: Dict[str, Part], files: Sequence[Tupl
             places[ident] = Place(ident, title, part, ref, device is not None, pullups, status, name,
                                   _texts(raw, "notes", where))
         raw_wires += [(name, i, raw) for i, raw in enumerate(data.get("wires", ()))]
-        for i, raw in enumerate(data.get("firmware", ())):
-            where = f"{name} firmware[{i}]"
-            firmware.append(FirmwarePin(_text(raw, "place", where), _text(raw, "pin", where),
-                                        _text(raw, "sketch", where), _text(raw, "constant", where), name))
     for name, i, raw in raw_wires:
         where = f"{name} wires[{i}]"
         ident = _text(raw, "id", where)
@@ -280,10 +267,7 @@ def parse_wiring(system: ls.System, parts: Dict[str, Part], files: Sequence[Tupl
             raise ModelError(f"{where}: there is no link {link[0]} -> {link[1]} in kitt-system.toml")
         wires.append(Wire(ident, ends[0], ends[1], _text(raw, "net", where, ""), _text(raw, "colour", where, ""),
                           awg, _number(raw, "length_m", where), status, link, name, _texts(raw, "notes", where)))
-    for row in firmware:
-        if row.place not in places or parts[places[row.place].part].pin(row.pin) is None:
-            raise ModelError(f"{row.source}: firmware pin {row.place}:{row.pin} is not a placed part's pin")
-    return Wiring(system, parts, places, tuple(wires), tuple(firmware), tuple(name for name, _ in files))
+    return Wiring(system, parts, places, tuple(wires), tuple(name for name, _ in files))
 
 
 def load_wiring(system_path: pathlib.Path = ls.DEFAULT_SYSTEM, parts_dir: pathlib.Path = PARTS_DIR) -> Wiring:
