@@ -921,7 +921,13 @@ class TrackerTests(unittest.TestCase):
         self.assertFalse(track.drop_train("?99", True, "Pat Example", 103.0)[0])
 
     def test_an_unidentified_train_is_removed_once_its_detector_reads_clear(self) -> None:
+        # B1 commissioned here, whatever the oval's occupancy.toml says today: only a commissioned
+        # detector's CLEAR proves the train left the block.
         state, track = tracker(self.dir)
+        cfg = track.config
+        cfg = replace(cfg, detectors={**cfg.detectors,
+                                      "west_curve": replace(cfg.detectors["west_curve"], commissioned=True)})
+        track = lo.Tracker(state.layout.diagram, cfg, self.dir, {}, True, False)
         line(state, "rfid", "OCC B1 CLEAR", 100.0)
         track.feed(state, 100.2)
         line(state, "rfid", "OCC B1 OCCUPIED", 101.0)
