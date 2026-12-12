@@ -38,20 +38,25 @@ leaves those files alone.
 Groups, each in its own labelled clip or channel: **DCC** (red), **logic** (blue), **servo** (orange),
 **power entry** (green), **USB** (purple). The drawing colours are for the drawing only.
 
-1. **Everything starts at the enclosure.** DCC leaves the north and south faces, logic and servo leave the
-   east face, power enters the west face. USB, the 12 V fan and the CSB1 to DCC strip wiring stay inside the
-   box (Central Control Enclosure session).
-2. **All BD20s inside the enclosure.** The CSB1's track A goes to a DCC distribution strip. Each block's
+1. **Everything starts at the enclosure, one downspout per group.** The Central Control Enclosure's draft
+   (494 x 287 mm, long side east-west, east edge where T1/T4 start, front facing south; not yet confirmed
+   by the owner) has U-channel downspouts to table level. Proposed use: the east downspout carries DCC
+   (track bus); the rear downspouts carry logic (230 mm from the west end), servo (360 mm) and B1's feed
+   (40 mm); the power bar cord leaves at the rear-west corner. USB, the 12 V fan, EPICAC, the Pi temp bar
+   and the track-power lamp stay inside the box (the lights are on its tower front).
+2. **All BD20s inside the enclosure** (owner's call; the enclosure has a spare bay of about 96 x 90 mm in
+   its front-east corner). The CSB1's track A goes to a DCC distribution strip. Each block's
    black wire passes through its own BD20's sense hole and runs home to its block; one red common runs
    with each trunk. Detector logic then never leaves the box, and a BD20 can be checked without crawling
    round the table. (The alternative, a BD20 beside each block with a logic lead back to the Mega, adds
    six logic runs crossing DCC.)
-3. **DCC trunks run 3" inside the inner track** (north trunk at y 5.5", south at y 39"), so feeder drops
-   stay a few inches long. 16 AWG red/black, the heaviest the CSB1 terminals take: every run stays under
-   0.25 V drop per conductor at the CSB1's 5 A trip (worst: the B2 spur, 2.4 m, 0.16 V).
-4. **Logic spine down the middle** (y 26"), with a branch at right angles to each turnout's frog end for the
+3. **DCC trunks run 3" inside the inner track** (north trunk at y 5.5", south at y 39"), splitting at
+   x 40" from the run out of the east downspout, so feeder drops stay a few inches long. 16 AWG
+   red/black, the heaviest the CSB1 terminals take: every run stays under 0.25 V drop per conductor at
+   the CSB1's 5 A trip (worst: the B2 spur, 2.5 m, 0.16 V). Nine conductors share the downspout.
+4. **Logic spine** (y 11"), with a branch at right angles to each turnout's frog end for the
    IR foul sensor, turnout stop light and the block-entrance signals there. 22 AWG.
-5. **Servo spine beside it** (y 29.5"), one 3-wire extension per turnout. 22 AWG. The spines are routes, not cables: every
+5. **Servo spine beside it** (y 14"), one 3-wire extension per turnout. 22 AWG. The spines are routes, not cables: every
    cable tied along a spine counts toward its derating (four servo leads = 8 current-carrying conductors
    together at the enclosure, so 22 AWG is good for 2.28 A per conductor there, not 3 A). The bundle factors are
    provisional: `cirkitt_wire.py` marks them unconfirmed (MIL-W-5088 via a secondary source).
@@ -61,7 +66,7 @@ Groups, each in its own labelled clip or channel: **DCC** (red), **logic** (blue
 
 The checks use Cirkitt's own gauge table and thresholds (`cirkitt_wire`, `cirkitt_wirechecks`). Where a
 current is not known (logic, servos), the check says how much the run could carry instead of guessing:
-for example the longest logic branch (1.9 m of 22 AWG) can carry 0.75 A before a 1.5% drop on 5 V.
+for example the longest logic branch (2.2 m of 22 AWG) can carry 0.64 A before a 1.5% drop on 5 V.
 
 ## 3. B5/B6 shorts and the feeders (not confirmed)
 
@@ -84,7 +89,10 @@ References, not choices:
 4. **Wire on hand**: a photo of the spools or labels (gauge, colour).
 5. **Servo model and the Maestro's servo supply voltage**, if the Turnout Servos session doesn't have them.
 6. Is the 1 ft programming track on this table?
+7. **BD20s and a DCC strip in the enclosure's spare bay:** yes or no. If yes, the BD20's size (a photo
+   with a ruler) so the enclosure can fit six.
 
 Once the photos and sketch arrive, the paths are redrawn from them, each run the owner confirms becomes
 `known`, and the confirmed runs go into Cirkitt's wiring model (`test-track.toml`) in a PR coordinated
-with Cirkitt Designer. Printable labelled clips follow, matched to the enclosure's style.
+with Cirkitt Designer. Printable labelled clips follow, matched to the enclosure's downspouts (U-channel about 16 mm wide with
+snap-on covers), one colour per group.

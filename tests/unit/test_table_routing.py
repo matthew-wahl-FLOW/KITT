@@ -66,7 +66,7 @@ class ProposalTests(unittest.TestCase):
 
     def test_dcc_runs_fit_the_csb1_terminals(self):
         for r in self.routing.runs:
-            if self.routing.groups[r.group].net == "dcc":
+            if self.routing.groups[r.group].net == "dcc" and not tr.is_route(r):
                 self.assertTrue(16 <= r.awg <= 28, r.id)
 
     def test_svg_is_up_to_date(self):
@@ -126,6 +126,14 @@ status = "placeholder"
         r = load_text(HEAD + run("N", "dcc", "[[0, 0], [10, 0]]", 16)
                       + run("E", "dcc", "[[10, 0], [20, 0]]", 16, 'continues = "N"'))
         self.assertEqual(tr.shared_bundle(r, r.run("E")), 2)
+
+    def test_each_route_leaves_by_a_downspout_of_its_own_group(self):
+        r = tr.load()
+        exits = {tuple(e["at"]): e["group"] for e in r.enclosure.get("exits", [])}
+        for run in r.runs:
+            if not run.continues and tuple(run.path[0]) in exits:
+                self.assertEqual(exits[tuple(run.path[0])], run.group, run.id)
+        self.assertEqual(tr.shared_bundle(r, r.run("DCC-N")), 9)
 
     def test_proposal_servo_leads_count_all_four(self):
         r = tr.load()

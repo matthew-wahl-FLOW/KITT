@@ -69,6 +69,7 @@ class Run:
     current_a: Optional[float] = None
     continues: Optional[str] = None
     carrying: Optional[int] = None
+    label_at: float = 0.5          # where along its last segment the drawing puts the run's name
     frm: str = ""
     to: str = ""
     cirkitt: List[str] = field(default_factory=list)
@@ -120,7 +121,7 @@ def load(path: Path = DEFAULT_FILE) -> Routing:
                         r.get("awg"), list(r.get("conductors", [])), r.get("colour", ""),
                         r.get("current_a"), r.get("continues"), frm=r.get("from", ""), to=r.get("to", ""),
                         cirkitt=list(r.get("cirkitt", [])), notes=list(r.get("notes", [])),
-                        carrying=r.get("carrying")))
+                        carrying=r.get("carrying"), label_at=float(r.get("label_at", 0.5))))
     ids = [r.id for r in runs] + [i["id"] for i in data.get("inside", [])]
     dupes = sorted({i for i in ids if ids.count(i) > 1})
     if dupes:
@@ -413,9 +414,14 @@ def render_svg(routing: Routing) -> str:
                  f'fill="#FFFFFF" stroke="#2C2C2A" stroke-width="1.5"{dash}/>')
         o.append(f'  <text x="{x + 4:.1f}" y="{y + 14:.1f}" font-size="10" font-weight="bold">CONTROL</text>')
         o.append(f'  <text x="{x + 4:.1f}" y="{y + 26:.1f}" font-size="10">ENCLOSURE</text>')
-        o.append(f'  <text x="{x + 4:.1f}" y="{y + 38:.1f}" font-size="9" fill="#555">CSB1, Mega,</text>')
-        o.append(f'  <text x="{x + 4:.1f}" y="{y + 49:.1f}" font-size="9" fill="#555">Maestro, BD20s</text>')
-        o.append(f'  <text x="{x + 4:.1f}" y="{y + 60:.1f}" font-size="9" fill="#555">(placeholder)</text>')
+        o.append(f'  <text x="{x + 4:.1f}" y="{y + 38:.1f}" font-size="9" fill="#555">Pi, CSB1, Mega, Maestro,</text>')
+        o.append(f'  <text x="{x + 4:.1f}" y="{y + 49:.1f}" font-size="9" fill="#555">BD20s? (draft position)</text>')
+        o.append(f'  <text x="{x + 4:.1f}" y="{y + 60:.1f}" font-size="9" fill="#555">front faces south</text>')
+        for ex in enc.get("exits", []):
+            g = routing.groups.get(ex.get("group", ""))
+            ex_x, ex_y = _xy(tuple(ex["at"]))
+            o.append(f'  <rect x="{ex_x - 4:.1f}" y="{ex_y - 4:.1f}" width="8" height="8" fill="#FFFFFF" '
+                     f'stroke="{g.draw if g else "#2C2C2A"}" stroke-width="2" data-exit="{escape(ex["id"])}"/>')
     for label, p in (("B1", (5, 36)), ("B2", (88, 36)), ("B3", (48, -0.4)), ("B4", (48, 1.6)),
                      ("B5", (48, 47.4)), ("B6", (48, 41.1)), ("T1", (31, -0.4)), ("T2", (63, -0.4)),
                      ("T3", (63, 47.4)), ("T4", (31, 47.4))):
@@ -433,7 +439,7 @@ def render_svg(routing: Routing) -> str:
     for run in routing.runs:
         g = routing.groups[run.group]
         (ax, ay), (bx, by) = _xy(run.path[-2]), _xy(run.path[-1])
-        mx, my = (ax + bx) / 2, (ay + by) / 2
+        mx, my = ax + (bx - ax) * run.label_at, ay + (by - ay) * run.label_at
         if abs(bx - ax) < 1:              # vertical: label beside it
             o.append(f'  <text x="{mx + 4:.1f}" y="{my:.1f}" font-size="9" fill="{g.draw}" font-weight="bold">{run.id}</text>')
         else:
@@ -452,6 +458,7 @@ def render_svg(routing: Routing) -> str:
     for i, t in enumerate((f"DCC keeps {rules.get('keep_apart_in', '?')} in from low-voltage runs",
                            "and crosses them at right angles.",
                            f"{rules.get('service_loop_in', '?')} in service loop at each end.",
+                           "Squares = enclosure downspouts, one group each.",
                            "All BD20s inside the enclosure (black only",
                            "through each sense hole): one black home",
                            "run per block, red common per trunk.",
