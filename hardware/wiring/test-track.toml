@@ -267,7 +267,7 @@ id = "psu_mega"
 part = "psu-dc"
 ref = "PS1"
 status = "placeholder"
-notes = ["PLANNED, PENDING (owner 2026-12-12): not fitted; the Mega stays on USB power from the Pi until the owner says to switch.", "No wires yet: whether it feeds the barrel jack/VIN or the 5V pin is the owner's choice, not guessed."]
+notes = ["PLANNED (owner go-ahead 2026-12-12): not fitted yet; the Mega stays on USB power from the Pi until the swap is recorded as done.", "No wires yet: whether it feeds the barrel jack/VIN or the 5V pin is the owner's choice, not guessed."]
 
 [[place]]
 id = "rfid"
