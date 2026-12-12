@@ -21,6 +21,7 @@ from __future__ import annotations
 import pathlib
 from typing import Callable, List, Optional, Tuple
 
+from services.pi_services import cirkitt_build as cb
 from services.pi_services import cirkitt_checks as cc
 from services.pi_services import cirkitt_erc as ce
 from services.pi_services import cirkitt_model as cm
@@ -29,8 +30,7 @@ from services.pi_services import link_admin as lad
 from services.pi_services import link_system as ls
 
 PANELS = ("Design", "Simulate", "Build", "Test", "LIVE")
-LATER = {"Build": "Build (wire list, cut list, labels, BOM) comes in step 4 of docs/cirkitt-designer.md.",
-         "Test": "Test (passive commissioning steps) comes in step 9 of docs/cirkitt-designer.md.",
+LATER = {"Test": "Test (passive commissioning steps) comes in step 9 of docs/cirkitt-designer.md.",
          "LIVE": "LIVE (the drawing coloured by real readings, read only) comes in step 5 of docs/cirkitt-designer.md."}
 VERDICT_COLOURS = {cc.FAIL: "#C62828", ce.ERROR: "#C62828", cc.WARN: "#B45309", cc.OK: "#1A7F37",
                    cc.CANNOT: "#5F5F5F", cc.SKIP: "#8A8A8A", ce.INFO: "#8A8A8A"}
@@ -386,7 +386,89 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
     simulate.pack_start(results_scroll, True, True, 0)
     panels.append_page(simulate, Gtk.Label(label="Simulate"))
 
-    for name in ("Build", "Test", "LIVE"):
+    # -- Build --
+    build = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    build_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    build_note = Gtk.Label(xalign=0)
+    build_note.set_line_wrap(True)
+    build_bar.pack_start(build_note, True, True, 0)
+    export_button = Gtk.Button(label="Export files…")
+    build_bar.pack_end(export_button, False, False, 0)
+    build.pack_start(build_bar, False, False, 0)
+    build_tabs = Gtk.Notebook()
+    build.pack_start(build_tabs, True, True, 0)
+    build_tables = {}
+    for key, title in (("wires", "Wire list"), ("cut", "Cut list"), ("bom", "BOM")):
+        holder = Gtk.ScrolledWindow()
+        build_tabs.append_page(holder, Gtk.Label(label=title))
+        build_tables[key] = holder
+    net_view = Gtk.TextView(editable=False, monospace=True)
+    net_scroll = Gtk.ScrolledWindow()
+    net_scroll.add(net_view)
+    build_tabs.append_page(net_scroll, Gtk.Label(label="Netlist"))
+    panels.append_page(build, Gtk.Label(label="Build"))
+
+    def fill_table(holder, rows) -> None:
+        child = holder.get_child()
+        if child is not None:
+            holder.remove(child)
+        if not rows:
+            return
+        store = Gtk.ListStore(*([str] * len(rows[0])))
+        for row in rows[1:]:
+            store.append([str(cell) for cell in row])
+        view = Gtk.TreeView(model=store)
+        for i, heading in enumerate(rows[0]):
+            column = Gtk.TreeViewColumn(heading.replace("_", " "), Gtk.CellRendererText(), text=i)
+            column.set_resizable(True)
+            view.append_column(column)
+        holder.add(view)
+        holder.show_all()
+
+    def fill_build() -> None:
+        if model.wiring is None:
+            for holder in build_tables.values():
+                fill_table(holder, [])
+            net_view.get_buffer().set_text("")
+            build_note.set_text("Nothing to build from: the wiring files cannot be read.")
+            export_button.set_sensitive(False)
+            return
+        fill_table(build_tables["wires"], cb.wire_list(model.wiring))
+        fill_table(build_tables["cut"], cb.cut_list(model.wiring))
+        fill_table(build_tables["bom"], cb.bom(model.wiring))
+        net_view.get_buffer().set_text(cb.netlist(model.wiring))
+        labels = len(cb.label_texts(model.wiring))
+        lines = cb.summary(model.wiring)
+        draft = [_escape(line) for line in lines if line.startswith("DRAFT")]
+        rest = [_escape(line) for line in lines if not line.startswith("DRAFT")]
+        build_note.set_markup((f'<span foreground="#B45309" weight="bold">{" ".join(draft)}</span> ' if draft else "")
+                              + " ".join(rest) + f" Cut lengths include {cb.DEFAULT_SLACK:.0%} slack. Export writes "
+                              f"{_escape(', '.join(cb.FILES))} ({labels} labels) into a folder you choose.")
+        export_button.set_sensitive(True)
+
+    def export(*_args) -> None:
+        if model.wiring is None:
+            return
+        dialog = Gtk.FileChooserDialog(title="Export Cirkitt build files into…", transient_for=page.get_toplevel(),
+                                       action=Gtk.FileChooserAction.SELECT_FOLDER)
+        dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Export here", Gtk.ResponseType.OK)
+        dialog.set_create_folders(True)
+        try:
+            if dialog.run() != Gtk.ResponseType.OK or not dialog.get_filename():
+                return
+            folder = pathlib.Path(dialog.get_filename())
+        finally:
+            dialog.destroy()
+        try:
+            written = cb.write_outputs(model.wiring, folder)
+        except OSError as exc:
+            build_note.set_text(f"Export failed: {exc}")
+            return
+        build_note.set_text(f"Wrote {len(written)} files into {folder}. " + " ".join(cb.summary(model.wiring)))
+
+    export_button.connect("clicked", export)
+
+    for name in ("Test", "LIVE"):
         later = Gtk.Label(label=LATER[name])
         later.set_line_wrap(True)
         panels.append_page(later, Gtk.Label(label=name))
@@ -406,6 +488,7 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
             files = ", ".join(model.wiring.files) or "no wiring files"
             status.set_text(f"{len(model.wiring.places)} parts, {len(model.wiring.wires)} wires from {files} "
                             f"and {model.system_path.name}.")
+        fill_build()
         show_details(None)
         canvas.picked = None
         canvas.fit()
