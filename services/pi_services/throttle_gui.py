@@ -685,6 +685,9 @@ class ThrottleSession:
         dropped = self.check_admin(force=speed > 0)
         if dropped:
             return False, dropped
+        stopped = self._stop_refusal() if speed > 0 else ""
+        if stopped:
+            return False, f"Refused: {stopped}."
         able = self.abilities()
         if not able.speed:
             return False, able.speed_note or "speed is not allowed in this mode"
@@ -787,7 +790,20 @@ class ThrottleSession:
         if command.upper() == "<! P>":
             self.csb1_estop_locked = True
             self._send("<!>", "every loco's stored speed set to stop, so releasing the e-stop lock resumes none")
+        if tm.raw_estop(command):
+            self._send("<0>", "all track power off, as the EMERGENCY STOP button does")
         return result
+
+    def _stop_refusal(self) -> str:
+        """Why no speed above 0 may be asked for now, or "": a stop latched in this window, or the CSB1's
+        e-stop lock set from here (it keeps any speed asked for and resumes it when released)."""
+        if self.stop_latch:
+            return (f"track power stays off after a stop ({self.stop_latch}). Check the layout, then type ON "
+                    "under EMERGENCY STOP to clear it")
+        if self.csb1_estop_locked:
+            return ("the CSB1's e-stop lock (<! P>) is on: this window asks for no speed until it is released "
+                    "with <! R> from a laptop and the window is opened again")
+        return ""
 
     def _latch_stop(self, why: str) -> None:
         if not self.stop_latch:
@@ -806,7 +822,8 @@ class ThrottleSession:
         text = "Stop cleared: track power may be turned on again (raw <1 MAIN> with CONFIRM, in debug)."
         if self.csb1_estop_locked:
             text += (" The CSB1's e-stop lock (<! P>) is still on: no loco moves until <! R> is sent from a laptop."
-                     " Every loco's stored speed was set to stop, so the release resumes none.")
+                     " Every loco's stored speed was set to stop, and this window asks for no speed while the lock"
+                     " is on, so the release resumes nothing asked for here.")
         return True, text
 
     def _read_routes(self) -> None:
@@ -835,10 +852,14 @@ class ThrottleSession:
             return (f"track power stays off after a stop ({self.stop_latch}). Check the layout, then type ON "
                     "under EMERGENCY STOP to clear it")
         speed = tm.raw_speed(command)
+        if speed is not None and speed[1] > 0 and self._stop_refusal():
+            return self._stop_refusal()
         cab_for = speed[0] if speed is not None and speed[1] > 0 else tm.raw_function(command)
+        if cab_for is None:
+            cab_for = tm.raw_cv_cab(command)
         if cab_for is not None and cab_for not in self._driven_cabs():
-            return (f"{cab_for} is not driven in this window: add it first (Also drive this loco), so that "
-                    "leaving debug stops it")
+            return (f"{cab_for} is not driven in this window: add it first (Also drive this loco). Raw speed, "
+                    "function and CV writes on the main are only for locos driven here")
         if speed is not None and speed[1] > 0:
             cab, value, forward = speed
             old_speed, old_forward = self.wanted.get(cab, (0, True))

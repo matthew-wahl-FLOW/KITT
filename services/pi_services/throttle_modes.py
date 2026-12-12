@@ -273,13 +273,23 @@ _NOT_ON_LIST = "not on the throttle's list of commands it can check"
 # CV writes: <w cab cv value>, <b cab cv bit value> on the main; <W cv value [cb sub]>, <B cv bit value [cb sub]>
 # on the programming track. The CV is the second number on the main, the first on the programming track.
 _CV_PARAMS = {"w": (3,), "b": (4,), "W": (2, 4), "B": (3, 5)}
-_NUMBER = re.compile(r"-?\d{1,5}")
+_NUMBER = re.compile(r"-?[0-9]{1,5}")
+MAX_CAB = 10239                     # the highest DCC loco address
+
+
+def raw_cv_cab(command: str) -> Optional[int]:
+    """The loco a raw CV write on the main (<w cab ...>, <b cab ...>) is for, else None."""
+    if raw_cv_write(command) is None:
+        return None
+    command = canonical_raw(command)
+    return int(command[2:-1].split()[0]) if command[1:2] in ("w", "b") else None
 
 
 def raw_cv_write(command: str) -> Optional[int]:
     """The CV a raw command writes, or None when it is not a CV write in a form the throttle can read.
 
-    The CV must be 1-1024, the value 0-255 (0 or 1 for a bit write) and a bit 0-7. The CSB1 does not refuse others: it takes a
+    The CV must be 1-1024, the value 0-255 (0 or 1 for a bit write), a bit 0-7 and, on the main, the
+    cab 1-10239. The CSB1 does not refuse others: it takes a
     CV above 1023 modulo 1024 (DCC.cpp, cv1/cv2), so CV 1025 would write CV1, and a number can equal a
     keyword's hash (<W -25345 3> is <W CONSIST 3>, which writes CV19/20). Anything outside is refused."""
     command = canonical_raw(command)
@@ -290,7 +300,11 @@ def raw_cv_write(command: str) -> Optional[int]:
         return None
     numbers = [int(x) for x in params]
     if letter in "wb":
-        numbers = numbers[1:]                       # drop the cab
+        # The CSB1 does no check on the cab of a write on the main: 0 broadcasts it to every loco, and a
+        # negative or wrapped cab builds a packet some other decoder reads as a write to another CV.
+        if not 1 <= numbers[0] <= MAX_CAB:
+            return None
+        numbers = numbers[1:]
     cv, rest = numbers[0], numbers[1:]
     bit, value = (rest[0], rest[1]) if letter in "bB" else (None, rest[0])
     if not 1 <= cv <= 1024 or not 0 <= value <= (255 if bit is None else 1):
@@ -390,6 +404,9 @@ def _unchecked_form(command: str) -> str:
 def classify_raw(command: str) -> Tuple[str, str]:
     """(ALLOWED / CONFIRM / BLOCKED, what it does). Only commands on the throttle's lists are allowed or
     confirmable; anything else is blocked (hardened 2026-12-11)."""
+    if not command.isascii():
+        # Python's \d, int() and split() take other scripts' digits and spaces too; the CSB1 reads only ASCII.
+        return BLOCKED, "contains characters that are not plain ASCII"
     command = command.strip()
     if not (command.startswith("<") and command.endswith(">")) or "\n" in command or "\r" in command:
         return BLOCKED, "not a single DCC-EX command (<...>)"

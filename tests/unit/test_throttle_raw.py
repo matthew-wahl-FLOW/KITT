@@ -104,9 +104,20 @@ class FirmwareTableTests(unittest.TestCase):
                         "<b 6313 50 8 1>", "<b 6313 50 1 2>", "<B 50 9 1>", "<W 50 300>", "<W 50 999 1 2>"):
             self.assertEqual(tm.classify_raw(command)[0], B, command)
             self.assertIsNone(tm.raw_cv_write(command), command)
+        # The CSB1 does no cab check on a write on the main: 0 broadcasts it, -64 (and 65472, which wraps to
+        # it) builds a packet another decoder reads as a write to a different CV.
+        for command in ("<w -64 237 0>", "<w 65472 237 0>", "<w 0 50 5>", "<b 0 50 1 1>", "<w 10240 50 5>"):
+            self.assertEqual(tm.classify_raw(command)[0], B, command)
+        self.assertEqual(tm.raw_cv_cab("<w 10239 50 5>"), 10239)
+        self.assertIsNone(tm.raw_cv_cab("<W 50 5>"))
         self.assertEqual(tm.raw_cv_write("<b 6313 47 1 1>"), 47)
         self.assertEqual(tm.raw_cv_write("<B 47 7 1 3 4>"), 47)
         self.assertEqual(tm.raw_cv_write("<W 50 255 1 2>"), 50)
+
+    def test_only_plain_ascii(self) -> None:
+        # Python's \d and int() accept other scripts' digits; the CSB1 does not.
+        for command in ("<w 6313 \u0665\u0660 1>", "<t 6313 \u0662\u0660 1>", "<T \u0661 1>", "<s>\u00a0"):
+            self.assertEqual(tm.classify_raw(command)[0], B, ascii(command))
 
     def test_nothing_unknown_reaches_confirm(self) -> None:
         for command in ("<X something>", "<D RESET>", "<k>", "<C BOGUS>", "</ BOGUS>"):
@@ -166,7 +177,7 @@ class RawSessionTests(unittest.TestCase):
         self.session.wanted[645] = (30, True)
         ok, text = self.session.raw("<! P>", "CONFIRM")
         self.assertTrue(ok)
-        self.assertEqual(self.sent()[-2:], ["<! P>", "<!>"])
+        self.assertEqual(self.sent()[-3:], ["<! P>", "<!>", "<0>"])
         self.assertEqual({cab: speed for cab, (speed, _) in self.session.wanted.items()}, {6313: 0, 645: 0})
         self.assertTrue(self.session.stop_latch)
         self.assertFalse(self.session.raw("<1 MAIN>", "CONFIRM")[0])
@@ -175,6 +186,36 @@ class RawSessionTests(unittest.TestCase):
         self.assertIn("e-stop lock", text)
         self.assertIn("<! R>", text)
         self.assertIn("Blocked", self.session.raw("<! R>", "CONFIRM")[1])
+        # The lock keeps any speed asked for and resumes it on <! R>: so none is asked for while it is on.
+        ok, text = self.session.set_speed(6313, 20, True)
+        self.assertFalse(ok)
+        self.assertIn("e-stop lock", text)
+        self.assertIn("e-stop lock", self.session.raw("<t 645 30 1>")[1])
+        self.assertTrue(self.session.stop(6313)[0])                       # stopping still works
+        self.assertEqual(self.session.wanted[645][0], 0)
+
+    def test_a_raw_estop_cuts_power_and_holds_speed_at_zero_until_on(self) -> None:
+        self.assertTrue(self.session.raw("<!>")[0])
+        self.assertEqual(self.sent()[-2:], ["<!>", "<0>"])                 # as the EMERGENCY STOP button does
+        for ask in (lambda: self.session.set_speed(6313, 20, True), lambda: self.session.raw("<t 6313 20 1>")):
+            ok, text = ask()
+            self.assertFalse(ok)
+            self.assertIn("stays off", text)
+        self.assertTrue(self.session.raw("<t 6313 0 1>")[0])               # stopping still works
+        self.assertTrue(self.session.clear_stop("ON")[0])
+        self.assertNotIn("stays off", self.session.set_speed(6313, 20, True)[1])
+        self.session.estop()                                               # the button latches the same way
+        self.assertIn("stays off", self.session.set_speed(6313, 20, True)[1])
+
+    def test_raw_cv_writes_on_the_main_only_for_locos_driven_here(self) -> None:
+        ok, text = self.session.raw("<w 645 50 5>", "CONFIRM")
+        self.assertFalse(ok)
+        self.assertIn("not driven in this window", text)
+        self.assertFalse(self.session.raw("<b 645 50 1 1>", "CONFIRM")[0])
+        self.assertTrue(self.session.raw("<w 6313 50 5>", "CONFIRM")[0])
+        self.assertTrue(self.session.add_loco(645)[0])
+        self.assertTrue(self.session.raw("<w 645 50 5>", "CONFIRM")[0])
+        self.assertTrue(self.session.raw("<W 50 5>", "CONFIRM")[0])        # programming track: no cab
 
     def test_raw_speed_and_functions_only_for_locos_driven_here(self) -> None:
         ok, text = self.session.raw("<t 645 30 1>")

@@ -303,7 +303,8 @@ audit log.
 
 The CSB1 reads a command as its letter and then the parameters split on any run of spaces, so
 `<t  6313 50 1 >` is the same command as `<t 6313 50 1>`, and `<!R>` the same as `<! R>`. The window
-checks every command in that form and sends that form.
+checks every command in that form and sends that form. Only plain ASCII is accepted: Python would read
+other scripts' digits as numbers, the CSB1 would not.
 
 **Allowed (logged):**
 - driving and functions: `<t …>` and `<F cab fn 0|1>`, **only for a loco driven in this window** (the
@@ -326,7 +327,7 @@ to type CONFIRM):
 | `<! P>` | Locks the CSB1's e-stop: every loco stops, but the CSB1 keeps each loco's speed and resumes it when the lock is released, which only `<! R>` from a laptop does. So the window sends `<!>` right after it, which sets every stored speed to stop |
 | `<C RESET>` | Reboots the CSB1: power drops, every sequence stops |
 | `<= X MAIN>`, `<= X PROG>`, `<= X OFF>`, `<= X NONE>` | Changes what a track output is |
-| `<w cab cv val>`, `<b cab cv bit val>`, `<W cv val>`, `<B cv bit val>` | Writes a decoder CV, **except** the protected CVs below. CV 1-1024, value 0-255 (0 or 1 for a bit), bit 0-7; anything else is blocked, because the CSB1 takes a CV above 1023 modulo 1024 (CV 1025 would write CV1) and a number can equal a keyword's hash (`<W -25345 3>` is `<W CONSIST 3>`) |
+| `<w cab cv val>`, `<b cab cv bit val>`, `<W cv val>`, `<B cv bit val>` | Writes a decoder CV, **except** the protected CVs below. On the main (`w`, `b`) only for a loco driven in this window (cab 1-10239: the CSB1 does no check, so cab 0 would write every loco and a negative or wrapped cab another decoder's CV). CV 1-1024, value 0-255 (0 or 1 for a bit), bit 0-7; anything else is blocked, because the CSB1 takes a CV above 1023 modulo 1024 (CV 1025 would write CV1) and a number can equal a keyword's hash (`<W -25345 3>` is `<W CONSIST 3>`) |
 
 **Blocked, even in debug:** do these deliberately from a laptop or DecoderPro, not from a throttle window.
 
@@ -349,10 +350,12 @@ to type CONFIRM):
 | `<t …>`, `<T id x>`, `</ START …>`, CV writes in a form the throttle cannot parse | Cannot be checked |
 | anything else | Not on the throttle's list of commands it can check |
 
-**A stop latches the power off.** The EMERGENCY STOP button, or a raw `<!>` or `<! P>`, latches a stop
-in the window: no raw command turns track power back on until the person types `ON` under EMERGENCY
-STOP and presses **Clear stop** (a fresh start). After a `<! P>`, Clear stop also says the CSB1's e-stop
-lock is still on until `<! R>` is sent from a laptop. The latch and its clearing go in the audit. The stop on
+**A stop latches the power off.** The EMERGENCY STOP button, or a raw `<!>` or `<! P>`, stops every
+loco and turns track power off (`<0>` follows, as from the button), and latches a stop in the window:
+no speed above 0 (slider or raw) and no raw power-on is sent until the person types `ON` under
+EMERGENCY STOP and presses **Clear stop** (a fresh start). Stopping always works. After a `<! P>` the
+window also asks for no speed while the CSB1's e-stop lock may be on (the lock keeps any speed asked
+for and resumes it on `<! R>`), until it is released from a laptop and the window is opened again. The latch and its clearing go in the audit. The stop on
 a CSB1 fault, when it is built, will set the same latch.
 
 ## Testing
