@@ -109,13 +109,22 @@ other way. The full-size layout uses the same rule on its own track plan.
 So `L-B3-B4-T2-CCW-G-01` is the first green light at turnout T2 for trains running CCW into B3/B4
 (B3 north main, B4 north bypass, both between T1 and T2).
 
+**Turnout signals** (owner, 2026-12-12: "separate set of signal light for trains in b3 and b4 heading
+into b2. for all main/sidings"). A turnout has a head for trains coming from the points, and one head
+per leg, main and siding each, for trains leaving that leg towards the points. The blocks field names
+the blocks the head guards:
+
+| Head at T2 | Tags |
+|---|---|
+| from the points (B2 into B3/B4) | `L-B3-B4-T2-CCW-R-01`, `-Y-01`, `-G-01` |
+| on leg B3 (B3 into B2) | `L-B3-T2-CW-R-01`, `-Y-01`, `-G-01` |
+| on leg B4 (B4 into B2) | `L-B4-T2-CW-R-01`, `-Y-01`, `-G-01` |
+
 Open, for the owner:
 
 1. A light with no turnout (a block occupancy light on plain track), or for both directions: leave the
    field out (`L-B5-CW-R-01`)? *(proposed)*
-2. For a head facing trains coming off a turnout's legs (at T2: CW, from B3 or B4 into B2), does the
-   blocks field name the block it leads into (`B2`) or the blocks the train comes from (`B3-B4`)?
-3. Lights that are not on the track (the track-power lamp, the Pi temperature bar, EPICAC): a short job
+2. Lights that are not on the track (the track-power lamp, the Pi temperature bar, EPICAC): a short job
    code in place of blocks/turnout/direction, `L-PWR-G-01`, `L-TEMP-B-01`, `L-EPI-...`? *(proposed)*
 
 ## 4. Registry
