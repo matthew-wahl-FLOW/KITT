@@ -1,0 +1,38 @@
+# Block occupancy lights on the test table (owner request 2026-12-12; meanings approved 2026-12-12).
+#
+# Each block has a trackside fixture with three white LEDs in a horizontal row (hardware/3d/block-lights):
+#   light 1  current draw: wired to the block's NCE BD20 lamp driver (terminals 4 and 3). Not driven by KITT.
+#   light 2  sensor: the Pi/Arduino detection says occupied        (kitt_mega, PCA9685 0x46 channel)
+#   light 3  logic: KITT's train/route logic puts a train there     (kitt_mega, PCA9685 0x46 channel)
+# Lights 2 and 3: steady = occupied, fast blink = a train about to enter, wink = unknown, dark = known clear.
+#
+# Rows are in the order kitt_mega's READY line lists the light outputs: light 2 then light 3 of each block
+# (PCA9685 channels 0-11 in docs/block-lights.md; direct Mega pins are the fallback).
+# block = the layout's block id (occupancy.toml, block_signals.toml); label = the name on the fixture.
+# services/pi_services/block_lights.py reads this file; mega_feed sends the result. Opens no port.
+
+schema_version = 1
+
+[[lights]]
+block = "west_curve"
+label = "B1"
+
+[[lights]]
+block = "east_curve"
+label = "B2"
+
+[[lights]]
+block = "north_main"
+label = "B3"
+
+[[lights]]
+block = "north_bypass"
+label = "B4"
+
+[[lights]]
+block = "south_main"
+label = "B5"
+
+[[lights]]
+block = "south_bypass"
+label = "B6"
