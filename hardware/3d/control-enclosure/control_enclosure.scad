@@ -82,6 +82,8 @@ module main_walls() {
             box([wall, wall, deck_z - 4], [wall + 6, D - wall, deck_z]);
             box([W - wall - 6, wall, deck_z - 4], [W - wall, D - wall, deck_z]);
         }
+        // FRONT: status face opening (tower part of the front wall, from the face bottom to the eave)
+        translate([FX0, -1, face_z0]) cube([FW, wall + 2, H - face_z0 + 1]);
         // FRONT: intake louvres just above the deck, across the electronics storey
         for (x = [18 : 26 : W - TW - 30]) vent_xz(x, deck_top + 10, 18, 16);
         // FRONT: three brewery vents high up (plan: 1.5 x 1.2 m at 13 m) - real openings, add air
@@ -112,7 +114,8 @@ module main_walls() {
         for (x = [0, W / 2 - post / 2, W - post]) { box([x, -1.2, 0], [x + post, 0, H]); box([x, D, 0], [x + post, D + 1.2, H]); }
         for (y = [0, D / 2 - post / 2, D - post]) { box([-1.2, y, 0], [0, y + post, H]); box([W, y, 0], [W + 1.2, y + post, AY0 > y ? H : H]); }
         // eave trim
-        box([-1.5, -1.5, H - 4], [W + 1.5, 0, H]);
+        box([-1.5, -1.5, H - 4], [FX0, 0, H]);                 // front eave trim stops at the status face
+        box([FX0 + FW, -1.5, H - 4], [W + 1.5, 0, H]);
         box([-1.5, D, H - 4], [W + 1.5, D + 1.5, H]);
         box([-1.5, -1.5, H - 4], [0, D + 1.5, H]);
     }
@@ -132,33 +135,47 @@ module power_panel() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Tower (front-east), rises from the roof to 25 m. Hollow, open to the electronics storey.
-// Front face carries the EPICAC light insert. The cap lifts off.
+// Tower (front-east), rises from the roof to 25 m. Hollow, open to the electronics storey below
+// the roof, so the back of the status face is reached from inside with the east lid off. The cap lifts off.
+FX0 = W - TW + face_mx;  FW = TW - face_mx - post - 1;  FH = face_z1 - face_z0;   // FW stops short of the corner pilaster
 module tower() {
     color(C_WALL) difference() {
         box([W - TW, 0, H], [W, TD, TH - lid_t]);
         box([W - TW + wall, wall, H - 1], [W - wall, TD - wall, TH]);
-        // EPICAC window opening on the front face
-        translate([W - TW + 14, -1, H + 8]) cube([TW - 28, wall + 2, TH - H - 20]);
+        translate([FX0, -1, H - 1]) cube([FW, wall + 2, face_z1 - H + 1]);      // status face opening
     }
     color(C_TRIM) box([W - TW - 1.5, -1.5, TH - lid_t - 4], [W + 1.5, TD + 1.5, TH - lid_t]);
-    epicac_insert();
+    status_face();
 }
 module tower_cap() {
-    color(C_LID) difference() {
-        box([W - TW - 1, -1, TH - lid_t], [W + 1, TD + 1, TH]);
-    }
+    color(C_LID) box([W - TW - 1, -1, TH - lid_t], [W + 1, TD + 1, TH]);
     color(C_LID) box([W - TW + wall + 0.4, wall + 0.4, TH - lid_t - lid_lip], [W - wall - 0.4, wall + 0.6 + 2, TH - lid_t]);
 }
-// EPICAC lights: a separate insert panel in the tower front. Rows of "windows"; each takes one LED
-// once the LED size is known (epicac_led_d). Until then, frames only.
-module epicac_insert() {
-    x0 = W - TW + 14; w = TW - 28; z0 = H + 8; h = TH - H - 20;
-    color([0.15, 0.16, 0.18]) translate([x0, 0.6, z0]) cube([w, 1.6, h]);
-    for (c = [0 : epicac_cols - 1], r = [0 : epicac_rows - 1]) {
-        cx = x0 + (c + 0.5) * w / epicac_cols; cz = z0 + (r + 0.5) * h / epicac_rows;
-        color([1.0, 0.75, 0.25]) translate([cx - 4, 0.2, cz - 2.5]) cube([8, 0.6, 5]);
-    }
+// One LED position: a hood ring (reads as a lamp at a glance) and the lens colour.
+module led_spot(x, z, col, d=5, hood=true) {
+    if (hood) color([0.08, 0.08, 0.09]) translate([x, -0.2, z]) rotate([90, 0, 0]) difference() { cylinder(d=d + 3, h=2); translate([0, 0, -1]) cylinder(d=d + 0.6, h=4); }
+    color(col) translate([x, 0.5, z]) rotate([90, 0, 0]) cylinder(d=d, h=1);
+}
+// The status face, from the front, left to right:
+//   - Pi temperature bar, a vertical "thermometer" up the left edge, LED 1 at the bottom;
+//   - track-power lamp: three large aspects across the top (green, red, yellow);
+//   - EPICAC 8 x 8 activity grid, with the blue beer-order row under it.
+// Behind it (inside the tower): EPICAC's driver board and two keyed IDC connectors, one 2 x 8 for
+// the bar + lamp (12 bar lines incl. spares, 3 lamp lines, GND) and EPICAC's own 2 x 5.
+module status_face() {
+    color([0.14, 0.15, 0.17]) translate([FX0, 0.6, face_z0]) cube([FW, 1.8, FH]);
+    // temperature bar
+    bx = FX0 + 8;
+    for (i = [0 : len(bar_colours) - 1]) led_spot(bx, face_z0 + 14 + i * bar_pitch, bar_colours[i], 4, false);
+    color([0.6, 0.6, 0.62]) translate([bx - 3.5, 0.3, face_z0 + 8]) cube([7, 0.4, (len(bar_colours) - 1) * bar_pitch + 12]);
+    for (i = [0 : len(bar_colours) - 1]) led_spot(bx, face_z0 + 14 + i * bar_pitch, bar_colours[i], 4, false);
+    // EPICAC grid and blue row
+    gx0 = FX0 + 19; gw = (epicac_cols - 1) * led_pitch;
+    for (c = [0 : epicac_cols - 1], r = [0 : epicac_rows - 1])
+        led_spot(gx0 + c * led_pitch, face_z0 + 34 + r * led_pitch, [1.0, 0.72, 0.25], 4, false);
+    for (c = [0 : epicac_blue - 1]) led_spot(gx0 + c * gw / max(1, epicac_blue - 1), face_z0 + 16, [0.25, 0.45, 1.0], 4, false);
+    // track-power lamp, big aspects across the top
+    for (i = [0 : 2]) led_spot(gx0 + gw / 2 + (i - 1) * 26, face_z1 - 22, lamp_colours[i], 9, true);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -92,12 +92,27 @@ usb_hub_allow   = [110, 40, 25];     // each of 2 hubs; owner: model or L x W x 
 power_bar_allow = [330, 60, 45];     // owner: L x W x H and which end the cord leaves
 psu_brick_allow = [75, 50, 85];      // each supply standing in the bar; owner: models / sizes
 
-// ---- EPICAC light insert (on the tower's front face) ---------------------------------------
-// LED diameter and count come from EPICAC and the owner's LED stock (Amazon B073QMYKDM, specs
-// not read yet). The insert is a separate panel, so changing LEDs means reprinting only it.
-epicac_cols = 3;
-epicac_rows = 5;
-epicac_led_d = 0;    // 0 = not known yet: the render shows window frames without holes
+// ---- status face: every status light on one removable panel in the tower's front ------------
+// Owner 2026-12-12 (via Mom): the enclosure carries the Pi temperature bar and the track-power lamp
+// as well as EPICAC, where someone at the table sees them at a glance. The face is a separate
+// panel screwed on from inside the tower, so changing LEDs means reprinting only the face.
+// LED size is NOT known (owner's kit, Amazon B073QMYKDM): led_d = 0 draws coloured dots and no
+// holes. led_pitch 10 is EPICAC's proposal (5 mm LEDs on 10 mm); it changes with the LED size.
+led_d      = 0;
+led_pitch  = 10;
+face_mx    = 4;                  // face panel inset from the tower's side edges
+face_z0    = 112;                // bottom of the face (just above the deck, behind the intake row)
+face_z1    = 278;                // top of the face (just under the tower cap)
+// Pi temperature bar: 10 LEDs, LED 1 (coolest) at the bottom: 2 blue, 2 green, 3 yellow, 3 red.
+// Mega D2..D11 in that order (D12, D13 spare). Pin map PR 85.
+bar_colours = ["blue", "blue", "green", "green", "yellow", "yellow", "yellow", "red", "red", "red"];
+bar_pitch   = 14;
+// Track-power lamp: Mega D33 green, D32 red, D31 yellow (220 ohm each). Confirmed working.
+lamp_colours = ["green", "red", "yellow"];
+// EPICAC (PR 102 proposal): 8 x 8 activity grid plus a row of 8 blue beer-order lights.
+epicac_cols = 8;
+epicac_rows = 8;
+epicac_blue = 8;
 
 // ---- cooling-tower fans --------------------------------------------------------------------
 // Owner has one CJY brushless 12 V 0.12 A fan. Frame size, thickness and hole pitch are NOT

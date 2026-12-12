@@ -35,7 +35,11 @@ openscad -D 'view="assembled"' --imgsize=1400,1000 --camera=240,140,120,60,0,25,
   and the hubs sit at the back under the fans. The CSB1 is on the east side, with the future EX-MotorShield8874 stacked on it.
 - **Roof**: two gravity lids lift off, with no tools. The fixed rear strip carries the cooling tower.
 - **Downspouts**: three on the rear wall and one on the east wall. All low-voltage wiring runs down the outside.
-- **EPICAC**: a swappable light insert in the tower's front face.
+- **Status face**: one removable panel, 98 x 166 mm, in the tower front, facing the person at the table. Left: the Pi temperature
+  bar, 10 LEDs up the edge, LED 1 at the bottom, Mega D2-D11. Top: the track-power lamp, D33 green, D32 red and D31 yellow. Below
+  them: EPICAC's 8 x 8 grid and the blue beer-order row. Behind it are two keyed IDC plugs, so the face comes off: a 2 x 8 for the bar
+  (12 lines with spares), the lamp (3) and GND, and EPICAC's own 2 x 5. The 220 ohm resistors go on a board on the back of the face.
+  The ribbons run along the inside of the front wall to the Mega.
 - **Airflow**: in through the front and west louvres above the deck, across the boards, and out through the 3 fans. Supply heat
   rises through a rear deck slot directly under the fans.
 
@@ -49,4 +53,5 @@ the sensor fails. The Mega has no temperature sensor of its own. The owner appro
 ## Waiting on the owner
 
 Scale (1:86 or 1:87), the clear space inside the west curve, the fan's frame size, thickness and hole pitch, a sensor shield
-photo and stack height, the USB hubs, the power supplies, the power bar, and the printer bed and fastener choice.
+photo and stack height, the USB hubs, the power supplies (plus a 5 V supply for EPICAC, about 0.5 A), the power bar, the printer
+bed and fastener choice, and the LED size (3 or 5 mm).

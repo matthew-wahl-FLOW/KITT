@@ -85,12 +85,12 @@ svg text { font-family: var(--font-mono); }
 
 <main>
   <header>
-    <div class="eyebrow">KITT · test table · central control enclosure · concept 1 · 2026-12-12</div>
+    <div class="eyebrow">KITT · test table · central control enclosure · concept 1, rev 2 · 2026-12-12</div>
     <h1>The control room as the Columbia Brewery</h1>
-    <p class="lede">A 3D-printed brewery building that holds the Pi 5, the Mega and its sensor shield, the Mini Maestro, the EX-CSB1, two USB hubs, every power supply and the power bar. Three fans on the roof form the cooling tower. This is a concept for your approval. Nothing is printed or wired yet.</p>
+    <p class="lede">A 3D-printed brewery building that holds the Pi 5, the Mega and its sensor shield, the Mini Maestro, the EX-CSB1, two USB hubs, every power supply and the power bar. Three fans on the roof form the cooling tower. All the status lights share one panel on the tower front, facing you: the Pi temperature bar, the track-power lamp and EPICAC. This is a concept for your approval. Nothing is printed or wired yet.</p>
     <div class="status">
       <span class="chip wait">Waiting for your approval</span>
-      <span class="chip wait">8 questions for you</span>
+      <span class="chip wait">9 questions for you</span>
       <span class="chip ok">Parametric OpenSCAD source</span>
     </div>
   </header>
@@ -107,7 +107,7 @@ svg text { font-family: var(--font-mono); }
     <h2>Renders</h2>
     <div class="renders">
       <figure><img src="1-front-se.png" alt="Brewery enclosure seen from the front-east, with the blue roof lids, the tower with EPICAC windows and the three-fan cooling tower on the rear roof" width="1400" height="1000">
-        <figcaption><b>Front (sign side) from the south-east.</b> Blue parts lift off: two roof lids and the tower cap. EPICAC lights sit in the tower's front windows. Intake louvres run along the front just above the deck.</figcaption></figure>
+        <figcaption><b>Front (sign side) from the south-east.</b> Blue parts lift off: two roof lids and the tower cap. The status face fills the tower front. Intake louvres run along the front just above the deck.</figcaption></figure>
       <figure><img src="2-rear-nw.png" alt="Rear of the enclosure with three dark cable downspouts and the cooling tower on the grey fixed roof strip" width="1400" height="1000">
         <figcaption><b>Rear from the north-west.</b> Three downspouts carry the low-voltage wiring down the outside. The grey rear roof strip stays put and carries the cooling tower.</figcaption></figure>
       <figure><img src="3-cutaway.png" alt="Cutaway with the front wall above the deck removed, showing the Pi 5, two USB hubs, the Mega with shield, the Maestro, the EX-CSB1 and two spaces for future Megas on the deck" width="1400" height="1000">
@@ -116,6 +116,8 @@ svg text { font-family: var(--font-mono); }
         <figcaption><b>Exploded.</b> Lids lift straight up with no tools. They are held by gravity on an 8 mm lip that drops inside the walls. The west power panel (blue, lower left) pulls out.</figcaption></figure>
       <figure><img src="5-power-panel-off.png" alt="West side with the lower panel removed, showing the power room under the deck" width="1400" height="1000">
         <figcaption><b>Power room, west panel off.</b> The power bar runs along the rear wall with the supplies standing in it. They are hidden from view but reachable. The annex's east wall, with the roll-up door, is a second way in.</figcaption></figure>
+      <figure><img src="7-status-face.png" alt="Close-up of the status face: a vertical 10-LED temperature bar on the left, three large lamp aspects green red yellow across the top, an 8 by 8 amber grid and a row of 8 blue lights" width="1400" height="1000">
+        <figcaption><b>Status face, close up.</b> The Pi temperature bar runs up the left edge with LED 1 at the bottom: blue, blue, green, green, yellow ×3, red ×3. The track-power lamp is three large aspects across the top: green, red, yellow. Below them are EPICAC's 8 × 8 grid and the blue beer-order row. The face is one panel, screwed on from inside the tower.</figcaption></figure>
       <figure><img src="6-fan-tower.png" alt="Three-cell cooling tower module: louvred casing with three round fan stacks and finger guards" width="1400" height="1000">
         <figcaption><b>Cooling-tower module.</b> It is shared with the Block Controller Hut and the Turnout Stop Lights. It has a casing, three stacks and three guards, held by 4 × M3 per fan and 4 × M3 to the roof. It is drawn here with 40 mm fans as a <em>placeholder</em> until your fan is measured.</figcaption></figure>
     </div>
@@ -130,7 +132,8 @@ svg text { font-family: var(--font-mono); }
         <li><b>Electronics storey</b> (100 to 230 mm): Pi 5 and the hubs at the back under the fans. Mega, Maestro and the spare Mega spaces at the front under the west lid. CSB1 on the east side.</li>
         <li><b>Roof</b>: west and east lids lift off with a finger notch at the front edge. The rear strip is fixed and carries the fans.</li>
         <li><b>Downspouts</b>: U-channels with snap-on covers. Three are on the rear wall and one is on the east wall, next to the CSB1 for the track bus. They take track, sensor, servo, fan and light wiring down to the table. Only the plug-in power cords stay inside, and the power bar cord leaves at the rear-west corner.</li>
-        <li><b>EPICAC</b>: a separate light insert in the tower's front face. It shows 3 × 5 windows for now. When the LED size and count are settled with EPICAC, only the insert is reprinted.</li>
+        <li><b>Status face</b>: one removable panel, 98 × 166 mm, in the tower front. It holds the Pi temperature bar (Mega D2–D11), the track-power lamp (D33 green, D32 red, D31 yellow) and EPICAC's grid and blue row. It sits on the face you see from the table.</li>
+        <li><b>Light wiring</b>: it stays inside. Behind the face, two keyed ribbon plugs let the panel come off. One 2 × 8 plug carries the bar and the lamp: 12 bar lines including the 2 spares, 3 lamp lines and GND. EPICAC has its own 2 × 5 plug. The 220 Ω resistors sit on a small board on the back of the face. The ribbons run along the inside of the front wall to the Mega. The roof lids don't touch them, because the tower is fixed.</li>
       </ul>
     </div>
     <div class="sheet">
@@ -143,6 +146,7 @@ svg text { font-family: var(--font-mono); }
         <li>The annex is open to the power room and its east wall is removable.</li>
         <li>Pilasters at every panel joint hide the seams and stiffen the walls.</li>
         <li>A cooling tower is added on the roof, and downspouts on the rear and east walls.</li>
+        <li>The tower front becomes the status face for every light.</li>
       </ul>
     </div>
   </section>
@@ -282,7 +286,7 @@ svg text { font-family: var(--font-mono); }
           <tr><td>Power supplies</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · Question 6</td><td>—</td></tr>
           <tr><td>Power bar</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · Question 7</td><td>—</td></tr>
           <tr><td>CJY 12 V 0.12 A fan</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · Question 3. Drawn as 40 mm for now.</td><td>—</td></tr>
-          <tr><td>EPICAC LEDs (B073QMYKDM)</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · LED diameter, through EPICAC. Only the insert depends on it.</td><td>—</td></tr>
+          <tr><td>LEDs for the status face (B073QMYKDM)</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · 3 mm or 5 mm (question 9). Only the face panel depends on it; it is drawn at a 10 mm pitch.</td><td>—</td></tr>
         </tbody>
       </table>
     </div>
@@ -296,15 +300,16 @@ svg text { font-family: var(--font-mono); }
       <li><b>The CJY fan</b><span>A photo of the label, plus: frame size (mm), thickness (mm), screw-hole spacing centre to centre (mm), hole diameter, and whether it has 2 or 3 wires. You have one fan, and each structure needs three.</span></li>
       <li><b>Mega sensor shield</b><span>Photos from the top and the side, with the shield on the Mega and the sensor plugs fitted. Also the total height of the stack in mm.</span></li>
       <li><b>The two USB hubs</b><span>The model names, or a photo of each with a ruler: length × width × height, and which faces have ports. Also: do they have their own power supply?</span></li>
-      <li><b>Each power supply</b><span>The model, or a photo with a ruler, of each: the Pi supply, the CSB1 12 V supply, the accessory supply if it exists, and any hub supplies. I need the body size, and whether it is a wall-wart that plugs into the bar or a brick on a cord.</span></li>
+      <li><b>Each power supply</b><span>The model, or a photo with a ruler, of each: the Pi supply, the CSB1 12 V supply, the accessory supply if it exists, and any hub supplies. EPICAC also asks for a 5 V supply for its lights, about 0.5 A, so tell me if you already have one. I need the body size, and whether it is a wall-wart that plugs into the bar or a brick on a cord.</span></li>
       <li><b>The power bar</b><span>Length × width × height, the number of outlets and their spacing, which end the cord leaves from, and whether it has a switch.</span></li>
       <li><b>Printer and fasteners</b><span>Is your bed 220 × 220? What height can it print? Which filament (PETG near the supplies is my suggestion)? And are brass M3 heat-set inserts OK, or should I stick to M3 screws and nuts only?</span></li>
+      <li><b>Your LEDs: 3 mm or 5 mm?</b><span>From the kit (Amazon B073QMYKDM): a photo of the box or one LED next to a ruler. This sets the hole size and spacing on the status face.</span></li>
     </ol>
   </section>
 
   <section class="sheet">
     <h2>Printing, first pass</h2>
-    <p>Every part is split to fit a 220 × 220 bed, with joints behind pilasters or at the deck line. There are about 40 parts: base tiles 4, lower walls 6 plus 2 power panels, upper walls 8, deck tiles 4, lids 2, rear roof 2, tower 6 including the cap and the EPICAC insert, annex 4, downspouts 4 plus covers, cooling tower 7, board sleds 1 per board. Fasteners are M3 throughout, M2.5 for the Pi and the Mega, and M2 for the Maestro if its holes call for it. Print orientation, supports and a filament estimate come with the real STLs after approval.</p>
+    <p>Every part is split to fit a 220 × 220 bed, with joints behind pilasters or at the deck line. There are about 40 parts: base tiles 4, lower walls 6 plus 2 power panels, upper walls 8, deck tiles 4, lids 2, rear roof 2, tower 6 including the cap and the status face, annex 4, downspouts 4 plus covers, cooling tower 7, board sleds 1 per board. Fasteners are M3 throughout, M2.5 for the Pi and the Mega, and M2 for the Maestro if its holes call for it. Print orientation, supports and a filament estimate come with the real STLs after approval.</p>
   </section>
 
   <footer class="note">Source: <code>hardware/3d/control-enclosure/</code> (OpenSCAD) and <code>hardware/3d/common/fan_tower.scad</code>, on branch <code>feature/control-enclosure</code>. Massing from the Columbia Brewery 1:87 plan, which is estimated from a photo.</footer>
