@@ -58,7 +58,8 @@ A unit test fails if the SVGs are out of date with the TOML.
 ## Gauge and load checks (Cirkitt Designer, first step)
 
 `kitt-system.toml` can also carry electrical facts. Cirkitt Designer's checks use them to say
-whether a wire's gauge, a voltage drop, a fuse, a supply or a resistor-and-LED pair is suitable:
+whether a wire's gauge, a voltage drop, a fuse, a supply, a resistor-and-LED pair or a board's own
+5 V regulator (heat, and USB back-feed onto its 5 V rail) is suitable:
 
 ```bash
 python3 -m services.pi_services.cirkitt_checks
@@ -76,6 +77,8 @@ metres (the report also shows feet and inches).
 |---|---|---|
 | device | `supply_v`, `supply_a` | a supply's output voltage and current rating |
 | device | `draw_a` | worst-case current the device draws; on a track, the trains on it |
+| device | `regulator_v` | output of the board's own linear regulator (an Arduino's 5 V) |
+| device | `regulator_w` | that regulator's safe dissipation in watts, cited (it depends on the board's copper) |
 | link | `net` | `dc`, `ac` (mains: not checked), `dcc` (track power) or `logic` |
 | link | `volts` | voltage on the link, when there is no supply upstream with `supply_v` |
 | link | `awg` | wire gauge, 10 to 30 |
@@ -88,6 +91,7 @@ metres (the report also shows feet and inches).
 | link | `resistor_ohm`, `resistor_w` | a series resistor and its power rating |
 | link | `led_vf`, `led_if_a` | the LED's forward voltage and current rating |
 | link | `pin_limit_a` | the driving pin's recommended current limit |
+| link | `into` | on a power link into a board with `regulator_v`: `regulator` (VIN, barrel jack) or `rail` (the 5V pin, USB) |
 
 ## Pin-level wiring (Cirkitt Designer, second step)
 

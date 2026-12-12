@@ -238,6 +238,102 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(any("loop" in fact for fact in current.missing))
 
 
+def powered_mega(volts=12.0, into="regulator", rating=1.0, draw=0.25) -> dict:
+    """The bench with the Mega on its own supply: a 5 V regulator rated `rating` W, drawing `draw` A."""
+    data = bench()
+    mega = data["devices"][4]
+    mega["regulator_v"] = 5.0
+    if rating is not None:
+        mega["regulator_w"] = rating
+    if draw is not None:
+        mega["draw_a"] = draw
+    data["devices"].append(device("psu_m", "power", 540, supply_v=volts, supply_a=1.0))
+    feed = link("psu_m", "mega", net="dc")
+    if into:
+        feed["into"] = into
+    data["links"].append(feed)
+    return data
+
+
+class RegulatorTests(unittest.TestCase):
+    """A board's own linear regulator: heat = (Vin - Vout) x load against its rating; two supplies
+    on its regulated rail back-feed each other. Advice only."""
+
+    def heat(self, data: dict) -> cc.Result:
+        got = [r for r in cc.run_checks(ls.parse_system(data), "bench").results if r.check == "regulator heat"]
+        self.assertEqual(len(got), 1)
+        return got[0]
+
+    def test_twelve_volts_in_overheats_the_regulator(self) -> None:
+        result = self.heat(powered_mega(12.0))
+        self.assertEqual(result.verdict, cc.FAIL)
+        self.assertIn("1.75 W", result.text)
+        self.assertIn("into the 5 V rail pin", result.text)          # the safer options are shown
+        self.assertIn("VBUS", result.text)
+        self.assertIn("at 9 V in: 1.00 W", result.text)
+
+    def test_warn_above_half_the_rating_ok_below(self) -> None:
+        self.assertEqual(self.heat(powered_mega(9.0)).verdict, cc.WARN)        # 1.0 W of 1.0 W
+        self.assertEqual(self.heat(powered_mega(8.0)).verdict, cc.WARN)        # 0.75 W
+        self.assertEqual(self.heat(powered_mega(7.0)).verdict, cc.OK)          # 0.5 W, half
+
+    def test_missing_facts_are_named_never_guessed(self) -> None:
+        result = self.heat(powered_mega(rating=None))
+        self.assertEqual(result.verdict, cc.CANNOT)
+        self.assertIn("1.75 W", result.text)
+        self.assertTrue(any("regulator_w" in fact for fact in result.missing))
+        result = self.heat(powered_mega(into=""))
+        self.assertEqual(result.verdict, cc.CANNOT)
+        self.assertTrue(any("into" in fact for fact in result.missing))
+        result = self.heat(powered_mega(draw=None))
+        self.assertEqual(result.verdict, cc.CANNOT)
+        self.assertTrue(any("draw_a" in fact for fact in result.missing))
+
+    def test_too_low_to_regulate(self) -> None:
+        result = self.heat(powered_mega(5.0))
+        self.assertEqual(result.verdict, cc.WARN)
+        self.assertIn("cannot regulate", result.text)
+
+    def test_a_supply_on_the_rail_has_no_regulator_heat(self) -> None:
+        report = cc.run_checks(ls.parse_system(powered_mega(5.0, into="rail")), "bench")
+        self.assertFalse([r for r in report.results if r.check in ("regulator heat", "regulated rail")])
+
+    def test_two_supplies_on_the_rail_back_feed(self) -> None:
+        data = powered_mega(5.0, into="rail")
+        data["devices"].append(device("pi", "controller", 620))
+        data["links"].append(link("pi", "mega", net="dc", volts=5.0, into="rail"))
+        rail = [r for r in cc.run_checks(ls.parse_system(data), "bench").results if r.check == "regulated rail"]
+        self.assertEqual([r.verdict for r in rail], [cc.WARN])
+        self.assertIn("Cut VBUS", rail[0].text)
+        # USB on the rail and a supply into the regulator: the board switches over itself, no warning.
+        data = powered_mega(7.0)
+        data["devices"].append(device("pi", "controller", 620))
+        data["links"].append(link("pi", "mega", net="dc", volts=5.0, into="rail"))
+        report = cc.run_checks(ls.parse_system(data), "bench")
+        self.assertFalse([r for r in report.results if r.check == "regulated rail"])
+
+    def test_bad_facts_are_refused(self) -> None:
+        for bad in ({"into": "vin"}, {"into": 1}):
+            data = powered_mega()
+            data["links"][-1].update(bad)
+            with self.assertRaises(ls.SystemError_, msg=str(bad)):
+                ls.parse_system(data)
+        data = powered_mega()
+        data["devices"][4]["regulator_w"] = 0
+        with self.assertRaises(ls.SystemError_):
+            ls.parse_system(data)
+
+    def test_todays_mega(self) -> None:
+        """The real file: the Mega's own supply is planned and its input not chosen, so the check
+        asks for it; USB alone on the rail is no back-feed."""
+        system = ls.load_system()
+        self.assertEqual(system.devices["mega"].elec.regulator_v, 5.0)
+        mine = [r for r in cc.run_checks(system, "kitt-system.toml").results
+                if r.check in ("regulator heat", "regulated rail")]
+        self.assertTrue(mine)
+        self.assertTrue(all(r.verdict == cc.CANNOT and r.check == "regulator heat" for r in mine))
+
+
 class RealFileTests(unittest.TestCase):
     def test_todays_file(self) -> None:
         report = cc.run_checks(ls.load_system(), "kitt-system.toml")
