@@ -919,6 +919,71 @@ class LapLocoWordingTests(unittest.TestCase):
         self.assertEqual(asked, [sl.on_prompt(645), sl.go_prompt(645)])
 
 
+class SharedStartTests(unittest.TestCase):
+    """The boot/restart-wait/clear/ON block moved into SupervisedLap._power_on (shared with the supervised drive,
+    2026-12-11). The lap must send exactly the same bytes, at the same times, as before the move."""
+
+    def run_lap(self, transport_kw=None, replies=("ON", "GO"), **kw):
+        clock = FakeClock(100.0)
+        t = FakeTransport(clock, **(transport_kw or {}))
+        asked = []
+        it = iter(replies)
+
+        def ask(prompt, default=""):
+            asked.append((prompt, default))
+            return next(it)
+        r = sl.SupervisedLap(t, LAP_MS, ask=ask, say=lambda m: None, clock=clock, sleep=lambda s: None,
+                             logger=QUIET, **kw)
+        return r, t, clock, asked
+
+    def test_lap_sent_sequence_is_byte_identical(self) -> None:
+        r, t, clock, asked = self.run_lap(mute=True)
+        self.assertEqual(r.run(), "completed")
+        self.assertEqual(t.sent, [
+            "<0>", "</ KILL ALL>", "<!>", "<m 6313 0 0>", "</ FREE 1>", "<1 MAIN>", "<F 6313 8 1>", "</ START 101>",
+            "</ KILL ALL>", "<!>", "<0>", "</ FREE 1>", "<m 6313 0 0>", "<F 6313 1 0>", "<F 6313 0 0>",
+            "<F 6313 2 0>"])
+        self.assertEqual("".join(t.sent).encode("ascii"),
+                         b"<0></ KILL ALL><!><m 6313 0 0></ FREE 1><1 MAIN><F 6313 8 1></ START 101></ KILL ALL>"
+                         b"<!><0></ FREE 1><m 6313 0 0><F 6313 1 0><F 6313 0 0><F 6313 2 0>")
+        self.assertAlmostEqual(clock.now, 169.5)    # same timing as before the move
+        self.assertEqual(asked, [(sl.on_prompt(6313), "ON"), (sl.go_prompt(6313), "GO")])   # same prompts
+
+    def test_restart_and_other_loco_sequences_are_byte_identical(self) -> None:
+        r, t, clock, _ = self.run_lap({"boot": ["<* License GPLv3 fsf.org (c) dcc-ex.com *>", "<p0>"]})
+        self.assertEqual(r.run(), "completed")
+        self.assertTrue(r.restarted_on_open)
+        self.assertEqual(t.sent, [
+            "<0>", "</ KILL ALL>", "<!>", "<m 6313 0 0>", "</ FREE 1>", "<1 MAIN>", "</ START 101>",
+            "</ KILL ALL>", "<!>", "<0>", "</ FREE 1>", "<m 6313 0 0>", "<F 6313 1 0>", "<F 6313 0 0>",
+            "<F 6313 2 0>"])
+        self.assertAlmostEqual(clock.now, 168.5)
+        plan = sl.lap_plan(645, None)
+        r, t, clock, _ = self.run_lap({"start_command": plan.start, "start_reply": "<l 645 0 128 1>"}, plan=plan)
+        self.assertEqual(r.run(), "completed")
+        self.assertEqual(t.sent, [
+            "<0>", "</ KILL ALL>", "<!>", "<m 645 0 0>", "</ FREE 1>", "<1 MAIN>", "</ RESERVE 1>", "</ START 645 201>",
+            "</ KILL ALL>", "<!>", "<0>", "</ FREE 1>", "<m 645 0 0>", "<F 645 1 0>", "<F 645 0 0>", "<F 645 2 0>"])
+        self.assertAlmostEqual(clock.now, 169.5)
+
+    def test_cancel_and_overload_at_power_on_unchanged(self) -> None:
+        r, t, clock, _ = self.run_lap(replies=("no",))
+        with self.assertRaisesRegex(sl.Aborted, "power-on not confirmed"):
+            r.run()
+        self.assertEqual(t.sent, CLEAR + STOP)
+        self.assertAlmostEqual(clock.now, 104.0)
+        r, t, clock, _ = self.run_lap({"after_power": ["<* TRACK A POWER OVERLOAD *>"]})
+        with self.assertRaisesRegex(sl.Aborted, "overload or fault after power-on"):
+            r.run()
+        self.assertEqual(t.sent, CLEAR + [sl.POWER_ON] + STOP)
+        self.assertAlmostEqual(clock.now, 105.0)
+
+    def test_lap_handles_the_same_signals(self) -> None:
+        self.assertEqual(sl.RUN_SIGNALS, (signal.SIGINT, signal.SIGTERM, signal.SIGHUP))
+        self.assertEqual(sl.SupervisedLap.HANDLED_SIGNALS, sl.RUN_SIGNALS)
+        self.assertNotIn(signal.SIGQUIT, sl.SupervisedLap.HANDLED_SIGNALS)
+
+
 class FakeTty(io.StringIO):
     def isatty(self):
         return True
