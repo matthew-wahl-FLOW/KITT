@@ -109,7 +109,7 @@ Channel order on each board: P red, P yellow, P green, M red, M yellow, M green,
 order as header pins 2-10 on the signal). One board per turnout means each turnout's cable goes to one board and no
 turnout is split across boards. The 28 spare channels could also carry the 12 block-signal LEDs if the owner moves
 them off direct Mega pins. 0x40/0x41 stay with the block-signal draft, 0x44/0x45 are held for a fridge sensor, and
-0x58-0x5B are EPICAC's. The 50 Hz servo board is 0x4C and the Pi temperature bar's board 0x42 (Pin Map's hut-0 proposal); the servo board's OE stays tied on, separate from A13.
+0x58-0x5B are EPICAC's. In Pin Map's hut-0 proposal the 50 Hz servo board is 0x42 with its own OE on D46, and the Pi temperature bar's board is 0x43.
 Every PCA9685 also answers the All Call address 0x70, so one write there would change every board, including the servo
 board's 50 Hz prescale. The firmware clears ALLCALL (MODE1 bit 0) on each light board at start-up and never writes to 0x70.
 
@@ -131,8 +131,8 @@ board's 50 Hz prescale. The firmware clears ALLCALL (MODE1 bit 0) on each light 
 - **Fail-dark:** the PCA9685s hold their last outputs if the Mega dies, which could leave a stale green. So every
   board's OE (output enable) pin goes to one Mega pin (**A13**, agreed with Pin Map) with a pull-up. The firmware
   drives it low only while it is running; a reset leaves the pin floating, the pull-up sets OE high, every output
-  goes LOW (OUTNE = 00), and every head goes dark. The block occupancy lights' board (0x40, pending the owner) may
-  share A13 (Block Occupancy Lights asked; Pin Map decides). The pull-up has to win against the OE pull-downs of
+  goes LOW (OUTNE = 00), and every head goes dark. In Pin Map's hut-0 proposal A13 is the OE of every light board: these four, the block lights
+  (0x40) and the Pi temperature bar (0x43). The servo board is not on it. The pull-up has to win against the OE pull-downs of
   every board on the line in parallel, so its value is set once the board is chosen, from its schematic.
 - **Dark means stop.** A Mega reset, a bootloader wait, or a `mega_feed` DTR recovery after 3 s of Mega silence
   darkens every board on A13 together for a second or more. That is safe only because dark is defined as stop

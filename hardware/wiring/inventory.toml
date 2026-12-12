@@ -172,13 +172,13 @@ i2c = ["0x48"]
 pins = [
     { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
     { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
-    { board = "mega", pin = "A13", role = "digital-out", item_pin = "OE", assigned = "proposed", label = "OE, shared by sig1-sig4" },
+    { board = "mega", pin = "A13", role = "digital-out", item_pin = "OE", assigned = "proposed", label = "OE, shared by all light boards" },
 ]
 notes = [
     "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T1, 9-15 spare.",
-    "A13 drives OE on all four sig boards, with a pull-up, so the lights go dark if the Mega resets (fail-dark).",
+    "A13 drives OE on every light board (sig1-4, block lights 0x40, temp bar 0x43; hut-0 proposal), with a pull-up, so the lights go dark if the Mega resets (fail-dark).",
     "? Board not chosen: its own OE pull-down and output resistors decide the pull-up value.",
-    "Firmware: clear ALLCALL (MODE1 bit 0) at start-up and never write to 0x70 (it would also reach the 50 Hz servo board).",
+    "Firmware: clear ALLCALL (MODE1 bit 0) at start-up and never write to 0x70 (it would also reach the 50 Hz servo board at 0x42).",
 ]
 part_choice = "PCA9685 16-channel PWM board"
 confirm = [
@@ -199,9 +199,9 @@ pins = [
 ]
 notes = [
     "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T2, 9-15 spare.",
-    "OE comes from A13 (listed on pca9685_sig1), shared by all four sig boards.",
+    "OE comes from A13 (listed on pca9685_sig1), shared by every light board.",
     "? Board not chosen: its own OE pull-down and output resistors decide the pull-up value.",
-    "Firmware: clear ALLCALL (MODE1 bit 0) at start-up and never write to 0x70 (it would also reach the 50 Hz servo board).",
+    "Firmware: clear ALLCALL (MODE1 bit 0) at start-up and never write to 0x70 (it would also reach the 50 Hz servo board at 0x42).",
 ]
 part_choice = "PCA9685 16-channel PWM board"
 confirm = [
@@ -222,9 +222,9 @@ pins = [
 ]
 notes = [
     "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T3, 9-15 spare.",
-    "OE comes from A13 (listed on pca9685_sig1), shared by all four sig boards.",
+    "OE comes from A13 (listed on pca9685_sig1), shared by every light board.",
     "? Board not chosen: its own OE pull-down and output resistors decide the pull-up value.",
-    "Firmware: clear ALLCALL (MODE1 bit 0) at start-up and never write to 0x70 (it would also reach the 50 Hz servo board).",
+    "Firmware: clear ALLCALL (MODE1 bit 0) at start-up and never write to 0x70 (it would also reach the 50 Hz servo board at 0x42).",
 ]
 part_choice = "PCA9685 16-channel PWM board"
 confirm = [
@@ -245,9 +245,9 @@ pins = [
 ]
 notes = [
     "Turnout stop lights, docs/turnout-signals.md. Channels 0-8 T4, 9-15 spare.",
-    "OE comes from A13 (listed on pca9685_sig1), shared by all four sig boards.",
+    "OE comes from A13 (listed on pca9685_sig1), shared by every light board.",
     "? Board not chosen: its own OE pull-down and output resistors decide the pull-up value.",
-    "Firmware: clear ALLCALL (MODE1 bit 0) at start-up and never write to 0x70 (it would also reach the 50 Hz servo board).",
+    "Firmware: clear ALLCALL (MODE1 bit 0) at start-up and never write to 0x70 (it would also reach the 50 Hz servo board at 0x42).",
 ]
 part_choice = "PCA9685 16-channel PWM board"
 confirm = [
