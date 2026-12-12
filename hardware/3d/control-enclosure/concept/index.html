@@ -1,0 +1,311 @@
+<title>Central Control Brewery</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600&display=swap">
+<style>
+/* Layout: a single drawing-sheet column; renders in a two-up grid, drawings full width, questions as a numbered checklist. */
+:root {
+  --bg: #e9e8e3;
+  --paper: #f7f6f2;
+  --fg: #1c1f24;
+  --muted: #5b6069;
+  --rule: #c9c6bd;
+  --accent: #1f5fa8;      /* same drawing blue as the brewery plan */
+  --warn: #9a5b00;
+  --ok: #2c6e3f;
+  --lift: #4a79b8;        /* the blue used for lift-off parts in the renders */
+  --air: #c0392b;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-head: "IBM Plex Sans Condensed", "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14171b; --paper: #1b1f24; --fg: #e6e4df; --muted: #9ca2ab; --rule: #363b44;
+    --accent: #8db8ea; --warn: #e0a54a; --ok: #7cc492; --lift: #86aee0; --air: #ef7a6c;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14171b; --paper: #1b1f24; --fg: #e6e4df; --muted: #9ca2ab; --rule: #363b44;
+  --accent: #8db8ea; --warn: #e0a54a; --ok: #7cc492; --lift: #86aee0; --air: #ef7a6c;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 15px/1.6 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 28px 64px;
+}
+main { max-width: 1040px; margin: 0 auto; display: grid; gap: 40px; }
+header { display: grid; gap: 10px; }
+.eyebrow { font: 500 12px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+h1 { font: 600 2rem/1.15 var(--font-head); margin: 0; text-wrap: balance; }
+h2 { font: 600 1.3rem/1.2 var(--font-head); margin: 0 0 12px; text-wrap: balance; }
+h3 { font: 600 1rem/1.3 var(--font-body); margin: 0 0 6px; }
+p { margin: 0; max-width: 72ch; }
+.lede { color: var(--muted); font-size: 1.02rem; }
+.status { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { font: 500 12px/1 var(--font-mono); padding: 6px 9px; border-radius: 3px; border: 1px solid var(--rule); background: var(--paper); }
+.chip.wait { color: var(--warn); border-color: currentColor; }
+.chip.ok { color: var(--ok); border-color: currentColor; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1px; background: var(--rule); border: 1px solid var(--rule); }
+.facts div { background: var(--paper); padding: 10px 12px; }
+.facts b { display: block; font: 500 1.05rem var(--font-mono); font-variant-numeric: tabular-nums; }
+.facts span { color: var(--muted); font-size: .85rem; }
+.renders { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+figure { margin: 0; background: var(--paper); border: 1px solid var(--rule); display: grid; }
+figure img { width: 100%; height: auto; display: block; background: #f8f8f8; }
+figcaption { padding: 10px 12px; font-size: .9rem; color: var(--muted); }
+figcaption b { color: var(--fg); font-weight: 600; }
+.sheet { background: var(--paper); border: 1px solid var(--rule); padding: 16px; display: grid; gap: 12px; }
+.drawing { overflow-x: auto; }
+.drawing svg { display: block; width: 100%; min-width: 560px; height: auto; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+.cols > * { min-width: 0; }
+ul, ol { margin: 0; padding-left: 1.2rem; display: grid; gap: 6px; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--rule); background: var(--paper); }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 640px; }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--rule); }
+th { font-weight: 600; color: var(--muted); font-size: 12.5px; }
+td.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.need { color: var(--warn); font-weight: 600; }
+.have { color: var(--ok); font-weight: 600; }
+.asks { counter-reset: q; list-style: none; padding: 0; gap: 10px; }
+.asks li { background: var(--paper); border: 1px solid var(--rule); padding: 12px 14px 12px 48px; position: relative; }
+.asks li::before { counter-increment: q; content: counter(q); position: absolute; left: 14px; top: 11px; font: 500 15px var(--font-mono); color: var(--accent); }
+.asks b { display: block; }
+.asks span { color: var(--muted); font-size: .92rem; }
+code { font-family: var(--font-mono); font-size: .92em; }
+.note { font-size: .9rem; color: var(--muted); }
+svg text { font-family: var(--font-mono); }
+</style>
+
+<main>
+  <header>
+    <div class="eyebrow">KITT · test table · central control enclosure · concept 1 · 2026-12-12</div>
+    <h1>The control room as the Columbia Brewery</h1>
+    <p class="lede">A 3D-printed brewery building that holds the Pi 5, the Mega and its sensor shield, the Mini Maestro, the EX-CSB1, two USB hubs, every power supply and the power bar. Three fans on the roof form the cooling tower. This is a concept for your approval. Nothing is printed or wired yet.</p>
+    <div class="status">
+      <span class="chip wait">Waiting for your approval</span>
+      <span class="chip wait">8 questions for you</span>
+      <span class="chip ok">Parametric OpenSCAD source</span>
+    </div>
+  </header>
+
+  <section class="facts" aria-label="Key sizes">
+    <div><b>494 × 287 mm</b><span>footprint with the annex (brewery plan, 1:87)</span></div>
+    <div><b>230 mm</b><span>roof (eave) height; tower top 287 mm</span></div>
+    <div><b>2 storeys</b><span>power below the deck at 100 mm, electronics above</span></div>
+    <div><b>3 fans</b><span>cooling-tower module on the fixed rear roof</span></div>
+    <div><b>220 × 220 bed</b><span>every part split to fit; joints sit behind the pilasters</span></div>
+  </section>
+
+  <section>
+    <h2>Renders</h2>
+    <div class="renders">
+      <figure><img src="1-front-se.png" alt="Brewery enclosure seen from the front-east, with the blue roof lids, the tower with EPICAC windows and the three-fan cooling tower on the rear roof" width="1400" height="1000">
+        <figcaption><b>Front (sign side) from the south-east.</b> Blue parts lift off: two roof lids and the tower cap. EPICAC lights sit in the tower's front windows. Intake louvres run along the front just above the deck.</figcaption></figure>
+      <figure><img src="2-rear-nw.png" alt="Rear of the enclosure with three dark cable downspouts and the cooling tower on the grey fixed roof strip" width="1400" height="1000">
+        <figcaption><b>Rear from the north-west.</b> Three downspouts carry the low-voltage wiring down the outside. The grey rear roof strip stays put and carries the cooling tower.</figcaption></figure>
+      <figure><img src="3-cutaway.png" alt="Cutaway with the front wall above the deck removed, showing the Pi 5, two USB hubs, the Mega with shield, the Maestro, the EX-CSB1 and two spaces for future Megas on the deck" width="1400" height="1000">
+        <figcaption><b>Cutaway, lids off.</b> Boards sit on printed sleds that bolt anywhere on a 20 mm grid. Mega and Maestro are at the front, under the lids, because they get plugged most. Two spaces are kept for more Megas. The future EX-MotorShield8874 stacks straight onto the CSB1, which is hidden behind the tower in this view, and there is a spare bay in the tower corner.</figcaption></figure>
+      <figure><img src="4-exploded.png" alt="Exploded view: lids, tower and rear roof lifted, west power panel pulled out" width="1400" height="1000">
+        <figcaption><b>Exploded.</b> Lids lift straight up with no tools. They are held by gravity on an 8 mm lip that drops inside the walls. The west power panel (blue, lower left) pulls out.</figcaption></figure>
+      <figure><img src="5-power-panel-off.png" alt="West side with the lower panel removed, showing the power room under the deck" width="1400" height="1000">
+        <figcaption><b>Power room, west panel off.</b> The power bar runs along the rear wall with the supplies standing in it. They are hidden from view but reachable. The annex's east wall, with the roll-up door, is a second way in.</figcaption></figure>
+      <figure><img src="6-fan-tower.png" alt="Three-cell cooling tower module: louvred casing with three round fan stacks and finger guards" width="1400" height="1000">
+        <figcaption><b>Cooling-tower module.</b> It is shared with the Block Controller Hut and the Turnout Stop Lights. It has a casing, three stacks and three guards, held by 4 × M3 per fan and 4 × M3 to the roof. It is drawn here with 40 mm fans as a <em>placeholder</em> until your fan is measured.</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="cols">
+    <div class="sheet">
+      <h2>How it is laid out</h2>
+      <ul>
+        <li><b>Power storey</b> (floor to 100 mm): the power bar and every supply. A solid deck separates it from the boards. The deck height follows your power bar and supply sizes.</li>
+        <li><b>Deck</b>: 4 lift-out tiles, each smaller than the bed. Every tile has M3 nut pockets on a 20 mm grid, so a board sled bolts anywhere.</li>
+        <li><b>Electronics storey</b> (100 to 230 mm): Pi 5 and the hubs at the back under the fans. Mega, Maestro and the spare Mega spaces at the front under the west lid. CSB1 on the east side.</li>
+        <li><b>Roof</b>: west and east lids lift off with a finger notch at the front edge. The rear strip is fixed and carries the fans.</li>
+        <li><b>Downspouts</b>: U-channels with snap-on covers. Three are on the rear wall and one is on the east wall, next to the CSB1 for the track bus. They take track, sensor, servo, fan and light wiring down to the table. Only the plug-in power cords stay inside, and the power bar cord leaves at the rear-west corner.</li>
+        <li><b>EPICAC</b>: a separate light insert in the tower's front face. It shows 3 × 5 windows for now. When the LED size and count are settled with EPICAC, only the insert is reprinted.</li>
+      </ul>
+    </div>
+    <div class="sheet">
+      <h2>Changes from the brewery plan</h2>
+      <ul>
+        <li>Same massing: main block 35 × 25 × 20 m, tower 10 × 10 × 25 m at the front-east, annex 8 × 15 × 10 m at the rear-east.</li>
+        <li>The roof splits into two lift-off lids and a fixed rear strip.</li>
+        <li>The west wall below the deck is a removable panel in two halves, each under 220 mm.</li>
+        <li>A row of intake louvres runs along the front and west walls above the deck. The plan's three high vents are cut through as extra intake.</li>
+        <li>The annex is open to the power room and its east wall is removable.</li>
+        <li>Pilasters at every panel joint hide the seams and stiffen the walls.</li>
+        <li>A cooling tower is added on the roof, and downspouts on the rear and east walls.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="sheet">
+    <h2>Where it sits: inside the west curve</h2>
+    <p class="note">Drawn on the 4' × 8' track plan (<code>kitt/layouts/oval-4x8</code>, 22" radius). That plan has not been checked against the real table, so this placement only shows the idea. Your measurement of the clear space settles it (question 2).</p>
+    <div class="drawing">
+      <svg viewBox="40 40 360 330" role="img" aria-label="West half of the test table with the enclosure footprint inside the west curve">
+        <rect x="52" y="60" width="576" height="288" rx="4" fill="none" stroke="var(--muted)" stroke-width="1"/>
+        <g fill="none" stroke="var(--accent)" stroke-width="3" opacity=".75">
+          <path d="M214 62 L202 62 A132 132 0 0 0 202 326 L214 326"/>
+          <path d="M214 62 L400 62"/><path d="M214 62 C235 62 247 74 268 74 L400 74"/>
+          <path d="M214 326 L400 326"/><path d="M214 326 C235 326 247 314 268 314 L400 314"/>
+        </g>
+        <!-- enclosure, 1 px = 4.233 mm -->
+        <g stroke="var(--fg)" stroke-width="1.2">
+          <rect x="93.3" y="160.1" width="95" height="67.8" fill="var(--bg)"/>
+          <rect x="161.2" y="200.8" width="27.1" height="27.1" fill="var(--rule)"/>
+          <rect x="188.3" y="160.1" width="21.7" height="40.7" fill="var(--rule)"/>
+        </g>
+        <rect x="109" y="162" width="36" height="12.7" fill="none" stroke="var(--air)" stroke-width="1" stroke-dasharray="3 2"/>
+        <text x="140" y="196" font-size="9" text-anchor="middle" fill="var(--fg)">MAIN BLOCK</text>
+        <text x="174.7" y="216" font-size="6" text-anchor="middle" fill="var(--fg)">TOWER</text>
+        <text x="199" y="182" font-size="6" text-anchor="middle" fill="var(--fg)" transform="rotate(-90 199 182)">ANNEX</text>
+        <text x="127" y="171" font-size="5.5" text-anchor="middle" fill="var(--air)">fans</text>
+        <text x="140" y="240" font-size="7" text-anchor="middle" fill="var(--muted)">front (sign side) faces south here</text>
+        <g stroke="var(--accent)" stroke-width=".6" fill="none"><path d="M93.3 150 H210 M93.3 147 V153 M210 147 V153"/></g>
+        <text x="151.6" y="146" font-size="7" text-anchor="middle" fill="var(--accent)">494 mm</text>
+        <g stroke="var(--accent)" stroke-width=".6" fill="none"><path d="M83 160.1 V227.9 M80 160.1 H86 M80 227.9 H86"/></g>
+        <text x="79" y="194" font-size="7" text-anchor="middle" fill="var(--accent)" transform="rotate(-90 79 194)">287 mm</text>
+        <text x="130" y="110" font-size="8" text-anchor="middle" fill="var(--muted)">B1 west curve</text>
+        <text x="214" y="54" font-size="8" text-anchor="middle" fill="var(--muted)">T1</text>
+        <text x="214" y="342" font-size="8" text-anchor="middle" fill="var(--muted)">T4</text>
+        <text x="320" y="200" font-size="8" text-anchor="middle" fill="var(--muted)">→ east (rest of table)</text>
+        <text x="60" y="362" font-size="7" fill="var(--muted)">6 px = 1 inch, as in track-plan.svg</text>
+      </svg>
+    </div>
+    <p class="note">On paper the closest corner is about 70 mm from the inside rail, which is tight. Turning the building 90° or moving it east between the bypasses are both open until the real space is known.</p>
+  </section>
+
+  <section class="sheet">
+    <h2>Airflow: in at the front, out through the tower</h2>
+    <div class="drawing">
+      <svg viewBox="0 0 640 330" role="img" aria-label="North-south section: intake at the front above the deck, across the boards, out through the fans on the rear roof; power room vented separately">
+        <defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--air)"/></marker></defs>
+        <!-- section scale: 1 mm = 1 px, origin at (100, 300) -->
+        <line x1="60" y1="300" x2="420" y2="300" stroke="var(--fg)" stroke-width="2"/>
+        <g fill="none" stroke="var(--fg)" stroke-width="3">
+          <path d="M100 300 V70"/><path d="M387 300 V70"/>
+        </g>
+        <rect x="100" y="196" width="287" height="4" fill="var(--muted)"/>
+        <rect x="355" y="196" width="14" height="4" fill="var(--paper)"/>
+        <rect x="98" y="67" width="211" height="3" fill="var(--lift)"/>
+        <rect x="309" y="67" width="80" height="3" fill="var(--muted)"/>
+        <rect x="322" y="45" width="54" height="22" fill="var(--rule)" stroke="var(--fg)"/>
+        <rect x="329" y="27" width="40" height="18" fill="none" stroke="var(--fg)"/>
+        <g fill="none" stroke="var(--fg)" stroke-width="1"><rect x="140" y="170" width="53" height="26"/><rect x="240" y="178" width="56" height="18"/><rect x="300" y="182" width="40" height="14"/></g>
+        <text x="166" y="187" font-size="9" text-anchor="middle" fill="var(--fg)">Mega</text>
+        <text x="268" y="191" font-size="9" text-anchor="middle" fill="var(--fg)">Pi 5</text>
+        <text x="320" y="193" font-size="8" text-anchor="middle" fill="var(--fg)">hub</text>
+        <g fill="none" stroke="var(--fg)" stroke-width="1"><rect x="300" y="215" width="80" height="85"/><rect x="200" y="255" width="50" height="45"/></g>
+        <text x="340" y="262" font-size="9" text-anchor="middle" fill="var(--fg)">power bar</text>
+        <text x="225" y="281" font-size="9" text-anchor="middle" fill="var(--fg)">PSU</text>
+        <!-- air -->
+        <g fill="none" stroke="var(--air)" stroke-width="2" marker-end="url(#ah)">
+          <path d="M62 178 H120"/>
+          <path d="M125 160 C200 140 290 150 340 80"/>
+          <path d="M349 64 V22"/>
+          <path d="M362 230 C362 215 362 205 362 192"/>
+          <path d="M62 262 H120"/>
+        </g>
+        <text x="20" y="168" font-size="10" fill="var(--air)">intake</text>
+        <text x="20" y="180" font-size="10" fill="var(--air)">louvres</text>
+        <text x="20" y="252" font-size="10" fill="var(--air)">side</text>
+        <text x="20" y="264" font-size="10" fill="var(--air)">louvres</text>
+        <text x="380" y="22" font-size="10" fill="var(--air)">3 fans exhaust up</text>
+        <text x="372" y="214" font-size="9" fill="var(--air)">rear slot</text>
+        <text x="200" y="62" font-size="9" text-anchor="middle" fill="var(--lift)">lift-off lid</text>
+        <text x="350" y="84" font-size="9" text-anchor="middle" fill="var(--muted)">fixed strip</text>
+        <text x="100" y="318" font-size="9" text-anchor="middle" fill="var(--muted)">front (S)</text>
+        <text x="387" y="318" font-size="9" text-anchor="middle" fill="var(--muted)">rear (N)</text>
+        <text x="420" y="198" font-size="9" fill="var(--muted)">deck, 100 mm</text>
+        <!-- notes -->
+        <g font-size="10" fill="var(--fg)">
+          <text x="440" y="110">Cool air comes in at the front,</text>
+          <text x="440" y="124">crosses the boards, and leaves</text>
+          <text x="440" y="138">through the fans over the Pi.</text>
+          <text x="440" y="236">Supply heat rises through the</text>
+          <text x="440" y="250">rear deck slot, straight under</text>
+          <text x="440" y="264">the fans. It never crosses the Pi.</text>
+        </g>
+      </svg>
+    </div>
+    <p class="note">The casing louvres on the cooling tower are relief only, not cut through, so the fans draw air out of the building rather than from around themselves. Intake area is about 1.5 times the area of the three fan openings.</p>
+  </section>
+
+  <section class="cols">
+    <div class="sheet">
+      <h2>Fans: pin, driver and wiring</h2>
+      <ul>
+        <li><b>Mega pin D44</b> (PWM on Timer 5). It is free in the device inventory and in <code>kitt_mega</code>. It stays clear of the temperature bar (D2–D13) and EPICAC's reserved D50–D53.</li>
+        <li><b>Driver</b>: one logic-level N-MOSFET for all three fans, for example an IRLZ44N. Use a 220 Ω gate resistor and a 100 kΩ pull-down from gate to GND, so the fans stay off while the Mega boots.</li>
+        <li><b>Flyback diode</b> across the fans: a 1N5819 (or 1N4148), with the cathode on +12 V.</li>
+        <li><b>Load</b>: 3 × 0.12 A = 0.36 A at 12 V. The fans' + goes to 12 V and their − to the MOSFET drain. The source goes to GND, shared with the Mega.</li>
+        <li><b>12 V from</b>: an existing 12 V supply. Which one is for Hardware Architecture & Pin Map to settle.</li>
+      </ul>
+      <p class="note">Brushless 2-wire fans often whine or stall on the Mega's default 490 Hz PWM. So the first version switches them on and off with hysteresis. Speed control can come later if the fan turns out to have a PWM wire.</p>
+    </div>
+    <div class="sheet">
+      <h2>Fan control: for your approval</h2>
+      <p>You asked for the fans to run on the Arduino's temperature. The Mega 2560 has no temperature sensor of its own, so the temperature has to come from somewhere. Proposed:</p>
+      <ul>
+        <li><b>Read the air inside the electronics storey</b> with one small sensor on a Mega pin, next to the boards.</li>
+        <li><b>On at 35 °C, off at 30 °C</b>. The 5° gap stops the fans flicking on and off.</li>
+        <li><b>Always on</b> if the sensor stops answering, so a failure fails cool.</li>
+        <li>The same thresholds apply in the Hut and the Stop Lights, each on its own Arduino.</li>
+      </ul>
+      <p class="note">The other option needs no new sensor. The fans follow the Pi CPU temperature that the Mega already receives for the temperature bar, with a proposed on at 60 °C and off at 55 °C. That only works in this enclosure, because the Hut and the Stop Lights have no Pi.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Measurements</h2>
+    <p class="note" style="margin-bottom:12px">Sourced numbers come from official drawings. Every other part appears in the model as a labelled space allowance, not as its size, until you send the real numbers.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Part</th><th>Size</th><th>Mounting</th><th>Status</th><th>Source</th></tr></thead>
+        <tbody id="meas">
+          <tr><td>Raspberry Pi 5</td><td class="mono">85 × 56</td><td>4 × Ø2.7 on 58 × 49; left holes 3.5 from edge</td><td><span class="have">Have</span> · Sourced. Height and the holes' offset from the long edges are not on the drawing, so they come from the official STEP model.</td><td>Pi 5 mechanical drawing RP-008347-DS-1</td></tr>
+          <tr><td>Arduino Mega 2560 Rev3</td><td class="mono">101.6 × 53.34</td><td>6 × Ø3.2 (not 4); USB-B 6.3 past the edge</td><td><span class="have">Have</span> · Sourced</td><td>Arduino CAD files A000067, MEGA2560_Rev3e.brd</td></tr>
+          <tr><td>Mega sensor shield</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · Only seller figures exist, and they disagree (100 × 54 to 106 × 55). Question 4.</td><td>—</td></tr>
+          <tr><td>Pololu Mini Maestro 12</td><td class="mono">27.9 × 36.1 (36.8 with USB), about 12 high with headers</td><td>2 × Ø2.18 (M2) at (2.5, 2.5), (15.2, 33.1)</td><td><span class="have">Have</span> · Sourced</td><td>Pololu dimension diagram 0J1173</td></tr>
+          <tr><td>DCC-EX EX-CSB1 (Rev B)</td><td class="mono">65.9 × 52.9</td><td>4 × Ø2.2 (M2)</td><td><span class="have">Have</span> · Sourced. Height not published. Jack and track terminals are on one short edge, USB-C on the other.</td><td>github.com/DCC-EX/EX-CSB1 KiCad files</td></tr>
+          <tr><td>EX-MotorShield8874 (future)</td><td class="mono">65.9 × 52.9, stacks on the CSB1</td><td>no holes of its own</td><td><span class="have">Have</span> · Outline sourced. Stacked height comes from its STEP model.</td><td>github.com/DCC-EX/EX-MotorShield8874</td></tr>
+          <tr><td>USB hubs × 2</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · Question 5</td><td>—</td></tr>
+          <tr><td>Power supplies</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · Question 6</td><td>—</td></tr>
+          <tr><td>Power bar</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · Question 7</td><td>—</td></tr>
+          <tr><td>CJY 12 V 0.12 A fan</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · Question 3. Drawn as 40 mm for now.</td><td>—</td></tr>
+          <tr><td>EPICAC LEDs (B073QMYKDM)</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · LED diameter, through EPICAC. Only the insert depends on it.</td><td>—</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>What I need from you</h2>
+    <ol class="asks">
+      <li><b>Scale: 1:86 or 1:87?</b><span>The brewery plan is 1:87. 1:86 makes everything 1.2 % bigger, about 6 mm on the long side.</span></li>
+      <li><b>The clear space inside the west curve</b><span>Send a photo from above with a tape measure in it. I also need two numbers: west to east from the inside rail to where the bypasses start, and north to south between the inside rails at the widest point, both in mm. Also tell me which side you stand on, so the sign side and the access panel face you.</span></li>
+      <li><b>The CJY fan</b><span>A photo of the label, plus: frame size (mm), thickness (mm), screw-hole spacing centre to centre (mm), hole diameter, and whether it has 2 or 3 wires. You have one fan, and each structure needs three.</span></li>
+      <li><b>Mega sensor shield</b><span>Photos from the top and the side, with the shield on the Mega and the sensor plugs fitted. Also the total height of the stack in mm.</span></li>
+      <li><b>The two USB hubs</b><span>The model names, or a photo of each with a ruler: length × width × height, and which faces have ports. Also: do they have their own power supply?</span></li>
+      <li><b>Each power supply</b><span>The model, or a photo with a ruler, of each: the Pi supply, the CSB1 12 V supply, the accessory supply if it exists, and any hub supplies. I need the body size, and whether it is a wall-wart that plugs into the bar or a brick on a cord.</span></li>
+      <li><b>The power bar</b><span>Length × width × height, the number of outlets and their spacing, which end the cord leaves from, and whether it has a switch.</span></li>
+      <li><b>Printer and fasteners</b><span>Is your bed 220 × 220? What height can it print? Which filament (PETG near the supplies is my suggestion)? And are brass M3 heat-set inserts OK, or should I stick to M3 screws and nuts only?</span></li>
+    </ol>
+  </section>
+
+  <section class="sheet">
+    <h2>Printing, first pass</h2>
+    <p>Every part is split to fit a 220 × 220 bed, with joints behind pilasters or at the deck line. There are about 40 parts: base tiles 4, lower walls 6 plus 2 power panels, upper walls 8, deck tiles 4, lids 2, rear roof 2, tower 6 including the cap and the EPICAC insert, annex 4, downspouts 4 plus covers, cooling tower 7, board sleds 1 per board. Fasteners are M3 throughout, M2.5 for the Pi and the Mega, and M2 for the Maestro if its holes call for it. Print orientation, supports and a filament estimate come with the real STLs after approval.</p>
+  </section>
+
+  <footer class="note">Source: <code>hardware/3d/control-enclosure/</code> (OpenSCAD) and <code>hardware/3d/common/fan_tower.scad</code>, on branch <code>feature/control-enclosure</code>. Massing from the Columbia Brewery 1:87 plan, which is estimated from a photo.</footer>
+</main>

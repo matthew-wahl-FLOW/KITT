@@ -1,0 +1,52 @@
+# Central control enclosure (Columbia Brewery)
+
+The 3D-printed building inside the test table's west curve. It holds the Pi 5, the Mega and its sensor
+shield, the Mini Maestro 12, the EX-CSB1, two USB hubs, the power supplies and the power bar.
+
+**Stage: concept 1, waiting for the owner's approval (2026-12-12).** No printable parts have been
+released, and nothing is printed or wired yet. Concept page:
+https://claude.ai/artifact/TRJfujfDEBrXw7zwNti8w1 (source in `concept/`, images in `renders/`).
+
+## Files
+
+| File | What it is |
+|---|---|
+| `params.scad` | Every size. Each one is either sourced (cited on its line) or an allowance named `*_allow` until the owner measures |
+| `control_enclosure.scad` | The building. `view` = assembled, lids_off, cutaway, power_open, exploded, fan_tower or deck_plan |
+| `../common/fan_tower.scad` | Three-fan cooling-tower module, shared with the Block Controller Hut and the Turnout Stop Lights |
+| `renders/` | Concept images |
+| `concept/index.html` | Concept page for the owner |
+
+## Render
+
+OpenSCAD 2021.01. The Pi has no system package installed, so a copy is unpacked under
+`~/.local/opt/openscad-deb` and run through `~/.local/bin/openscad`.
+
+```bash
+openscad -D 'view="assembled"' --imgsize=1400,1000 --camera=240,140,120,60,0,25,1250 -o front.png control_enclosure.scad
+```
+
+## Layout
+
+- **Power storey**, floor to the deck at 100 mm: the power bar along the rear wall with the supplies in it. It is reached
+  through the removable lower west panel (two halves), or through the annex east wall.
+- **Deck**: 4 lift-out tiles with M3 nut pockets on a 20 mm grid. Each board sits on a printed sled that bolts anywhere on it.
+- **Electronics storey**, 100 to 230 mm: the Mega, the Maestro and two spare Mega spaces at the front under the west lid. The Pi 5
+  and the hubs sit at the back under the fans. The CSB1 is on the east side, with the future EX-MotorShield8874 stacked on it.
+- **Roof**: two gravity lids lift off, with no tools. The fixed rear strip carries the cooling tower.
+- **Downspouts**: three on the rear wall and one on the east wall. All low-voltage wiring runs down the outside.
+- **EPICAC**: a swappable light insert in the tower's front face.
+- **Airflow**: in through the front and west louvres above the deck, across the boards, and out through the 3 fans. Supply heat
+  rises through a rear deck slot directly under the fans.
+
+## Fans (proposed, not wired)
+
+Mega **D44** drives one logic-level N-MOSFET (for example an IRLZ44N) for all three fans. It has a 220 Ω gate resistor, a
+100 kΩ gate pull-down and a 1N5819 flyback diode across the fans. The load is 3 × 0.12 A = 0.36 A at 12 V. The fans switch
+on and off with hysteresis. The proposal is on at 35 °C and off at 30 °C, measured inside the electronics storey, and on if
+the sensor fails. The Mega has no temperature sensor of its own. The owner approves the thresholds and the sensor.
+
+## Waiting on the owner
+
+Scale (1:86 or 1:87), the clear space inside the west curve, the fan's frame size, thickness and hole pitch, a sensor shield
+photo and stack height, the USB hubs, the power supplies, the power bar, and the printer bed and fastener choice.

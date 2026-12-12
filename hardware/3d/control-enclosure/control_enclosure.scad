@@ -1,0 +1,335 @@
+// KITT central control enclosure, dressed as the Columbia Brewery (1:87 massing).
+// CONCEPT STAGE: for the owner's approval before any printable parts are released.
+//
+// Axes match the brewery plan: x = east, y = north (front / sign side at y = 0), z = up.
+//
+// Render a view from the command line, e.g.
+//   openscad -D 'view="assembled"' -o out.png control_enclosure.scad
+// views: assembled | lids_off | cutaway | power_open | exploded | fan_tower | deck_plan
+//
+// Layout in one sentence: a power storey below a removable-tile deck (supplies and power bar, hidden
+// behind a removable west panel), an electronics storey above (boards on bolt-anywhere sleds,
+// reached by lifting two roof lids), a fixed rear roof strip carrying the three-fan cooling tower,
+// and cable downspouts on the outside walls.
+
+include <params.scad>
+use <../common/fan_tower.scad>
+
+view = "assembled";
+explode = 0;              // exploded spacing (mm) for view = "exploded"
+$fn = 32;
+
+// colours
+C_WALL  = [0.78, 0.76, 0.72];   // corrugated grey-beige cladding
+C_TRIM  = [0.35, 0.36, 0.38];
+C_ROOF  = [0.55, 0.57, 0.60];
+C_LID   = [0.42, 0.58, 0.78];   // removable parts in blue, so they read as "lifts off"
+C_DECK  = [0.90, 0.88, 0.82];
+C_PANEL = [0.42, 0.58, 0.78];
+C_SPOUT = [0.30, 0.31, 0.33];
+
+fan   = fan_size_placeholder;
+fthk  = fan_thick_placeholder;
+fpit  = fan_hole_pitch_placeholder;
+fhole = fan_hole_d_placeholder;
+
+// Fan tower position on the rear strip (centre of the module)
+ft_x = 112;
+ft_y = D - rear_strip_d / 2;
+
+// ---------------------------------------------------------------------------------------------
+// small helpers
+module box(p0, p1) { translate(p0) cube([p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]]); }
+
+// Louvred vent cut through a wall lying in the XZ plane (front/rear) at height z, width w, height h.
+module vent_xz(x, z, w, h, depth=20) {
+    translate([x, -depth / 2, z]) cube([w, depth, h]);
+}
+module vent_yz(y, z, w, h, depth=20) {
+    translate([-depth / 2, y, z]) cube([depth, w, h]);
+}
+// Louvre slats left inside a vent opening (front/rear walls).
+module slats_xz(x, z, w, h, y0) {
+    for (zz = [z + 2 : 4 : z + h - 2]) translate([x, y0, zz]) rotate([-35, 0, 0]) cube([w, wall, 1.2]);
+}
+module slats_yz(y, z, w, h, x0) {
+    for (zz = [z + 2 : 4 : z + h - 2]) translate([x0, y, zz]) rotate([0, 35, 0]) cube([wall, w, 1.2]);
+}
+
+// Corrugation relief: vertical grooves 0.6 mm deep every 3.5 mm (about 30 cm full size).
+module corrugate_xz(x0, x1, z0, z1, yface, inward) {
+    for (x = [x0 + 2 : 3.5 : x1 - 2]) translate([x, yface - (inward > 0 ? 0 : 0.6), z0]) cube([1.2, 0.6, z1 - z0]);
+}
+module corrugate_yz(y0, y1, z0, z1, xface, inward) {
+    for (y = [y0 + 2 : 3.5 : y1 - 2]) translate([xface - (inward > 0 ? 0 : 0.6), y, z0]) cube([0.6, 1.2, z1 - z0]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Main block walls (everything except the removable west power panel)
+module main_walls() {
+    color(C_WALL) difference() {
+        union() {
+            box([0, 0, 0], [W, wall, H]);                 // front
+            box([0, D - wall, 0], [W, D, H]);             // rear
+            box([0, 0, deck_z], [wall, D, H]);            // west, upper band only (lower = panel)
+            box([W - wall, 0, 0], [W, D, H]);             // east
+            // west wall lower frame: corner posts the panel sits between
+            box([0, 0, 0], [wall, post, deck_z]);
+            box([0, D - post, 0], [wall, D, deck_z]);
+            // deck ledge all round (deck tiles rest on it)
+            box([wall, wall, deck_z - 4], [W - wall, wall + 6, deck_z]);
+            box([wall, D - wall - 6, deck_z - 4], [W - wall, D - wall, deck_z]);
+            box([wall, wall, deck_z - 4], [wall + 6, D - wall, deck_z]);
+            box([W - wall - 6, wall, deck_z - 4], [W - wall, D - wall, deck_z]);
+        }
+        // FRONT: intake louvres just above the deck, across the electronics storey
+        for (x = [18 : 26 : W - TW - 30]) vent_xz(x, deck_top + 10, 18, 16);
+        // FRONT: three brewery vents high up (plan: 1.5 x 1.2 m at 13 m) - real openings, add air
+        for (xm = [4, 10, 16]) vent_xz(xm * S, 13 * S, 1.5 * S, 1.2 * S);
+        // FRONT: sign band relief (plan: 16 x 2.5 m at 16 m)
+        translate([7 * S, -0.1, 16 * S]) cube([16 * S, 0.8, 2.5 * S]);
+        corrugate_xz(0, W, 0, 16 * S - 2, 0, 1);
+        // WEST upper: intake louvres above the deck
+        for (y = [30 : 26 : D - 30]) vent_yz(y, deck_top + 10, 18, 16);
+        corrugate_yz(0, D, deck_z, H, 0, 1);
+        // REAR: cable scuppers (slots under the eave that feed the downspouts)
+        for (x = spout_x_rear) translate([x - 7, D - wall - 1, H - 30]) cube([14, wall + 2, 18]);
+        // REAR: power cord exit at floor level, west end
+        translate([20, D - wall - 1, floor_t]) cube([24, wall + 2, 14]);
+        corrugate_xz(0, W, 0, H, D, -1);
+        // EAST: scupper for the east downspout (track bus from the CSB1)
+        for (y = spout_y_east) translate([W - wall - 1, y - 7, H - 30]) cube([wall + 2, 14, 18]);
+        // EAST: opening from the power room into the annex (lower band)
+        translate([W - wall - 1, AY0 + 10, floor_t]) cube([wall + 2, AD - 20, power_room_h_allow - 6]);
+        // EAST: louvres in the exposed lower band (power room, passive)
+        for (y = [80 : 24 : AY0 - 26]) vent_yz(y, floor_t + 20, 16, 40);
+        corrugate_yz(0, AY0, 0, H, W, -1);
+        // deck seam groove (shows where the storeys split)
+        translate([-1, -1, deck_z]) difference() { cube([W + 2, D + 2, 0.8]); translate([1.6, 1.6, -1]) cube([W - 1.2, D - 1.2, 3]); }
+    }
+    // pilasters at the panel joints (they are the joint posts: cosmetic outside, structural inside)
+    color(C_TRIM) {
+        for (x = [0, W / 2 - post / 2, W - post]) { box([x, -1.2, 0], [x + post, 0, H]); box([x, D, 0], [x + post, D + 1.2, H]); }
+        for (y = [0, D / 2 - post / 2, D - post]) { box([-1.2, y, 0], [0, y + post, H]); box([W, y, 0], [W + 1.2, y + post, AY0 > y ? H : H]); }
+        // eave trim
+        box([-1.5, -1.5, H - 4], [W + 1.5, 0, H]);
+        box([-1.5, D, H - 4], [W + 1.5, D + 1.5, H]);
+        box([-1.5, -1.5, H - 4], [0, D + 1.5, H]);
+    }
+}
+
+// Removable west power panel: lower band of the west wall, held by a bottom lip and two M3
+// thumbscrews into the deck ledge. Louvred for the supplies. Blue = removable.
+module power_panel() {
+    color(C_PANEL) difference() {
+        box([0, post, floor_t], [wall, D - post, deck_z - 0.4]);
+        for (y = [post + 16 : 22 : D - post - 30]) vent_yz(y, floor_t + 18, 14, 50);
+        // thumbscrew holes near the top
+        for (y = [post + 20, D - post - 20]) translate([-1, y, deck_z - 10]) rotate([0, 90, 0]) cylinder(d=m3_clear, h=wall + 2);
+    }
+    // finger pull
+    color(C_TRIM) translate([-4, D / 2 - 15, deck_z - 22]) cube([4, 30, 6]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tower (front-east), rises from the roof to 25 m. Hollow, open to the electronics storey.
+// Front face carries the EPICAC light insert. The cap lifts off.
+module tower() {
+    color(C_WALL) difference() {
+        box([W - TW, 0, H], [W, TD, TH - lid_t]);
+        box([W - TW + wall, wall, H - 1], [W - wall, TD - wall, TH]);
+        // EPICAC window opening on the front face
+        translate([W - TW + 14, -1, H + 8]) cube([TW - 28, wall + 2, TH - H - 20]);
+    }
+    color(C_TRIM) box([W - TW - 1.5, -1.5, TH - lid_t - 4], [W + 1.5, TD + 1.5, TH - lid_t]);
+    epicac_insert();
+}
+module tower_cap() {
+    color(C_LID) difference() {
+        box([W - TW - 1, -1, TH - lid_t], [W + 1, TD + 1, TH]);
+    }
+    color(C_LID) box([W - TW + wall + 0.4, wall + 0.4, TH - lid_t - lid_lip], [W - wall - 0.4, wall + 0.6 + 2, TH - lid_t]);
+}
+// EPICAC lights: a separate insert panel in the tower front. Rows of "windows"; each takes one LED
+// once the LED size is known (epicac_led_d). Until then, frames only.
+module epicac_insert() {
+    x0 = W - TW + 14; w = TW - 28; z0 = H + 8; h = TH - H - 20;
+    color([0.15, 0.16, 0.18]) translate([x0, 0.6, z0]) cube([w, 1.6, h]);
+    for (c = [0 : epicac_cols - 1], r = [0 : epicac_rows - 1]) {
+        cx = x0 + (c + 0.5) * w / epicac_cols; cz = z0 + (r + 0.5) * h / epicac_rows;
+        color([1.0, 0.75, 0.25]) translate([cx - 4, 0.2, cz - 2.5]) cube([8, 0.6, 5]);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Annex (rear-east): extension of the power room. Its east wall (with the roll-up door) also lifts
+// out, a second way into the supplies.
+module annex() {
+    color(C_WALL) difference() {
+        box([W, AY0, 0], [W + AW, D, AH]);
+        box([W - 1, AY0 + wall, floor_t], [W + AW - wall, D - wall, AH - lid_t]);
+        // entrance door on the annex front (plan: 2 x 2.4 m, 2 m from the main block)
+        translate([W + 2 * S, AY0 - 1, 0]) cube([2 * S, wall + 2, 2.4 * S]);
+        corrugate_xz(W, W + AW, 0, AH, AY0, 1);
+    }
+    // the removable east panel with the roll-up door relief
+    color(C_PANEL) difference() {
+        box([W + AW - wall, AY0 + wall, floor_t], [W + AW, D - wall, AH - lid_t]);
+        for (z = [floor_t + 4 : 4 : 4 * S]) translate([W + AW - 0.6, AY0 + 4 * S, z]) cube([1, 4 * S, 0.8]);
+    }
+    // canopy over the entrance and the annex roof
+    color(C_TRIM) box([W + 1 * S, AY0 - 6, 3.0 * S], [W + 5 * S, AY0, 3.3 * S]);
+    color(C_ROOF) box([W - 1, AY0 - 1.5, AH - lid_t], [W + AW + 1.5, D + 1.5, AH]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Roof: two lift-off lids (west and east, each fits the bed) over the front 2/3, and a fixed rear
+// strip with the cooling tower. Lids are held by gravity on a deep locating lip, no tools.
+module lid_west() {
+    color(C_LID) difference() {
+        union() {
+            box([-1.5, -1.5, H], [W / 2, D - rear_strip_d, H + lid_t]);
+            // locating lip (drops inside the walls)
+            box([wall + 0.4, wall + 0.4, H - lid_lip], [wall + 2.8, D - rear_strip_d - 2, H]);
+            box([wall + 0.4, wall + 0.4, H - lid_lip], [W / 2 - 2, wall + 2.8, H]);
+            // standing seams
+            for (x = [20 : 25 : W / 2 - 10]) box([x, 0, H + lid_t], [x + 1.4, D - rear_strip_d - 4, H + lid_t + 1.2]);
+        }
+        // finger notch at the front edge
+        translate([W / 4 - 15, -3, H - 1]) cube([30, 8, lid_t + 4]);
+    }
+}
+module lid_east() {
+    color(C_LID) difference() {
+        union() {
+            box([W / 2, -1.5, H], [W + 1.5, D - rear_strip_d, H + lid_t]);
+            box([W / 2 + 2, wall + 0.4, H - lid_lip], [W - TW - 2, wall + 2.8, H]);
+            box([W - wall - 2.8, TD + 2, H - lid_lip], [W - wall - 0.4, D - rear_strip_d - 2, H]);
+            for (x = [W / 2 + 15 : 25 : W - 10]) box([x, x > W - TW ? TD + 2 : 0, H + lid_t], [x + 1.4, D - rear_strip_d - 4, H + lid_t + 1.2]);
+        }
+        // tower notch
+        box([W - TW, -5, H - lid_lip - 1], [W + 5, TD, H + lid_t + 5]);
+        translate([W / 2 + (W / 2 - TW) / 2 - 15, -3, H - 1]) cube([30, 8, lid_t + 4]);
+    }
+}
+module rear_strip() {
+    color(C_ROOF) difference() {
+        box([-1.5, D - rear_strip_d, H], [W + 1.5, D + 1.5, H + lid_t]);
+        translate([ft_x, ft_y, H - 1]) linear_extrude(lid_t + 2) { fan_tower_seat_cutout(fan); fan_tower_seat_holes(fan); }
+    }
+    translate([ft_x, ft_y, H + lid_t]) fan_tower(fan, fthk, fpit, fhole);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cable downspouts: U-channel with a snap-on cover, hopper head at the scupper. They carry all
+// low-voltage wiring (track bus, sensors, servos, fan, lights) down the outside to the table.
+spout_x_rear = [40, 230, 360];
+spout_y_east = [62];         // east wall, front section (the west wall is the power panel: keep it clear)
+module downspout_rear(x) {
+    color(C_SPOUT) {
+        box([x - 8, D + 1.2, 0], [x + 8, D + 13, H - 34]);                 // channel
+        box([x - 11, D + 1.2, H - 34], [x + 11, D + 16, H - 10]);          // hopper head
+        box([x - 9, D + 1.2, 6], [x + 9, D + 14, 12]);                     // strap
+        box([x - 9, D + 1.2, H / 2], [x + 9, D + 14, H / 2 + 6]);
+    }
+}
+module downspout_east(y) {
+    color(C_SPOUT) {
+        box([W + 1.2, y - 8, 0], [W + 13, y + 8, H - 34]);
+        box([W + 1.2, y - 11, H - 34], [W + 16, y + 11, H - 10]);
+        box([W + 1.2, y - 9, 6], [W + 14, y + 9, 12]);
+        box([W + 1.2, y - 9, H / 2], [W + 14, y + 9, H / 2 + 6]);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Inside: base, deck tiles, power storey contents, electronics on sleds
+module base() {
+    // base follows the footprint: main block plus annex
+    color(C_TRIM) { box([-2, -2, -3], [W + 2, D + 2, 0]); box([W, AY0 - 2, -3], [W + AW + 2, D + 2, 0]); }
+    color(C_DECK) { box([wall, wall, 0], [W - wall, D - wall, floor_t]); box([W - wall, AY0 + wall, 0], [W + AW - wall, D - wall, floor_t]); }
+}
+module deck() {
+    color(C_DECK) difference() {
+        box([wall + 0.4, wall + 0.4, deck_z], [W - wall - 0.4, D - wall - 0.4, deck_top]);
+        // tile seams (2 x 2 tiles, each fits the bed)
+        translate([W / 2 - 0.3, 0, deck_z - 1]) cube([0.6, D, deck_t + 2]);
+        translate([0, D / 2 - 0.3, deck_z - 1]) cube([W, 0.6, deck_t + 2]);
+        // rear cable + air slot: wiring from the supplies comes up here, under the fans, so supply
+        // heat goes straight out the tower instead of across the Pi
+        translate([40, D - wall - 18, deck_z - 1]) cube([W - 80, 12, deck_t + 2]);
+        // sled grid holes
+        for (x = [wall + 10 : sled_grid : W - 15], y = [wall + 10 : sled_grid : D - 30])
+            translate([x, y, deck_z - 1]) cylinder(d=m3_clear, h=deck_t + 2, $fn=8);
+    }
+}
+module labelled(p, size, col, txt, h) {
+    translate(p) {
+        color(col) cube([size[0], size[1], h]);
+        color("white") translate([size[0] / 2, size[1] / 2, h]) linear_extrude(0.4)
+            text(txt, size=min(7, size[1] / 4), halign="center", valign="center");
+    }
+}
+// Board on its sled (sled = printed plate with standoffs at the board's own holes, bolted to the
+// deck grid with 2 x M3). Positions are a first layout for the owner to react to.
+module electronics() {
+    z = deck_top;
+    // sleds
+    for (b = board_layout) color([0.25, 0.25, 0.27]) translate([b[1][0] - 4, b[1][1] - 4, z]) cube([b[2][0] + 8, b[2][1] + 8, 2.4]);
+    for (b = board_layout) labelled([b[1][0], b[1][1], z + 2.4], b[2], b[3], b[0], b[4]);
+}
+// [label, [x, y] lower-left, [l, w], colour, height]
+board_layout = [
+    ["Pi 5",        [ 24, 196], [pi_l, pi_w],     [0.10, 0.45, 0.25], 18],
+    ["USB hub 1",   [128, 236], [usb_hub_allow[0], usb_hub_allow[1]], [0.20, 0.20, 0.22], usb_hub_allow[2]],
+    ["USB hub 2",   [128, 188], [usb_hub_allow[0], usb_hub_allow[1]], [0.20, 0.20, 0.22], usb_hub_allow[2]],
+    ["Mega+shield", [ 18,  24], [mega_l, mega_w], [0.05, 0.40, 0.60], 30],
+    ["Mega 2 (future)", [ 18, 104], [mega_l, mega_w], [0.55, 0.62, 0.70], 6],
+    ["Mega 3 (future)", [134, 104], [mega_l, mega_w], [0.55, 0.62, 0.70], 6],
+    ["Maestro",     [134,  24], [maestro_l, maestro_w], [0.15, 0.30, 0.55], maestro_h],
+    ["EX-CSB1 + shield", [262, 150], [csb1_l, csb1_w], [0.60, 0.15, 0.15], 30],
+    ["spare bay",   [292,  14], [96, 90], [0.80, 0.55, 0.55], 4],
+];
+module power_storey() {
+    z = floor_t;
+    // power bar along the rear, cord out the rear-west exit
+    labelled([24, D - wall - 8 - power_bar_allow[1], z], [power_bar_allow[0], power_bar_allow[1]], [0.85, 0.85, 0.80], "power bar", power_bar_allow[2]);
+    // supplies standing in the bar (allowance boxes)
+    for (i = [0 : 3]) labelled([40 + i * 80, D - wall - 8 - power_bar_allow[1] - 4 - psu_brick_allow[1], z],
+                                [psu_brick_allow[0], psu_brick_allow[1]], [0.18, 0.18, 0.18], "PSU", psu_brick_allow[2]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// views
+module everything(lids=true, panel=true, ex=0, cut=false) {
+    base();
+    if (cut) difference() {
+        main_walls();
+        // cutaway: remove the front wall above the deck so the boards show (render only)
+        box([-20, -20, deck_z + 1], [W - TW, wall + 0.5, H + 20]);
+    } else main_walls();
+    if (panel) translate([-ex, 0, 0]) power_panel();
+    annex();
+    translate([0, 0, ex * 0.5]) deck();
+    translate([0, 0, ex * 0.5]) electronics();
+    power_storey();
+    translate([0, 0, ex * 1.6]) tower();
+    if (lids) {
+        translate([0, 0, ex * 2.4]) tower_cap();
+        translate([-ex * 0.3, -ex * 0.3, ex * 2.0]) lid_west();
+        translate([ex * 0.3, -ex * 0.3, ex * 2.0]) lid_east();
+        translate([0, ex * 0.2, ex * 1.4]) rear_strip();
+    } else {
+        translate([0, 0, 0]) rear_strip();
+    }
+    for (x = spout_x_rear) downspout_rear(x);
+    for (y = spout_y_east) downspout_east(y);
+}
+
+if (view == "assembled")  everything();
+if (view == "lids_off")   everything(lids=false);
+if (view == "cutaway")    everything(lids=false, cut=true);
+if (view == "power_open") everything(panel=false);
+if (view == "exploded")   everything(ex = explode > 0 ? explode : 90);
+if (view == "fan_tower")  fan_tower(fan, fthk, fpit, fhole);
+if (view == "deck_plan")  { deck(); electronics(); }
