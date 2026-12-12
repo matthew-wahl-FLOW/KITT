@@ -362,6 +362,7 @@ def render_text(routing: Routing) -> str:
 # -- drawing ----------------------------------------------------------------------------------
 
 S = 6.0                      # px per inch, as the track plan
+LEGEND_NOTE_LINES = 12       # the notes under the legend (render_svg asserts the count)
 OX, OY = 40.0, 70.0          # table's north-west corner on the canvas
 PLAN_OX, PLAN_OY = 52.0, 60.0   # the same corner in track-plan.svg
 
@@ -390,7 +391,9 @@ def render_svg(routing: Routing) -> str:
     checks = check_all(routing)
     rows = len(routing.runs) + len(routing.inside)
     width, table_h = 1000, OY + d_in * S + 30
-    height = int(table_h + 20 + 34 + rows * 17 + 20)
+    legend_bottom = OY + 6 + 18 + len(routing.groups) * 34 + 6 + LEGEND_NOTE_LINES * 14
+    list_top = max(table_h, legend_bottom) + 20
+    height = int(list_top + 34 + rows * 17 + 20)
     o: List[str] = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
         'font-family="sans-serif" font-size="11">',
@@ -468,8 +471,9 @@ def render_svg(routing: Routing) -> str:
                            "table: inside rails of T1 and T4 gapped;",
                            "the rest is not recorded.")):
         o.append(f'  <text x="{lx}" y="{ry + i * 14}" font-size="10">{escape(t)}</text>')
+    assert i + 1 == LEGEND_NOTE_LINES
     # wire list
-    ty = table_h + 20
+    ty = list_top
     o.append(f'  <text x="40" y="{ty}" font-weight="bold">Wire list (lengths estimated from the plan, including service loops)</text>')
     head = ("Run", "Group", "Status", "AWG", "Length", "Insulation", "Check", "What it carries")
     cols = (40, 112, 160, 232, 266, 330, 470, 560)

@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="870" viewBox="0 0 1000 870" font-family="sans-serif" font-size="11">
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="954" viewBox="0 0 1000 954" font-family="sans-serif" font-size="11">
   <title>KITT test table: proposed wiring routes (draft for the owner's review)</title>
-  <rect width="1000" height="870" fill="#ffffff"/>
+  <rect width="1000" height="954" fill="#ffffff"/>
   <text x="40" y="24" font-size="15" font-weight="bold">KITT test table wiring: proposed routes</text>
   <text x="40" y="42" fill="#B03A2E" font-weight="bold">PROPOSAL, NOT MEASURED. DO NOT WIRE FROM THIS. Drawn on the 4' x 8' plan; dashed = placeholder.</text>
   <text x="40" y="58" fill="#555">Generated from hardware/wiring/test-table-routing.toml by services/pi_services/table_routing.py --write</text>
@@ -125,205 +125,205 @@
   <text x="640.0" y="430.0" font-size="10">Orange ticks = the PLAN's 16 gaps. The owner's</text>
   <text x="640.0" y="444.0" font-size="10">table: inside rails of T1 and T4 gapped;</text>
   <text x="640.0" y="458.0" font-size="10">the rest is not recorded.</text>
-  <text x="40" y="408.0" font-weight="bold">Wire list (lengths estimated from the plan, including service loops)</text>
-  <text x="40" y="426.0" font-weight="bold" font-size="10">Run</text>
-  <text x="112" y="426.0" font-weight="bold" font-size="10">Group</text>
-  <text x="160" y="426.0" font-weight="bold" font-size="10">Status</text>
-  <text x="232" y="426.0" font-weight="bold" font-size="10">AWG</text>
-  <text x="266" y="426.0" font-weight="bold" font-size="10">Length</text>
-  <text x="330" y="426.0" font-weight="bold" font-size="10">Insulation</text>
-  <text x="470" y="426.0" font-weight="bold" font-size="10">Check</text>
-  <text x="560" y="426.0" font-weight="bold" font-size="10">What it carries</text>
-  <text x="40" y="442.0" font-size="10" fill="#2C2C2A">DCC-DOWN</text>
-  <text x="112" y="442.0" font-size="10" fill="#2C2C2A">dcc</text>
-  <text x="160" y="442.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="442.0" font-size="10" fill="#2C2C2A">-</text>
-  <text x="266" y="442.0" font-size="10" fill="#2C2C2A">0.53 m</text>
-  <text x="330" y="442.0" font-size="10" fill="#2C2C2A"></text>
-  <text x="470" y="442.0" font-size="10" fill="#2C2C2A">INFO</text>
-  <text x="560" y="442.0" font-size="10" fill="#2C2C2A">Track bus leaving the east downspout</text>
-  <text x="40" y="459.0" font-size="10" fill="#2C2C2A">DCC-N</text>
-  <text x="112" y="459.0" font-size="10" fill="#2C2C2A">dcc</text>
-  <text x="160" y="459.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="459.0" font-size="10" fill="#2C2C2A">16</text>
-  <text x="266" y="459.0" font-size="10" fill="#2C2C2A">1.80 m</text>
-  <text x="330" y="459.0" font-size="10" fill="#2C2C2A">red/black</text>
-  <text x="470" y="459.0" font-size="10" fill="#2C2C2A">OK</text>
-  <text x="560" y="459.0" font-size="10" fill="#2C2C2A">Track bus, north trunk</text>
-  <text x="40" y="476.0" font-size="10" fill="#2C2C2A">DCC-S</text>
-  <text x="112" y="476.0" font-size="10" fill="#2C2C2A">dcc</text>
-  <text x="160" y="476.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="476.0" font-size="10" fill="#2C2C2A">16</text>
-  <text x="266" y="476.0" font-size="10" fill="#2C2C2A">1.64 m</text>
-  <text x="330" y="476.0" font-size="10" fill="#2C2C2A">red/black</text>
-  <text x="470" y="476.0" font-size="10" fill="#2C2C2A">OK</text>
-  <text x="560" y="476.0" font-size="10" fill="#2C2C2A">Track bus, south trunk</text>
-  <text x="40" y="493.0" font-size="10" fill="#2C2C2A">DCC-E</text>
-  <text x="112" y="493.0" font-size="10" fill="#2C2C2A">dcc</text>
-  <text x="160" y="493.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="493.0" font-size="10" fill="#2C2C2A">16</text>
-  <text x="266" y="493.0" font-size="10" fill="#2C2C2A">2.47 m</text>
-  <text x="330" y="493.0" font-size="10" fill="#2C2C2A">red/black</text>
-  <text x="470" y="493.0" font-size="10" fill="#2C2C2A">OK</text>
-  <text x="560" y="493.0" font-size="10" fill="#2C2C2A">East curve spur (B2)</text>
-  <text x="40" y="510.0" font-size="10" fill="#2C2C2A">DCC-W</text>
-  <text x="112" y="510.0" font-size="10" fill="#2C2C2A">dcc</text>
-  <text x="160" y="510.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="510.0" font-size="10" fill="#2C2C2A">16</text>
-  <text x="266" y="510.0" font-size="10" fill="#2C2C2A">0.37 m</text>
-  <text x="330" y="510.0" font-size="10" fill="#2C2C2A">red/black</text>
-  <text x="470" y="510.0" font-size="10" fill="#2C2C2A">OK</text>
-  <text x="560" y="510.0" font-size="10" fill="#2C2C2A">West curve feed (B1)</text>
-  <text x="40" y="527.0" font-size="10" fill="#2C2C2A">DCC-P</text>
-  <text x="112" y="527.0" font-size="10" fill="#2C2C2A">dcc</text>
-  <text x="160" y="527.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="527.0" font-size="10" fill="#2C2C2A">16</text>
-  <text x="266" y="527.0" font-size="10" fill="#2C2C2A">0.67 m</text>
-  <text x="330" y="527.0" font-size="10" fill="#2C2C2A">red/black</text>
-  <text x="470" y="527.0" font-size="10" fill="#2C2C2A">OK</text>
-  <text x="560" y="527.0" font-size="10" fill="#2C2C2A">Programming track feed (track B)</text>
-  <text x="40" y="544.0" font-size="10" fill="#2C2C2A">L-SPINE</text>
-  <text x="112" y="544.0" font-size="10" fill="#2C2C2A">logic</text>
-  <text x="160" y="544.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="544.0" font-size="10" fill="#2C2C2A">-</text>
-  <text x="266" y="544.0" font-size="10" fill="#2C2C2A">1.55 m</text>
-  <text x="330" y="544.0" font-size="10" fill="#2C2C2A"></text>
-  <text x="470" y="544.0" font-size="10" fill="#2C2C2A">INFO</text>
-  <text x="560" y="544.0" font-size="10" fill="#2C2C2A">Logic spine</text>
-  <text x="40" y="561.0" font-size="10" fill="#2C2C2A">L-T1</text>
-  <text x="112" y="561.0" font-size="10" fill="#2C2C2A">logic</text>
-  <text x="160" y="561.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="561.0" font-size="10" fill="#2C2C2A">22</text>
-  <text x="266" y="561.0" font-size="10" fill="#2C2C2A">1.02 m</text>
-  <text x="330" y="561.0" font-size="10" fill="#2C2C2A">per device</text>
-  <text x="470" y="561.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
-  <text x="560" y="561.0" font-size="10" fill="#2C2C2A">Logic branch to T1 / B3-B4 west entrance</text>
-  <text x="40" y="578.0" font-size="10" fill="#2C2C2A">L-T2</text>
-  <text x="112" y="578.0" font-size="10" fill="#2C2C2A">logic</text>
-  <text x="160" y="578.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="578.0" font-size="10" fill="#2C2C2A">22</text>
-  <text x="266" y="578.0" font-size="10" fill="#2C2C2A">1.63 m</text>
-  <text x="330" y="578.0" font-size="10" fill="#2C2C2A">per device</text>
-  <text x="470" y="578.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
-  <text x="560" y="578.0" font-size="10" fill="#2C2C2A">Logic branch to T2 / B3-B4 east entrance</text>
-  <text x="40" y="595.0" font-size="10" fill="#2C2C2A">L-T4</text>
-  <text x="112" y="595.0" font-size="10" fill="#2C2C2A">logic</text>
-  <text x="160" y="595.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="595.0" font-size="10" fill="#2C2C2A">22</text>
-  <text x="266" y="595.0" font-size="10" fill="#2C2C2A">1.60 m</text>
-  <text x="330" y="595.0" font-size="10" fill="#2C2C2A">per device</text>
-  <text x="470" y="595.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
-  <text x="560" y="595.0" font-size="10" fill="#2C2C2A">Logic branch to T4 / B5-B6 west entrance</text>
-  <text x="40" y="612.0" font-size="10" fill="#2C2C2A">L-T3</text>
-  <text x="112" y="612.0" font-size="10" fill="#2C2C2A">logic</text>
-  <text x="160" y="612.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="612.0" font-size="10" fill="#2C2C2A">22</text>
-  <text x="266" y="612.0" font-size="10" fill="#2C2C2A">2.21 m</text>
-  <text x="330" y="612.0" font-size="10" fill="#2C2C2A">per device</text>
-  <text x="470" y="612.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
-  <text x="560" y="612.0" font-size="10" fill="#2C2C2A">Logic branch to T3 / B5-B6 east entrance</text>
-  <text x="40" y="629.0" font-size="10" fill="#2C2C2A">S-SPINE</text>
-  <text x="112" y="629.0" font-size="10" fill="#2C2C2A">servo</text>
-  <text x="160" y="629.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="629.0" font-size="10" fill="#2C2C2A">-</text>
-  <text x="266" y="629.0" font-size="10" fill="#2C2C2A">1.42 m</text>
-  <text x="330" y="629.0" font-size="10" fill="#2C2C2A"></text>
-  <text x="470" y="629.0" font-size="10" fill="#2C2C2A">INFO</text>
-  <text x="560" y="629.0" font-size="10" fill="#2C2C2A">Servo spine</text>
-  <text x="40" y="646.0" font-size="10" fill="#2C2C2A">S-T1</text>
-  <text x="112" y="646.0" font-size="10" fill="#2C2C2A">servo</text>
-  <text x="160" y="646.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="646.0" font-size="10" fill="#2C2C2A">22</text>
-  <text x="266" y="646.0" font-size="10" fill="#2C2C2A">0.71 m</text>
-  <text x="330" y="646.0" font-size="10" fill="#2C2C2A">servo lead</text>
-  <text x="470" y="646.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
-  <text x="560" y="646.0" font-size="10" fill="#2C2C2A">Servo lead to T1</text>
-  <text x="40" y="663.0" font-size="10" fill="#2C2C2A">S-T4</text>
-  <text x="112" y="663.0" font-size="10" fill="#2C2C2A">servo</text>
-  <text x="160" y="663.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="663.0" font-size="10" fill="#2C2C2A">22</text>
-  <text x="266" y="663.0" font-size="10" fill="#2C2C2A">1.14 m</text>
-  <text x="330" y="663.0" font-size="10" fill="#2C2C2A">servo lead</text>
-  <text x="470" y="663.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
-  <text x="560" y="663.0" font-size="10" fill="#2C2C2A">Servo lead to T4</text>
-  <text x="40" y="680.0" font-size="10" fill="#2C2C2A">S-T2</text>
-  <text x="112" y="680.0" font-size="10" fill="#2C2C2A">servo</text>
-  <text x="160" y="680.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="680.0" font-size="10" fill="#2C2C2A">22</text>
-  <text x="266" y="680.0" font-size="10" fill="#2C2C2A">1.68 m</text>
-  <text x="330" y="680.0" font-size="10" fill="#2C2C2A">servo lead</text>
-  <text x="470" y="680.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
-  <text x="560" y="680.0" font-size="10" fill="#2C2C2A">Servo lead to T2</text>
-  <text x="40" y="697.0" font-size="10" fill="#2C2C2A">S-T3</text>
-  <text x="112" y="697.0" font-size="10" fill="#2C2C2A">servo</text>
-  <text x="160" y="697.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="697.0" font-size="10" fill="#2C2C2A">22</text>
-  <text x="266" y="697.0" font-size="10" fill="#2C2C2A">2.11 m</text>
-  <text x="330" y="697.0" font-size="10" fill="#2C2C2A">servo lead</text>
-  <text x="470" y="697.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
-  <text x="560" y="697.0" font-size="10" fill="#2C2C2A">Servo lead to T3</text>
-  <text x="40" y="714.0" font-size="10" fill="#2C2C2A">P-IN</text>
-  <text x="112" y="714.0" font-size="10" fill="#2C2C2A">power</text>
-  <text x="160" y="714.0" font-size="10" fill="#2C2C2A">placeholder</text>
-  <text x="232" y="714.0" font-size="10" fill="#2C2C2A">-</text>
-  <text x="266" y="714.0" font-size="10" fill="#2C2C2A">0.39 m</text>
-  <text x="330" y="714.0" font-size="10" fill="#2C2C2A">as bought</text>
-  <text x="470" y="714.0" font-size="10" fill="#2C2C2A">NOT CHECKED</text>
-  <text x="560" y="714.0" font-size="10" fill="#2C2C2A">Power entry</text>
-  <text x="40" y="731.0" font-size="10" fill="#555">U-CSB1</text>
-  <text x="112" y="731.0" font-size="10" fill="#555">usb</text>
-  <text x="160" y="731.0" font-size="10" fill="#555">placeholder</text>
-  <text x="232" y="731.0" font-size="10" fill="#555">-</text>
-  <text x="266" y="731.0" font-size="10" fill="#555">inside</text>
-  <text x="330" y="731.0" font-size="10" fill="#555"></text>
-  <text x="470" y="731.0" font-size="10" fill="#555"></text>
-  <text x="560" y="731.0" font-size="10" fill="#555">Pi to EX-CSB1 (CH340, /dev/ttyUSB0)</text>
-  <text x="40" y="748.0" font-size="10" fill="#555">U-MEGA</text>
-  <text x="112" y="748.0" font-size="10" fill="#555">usb</text>
-  <text x="160" y="748.0" font-size="10" fill="#555">placeholder</text>
-  <text x="232" y="748.0" font-size="10" fill="#555">-</text>
-  <text x="266" y="748.0" font-size="10" fill="#555">inside</text>
-  <text x="330" y="748.0" font-size="10" fill="#555"></text>
-  <text x="470" y="748.0" font-size="10" fill="#555"></text>
-  <text x="560" y="748.0" font-size="10" fill="#555">Pi to Arduino Mega (/dev/ttyACM0), data only</text>
-  <text x="40" y="765.0" font-size="10" fill="#555">U-MAESTRO</text>
-  <text x="112" y="765.0" font-size="10" fill="#555">usb</text>
-  <text x="160" y="765.0" font-size="10" fill="#555">placeholder</text>
-  <text x="232" y="765.0" font-size="10" fill="#555">-</text>
-  <text x="266" y="765.0" font-size="10" fill="#555">inside</text>
-  <text x="330" y="765.0" font-size="10" fill="#555"></text>
-  <text x="470" y="765.0" font-size="10" fill="#555"></text>
-  <text x="560" y="765.0" font-size="10" fill="#555">Pi to Mini Maestro 12 (optional once its startup script runs)</text>
-  <text x="40" y="782.0" font-size="10" fill="#555">F-FAN</text>
-  <text x="112" y="782.0" font-size="10" fill="#555">lvdc</text>
-  <text x="160" y="782.0" font-size="10" fill="#555">placeholder</text>
-  <text x="232" y="782.0" font-size="10" fill="#555">-</text>
-  <text x="266" y="782.0" font-size="10" fill="#555">inside</text>
-  <text x="330" y="782.0" font-size="10" fill="#555"></text>
-  <text x="470" y="782.0" font-size="10" fill="#555"></text>
-  <text x="560" y="782.0" font-size="10" fill="#555">12 V enclosure fan</text>
-  <text x="40" y="799.0" font-size="10" fill="#555">P-MEGA</text>
-  <text x="112" y="799.0" font-size="10" fill="#555">lvdc</text>
-  <text x="160" y="799.0" font-size="10" fill="#555">placeholder</text>
-  <text x="232" y="799.0" font-size="10" fill="#555">-</text>
-  <text x="266" y="799.0" font-size="10" fill="#555">inside</text>
-  <text x="330" y="799.0" font-size="10" fill="#555"></text>
-  <text x="470" y="799.0" font-size="10" fill="#555"></text>
-  <text x="560" y="799.0" font-size="10" fill="#555">Mega's own supply (enclosure power bay) to the Mega's barrel/VIN or 5 V input</text>
-  <text x="40" y="816.0" font-size="10" fill="#555">P-SERVO</text>
-  <text x="112" y="816.0" font-size="10" fill="#555">lvdc</text>
-  <text x="160" y="816.0" font-size="10" fill="#555">placeholder</text>
-  <text x="232" y="816.0" font-size="10" fill="#555">-</text>
-  <text x="266" y="816.0" font-size="10" fill="#555">inside</text>
-  <text x="330" y="816.0" font-size="10" fill="#555"></text>
-  <text x="470" y="816.0" font-size="10" fill="#555"></text>
-  <text x="560" y="816.0" font-size="10" fill="#555">Servo supply to the Mini Maestro's servo power header (corner VSRV/GND)</text>
-  <text x="40" y="833.0" font-size="10" fill="#555">D-STRIP</text>
-  <text x="112" y="833.0" font-size="10" fill="#555">dcc</text>
-  <text x="160" y="833.0" font-size="10" fill="#555">placeholder</text>
-  <text x="232" y="833.0" font-size="10" fill="#555">-</text>
-  <text x="266" y="833.0" font-size="10" fill="#555">inside</text>
-  <text x="330" y="833.0" font-size="10" fill="#555"></text>
-  <text x="470" y="833.0" font-size="10" fill="#555"></text>
-  <text x="560" y="833.0" font-size="10" fill="#555">CSB1 track A to the DCC strip, through BD20 B1-B6 sense holes (black only)</text>
+  <text x="40" y="492.0" font-weight="bold">Wire list (lengths estimated from the plan, including service loops)</text>
+  <text x="40" y="510.0" font-weight="bold" font-size="10">Run</text>
+  <text x="112" y="510.0" font-weight="bold" font-size="10">Group</text>
+  <text x="160" y="510.0" font-weight="bold" font-size="10">Status</text>
+  <text x="232" y="510.0" font-weight="bold" font-size="10">AWG</text>
+  <text x="266" y="510.0" font-weight="bold" font-size="10">Length</text>
+  <text x="330" y="510.0" font-weight="bold" font-size="10">Insulation</text>
+  <text x="470" y="510.0" font-weight="bold" font-size="10">Check</text>
+  <text x="560" y="510.0" font-weight="bold" font-size="10">What it carries</text>
+  <text x="40" y="526.0" font-size="10" fill="#2C2C2A">DCC-DOWN</text>
+  <text x="112" y="526.0" font-size="10" fill="#2C2C2A">dcc</text>
+  <text x="160" y="526.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="526.0" font-size="10" fill="#2C2C2A">-</text>
+  <text x="266" y="526.0" font-size="10" fill="#2C2C2A">0.53 m</text>
+  <text x="330" y="526.0" font-size="10" fill="#2C2C2A"></text>
+  <text x="470" y="526.0" font-size="10" fill="#2C2C2A">INFO</text>
+  <text x="560" y="526.0" font-size="10" fill="#2C2C2A">Track bus leaving the east downspout</text>
+  <text x="40" y="543.0" font-size="10" fill="#2C2C2A">DCC-N</text>
+  <text x="112" y="543.0" font-size="10" fill="#2C2C2A">dcc</text>
+  <text x="160" y="543.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="543.0" font-size="10" fill="#2C2C2A">16</text>
+  <text x="266" y="543.0" font-size="10" fill="#2C2C2A">1.80 m</text>
+  <text x="330" y="543.0" font-size="10" fill="#2C2C2A">red/black</text>
+  <text x="470" y="543.0" font-size="10" fill="#2C2C2A">OK</text>
+  <text x="560" y="543.0" font-size="10" fill="#2C2C2A">Track bus, north trunk</text>
+  <text x="40" y="560.0" font-size="10" fill="#2C2C2A">DCC-S</text>
+  <text x="112" y="560.0" font-size="10" fill="#2C2C2A">dcc</text>
+  <text x="160" y="560.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="560.0" font-size="10" fill="#2C2C2A">16</text>
+  <text x="266" y="560.0" font-size="10" fill="#2C2C2A">1.64 m</text>
+  <text x="330" y="560.0" font-size="10" fill="#2C2C2A">red/black</text>
+  <text x="470" y="560.0" font-size="10" fill="#2C2C2A">OK</text>
+  <text x="560" y="560.0" font-size="10" fill="#2C2C2A">Track bus, south trunk</text>
+  <text x="40" y="577.0" font-size="10" fill="#2C2C2A">DCC-E</text>
+  <text x="112" y="577.0" font-size="10" fill="#2C2C2A">dcc</text>
+  <text x="160" y="577.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="577.0" font-size="10" fill="#2C2C2A">16</text>
+  <text x="266" y="577.0" font-size="10" fill="#2C2C2A">2.47 m</text>
+  <text x="330" y="577.0" font-size="10" fill="#2C2C2A">red/black</text>
+  <text x="470" y="577.0" font-size="10" fill="#2C2C2A">OK</text>
+  <text x="560" y="577.0" font-size="10" fill="#2C2C2A">East curve spur (B2)</text>
+  <text x="40" y="594.0" font-size="10" fill="#2C2C2A">DCC-W</text>
+  <text x="112" y="594.0" font-size="10" fill="#2C2C2A">dcc</text>
+  <text x="160" y="594.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="594.0" font-size="10" fill="#2C2C2A">16</text>
+  <text x="266" y="594.0" font-size="10" fill="#2C2C2A">0.37 m</text>
+  <text x="330" y="594.0" font-size="10" fill="#2C2C2A">red/black</text>
+  <text x="470" y="594.0" font-size="10" fill="#2C2C2A">OK</text>
+  <text x="560" y="594.0" font-size="10" fill="#2C2C2A">West curve feed (B1)</text>
+  <text x="40" y="611.0" font-size="10" fill="#2C2C2A">DCC-P</text>
+  <text x="112" y="611.0" font-size="10" fill="#2C2C2A">dcc</text>
+  <text x="160" y="611.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="611.0" font-size="10" fill="#2C2C2A">16</text>
+  <text x="266" y="611.0" font-size="10" fill="#2C2C2A">0.67 m</text>
+  <text x="330" y="611.0" font-size="10" fill="#2C2C2A">red/black</text>
+  <text x="470" y="611.0" font-size="10" fill="#2C2C2A">OK</text>
+  <text x="560" y="611.0" font-size="10" fill="#2C2C2A">Programming track feed (track B)</text>
+  <text x="40" y="628.0" font-size="10" fill="#2C2C2A">L-SPINE</text>
+  <text x="112" y="628.0" font-size="10" fill="#2C2C2A">logic</text>
+  <text x="160" y="628.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="628.0" font-size="10" fill="#2C2C2A">-</text>
+  <text x="266" y="628.0" font-size="10" fill="#2C2C2A">1.55 m</text>
+  <text x="330" y="628.0" font-size="10" fill="#2C2C2A"></text>
+  <text x="470" y="628.0" font-size="10" fill="#2C2C2A">INFO</text>
+  <text x="560" y="628.0" font-size="10" fill="#2C2C2A">Logic spine</text>
+  <text x="40" y="645.0" font-size="10" fill="#2C2C2A">L-T1</text>
+  <text x="112" y="645.0" font-size="10" fill="#2C2C2A">logic</text>
+  <text x="160" y="645.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="645.0" font-size="10" fill="#2C2C2A">22</text>
+  <text x="266" y="645.0" font-size="10" fill="#2C2C2A">1.02 m</text>
+  <text x="330" y="645.0" font-size="10" fill="#2C2C2A">per device</text>
+  <text x="470" y="645.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
+  <text x="560" y="645.0" font-size="10" fill="#2C2C2A">Logic branch to T1 / B3-B4 west entrance</text>
+  <text x="40" y="662.0" font-size="10" fill="#2C2C2A">L-T2</text>
+  <text x="112" y="662.0" font-size="10" fill="#2C2C2A">logic</text>
+  <text x="160" y="662.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="662.0" font-size="10" fill="#2C2C2A">22</text>
+  <text x="266" y="662.0" font-size="10" fill="#2C2C2A">1.63 m</text>
+  <text x="330" y="662.0" font-size="10" fill="#2C2C2A">per device</text>
+  <text x="470" y="662.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
+  <text x="560" y="662.0" font-size="10" fill="#2C2C2A">Logic branch to T2 / B3-B4 east entrance</text>
+  <text x="40" y="679.0" font-size="10" fill="#2C2C2A">L-T4</text>
+  <text x="112" y="679.0" font-size="10" fill="#2C2C2A">logic</text>
+  <text x="160" y="679.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="679.0" font-size="10" fill="#2C2C2A">22</text>
+  <text x="266" y="679.0" font-size="10" fill="#2C2C2A">1.60 m</text>
+  <text x="330" y="679.0" font-size="10" fill="#2C2C2A">per device</text>
+  <text x="470" y="679.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
+  <text x="560" y="679.0" font-size="10" fill="#2C2C2A">Logic branch to T4 / B5-B6 west entrance</text>
+  <text x="40" y="696.0" font-size="10" fill="#2C2C2A">L-T3</text>
+  <text x="112" y="696.0" font-size="10" fill="#2C2C2A">logic</text>
+  <text x="160" y="696.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="696.0" font-size="10" fill="#2C2C2A">22</text>
+  <text x="266" y="696.0" font-size="10" fill="#2C2C2A">2.21 m</text>
+  <text x="330" y="696.0" font-size="10" fill="#2C2C2A">per device</text>
+  <text x="470" y="696.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
+  <text x="560" y="696.0" font-size="10" fill="#2C2C2A">Logic branch to T3 / B5-B6 east entrance</text>
+  <text x="40" y="713.0" font-size="10" fill="#2C2C2A">S-SPINE</text>
+  <text x="112" y="713.0" font-size="10" fill="#2C2C2A">servo</text>
+  <text x="160" y="713.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="713.0" font-size="10" fill="#2C2C2A">-</text>
+  <text x="266" y="713.0" font-size="10" fill="#2C2C2A">1.42 m</text>
+  <text x="330" y="713.0" font-size="10" fill="#2C2C2A"></text>
+  <text x="470" y="713.0" font-size="10" fill="#2C2C2A">INFO</text>
+  <text x="560" y="713.0" font-size="10" fill="#2C2C2A">Servo spine</text>
+  <text x="40" y="730.0" font-size="10" fill="#2C2C2A">S-T1</text>
+  <text x="112" y="730.0" font-size="10" fill="#2C2C2A">servo</text>
+  <text x="160" y="730.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="730.0" font-size="10" fill="#2C2C2A">22</text>
+  <text x="266" y="730.0" font-size="10" fill="#2C2C2A">0.71 m</text>
+  <text x="330" y="730.0" font-size="10" fill="#2C2C2A">servo lead</text>
+  <text x="470" y="730.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
+  <text x="560" y="730.0" font-size="10" fill="#2C2C2A">Servo lead to T1</text>
+  <text x="40" y="747.0" font-size="10" fill="#2C2C2A">S-T4</text>
+  <text x="112" y="747.0" font-size="10" fill="#2C2C2A">servo</text>
+  <text x="160" y="747.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="747.0" font-size="10" fill="#2C2C2A">22</text>
+  <text x="266" y="747.0" font-size="10" fill="#2C2C2A">1.14 m</text>
+  <text x="330" y="747.0" font-size="10" fill="#2C2C2A">servo lead</text>
+  <text x="470" y="747.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
+  <text x="560" y="747.0" font-size="10" fill="#2C2C2A">Servo lead to T4</text>
+  <text x="40" y="764.0" font-size="10" fill="#2C2C2A">S-T2</text>
+  <text x="112" y="764.0" font-size="10" fill="#2C2C2A">servo</text>
+  <text x="160" y="764.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="764.0" font-size="10" fill="#2C2C2A">22</text>
+  <text x="266" y="764.0" font-size="10" fill="#2C2C2A">1.68 m</text>
+  <text x="330" y="764.0" font-size="10" fill="#2C2C2A">servo lead</text>
+  <text x="470" y="764.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
+  <text x="560" y="764.0" font-size="10" fill="#2C2C2A">Servo lead to T2</text>
+  <text x="40" y="781.0" font-size="10" fill="#2C2C2A">S-T3</text>
+  <text x="112" y="781.0" font-size="10" fill="#2C2C2A">servo</text>
+  <text x="160" y="781.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="781.0" font-size="10" fill="#2C2C2A">22</text>
+  <text x="266" y="781.0" font-size="10" fill="#2C2C2A">2.11 m</text>
+  <text x="330" y="781.0" font-size="10" fill="#2C2C2A">servo lead</text>
+  <text x="470" y="781.0" font-size="10" fill="#2C2C2A">CANNOT CHECK</text>
+  <text x="560" y="781.0" font-size="10" fill="#2C2C2A">Servo lead to T3</text>
+  <text x="40" y="798.0" font-size="10" fill="#2C2C2A">P-IN</text>
+  <text x="112" y="798.0" font-size="10" fill="#2C2C2A">power</text>
+  <text x="160" y="798.0" font-size="10" fill="#2C2C2A">placeholder</text>
+  <text x="232" y="798.0" font-size="10" fill="#2C2C2A">-</text>
+  <text x="266" y="798.0" font-size="10" fill="#2C2C2A">0.39 m</text>
+  <text x="330" y="798.0" font-size="10" fill="#2C2C2A">as bought</text>
+  <text x="470" y="798.0" font-size="10" fill="#2C2C2A">NOT CHECKED</text>
+  <text x="560" y="798.0" font-size="10" fill="#2C2C2A">Power entry</text>
+  <text x="40" y="815.0" font-size="10" fill="#555">U-CSB1</text>
+  <text x="112" y="815.0" font-size="10" fill="#555">usb</text>
+  <text x="160" y="815.0" font-size="10" fill="#555">placeholder</text>
+  <text x="232" y="815.0" font-size="10" fill="#555">-</text>
+  <text x="266" y="815.0" font-size="10" fill="#555">inside</text>
+  <text x="330" y="815.0" font-size="10" fill="#555"></text>
+  <text x="470" y="815.0" font-size="10" fill="#555"></text>
+  <text x="560" y="815.0" font-size="10" fill="#555">Pi to EX-CSB1 (CH340, /dev/ttyUSB0)</text>
+  <text x="40" y="832.0" font-size="10" fill="#555">U-MEGA</text>
+  <text x="112" y="832.0" font-size="10" fill="#555">usb</text>
+  <text x="160" y="832.0" font-size="10" fill="#555">placeholder</text>
+  <text x="232" y="832.0" font-size="10" fill="#555">-</text>
+  <text x="266" y="832.0" font-size="10" fill="#555">inside</text>
+  <text x="330" y="832.0" font-size="10" fill="#555"></text>
+  <text x="470" y="832.0" font-size="10" fill="#555"></text>
+  <text x="560" y="832.0" font-size="10" fill="#555">Pi to Arduino Mega (/dev/ttyACM0), data only</text>
+  <text x="40" y="849.0" font-size="10" fill="#555">U-MAESTRO</text>
+  <text x="112" y="849.0" font-size="10" fill="#555">usb</text>
+  <text x="160" y="849.0" font-size="10" fill="#555">placeholder</text>
+  <text x="232" y="849.0" font-size="10" fill="#555">-</text>
+  <text x="266" y="849.0" font-size="10" fill="#555">inside</text>
+  <text x="330" y="849.0" font-size="10" fill="#555"></text>
+  <text x="470" y="849.0" font-size="10" fill="#555"></text>
+  <text x="560" y="849.0" font-size="10" fill="#555">Pi to Mini Maestro 12 (optional once its startup script runs)</text>
+  <text x="40" y="866.0" font-size="10" fill="#555">F-FAN</text>
+  <text x="112" y="866.0" font-size="10" fill="#555">lvdc</text>
+  <text x="160" y="866.0" font-size="10" fill="#555">placeholder</text>
+  <text x="232" y="866.0" font-size="10" fill="#555">-</text>
+  <text x="266" y="866.0" font-size="10" fill="#555">inside</text>
+  <text x="330" y="866.0" font-size="10" fill="#555"></text>
+  <text x="470" y="866.0" font-size="10" fill="#555"></text>
+  <text x="560" y="866.0" font-size="10" fill="#555">12 V enclosure fan</text>
+  <text x="40" y="883.0" font-size="10" fill="#555">P-MEGA</text>
+  <text x="112" y="883.0" font-size="10" fill="#555">lvdc</text>
+  <text x="160" y="883.0" font-size="10" fill="#555">placeholder</text>
+  <text x="232" y="883.0" font-size="10" fill="#555">-</text>
+  <text x="266" y="883.0" font-size="10" fill="#555">inside</text>
+  <text x="330" y="883.0" font-size="10" fill="#555"></text>
+  <text x="470" y="883.0" font-size="10" fill="#555"></text>
+  <text x="560" y="883.0" font-size="10" fill="#555">Mega's own supply (enclosure power bay) to the Mega's barrel/VIN or 5 V input</text>
+  <text x="40" y="900.0" font-size="10" fill="#555">P-SERVO</text>
+  <text x="112" y="900.0" font-size="10" fill="#555">lvdc</text>
+  <text x="160" y="900.0" font-size="10" fill="#555">placeholder</text>
+  <text x="232" y="900.0" font-size="10" fill="#555">-</text>
+  <text x="266" y="900.0" font-size="10" fill="#555">inside</text>
+  <text x="330" y="900.0" font-size="10" fill="#555"></text>
+  <text x="470" y="900.0" font-size="10" fill="#555"></text>
+  <text x="560" y="900.0" font-size="10" fill="#555">Servo supply to the Mini Maestro's servo power header (corner VSRV/GND)</text>
+  <text x="40" y="917.0" font-size="10" fill="#555">D-STRIP</text>
+  <text x="112" y="917.0" font-size="10" fill="#555">dcc</text>
+  <text x="160" y="917.0" font-size="10" fill="#555">placeholder</text>
+  <text x="232" y="917.0" font-size="10" fill="#555">-</text>
+  <text x="266" y="917.0" font-size="10" fill="#555">inside</text>
+  <text x="330" y="917.0" font-size="10" fill="#555"></text>
+  <text x="470" y="917.0" font-size="10" fill="#555"></text>
+  <text x="560" y="917.0" font-size="10" fill="#555">CSB1 track A to the DCC strip, through BD20 B1-B6 sense holes (black only)</text>
 </svg>
