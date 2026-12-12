@@ -55,7 +55,8 @@ Ground rules this design keeps (CLAUDE.md, `docs/SAFETY.md`, owner decisions in 
 - **One source of truth.** Cirkitt extends `hardware/wiring/kitt-system.toml`; it does not start a
   second wiring model.
 - **KITT LINK never writes to a board or a serial port.** Cirkitt lives in the viewer process and
-  joins the viewer import ban (`tests/unit/test_link_monitor.py`, `VIEWER_MODULES`).
+  obeys the viewer import ban: the same static safety tests as `VIEWER_MODULES` run over every
+  Cirkitt module (`CirkittStaticSafetyTests` in `tests/unit/test_cirkitt_checks.py`).
 - **Standard library only** for services, GTK3 via `gi` (and pycairo, already used by GTK) in GUI
   code. Any extra package is proposed to the owner, never installed.
 - **No code copied** from GPL or proprietary tools. Ideas, published standards and documented file
@@ -279,7 +280,7 @@ These come from the same research and are cited again in the code when it is wri
 | `link_tap.py`, `link_usbmon.py`, `mega_feed` | The only ways KITT LINK hears the CSB1 and the Mega: the port owners' taps and read-only usbmon | Same, read-only. LIVE gets CSB1 track current (`<* TRACK A NORMAL … mA *>`), track alerts, power state, `<Q n>` sensors, and the Mega's `OCC`, `TAG` lines |
 | Occupancy engine (`occupancy.py`, `link_occupancy.py`, layout `occupancy.toml`) | Which detector sits at which block, `commissioned` and `date` per detector | Test builds its sensor steps from it and writes the same `commissioned`/`date` fields. Cirkitt does not keep its own commissioning record for sensors |
 | `docs/commissioning.md`, `python3 -m services.pi_services.occupancy --layout …` | The written sensor commissioning procedure and printed checklist | Test is the "admin wizard later" that page promises, plus wire and voltage checks |
-| `docs/sensor-pins.md` | Design for one pin table (`hardware/wiring/pins.toml`) checked against firmware | Cirkitt's pin-level wires name board pins; the checker compares them with the pin table and the sketches. If the pin table is built first, Cirkitt reads it; if not, the pin-level wires *are* the table (decision 9.2) |
+| `docs/sensor-pins.md` | Design for one pin table (`hardware/wiring/pins.toml`) checked against firmware | Superseded: the pin table is the device inventory's `hardware/wiring/inventory.toml` (`kitt_inventory.py`, 4.5), which also checks pins against the sketch. Cirkitt checks its wires against those assignments (decision 9.2) |
 | `hardware/bom/parts.csv` | Three commented-out rows | Replaced by a BOM generated from the design (Build) |
 | `kitt/layouts/oval-4x8/diagram.toml`, `block_signals.toml`, `map.toml` | Track plan, blocks, gaps, signals, dispatch map | Track is referenced by block name, never redrawn. Cirkitt adds only the electrical facts: feeders, gapped rail, rail length per block |
 
@@ -288,8 +289,9 @@ These come from the same research and are cited again in the code when it is wri
 `kitt-system.toml` says the track-power lamp is on Mega pins **22 (green) and 23 (red)** through
 220 Ω. The track-power lamp sketch on the `wip/power-lamp` branch uses **33 green, 32 red and 31
 yellow**. (`firmware/arduino/mega_io/` is not on `main` yet at all.) One of them is wrong, and today
-nothing notices. Cross-checking design ↔ pin table ↔ firmware is the first job of the checker
-(phase 2).
+nothing notices. The device inventory's checker now compares its pin table with the sketch
+(`kitt_inventory.py`), and Cirkitt compares its wires with that pin table (`cirkitt_inventory.py`,
+4.5), so this kind of gap is caught once the Mega is placed in the wiring.
 
 ### What the model is missing for load and gauge checks
 
@@ -310,10 +312,10 @@ System level   devices + links          (today: kitt-system.toml; System and Wir
          └── Board level   footprints + tracks          (later: PCB, KiCad export)
 ```
 
-A **link** stays the system-level summary ("CSB1 track A → main track"). A link may be *refined* by
-one or more **wires** (`wires = ["W012", "W013"]`). A link without wires is drawn as today and
-marked "not detailed yet". The checker refuses a model where a link's wires do not join the link's
-two devices, so the two levels cannot drift apart.
+A **link** stays the system-level summary ("CSB1 track A → main track"). A **wire** may say which
+link it details (`link = "csb1 -> track_main"`); the link itself is not edited. A link without wires
+is drawn as today and counted as "not detailed yet". The ERC flags wires that say they detail a link
+but do not join its two devices, so the two levels cannot drift apart.
 
 `status` says how sure the drawing is:
 
@@ -330,59 +332,78 @@ Everything stays TOML under `hardware/`, read with `tomllib`. Big layouts are sp
 so the full-size layout does not become one 5,000-line file:
 
 ```
-hardware/wiring/kitt-system.toml        devices, links (as today) + include = [...]
-hardware/wiring/test-track.toml         wires and nets for the 4' x 8' oval
-hardware/wiring/full-layout/*.toml      later: one file per area or bus
+hardware/wiring/kitt-system.toml        devices, links (as before) + include = [...]
+hardware/wiring/test-track.toml         places and wires for the 4' x 8' oval (included)
+hardware/wiring/full-layout/*.toml      later: one file per area or bus (included)
 hardware/parts/*.toml                   the parts library (one file per part)
-hardware/wiring/pins.toml               the pin table from docs/sensor-pins.md, if built (9.2)
+hardware/wiring/inventory.toml          the device inventory: stages and pin assignments (4.5),
+                                        read by kitt_inventory.py; not included, loaded on its own
 ```
 
-Writing TOML back: `tomllib` only reads, so Cirkitt has its own small writer for its own schema,
-with stable ordering and comments kept at section level, so a saved file diffs cleanly in git.
+Writing TOML back: `tomllib` only reads, so the editor (step 8) has its own small writer for its own
+schema, with stable ordering and the files' comments kept, so an exported change diffs cleanly. The
+editor never writes these files: it keeps a draft on the Pi (`services/data/cirkitt/draft/`, outside
+git) and exports a patch, which a person applies in a worktree for a pull request.
 
-### 4.3 What is new in the schema
+### 4.3 The schema as built (steps 1 and 2)
 
-Sketch of the additions (field names are a proposal, to be fixed in the phase 1–2 PRs):
+`schema_version` stays 1: every addition is optional, and files written before Cirkitt still load.
+
+On **`kitt-system.toml`** (step 1, read by `link_system.py`, used by `cirkitt_checks`):
 
 ```toml
-schema_version = 2                 # version 1 files still load; new fields are all optional
-include = ["test-track.toml"]
+include = ["test-track.toml"]      # wiring files in the same folder
 
-[[devices]]
-id = "csb1"
-part = "ex-csb1"                   # -> hardware/parts/ex-csb1.toml
-ref = "U2"                         # stable reference designator (KiCad-style), never reused
-uuid = "8c1e…"                     # stable identity for later KiCad/PCB export
-# ... existing id/title/spec/kind/status/x/y/live/notes unchanged
+[[devices]]                        # existing fields unchanged; optional electrical facts:
+supply_v = 12.0                    # a supply's output voltage
+supply_a = 5.0                     # a supply's current rating
+draw_a = 0.2                       # worst-case draw of the device itself (on a track: its trains)
 
-[[nets]]
-name = "TRACK_A_P"                 # one electrical node
-kind = "dcc"                       # power | ground | dcc | logic | i2c | serial | analog
-volts = 14.5                       # nominal; omitted = unknown
-source = "csb1:TRACK_A_P"
+[[links]]                          # existing fields unchanged; optional electrical facts:
+net = "dcc"                        # dc | ac (mains: not checked) | dcc | logic
+volts = 5.0                        # when no supply upstream records supply_v
+awg = 14                           # 10-30
+colour = "red/black"
+length_m = 1.8                     # one way, metres (shown in feet and inches too)
+bundle = 3                         # current-carrying wires in the bundle (derates the gauge)
+current_a = 2.0                    # running current, when known or measured
+fuse_a = 5.0
+trip_a = 5.0                       # a booster output's short-circuit trip
+resistor_ohm = 220.0               # with resistor_w, led_vf, led_if_a, pin_limit_a for LED checks
+```
+
+In an **included wiring file** (step 2, read by `cirkitt_model.py`, checked by `cirkitt_erc`):
+
+```toml
+schema_version = 1
+
+[[place]]                          # one physical unit placed in the wiring
+id = "bd20"                        # a kitt-system.toml device id, or a wiring-only item ...
+part = "nce-bd20"                  # -> hardware/parts/nce-bd20.toml
+ref = "U5"                         # stable reference designator, never reused
+title = "..."                      # ... which then needs its own title
+status = "known"                   # known | placeholder (how sure the drawing is)
+pullups = ["D24"]                  # pins with a pull-up (INPUT_PULLUP or a fitted resistor)
+notes = ["..."]
 
 [[wires]]
-id = "W012"                        # printed on the labels at both ends
-from = "csb1:TRACK_A_P"            # device:pin, pins come from the part
-to = "tb_bus1:1"
-net = "TRACK_A_P"
-colour = "red"                     # insulation colour as bought; stripe = "white" optional
-awg = 14
-length_m = 1.8                     # stored in metres; shown in feet/inches too (9.4)
-cable = "C03"                      # optional: wires sharing a jacket/bundle (for derating)
-current_a = 2.0                    # expected; omitted = worked out from the loads
-status = "known"
-notes = ["Bus run under the north edge."]
-
-[[fuses]]                          # also: polyfuses, the CSB1's own trip
-id = "F1"
-on = "W001"
-rating_a = 5.0
-kind = "blade"
-
-[views.schematic]                  # drawing positions live per view, not on the device,
-"csb1" = { x = 120, y = 80, rot = 0 }   # so the System page and the schematic don't fight
+id = "W003"                        # printed on the labels at both ends
+from = "track_main:RAIL_2"         # place:PIN, pins come from the part
+to = "bd20:SENSE_IN"
+net = "TRACK_A_2"                  # nets are worked out from the wires; this names one
+link = "track_main -> bd20"        # the system link this wire details (optional)
+colour = "red"
+awg = 22
+length_m = 0.3
+status = "placeholder"
+notes = ["..."]
 ```
+
+Not built yet, and still planned: `[[fuses]]` as their own entries (today `fuse_a` on a link),
+`cable` ids for bundles (today a `bundle` count), per-view positions (`[views.schematic]`; today the
+Design drawing places system devices where the System page has them), and `uuid` for KiCad export.
+How far each device has got (its stage) and which board pin it uses are the inventory's (4.5), so
+there is no `verified` status and no firmware table in these files.
 
 A **part** (one file in `hardware/parts/`) carries what the checks need, and what PCB export will
 need later:
@@ -391,16 +412,18 @@ need later:
 id = "ex-csb1"
 title = "DCC-EX EX-CSB1 command station"
 datasheet = "https://dcc-ex.com/…"
+# bridges = [["SENSE_IN", "SENSE_OUT"]]  # top level, before any [table]: pins that are one conductor
+#                                        # inside the part (see hardware/parts/nce-bd20.toml)
 [ratings]
 v_in = [10.0, 25.0]                # allowed input range, from dcc-ex.com (cited)
 wire_awg = [16, 28]                # what the track terminals accept
 [[pins]]
-number = "J1-1"                    # the physical pin, as KiCad would number it
-name = "TRACK_A_P"
-type = "power_out"                 # power_in | power_out | ground | input | output | open_collector
-                                   # | bidirectional | passive | track (KiCad ERC types, plus track)
+name = "TRACK_A_1"                 # what wires use: csb1:TRACK_A_1
+number = "TRACK_A-1"               # the physical pin, as KiCad would number it
+type = "power_out"                 # KiCad ERC types: input | output | bidirectional | tri_state |
+                                   # passive | power_in | power_out | open_collector | open_emitter |
+                                   # no_connect (rails and ground pins are passive)
 i_max_a = 5.0
-[symbol]                           # how Design draws it (box with pins left/right, or a custom shape)
 [footprint]                        # later, for PCB: a KiCad footprint name; empty for now
 kicad = ""
 ```
@@ -421,14 +444,16 @@ DecoderPro"), not a device with wires or live readings.
 The PCB editor itself is a later project. What the model must carry **now** so a later export to
 KiCad is easy, rather than a rewrite:
 
-- **Stable reference designators** (`ref`) and **UUIDs** on every device, never reused.
-- **Pin numbers** that are the physical pin numbers, separate from pin names.
-- **Named nets** (a net is a thing in the model, not just "wires that touch").
-- **Pin electrical types** using KiCad's set (so ERC rules carry over).
-- A `[footprint]` slot on every part (empty for now) and a `kind = "pcb_trace"` reserved for wires,
-  with `width_mm` and `layer` instead of `awg`, so the same load checks run on traces (IPC-2221
-  formula) when a board exists.
-- Positions per view (`[views.*]`), so a later `[views.pcb]` is just another view.
+- **Stable reference designators** (`ref`) on every placed part, never reused: *built*. **UUIDs**:
+  *still planned*.
+- **Pin numbers** that are the physical pin numbers, separate from pin names: *built* (parts files).
+- **Pin electrical types** using KiCad's set (so ERC rules carry over): *built*.
+- A `[footprint]` slot on every part (empty for now): *built*.
+- **Named nets** as things in the model of their own: *still planned*; today a net is worked out from
+  the wires and named by them.
+- A `kind = "pcb_trace"` for wires, with `width_mm` and `layer` instead of `awg`, so the same load
+  checks run on traces (IPC-2221 formula) when a board exists: *still planned*.
+- Positions per view (`[views.*]`), so a later `[views.pcb]` is just another view: *still planned*.
 
 ### 4.5 Device stage and pin assignments (agreed with the device inventory, 2026-12-12)
 
@@ -631,22 +656,27 @@ the Pi only as a decoder programming tool and has no place in LIVE.
 ### 6.1 Modules
 
 All new modules go in `services/pi_services/`, are standard library only (the GUI one uses GTK3 and
-pycairo), and are added to `VIEWER_MODULES`, so the existing test proves none of them can import a
-serial module or a command path.
+pycairo), and are covered by `CirkittStaticSafetyTests` (`tests/unit/test_cirkitt_checks.py`): the
+viewer's own static safety tests (`tests/unit/test_link_monitor.py`) run over every Cirkitt module, so
+none of them can import a serial module or a command path, or open a device.
 
 | Module | Job | GUI? |
 |---|---|---|
-| `cirkitt_model.py` | Load, include, validate and save the model; the shared loader `link_system` re-exports | No |
-| `cirkitt_parts.py` | The parts library (`hardware/parts/*.toml`) | No |
-| `cirkitt_wire.py` | Gauge tables: diameter, Ω/m, ampacity, bundle derating; IPC-2221 traces later | No |
-| `cirkitt_checks.py` | Level 1 checks and ERC | No |
+| `cirkitt_wire.py` | Gauge tables: diameter, Ω/m, ampacity, bundle derating | No |
+| `cirkitt_checks.py` | Link-level checks: gauge, voltage drop, short trip, fuses, LEDs, supplies | No |
+| `cirkitt_model.py` | Parts library and wiring files: places, wires, nets (read only) | No |
+| `cirkitt_erc.py` | Electrical rules check over the nets; wires against the links they detail | No |
+| `cirkitt_inventory.py` | Cross-checks with the device inventory (`kitt_inventory.py`) and `occupancy.toml` | No |
+| `cirkitt_wirechecks.py` | Per-wire gauge, voltage drop, terminal gauges, colour note | No |
+| `cirkitt_scene.py` | Where the Design drawing puts boxes, pins and wires; hit-testing | No |
+| `cirkitt_build.py` | Wire list, cut list, labels, BOM, netlist | No |
+| `cirkitt_toml.py`, `cirkitt_edit.py` | TOML writer; the draft editor with undo, save, patch export | No |
 | `cirkitt_mna.py` | The circuit solver (6.2) | No |
-| `cirkitt_dcc.py` | DCC packet → bit timing → waveform, and the packet decoder for the scope | No |
-| `cirkitt_scope.py` | Scope traces: ring buffers, scaling, triggers, cursors, min/max | No |
-| `cirkitt_build.py` | Wire list, cut list, labels, BOM, netlist; later KiCad export | No |
-| `cirkitt_test.py` | Test steps from the design; results | No |
-| `cirkitt_live.py` | Maps `MonitorState`/`SensorBook` readings onto model objects | No |
-| `cirkitt_gui.py` | The tab: canvas, side panel, tables, scope widget | Yes |
+| `cirkitt_gui.py`, `cirkitt_editor_gui.py` | The tab, and the editor's toolbar and dialogs | Yes |
+
+Still planned: `cirkitt_dcc.py` (DCC packets to a waveform, and the decoder under the scope trace),
+`cirkitt_scope.py` (scope traces, triggers, cursors), `cirkitt_live.py` (LIVE readings onto the model)
+and `cirkitt_test.py` (Test steps and results).
 
 Each text-only module has a command line (`python3 -m services.pi_services.cirkitt_checks`) and unit
 tests, as `link_system` does today. `link_monitor_gui.py` only gains one call that adds the tab when
@@ -723,8 +753,9 @@ the frame rate, and simulate only the selected net.
 
 What never changes, in any mode:
 
-- The viewer import ban holds for every Cirkitt module (`VIEWER_MODULES`): no `serial`, no
-  `dccex_serial`, no dispatcher, no lap scheduler, no `send_command`.
+- The viewer import ban holds for every Cirkitt module (`CirkittStaticSafetyTests`, the same tests as
+  `VIEWER_MODULES`): no `serial`, no `dccex_serial` except its `parse_*` parsers, no dispatcher, no
+  lap scheduler, no `send_command`.
 - No serial port is opened. LIVE uses only what KITT LINK already reads.
 - Simulate and Build results are advice. They never arm, unlock or allow anything in the
   dispatcher, the throttle or the occupancy engine.
@@ -755,13 +786,13 @@ collide with the sessions restyling `link_monitor_gui.py`.
 | # | PR | What it delivers | GUI? |
 |---|---|---|---|
 | 1 | **Gauge and load checks over today's file** | Optional `awg`, `colour`, `length_m`, `current_a`, `fuse_a` on links; ratings on supplies; `cirkitt_wire.py` tables; `cirkitt_checks.py` level 1 checks with CLI report. On today's file it mostly says "cannot check", which becomes the list of facts to measure | No |
-| 2 | **Parts, pins, wires, nets** | `schema_version = 2` (v1 still loads), `hardware/parts/` with the first parts, pin-level `[[wires]]` for the test track, ERC, and the design ↔ pin table ↔ firmware cross-check (catches the lamp pin gap) | No |
+| 2 | **Parts, pins, wires, nets** | `schema_version` stays 1 (every addition optional), `include`d wiring files, `hardware/parts/` with the first parts, pin-level `[[wires]]` for the test track, and the ERC. The pin table and firmware cross-check went to the device inventory (4.5) | No |
 | 3 | **The tab, read-only** | Cirkitt Designer tab behind developer mode; Design canvas (view, zoom, select), wire schedule, Simulate check list | Yes |
 | 4 | **Build outputs** | Wire list, cut list, labels, BOM, netlist, binder PDF | Small |
 | 5 | **LIVE** | Overlay from `MonitorState`/`SensorBook`, compare, replay, LIVE scope of readings | Yes |
 | 6 | **Solver and animation** | `cirkitt_mna.py` (DC and slow transients), animated dots, colour modes, scope panels | Yes |
 | 7 | **DCC waveform** | `cirkitt_dcc.py`, reduced-model transients, packet decoder under the trace | Yes |
-| 8 | **Editing** | Place, wire, edit, undo, ERC as you type, save to draft, publish (9.1) | Yes |
+| 8 | **Editing** | Place, wire, edit, undo, ERC as you type, save to draft, export patch (9.1) | Yes |
 | 9 | **Test, passive** | Steps generated from the design, typed readings, stage and `commissioned`, results log | Yes |
 | 10+ | **Later** | KiCad netlist and `.kicad_sch` export; PCB view and traces; optional ngspice; any commanded test step, each approved separately | — |
 
@@ -795,15 +826,14 @@ Each question has a recommendation. Only 9.1 to 9.3 matter before PR 3; PR 1 nee
 of this design. Where commissioning results are recorded is already decided: developer mode (D15
 in `docs/permission-modes.md`, 2026-12-11).
 
-**9.1 Where do Design's edits go?**
+**9.1 Where do Design's edits go?** *Settled as built (the editor, owner-approved PR 79):*
 KITT LINK runs from a clean worktree of merged code (`run-main`, or a versioned `run-vX.Y`, 8.1),
-which must stay a clean copy of what was merged (CLAUDE.md).
-*Recommendation:* Cirkitt saves edits as a **draft on the Pi** (outside git, e.g.
-`services/data/cirkitt/draft/`). LIVE, System and Wiring keep showing the committed model. A
-**Publish** button writes the draft into a separate git worktree on a new branch and shows the diff;
-the change then goes in through a PR like any other. Cirkitt never commits or pushes by itself.
-*Alternative:* edit the repository files in place (simpler, but it dirties the run worktree and mixes
-unreviewed wiring into what LIVE shows).
+which must stay a clean copy of what was merged (CLAUDE.md). So Cirkitt keeps edits as a **draft on
+the Pi** in `services/data/cirkitt/draft/` (gitignored); LIVE, System and Wiring keep showing the
+committed model, and Build will not export from a draft. **Export patch** writes the change as a
+`.patch` outside every git working tree (it offers `~/cirkitt-patches/`); a person applies it in a
+worktree and opens a pull request like any other. Cirkitt never writes the repository's files,
+commits or pushes.
 
 **9.2 One pin table or two?** *Settled 2026-12-12 with the device inventory session (4.5):* one
 pin table, the inventory's `hardware/wiring/inventory.toml`. It replaces `docs/sensor-pins.md`'s
