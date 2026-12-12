@@ -1342,7 +1342,7 @@ def checked_by_eye_dialog(Gtk, window, blocks: Sequence[Tuple[str, str]], locos:
 def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     snapshot_admin = bool(getattr(args, "snapshot_admin", False))
     # PLACEHOLDER gate for developer-mode tabs until developer mode (kitt_modes.py, docs/permission-modes.md)
-    # exists: the read-only Cirkitt Designer tab is shown only when KITT LINK is started with --cirkitt-preview.
+    # exists: the Cirkitt Designer tab is shown only when KITT LINK is started with --cirkitt-preview.
     developer_preview = bool(getattr(args, "cirkitt_preview", False))
     refused = lad.check_tab_arg(args.tab, args.snapshot is not None, snapshot_admin, developer_preview)
     if refused:
@@ -3420,11 +3420,12 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     roster_page = roster_view
     notebook.append_page(roster_page, Gtk.Label(label=TAB_TITLES["roster"]))
 
-    # -- Cirkitt Designer (developer mode; read only; cirkitt_gui.py) --
+    # -- Cirkitt Designer (developer mode; edits only as a draft, never the repository; cirkitt_gui.py) --
     # Built only behind the developer gate, and it can never stop KITT LINK from starting: if a wiring or
     # part file is broken, the tab says so instead (cgui.safe_page). Without the gate an empty page keeps the
     # notebook's page numbers in step with TABS; it is never shown.
-    cirkitt_page, cirkitt = cgui.safe_page(Gtk, Gdk, args.system) if developer_preview else (Gtk.Box(), {})
+    cirkitt_page, cirkitt = (cgui.safe_page(Gtk, Gdk, args.system, pathlib.Path(args.data_dir) / "cirkitt") if developer_preview
+                             else (Gtk.Box(), {}))
     if args.snapshot is not None and getattr(args, "cirkitt_panel", None) and "open" in cirkitt:
         # TEST ONLY: a --snapshot picture of that panel (or "Devices" for Design's Devices & pins)
         GLib.idle_add(lambda: cirkitt["open"](args.cirkitt_panel) and False)

@@ -99,7 +99,7 @@ def check_tab_arg(tab: str, snapshot: bool, snapshot_admin: bool, developer: boo
         return f"there is no tab called {tab}"
     if tab in DEVELOPER_TABS and not developer:
         return (f"the {TAB_TITLES[tab]} tab is a developer-mode tab; until developer mode exists, start KITT "
-                "LINK with --cirkitt-preview to see it (read only)")
+                "LINK with --cirkitt-preview to see it")
     if tab in ADMIN_TABS and not snapshot_admin:
         return (f"the {TAB_TITLES[tab]} tab is shown only in admin mode: open KITT LINK, type sudo on the "
                 "Console tab, then pick the tab")

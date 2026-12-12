@@ -25,6 +25,7 @@ Text only: no GUI toolkit, no device. Python 3.11 compatible. Standard library o
 
 from __future__ import annotations
 
+import math
 import pathlib
 import tomllib
 from dataclasses import dataclass
@@ -147,7 +148,8 @@ def _number(raw: dict, key: str, where: str) -> Optional[float]:
     if key not in raw:
         return None
     value = raw[key]
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+    if (isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0
+            or not math.isfinite(value)):
         raise ModelError(f"{where}: {key} must be a number above 0")
     return float(value)
 
@@ -284,21 +286,30 @@ def parse_wiring(system: ls.System, parts: Dict[str, Part], files: Sequence[Tupl
     return Wiring(system, parts, places, tuple(wires), tuple(name for name, _ in files))
 
 
-def load_wiring(system_path: pathlib.Path = ls.DEFAULT_SYSTEM, parts_dir: pathlib.Path = PARTS_DIR) -> Wiring:
-    """kitt-system.toml, the wiring files it includes, and the parts library."""
+def included_files(system_path: pathlib.Path = ls.DEFAULT_SYSTEM) -> List[pathlib.Path]:
+    """The wiring files kitt-system.toml includes, in order."""
     system_path = pathlib.Path(system_path)
-    try:
-        system = ls.load_system(system_path)
-    except ls.SystemError_ as exc:
-        raise ModelError(str(exc)) from exc
-    data = _read_toml(system_path)
-    includes = _texts(data, "include", system_path.name)
-    files = []
+    includes = _texts(_read_toml(system_path), "include", system_path.name)
+    paths = []
     for name in includes:
         path = system_path.parent / name
         if path.parent != system_path.parent:
             raise ModelError(f"{system_path.name}: include {name!r} must be a file in the same folder")
-        files.append((name, _read_toml(path)))
+        paths.append(path)
+    return paths
+
+
+def load_system(system_path: pathlib.Path = ls.DEFAULT_SYSTEM) -> ls.System:
+    try:
+        return ls.load_system(pathlib.Path(system_path))
+    except ls.SystemError_ as exc:
+        raise ModelError(str(exc)) from exc
+
+
+def load_wiring(system_path: pathlib.Path = ls.DEFAULT_SYSTEM, parts_dir: pathlib.Path = PARTS_DIR) -> Wiring:
+    """kitt-system.toml, the wiring files it includes, and the parts library."""
+    system = load_system(system_path)
+    files = [(path.name, _read_toml(path)) for path in included_files(system_path)]
     return parse_wiring(system, load_parts(parts_dir), files)
 
 

@@ -1,7 +1,7 @@
-"""KITT LINK's Cirkitt Designer tab (step 3 of docs/cirkitt-designer.md): read only.
+"""KITT LINK's Cirkitt Designer tab (docs/cirkitt-designer.md).
 
-Five panels, as designed: Design and Simulate work in this step; Build, Test and LIVE say which
-step brings them.
+Five panels, as designed: Design (with the draft editor and Devices & pins), Simulate and Build work;
+Test and LIVE say which step brings them.
 
 - Design: the pin-level wiring (cirkitt_model.py) drawn with Cairo. Wires in their insulation
   colour, wider for heavier gauges, dashed while a placeholder. Mouse wheel zooms, drag pans,
@@ -9,7 +9,8 @@ step brings them.
 - Simulate: the gauge and load checks (cirkitt_checks.py) and the electrical rules check
   (cirkitt_erc.py) in one list.
 
-Reads files only: no serial port, no command, no write. The tab is a developer-mode tab (row X10 of
+No serial port, no command, no device. It never writes the repository's files: edits go to a draft on
+the Pi (cirkitt_edit.py) and exports go where the person chooses. The tab is a developer-mode tab (row X10 of
 docs/permission-modes.md). Developer mode is not built yet, so KITT LINK shows it only when started
 with --cirkitt-preview: a PLACEHOLDER gate, to be replaced by kitt_modes.py.
 
@@ -19,10 +20,12 @@ GTK 3 through the caller's gi modules (passed in, as the rest of KITT LINK does)
 from __future__ import annotations
 
 import pathlib
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from services.pi_services import cirkitt_build as cb
 from services.pi_services import cirkitt_checks as cc
+from services.pi_services import cirkitt_edit as ed
+from services.pi_services import cirkitt_editor_gui as ceg
 from services.pi_services import cirkitt_erc as ce
 from services.pi_services import cirkitt_inventory as cinv
 from services.pi_services import kitt_inventory as ki
@@ -37,9 +40,10 @@ LATER = {"Test": "Test (passive commissioning steps) comes in step 9 of docs/cir
 VERDICT_COLOURS = {cc.FAIL: "#C62828", ce.ERROR: "#C62828", cc.WARN: "#B45309", cc.OK: "#1A7F37",
                    cc.CANNOT: "#5F5F5F", cc.SKIP: "#8A8A8A", ce.INFO: "#8A8A8A"}
 VERDICT_ORDER = {v: i for i, v in enumerate((ce.ERROR, cc.FAIL, cc.WARN, cc.CANNOT, cc.OK, ce.INFO, cc.SKIP))}
-HEADER = ("CIRKITT DESIGNER · READ ONLY · DEVELOPER PREVIEW",
+HEADER = ("CIRKITT DESIGNER · DEVELOPER PREVIEW",
           "Shown because KITT LINK was started with --cirkitt-preview (a placeholder until developer mode "
-          "exists). Draft wiring with placeholders: do not wire from this.")
+          "exists). Edits go to a draft, never to the repository's files. Draft wiring with placeholders: "
+          "do not wire from this.")
 
 
 def simulate_rows(system: Optional[ls.System], wiring: Optional[cm.Wiring], inventory=None
@@ -62,8 +66,12 @@ def simulate_rows(system: Optional[ls.System], wiring: Optional[cm.Wiring], inve
 class Model:
     """The files as last read, or why they could not be read."""
 
-    def __init__(self, system_path: pathlib.Path) -> None:
+    def __init__(self, system_path: pathlib.Path, draft_dir: Optional[pathlib.Path] = None) -> None:
         self.system_path = system_path
+        self.draft_dir = draft_dir            # where drafts are saved (services/data/cirkitt in KITT LINK)
+        self.draft: Optional[ed.Draft] = None
+        self.editing = False
+        self.stages: Dict[str, str] = {}
         self.system: Optional[ls.System] = None
         self.wiring: Optional[cm.Wiring] = None
         self.scene: Optional[cs.Scene] = None
@@ -86,8 +94,9 @@ class Model:
         except Exception as exc:      # as above
             self.inventory, self.inventory_error = None, f"{type(exc).__name__}: {exc}"
         stages = {place: item.stage for place, item in cinv.stage_by_place(self.inventory).items()}
+        self.stages = stages
         try:
-            self.wiring = cm.load_wiring(self.system_path)
+            self.wiring = self.draft.wiring() if (self.editing and self.draft) else cm.load_wiring(self.system_path)
             self.scene = cs.build_scene(self.wiring, stages)
         except cm.ModelError as exc:
             self.wiring, self.scene = None, None
@@ -95,6 +104,31 @@ class Model:
         except Exception as exc:      # as above
             self.wiring, self.scene = None, None
             self.error = self.error or f"{type(exc).__name__}: {exc}"
+
+    def start_editing(self) -> str:
+        """Edit as a draft: resume the saved one, else start from the repository files. Returns a warning
+        ("" if none). Raises cm.ModelError when the files cannot be read."""
+        warnings: List[str] = []
+        if self.draft is None and self.draft_dir is not None:
+            self.draft, warnings = ed.resume(self.draft_dir, self.system_path)
+        if self.draft is None:
+            self.draft = ed.start(self.system_path)
+        self.editing = True
+        self.reload()
+        return "; ".join(warnings)
+
+    def stop_editing(self) -> None:
+        self.editing = False
+        self.reload()
+
+    def after_edit(self) -> None:
+        """Rebuild from the draft after a change (the change was already checked)."""
+        try:
+            self.wiring = self.draft.wiring()
+            self.scene = cs.build_scene(self.wiring, self.stages)
+            self.error = ""
+        except Exception as exc:
+            self.wiring, self.scene, self.error = None, None, f"{type(exc).__name__}: {exc}"
 
 
 def render_png(scene: Optional[cs.Scene], width: int, height: int, scale: float, offset: Tuple[float, float],
@@ -196,6 +230,16 @@ def drawing_unavailable() -> str:
         return ("The drawing needs pycairo (the python3-cairo package), which is not installed here. "
                 "The wire schedule below, Simulate and Build still work.")
     return ""
+
+
+def build_export_allowed(model) -> Tuple[bool, str]:
+    """Build's Export writes wire lists and labels people wire from: never from an unreviewed draft."""
+    if model.wiring is None:
+        return False, "Nothing to build from."
+    if model.editing:
+        return False, ("SHOWING AN UNREVIEWED DRAFT: Export is off while editing. Switch Edit draft off to build "
+                       "from the repository files.")
+    return True, ""
 
 
 def fit_view(scene: Optional[cs.Scene], width: int, height: int) -> Tuple[float, Tuple[float, float]]:
@@ -343,11 +387,11 @@ class Canvas:
         self.on_pick(picked)
 
 
-def safe_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
+def safe_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_dir: Optional[pathlib.Path] = None):
     """build_page, but anything that goes wrong gives a page saying why instead of an exception, so the
     Cirkitt tab can never stop KITT LINK (Monitor, HALT banner, STOP LAP) from starting."""
     try:
-        return build_page(Gtk, Gdk, system_path)
+        return build_page(Gtk, Gdk, system_path, draft_dir)
     except Exception as exc:
         note = Gtk.Label(xalign=0, yalign=0)
         note.set_line_wrap(True)
@@ -361,10 +405,10 @@ def unavailable_text(exc: BaseException) -> str:
             "Check the wiring and part files with: python3 -m services.pi_services.cirkitt_erc")
 
 
-def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
+def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_dir: Optional[pathlib.Path] = None):
     """The tab's page. Returns (page widget, helpers dict) where helpers has "reload" and "pick"
     (for tests and snapshots)."""
-    model = Model(pathlib.Path(system_path))
+    model = Model(pathlib.Path(system_path), pathlib.Path(draft_dir) if draft_dir else None)
     page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     page.set_border_width(6)
     head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
@@ -433,9 +477,14 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
     schedule_scroll = Gtk.ScrolledWindow()
     schedule_scroll.set_size_request(-1, 150)
     schedule_scroll.add(schedule_view)
-    wiring_view = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
-    wiring_view.pack1(design_top, True, False)
-    wiring_view.pack2(schedule_scroll, False, False)
+    editor = ceg.EditorBar(Gtk, model, lambda keep: refill(keep), lambda: canvas.picked,
+                           lambda: page.get_toplevel())
+    wiring_split = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
+    wiring_split.pack1(design_top, True, False)
+    wiring_split.pack2(schedule_scroll, False, False)
+    wiring_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    wiring_view.pack_start(editor.box, False, False, 0)
+    wiring_view.pack_start(wiring_split, True, True, 0)
     # Design holds two views: the wiring drawing, and the device inventory with the Mega pin map.
     design = Gtk.Notebook()
     design.append_page(wiring_view, Gtk.Label(label="Wiring"))
@@ -571,10 +620,17 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
         build_note.set_markup((f'<span foreground="#B45309" weight="bold">{" ".join(draft)}</span> ' if draft else "")
                               + " ".join(rest) + f" Cut lengths include {cb.DEFAULT_SLACK:.0%} slack. Export writes "
                               f"{_escape(', '.join(cb.FILES))} ({labels} labels) into a folder you choose.")
-        export_button.set_sensitive(True)
+        allowed, why = build_export_allowed(model)
+        export_button.set_sensitive(allowed)
+        export_button.set_tooltip_text(why or None)
+        if not allowed:
+            build_note.set_markup(f'<span foreground="#C62828" weight="bold">{_escape(why)}</span> '
+                                  + build_note.get_label())
 
     def export(*_args) -> None:
-        if model.wiring is None:
+        allowed, why = build_export_allowed(model)          # not only a greyed button: checked here too
+        if not allowed:
+            build_note.set_text(why)
             return
         dialog = Gtk.FileChooserDialog(title="Export Cirkitt build files into…", transient_for=page.get_toplevel(),
                                        action=Gtk.FileChooserAction.SELECT_FOLDER)
@@ -600,7 +656,7 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
         later.set_line_wrap(True)
         panels.append_page(later, Gtk.Label(label=name))
 
-    def refill() -> None:
+    def refill(keep_view: bool = False) -> None:
         schedule.clear()
         results.clear()
         if model.wiring is not None:
@@ -619,11 +675,15 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
         fill_devices()
         show_details(None)
         canvas.picked = None
-        canvas.fit()
+        if keep_view:
+            canvas.render()
+        else:
+            canvas.fit()
 
     def reload(*_args) -> None:
         model.reload()
         refill()
+        editor.update()
 
     reload_button.connect("clicked", reload)
     fit_button.connect("clicked", lambda *_a: canvas.fit())
@@ -639,7 +699,16 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM):
             return True
         return False
 
-    return page, {"reload": reload, "pick": canvas.pick, "panels": panels, "model": model, "open": open_view}
+    def open_view_or_edit(name: str) -> bool:
+        """TEST ONLY (--snapshot): also "Edit", which opens Design with the draft editor on."""
+        if name == "Edit":
+            panels.set_current_page(PANELS.index("Design"))
+            editor.toggle.set_active(True)
+            return True
+        return open_view(name)
+
+    return page, {"reload": reload, "pick": canvas.pick, "panels": panels, "model": model, "open": open_view_or_edit,
+                  "editor": editor}
 
 
 def _escape(text: str) -> str:
