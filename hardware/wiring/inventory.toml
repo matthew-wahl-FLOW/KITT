@@ -76,8 +76,8 @@ stage_date = "2026-12-11"
 evidence = "kitt_mega 1 flashed by Mom on the owner's yes; it printed its READY line and OCC B1 once a second"
 notes = [
     "/dev/ttyACM0. Owner: ONLY ONE MEGA FOR NOW.",
-    "Powered from the Pi's USB, and it stays USB-powered until the owner says to switch (owner 2026-12-12).",
-    "Pending, tracked by Mom: the owner wants the Arduinos to have their own power supplies (psu_mega), but not yet.",
+    "Powered from the Pi's USB today. Owner 2026-12-12 (go-ahead): it gets its own supply, psu_mega, on the CSB1's power bar.",
+    "Once the swap is done (a hardware step, with the owner's yes) its USB is for data only.",
 ]
 
 [[items]]
@@ -213,19 +213,18 @@ confirm = [
 
 [[items]]
 id = "psu_mega"
-title = "Mega power supply (its own, not the Pi's USB)"
+title = "Mega power supply (its own, on the CSB1's power bar)"
 kind = "power"
 board = "none"
 stage = "planned"
 notes = [
-    "Owner 2026-12-12: the Arduinos will get their own power supplies (memory: arduino-own-power).",
-    "PENDING the owner's go-ahead: \"usb to the mega should be power still too. dont change that until you are told.\"",
-    "Until then the Mega stays powered from the Pi's USB. Mom tracks the switch-over on the family page.",
+    "Owner 2026-12-12 (go-ahead, replacing the earlier hold): the Arduinos have their own power supplies, not the Pi's USB:",
+    "the test-table Mega now and every block Arduino on the full-size layout. USB for data only. Memory: arduino-own-power.",
+    "It plugs into the same power bar as the CSB1. The physical swap is a hardware step and needs the owner's yes.",
     "Mega 2560 inputs (Arduino docs): barrel jack or VIN, 7-12 V recommended, through the on-board regulator; or a",
     "regulated 5 V into the 5V pin, which bypasses the regulator and the USB/VIN switch-over, so check it with USB connected.",
     "One per Arduino: add another psu_<board> item when each new board (lift, fridge, ...) is added.",
 ]
-on_hold = "pending the owner's go-ahead (2026-12-12): the Mega stays USB-powered until told to switch"
 confirm = [
     "Mega power supply: which input, the barrel jack/VIN (7-12 V) or a regulated 5 V into the 5V pin?",
     "Mega power supply: what rating (volts and amps)? It must cover the Mega plus everything powered from its 5 V.",
@@ -234,14 +233,19 @@ confirm = [
 
 [[items]]
 id = "psu_acc"
-title = "Accessory supply (servos, signals)"
+title = "5 V supply for the LED driver boards and servos"
 kind = "power"
 board = "none"
 device = "psu_acc"
 stage = "planned"
-notes = ["? Voltage and rating not chosen. The Maestro's servo power would come from it."]
+notes = [
+    "Owner 2026-12-12: LED driver boards (PCA9685s) and servos on their own 5 V supply, not the Arduinos' (memory: arduino-own-power).",
+    "Feeds the PCA9685s' V+ (LED power) and the Maestro's servo header. Its ground joins the Arduino's ground.",
+    "Sized from the loads once they are chosen: about 36 turnout lamps, the signal and EPICAC lights, and the servos' stall current.",
+]
 confirm = [
-    "What voltage and current should the accessory supply give (servos, signals), and which supply?",
+    "5 V supply for the LED boards and servos: what current rating? (Servo stall currents set most of it.)",
+    "5 V supply for the LED boards and servos: which model?",
 ]
 
 [[items]]
