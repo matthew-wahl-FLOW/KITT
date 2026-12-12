@@ -2811,6 +2811,17 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                                      "off and reports whether the CSB1 confirmed power off.")
     lap_status = Gtk.Label(xalign=0)
     lap_status.set_line_wrap(True)
+    # The loco the lap drives (--loco): the roster's locos, 6313 first. KITT LINK only passes the number on.
+    lap_loco_combo = Gtk.ComboBoxText()
+    for cab, label in ldb.lap_loco_choices(roster):
+        lap_loco_combo.append(str(cab), label)
+    if not lap_loco_combo.set_active_id(str(ldb.LAP_DEFAULT_LOCO)):
+        lap_loco_combo.set_active(0)
+    lap_loco_combo.set_tooltip_text("The loco the lap drives. 6313 runs ROUTE 101 as before. Any other loco: the "
+                                    "lap reserves block 1 itself and does not set the turnouts, so check by eye "
+                                    "that turnouts 1 and 2 are closed.")
+    lap_bar.pack_start(Gtk.Label(label="Loco"), False, False, 0)
+    lap_bar.pack_start(lap_loco_combo, False, False, 0)
     lap_bar.pack_start(start_lap_button, False, False, 0)
     lap_bar.pack_start(stop_lap_button, False, False, 0)
     lap_bar.pack_start(lap_status, True, True, 0)
@@ -3398,7 +3409,12 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     def run_selected(_button) -> None:
         route = route_by_key.get(ui["route"] or "")
         if route is not None and lro.run_rule(route)[0] == lro.LAP:
+            lap_loco_combo.set_active_id(str(ldb.LAP_DEFAULT_LOCO))    # ROUTE 101 is 6313's lap
             start_lap(None)
+
+    def lap_loco() -> Optional[int]:
+        chosen = lap_loco_combo.get_active_id()
+        return int(chosen) if chosen else None
 
     def pin_selected(_button) -> None:
         nonlocal prefs
@@ -3443,7 +3459,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             refresh(clock(), force=True)
             return
         try:
-            argv = ldb.lap_argv(ports["csb1"], pathlib.Path(args.data_dir))
+            argv = ldb.lap_argv(ports["csb1"], pathlib.Path(args.data_dir), loco=lap_loco())
         except ValueError as exc:
             debug["lap_note"] = f"Not started: {exc}."
             refresh(clock(), force=True)
@@ -3703,7 +3719,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         holder, _ = state.holders["csb1"]
         ok, why = ldb.start_check(laps, state.port_free["csb1"], demo_or_replay(), holder)
         try:
-            tip = "Starts: " + " ".join(ldb.lap_argv(ports["csb1"], pathlib.Path(args.data_dir))[1:])
+            tip = "Starts: " + " ".join(ldb.lap_argv(ports["csb1"], pathlib.Path(args.data_dir), loco=lap_loco())[1:])
         except ValueError as exc:
             ok, why = False, str(exc)
         if ok and time.monotonic() < debug["starting"]:

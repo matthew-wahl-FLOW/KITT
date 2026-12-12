@@ -314,6 +314,14 @@ class LapSchedulerWiringTests(unittest.TestCase):
         self.assertEqual(sl.SUPERVISED_COMMANDS, frozenset({
             "<1 MAIN>", "</ START 101>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>",
             "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<m 6313 0 0>", "<F 6313 8 1>", "<F 6313 8 0>"}))
+        # Owner-authorised 2026-12-11: the supervised lap for any roster loco. Another loco gets the same
+        # commands with its own cab, and "</ RESERVE 1>" + "</ START <cab> 201>" instead of "</ START 101>".
+        # Exact strings, no patterns; ALLOWED_PATTERNS above is not used by the supervised transport.
+        roster = sl.roster_locos()
+        for cab in (3176, 645, 688):
+            self.assertEqual(sl.plan_for(cab, roster).commands, frozenset({
+                "<1 MAIN>", "</ RESERVE 1>", f"</ START {cab} 201>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>",
+                f"<F {cab} 1 0>", f"<F {cab} 0 0>", f"<F {cab} 2 0>", f"<m {cab} 0 0>"}))
 
 
 # --------------------------------------------------------------------------------------------

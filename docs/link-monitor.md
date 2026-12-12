@@ -235,11 +235,16 @@ pins are kept in `services/data/link_debug.json`; until someone changes them, th
 A route started inside the CSB1 by another EX-RAIL task never crosses the serial link.
 
 **Supervised test lap (top right).** In admin mode, **▶ Run supervised test lap** (or **Run this
-route** on route 101) starts exactly the terminal command from `docs/lap-test.md`:
+route** on route 101) starts exactly the terminal command from `docs/lap-test.md`, with the loco
+picked in the **Loco** selector next to it (the roster's locos, 6313 by default; **Run this route**
+on route 101 always picks 6313):
 
 ```bash
-python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0
+python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0 --loco 6313
 ```
+
+For any loco other than 6313 the lap reserves block 1 itself and does not set the turnouts: see
+"Running the lap with another loco" in `docs/lap-test.md`.
 
 It runs in a terminal on the tab, so the lap's own checks all stay: the test-track checklist, the
 Mute question, `ON`, `GO`, the CSB1's replies line by line, and the stop sequence with power off
