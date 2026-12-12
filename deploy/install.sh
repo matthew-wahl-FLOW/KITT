@@ -15,8 +15,8 @@
 # 7) Install mosquitto snippets from deploy/mosquitto → /etc/mosquitto/conf.d/ (if broker used).
 # 8) Place example env templates into /etc/kitt if real env files don't exist; warn user to edit.
 # 9) Run `systemctl daemon-reload`.
-# 10) Enable services on boot: kitt.target, orchestrator, mqtt (optional), jmri (optional), camera, health.
-# 11) Start services in dependency order (e.g., mqtt → jmri → orchestrator → camera → health).
+# 10) Enable services on boot: kitt.target, orchestrator, mqtt (optional), camera, health.
+# 11) Start services in dependency order (e.g., mqtt → orchestrator → camera → health).
 # 12) Print status summary and next steps.
 
 # Fail fast on errors, unset variables, or pipe failures to keep installs safe.
@@ -75,14 +75,12 @@ set -euo pipefail
 # 10) Enable services (pseudo)
 # sudo systemctl enable kitt.target
 # sudo systemctl enable kitt-mqtt.service || true
-# sudo systemctl enable kitt-jmri.service || true
 # sudo systemctl enable kitt-orchestrator.service
 # sudo systemctl enable kitt-camera.service || true
 # sudo systemctl enable kitt-health.service
 
 # 11) Start in order (pseudo)
 # sudo systemctl start kitt-mqtt.service || true
-# sudo systemctl start kitt-jmri.service || true
 # sudo systemctl start kitt-orchestrator.service
 # sudo systemctl start kitt-camera.service || true
 # sudo systemctl start kitt-health.service

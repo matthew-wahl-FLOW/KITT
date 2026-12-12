@@ -193,18 +193,13 @@ build/
 
 
 ############################################
-# JMRI / MODEL RAILROAD
+# MODEL RAILROAD
 ############################################
 
-# JMRI preferences & runtime state
-jmri.log
-jmri.profile/
-jmri-preferences.xml
+# DecoderPro (used on the Pi only for programming decoders) config, if ever saved here
 DecoderProConfig.xml
-PanelProConfig.xml
 
 # Layout state files (auto-generated)
-*.jmri
 *.panel
 *.layout
 *.xml.bak
