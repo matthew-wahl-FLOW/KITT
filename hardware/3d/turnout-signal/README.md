@@ -50,18 +50,19 @@ Both sizes are pre-built in `stl/led3/` and `stl/led5/`.
 | 1 | 2x5 female pin header, 2.54 mm, 8.5 mm body | |
 | ~0.8 m | 30 AWG wire-wrap (Kynar) wire, 10 pieces | mast to header; one colour for the common, another for the rest |
 | 1 | 10-conductor cable, length to suit | footing to the LED driver under the table |
-| 9 | resistor, one per LED | value from the owner's kit, **not known yet**; at least 220 ohm. They sit under the table, not in the signal. |
+| 9 | resistor, one per LED | 470 ohm to 1 kohm, final value from the LEDs' specs (**not known yet**). They sit under the table, not in the signal. |
 
 ## Wiring
 
-All nine LEDs share one common anode (+5 V). Each cathode has its own wire, so 10 wires run down the mast.
+All nine LEDs share one common cathode (ground). Each anode has its own wire, so 10 wires run down the mast. The
+driver sources the current, so the LEDs stay dark at power-up and on reset (docs/turnout-signals.md, section 3).
 
 Header pins, counted as on a normal 2x5 header (pin 1 at the marked corner: the dimple on the footing boss and the
 dimple low on the cap's side; odd pins in one row, even pins in the other):
 
 | Pin | Signal |
 |---|---|
-| 1 | COMMON, +5 V, all nine anodes |
+| 1 | COMMON, ground, all nine cathodes |
 | 2 | P red |
 | 3 | P yellow |
 | 4 | P green |
@@ -96,8 +97,8 @@ turnouts print 4 plates (4 of each part), plus one spare `shell_p` to try the LE
 
 1. Decide at the turnout which column of `shell_l` is on the main's side (M) and mark it.
 2. Push the LEDs into the shells from the back (cavity side): green top, yellow middle, red bottom (the railway
-   order; the owner may choose another). Bend all nine anodes together and solder them to the common wire. Solder one
-   wire to each cathode. Label the wires with the pin numbers above.
+   order; the owner may choose another). Bend all nine cathodes (the short leg, flat side of the rim) together and solder them to the
+   common wire. Solder one wire to each anode. Label the wires with the pin numbers above.
 3. Thread the 10 wires down through the mast, lay them into the half-sockets, and glue the shells back to back with the
    mast top between them (CA or plastic cement).
 4. Thread the wires through the cap's top hole, glue the mast into the cap, solder the wires to the male header's

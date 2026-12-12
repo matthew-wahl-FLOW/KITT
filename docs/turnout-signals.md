@@ -70,7 +70,7 @@ A head shows **proceed** (green or yellow) only when KITT *knows* all of these, 
 | **Yellow** | Proceed, prepare to stop. All of 1-4 hold, but the next signal ahead shows red (steady or flashing). |
 | **Red, steady** | Stop. KITT knows why: the points are set against the move, the IR sensor sees something, the block ahead is occupied, or it is reserved for another train. |
 | **Red, flashing** | Stop. KITT does not know: position unknown or moving, IR sensor missing or unknown, block ahead's occupancy unknown, or no fresh data for 5 s (the Mega's watchdog, like the track-power lamp and the temperature bar). |
-| **Dark** | Stop. The light controller has lost power or the Mega has reset (fail-dark, section 4). |
+| **Dark** | Stop. The light controller has lost power or the Mega has reset (fail-dark, section 3). |
 
 "Next signal ahead" is the head at the far end of the block being entered, facing the same way. For example, CW from
 B1: T1's head P (points set for the main), then T2's head M at the end of north_main. Red-flashing follows the owner's
@@ -113,23 +113,35 @@ them off direct Mega pins. 0x40/0x41 stay with the block-signal draft, 0x44/0x45
 Every PCA9685 also answers the All Call address 0x70, so one write there would change every board, including the servo
 board's 50 Hz prescale. The firmware clears ALLCALL (MODE1 bit 0) on each light board at start-up and never writes to 0x70.
 
-- **Wiring:** each signal's common (header pin 1) to +5 V; each cathode through its own resistor to a PCA9685 output,
-  which sinks the current (output low = LED on; the firmware sets the PCA9685's INVRT and OUTDRV to match). The
-  PCA9685's PWM sets each colour's brightness, so red, yellow and green can be matched in software. It also makes the
-  flashing.
+- **Wiring (sourcing, common cathode):** each signal's common (header pin 1) to ground; each LED's anode through its
+  own resistor from a PCA9685 output, which sources the current (output high = LED on). MODE2 stays at its power-up
+  values INVRT = 0, OUTDRV = 1 (totem pole), OUTNE = 00. The PCA9685's PWM sets each colour's brightness, so red,
+  yellow and green can be matched in software. It also makes the flashing.
+- **Why sourcing, not sinking** (raised by Mega Firmware & Power Lamp, checked in NXP's PCA9685 datasheet Rev. 4):
+  the power-on reset state of every output is LOW (every LEDn_OFF_H "full OFF" bit is 1, and INVRT = 0), and with
+  OE high and OUTNE = 00 (the default) every output is driven LOW too (Table 11). LEDs wired to sink (anode to +5 V)
+  would therefore all light, green included, at power-up and whenever OE is high. Wired to source, LOW is dark in
+  both cases.
 - **Main or siding side:** wire header pins 5-7 to the column on the main's side of the mast and pins 8-10 to the
   siding's side, so the channels mean the same on every turnout whatever its hand.
-- **Resistors:** one per LED, from the owner's kit, value **not known yet**; at least 220 ohm. Some PCA9685 boards
-  already have series resistors on every output; which board KITT uses is not known yet.
+- **Resistors:** one per LED, 470 ohm to 1 kohm, the final value from the LEDs' specs (owner's kit, **not known
+  yet**). The datasheet gives the output's high level at 10 mA (VOH at least 4.0 V at VDD = 4.5 V, Table 14) and
+  25 mA per pin absolute maximum (Table 13), so each LED stays under 10 mA. Some PCA9685 boards already have series
+  resistors on every output; which board KITT uses is not known yet.
 - **Fail-dark:** the PCA9685s hold their last outputs if the Mega dies, which could leave a stale green. So every
   board's OE (output enable) pin goes to one Mega pin (**A13**, agreed with Pin Map) with a pull-up. The firmware
-  drives it low only while it is running; a reset leaves the pin floating, the pull-up turns all outputs off, and
-  every head goes dark. The block occupancy lights' board (0x40, pending the owner) may share A13 (Block Occupancy
-  Lights asked; Pin Map decides). The pull-up has to win against the OE pull-downs of every board on the line in
-  parallel, so its value is set once the board is chosen, from its schematic.
-- **Power:** the light boards and the signal commons run from their own 5 V supply, never through the Mega (owner
-  2026-12-12: "LED driver boards and servos on their own 5 V supply"), with grounds common. At most one LED is lit
-  per head, so at most 12 at once: about 12 x 13 mA = about 160 mA at 220 ohm. The supply is sized and checked in
+  drives it low only while it is running; a reset leaves the pin floating, the pull-up sets OE high, every output
+  goes LOW (OUTNE = 00), and every head goes dark. The block occupancy lights' board (0x40, pending the owner) may
+  share A13 (Block Occupancy Lights asked; Pin Map decides). The pull-up has to win against the OE pull-downs of
+  every board on the line in parallel, so its value is set once the board is chosen, from its schematic.
+- **Dark means stop.** A Mega reset, a bootloader wait, or a `mega_feed` DTR recovery after 3 s of Mega silence
+  darkens every board on A13 together for a second or more. That is safe only because dark is defined as stop
+  (section 2), as on a real railway, and nothing in KITT reads the lights to decide anything.
+- **Power:** the light boards run from their own 5 V supply, never through the Mega (owner 2026-12-12: "LED driver
+  boards and servos on their own 5 V supply"), with grounds common. When sourcing, the LED current comes through
+  each PCA9685's own supply pin (VDD), so that pin is fed from this supply; how the chosen board routes VDD and the
+  I2C pull-ups is checked on its schematic. At most one LED is lit per head, 3 per board, so at most 12 at under
+  10 mA each (well under 120 mA in total; each chip's ground limit is 400 mA). The supply is sized and checked in
   Cirkitt before wiring.
 - **Separate from the servo board:** the turnout servos also move to a PCA9685 on the Mega (owner 2026-12-12, no
   Mini Maestro), but that board runs at 50 Hz. The light boards stay separate so they can run at a higher PWM
