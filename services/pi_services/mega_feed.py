@@ -7,10 +7,13 @@ reads, ``OCC <channel> OCCUPIED|CLEAR`` for block occupancy, ``READY <firmware> 
 The firmware is firmware/arduino/kitt_mega (all three jobs in one sketch); the single-purpose sketches
 (mega_io, bd20_occupancy, rfid_reader_mega) print the same lines.
 
-Writing: the only bytes ever sent to the Mega are the lamp letters G B R F Y O and the question ``?``
-(kitt_mega answers it with its READY line). The letters come from one client at a time on a Unix socket
-(``power_lamp.lamp_socket_path()``), which is the supervised lap's ``--lamp`` (power_lamp.FeedLamp).
-Anything else a client sends is dropped. After the port opens, nothing at all is written until the Mega's
+Writing: the only bytes ever sent to the Mega are the lamp letters G B R F Y O, the question ``?``
+(kitt_mega answers it with its READY line) and, for kitt_mega 2, the Pi temperature bar's letters a..z
+(BarFeed, from pi_temp_bar.BarSource; ``--no-bar`` turns it off). The lamp letters come from one client at a
+time on a Unix socket (``power_lamp.lamp_socket_path()``), which is the supervised lap's ``--lamp``
+(power_lamp.FeedLamp). Anything else a client sends is dropped. A bar letter goes out at most once a second,
+only right after a line from the Mega, only to firmware whose READY lists bar pins, and under the same holds
+as the lamp letters. After the port opens, nothing at all is written until the Mega's
 start-up line (READY) has been read, except one ``?`` 3 s later: the Mega's bootloader runs for about a
 second after a reset, and a byte arriving then keeps it in the bootloader, so the sketch never starts
 (seen on the bench, 2026-12-11: three resets during lamp traffic, three stuck bootloaders).
@@ -58,9 +61,10 @@ import threading
 import termios
 import time
 import tty
-from typing import Callable, Optional, Tuple
+from typing import Callable, Optional, Sequence, Tuple
 
 from services.pi_services import link_tap as lt
+from services.pi_services import pi_temp_bar as ptb
 from services.pi_services import power_lamp as pl
 
 BAUDS = {9600: termios.B9600, 115200: termios.B115200}
@@ -76,6 +80,7 @@ FRESH_S = 3 * pl.HEARTBEAT_S   # a client letter older than this is not sent aga
 NO_READY = "(no READY yet)"    # why a letter is held: the firmware has not said what it is since the port opened
 QUIET = "(quiet)"              # why a letter is held: the Mega has printed nothing for HOLD_S
 CLIENT_MAX_BYTES = 64      # a client line longer than this is not a letter: drop the client
+FEED_EVERY_S = 1.0         # a feed (the temperature bar) sends at most this often, right after a Mega line
 HOLD_S = 2.0               # this long with no line: lamp letters are held, so none is in flight at a reset
 SILENT_S = 3.0             # kitt_mega reports every second: this long with no line and it is not running
 RESET_RETRY_S = 10.0       # after a DTR reset, wait this long for READY before trying again
@@ -122,6 +127,45 @@ def parse_ready(line: str) -> Optional[Tuple[str, Optional[int]]]:
     return match.group(1), int(match.group(2)) if match.group(2) else None
 
 
+class BarFeed:
+    """The Pi temperature bar as mega_feed sees it (docs/pi-temp-bar.md): one letter a..z, worked out by
+    pi_temp_bar.BarSource, for firmware whose READY line lists bar pins (kitt_mega 2)."""
+
+    kind = "bar"
+
+    def __init__(self, source: Optional[ptb.BarSource] = None) -> None:
+        self.source = source if source is not None else ptb.BarSource()
+
+    def capability(self, ready_line: str):
+        """What the firmware offers for this feed (the bar pins), or None if it has no bar."""
+        return ptb.parse_bar_pins(ready_line)
+
+    def next_command(self, capability) -> Optional[str]:
+        """The command to send now, or None. Never raises."""
+        try:
+            letter = self.source.next_letter(capability)
+        except Exception:
+            return None
+        return letter if letter in ptb.BAR_LETTERS else None
+
+    def describe(self) -> str:
+        """A short note for KITT LINK about the last command."""
+        problem = getattr(self.source, "problem", "")
+        if problem:
+            return f"temperature bar unknown: {problem}"
+        temp = getattr(self.source, "temp_c", None)
+        return f"temperature bar: Pi at {temp:.1f} °C" if temp is not None else "temperature bar"
+
+
+def ok_kind(line: str) -> str:
+    """Which command an "OK ..." reply answers, so each kind's repeats are shown once."""
+    rest = line[3:]
+    for kind in ("bar", "lights"):
+        if rest == kind or rest.startswith(kind + " "):
+            return kind
+    return "lamp"
+
+
 class LampRelay:
     """Lamp letters from the one lamp client to the Mega, written on the port mega_feed holds.
 
@@ -129,7 +173,7 @@ class LampRelay:
     """
 
     def __init__(self, tap, clock: Callable[[], float] = time.monotonic, hello_wait_s: float = HELLO_WAIT_S,
-                 pulse_fn: Callable[[int], None] = pulse_dtr) -> None:
+                 pulse_fn: Callable[[int], None] = pulse_dtr, feeds: Sequence = ()) -> None:
         self._tap = tap
         self._clock = clock
         self._hello_wait_s = hello_wait_s
@@ -147,7 +191,11 @@ class LampRelay:
         self._letter: Optional[str] = None    # the client's current letter; None with no client
         self._letter_ts = 0.0
         self._tapped: Optional[str] = None    # the letter last shown on the monitor
-        self._last_ok: Optional[str] = None   # the Mega's last "OK ..." reply, shown once
+        self._last_ok: dict = {}              # the Mega's last "OK ..." reply of each kind, shown once
+        self._feeds = list(feeds)             # periodic senders (the temperature bar)
+        self._caps: dict = {}                 # feed kind -> what the firmware's READY offers it
+        self._feed_sent_at: dict = {}         # feed kind -> when it last sent
+        self._feed_tapped: dict = {}          # feed kind -> (command, note) last shown on the monitor
         self._refused_for: Optional[str] = None
         self._asked = False                   # "?" sent since the port opened, and no READY yet
         self._generation = 0                  # counts port openings and closings: an old timer cannot match
@@ -162,7 +210,8 @@ class LampRelay:
             self._generation += 1
             self._fd = fd
             self.firmware = None
-            self._last_ok = None
+            self._last_ok = {}
+            self._caps, self._feed_sent_at, self._feed_tapped = {}, {}, {}
             self._tapped = None
             self._refused_for = None
             self._asked = False
@@ -189,7 +238,13 @@ class LampRelay:
             self._hello_timer = None
 
     def mega_line(self, line: str) -> bool:
-        """Note one line from the Mega. Returns True if it should go to the monitor."""
+        """Note one line from the Mega, then let the feeds send (each at most once a second, and only right
+        after a line, so never into a silent Mega). Returns True if the line should go to the monitor."""
+        show = self._note_line(line)
+        self._run_feeds()
+        return show
+
+    def _note_line(self, line: str) -> bool:
         with self._lock:
             self._last_rx = self._clock()
             self._quiet = False
@@ -202,7 +257,9 @@ class LampRelay:
                 self._reset_at, self._asked_at, self._ready_at = None, None, self._clock()
                 self._note_due = self._gave_up
                 self.firmware = ready
-                self._last_ok = None
+                self._last_ok = {}
+                self._caps = {feed.kind: feed.capability(line) for feed in self._feeds}
+                self._feed_sent_at, self._feed_tapped = {}, {}
                 self._tapped = None
                 self._refused_for = None
                 self._asked = False
@@ -216,11 +273,53 @@ class LampRelay:
                 if self._asked:
                     return False      # an older sketch (mega_io) answering "?": not an RFID reader error
         if line.startswith("OK "):
+            kind = ok_kind(line)
             with self._lock:
-                if line == self._last_ok:
-                    return False      # the reply to a heartbeat: shown once, not every second
-                self._last_ok = line
+                if line == self._last_ok.get(kind):
+                    return False      # the reply to a repeat: shown once, not every second
+                self._last_ok[kind] = line
         return True
+
+    # ---- feeds --------------------------------------------------------------------------------
+    def _feed_allowed(self, kind: str, generation: int) -> bool:
+        """Call with the lock held. A feed may write only what a lamp letter could: the port is the one this
+        generation opened, the firmware has said what it is (so not before READY, nor while a silent Mega
+        is being reset), the Mega is not quiet, and the firmware offers this feed."""
+        return (self._fd is not None and generation == self._generation and self.firmware is not None
+                and not self._quiet and self._caps.get(kind) is not None)
+
+    def _run_feeds(self) -> None:
+        for feed in self._feeds:
+            with self._lock:
+                generation = self._generation
+                if not self._feed_allowed(feed.kind, generation):
+                    continue
+                now = self._clock()
+                last = self._feed_sent_at.get(feed.kind)
+                if last is not None and now - last < FEED_EVERY_S:
+                    continue
+                self._feed_sent_at[feed.kind] = now
+                capability = self._caps[feed.kind]
+            command = feed.next_command(capability)   # outside the lock: it may read files
+            if command:
+                self._write_feed(feed, command, generation)
+
+    def _write_feed(self, feed, command: str, generation: int) -> None:
+        try:
+            note = feed.describe()
+        except Exception:
+            note = feed.kind
+        with self._lock:
+            if not self._feed_allowed(feed.kind, generation):
+                return
+            try:
+                os.write(self._fd, (command + "\n").encode("ascii"))
+            except (OSError, UnicodeEncodeError):
+                return
+            show = self._feed_tapped.get(feed.kind) != (command, note)
+            self._feed_tapped[feed.kind] = (command, note)
+        if show:
+            lt.safe_emit(self._tap, "tx", command, note)
 
     def tick(self) -> bool:
         """Called by the reader after it has handled the lines it read, and at least twice a second. Resets a
@@ -541,6 +640,8 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--lamp-socket", default=None,
                         help="where the supervised lap's --lamp connects (default: as power_lamp.lamp_socket_path)")
     parser.add_argument("--no-lamp", action="store_true", help="read only: serve no lamp socket, write nothing")
+    parser.add_argument("--no-bar", action="store_true",
+                        help="send no Pi temperature bar letters (kitt_mega 2 then shows the bar as unknown)")
     parser.add_argument("--duration", type=float, help="exit after this many seconds")
     args = parser.parse_args(argv)
 
@@ -549,7 +650,7 @@ def main(argv: Optional[list] = None) -> int:
     relay: Optional[LampRelay] = None
     server: Optional[LampServer] = None
     if not args.no_lamp:
-        relay = LampRelay(tap)
+        relay = LampRelay(tap, feeds=() if args.no_bar else (BarFeed(),))
         server = LampServer(args.lamp_socket or pl.lamp_socket_path(), relay)
         try:
             server.start()

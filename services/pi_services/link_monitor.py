@@ -419,7 +419,7 @@ class SocketSource:
 # Diagram.with_demo_wiring(); the real map has no detectors yet.
 DEMO_SCRIPT: Tuple[Tuple[float, str, str, str, str], ...] = (
     (0.4, "rfid", "open", "/dev/ttyACM0", "115200 baud"),
-    (0.2, "rfid", "rx", "READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31", ""),
+    (0.2, "rfid", "rx", "READY kitt_mega 2 occ B1:24 rfid serial2:17 lamp 33,32,31 bar 2,3,4,5,6,7,8,9,10,11,12,13", ""),
     (0.4, "csb1", "open", "/dev/ttyUSB0", "115200 baud, flock held"),
     (0.3, "csb1", "rx", "<iDCC-EX V-5.6.6 / ESP32 / EXCSB1 G-master-202609231425Z>", ""),
     (0.2, "csb1", "rx", "<* LCD3:Ready *>", ""),

@@ -69,6 +69,16 @@ _LAMP_LETTERS = {
 }
 _LAMP_REPLIES = {"green": "G", "blink": "B", "red": "R", "flash": "F", "yellow": "Y", "dark": "O"}
 _BAD_RE = re.compile(r"^BAD (0x[0-9A-Fa-f]{2})$")
+# The Pi temperature bar (kitt_mega 2, docs/pi-temp-bar.md): a..m steady, n..y top blinking, z unknown.
+_BAR_STEADY, _BAR_BLINK = "abcdefghijklm", "nopqrstuvwxy"
+_BAR_OK_RE = re.compile(r"^OK bar (?:(\d{1,2})( blink)?|unknown)$")
+
+
+def _bar_words(lit: Optional[int], blink: bool = False) -> str:
+    if lit is None:
+        return "unknown (LED 1 slow-blinking)"
+    words = f"{lit} LED{'s' if lit != 1 else ''} lit"
+    return words + (", the top one blinking (very hot)" if blink else "")
 
 _RFID_ERRORS = {
     "frame_length": "a tag frame had the wrong length",
@@ -232,9 +242,21 @@ def describe_rfid(direction: str, line: str) -> Meaning:
             return Meaning(f"track-power lamp: {_LAMP_LETTERS[line]}", POWER)
         if line == "?":
             return Meaning("ask the Mega which firmware it runs", OTHER)
+        if len(line) == 1 and line in _BAR_STEADY:
+            return Meaning(f"Pi temperature bar: {_bar_words(_BAR_STEADY.index(line))}", DIAG)
+        if len(line) == 1 and line in _BAR_BLINK:
+            return Meaning(f"Pi temperature bar: {_bar_words(_BAR_BLINK.index(line) + 1, True)}", DIAG)
+        if line == "z":
+            return Meaning(f"Pi temperature bar: {_bar_words(None)}", DIAG)
     if direction == "rx":
         if line.startswith("OK ") and line[3:] in _LAMP_REPLIES:
             return Meaning(f"lamp shows {_LAMP_LETTERS[_LAMP_REPLIES[line[3:]]]}", POWER)
+        bar = _BAR_OK_RE.match(line)
+        if bar:
+            lit = int(bar.group(1)) if bar.group(1) is not None else None
+            return Meaning(f"temperature bar shows {_bar_words(lit, bool(bar.group(2)))}", DIAG)
+        if line == "WATCHDOG bar":
+            return Meaning("temperature bar watchdog: no letter for 5 s, now unknown", DIAG)
         if line == "WATCHDOG flash":
             return Meaning("lamp watchdog: no letter for 3 s, now red flashing (unknown)", POWER)
         bad = _BAD_RE.match(line)

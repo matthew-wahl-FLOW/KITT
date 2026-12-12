@@ -12,7 +12,7 @@ from services.pi_services import link_xref as lx
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 SKETCH_ROUTES = (1, 2, 3, 101, 10, 20, 30)
-KITT_MEGA = "READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31"
+KITT_MEGA = "READY kitt_mega 2 occ B1:24 rfid serial2:17 lamp 33,32,31 bar 2,3,4,5,6,7,8,9,10,11,12,13"
 FLASHED = "<iDCC-EX V-5.6.6 / ESP32 / EXCSB1 G-master-202609231425Z>"
 
 
@@ -39,7 +39,7 @@ def live_occ(b, start, end):
 
 class ParseTests(unittest.TestCase):
     def test_ready_lines(self) -> None:
-        self.assertEqual(lfw.parse_ready(KITT_MEGA), ("kitt_mega", 1))
+        self.assertEqual(lfw.parse_ready(KITT_MEGA), ("kitt_mega", 2))
         self.assertEqual(lfw.parse_ready("READY mega_io B1 pin 24 power 33 32 31"), ("mega_io", None))
         self.assertEqual(lfw.parse_ready("READY rfid_reader_mega"), ("rfid_reader_mega", None))
         self.assertIsNone(lfw.parse_ready("OCC B1 CLEAR"))
@@ -65,18 +65,19 @@ class MegaTests(unittest.TestCase):
         check = book(("rfid", "open", "/dev/ttyACM0", 1.0), ("rfid", "rx", KITT_MEGA, 2.0)).mega(30.0)
         self.assertEqual(check.status, lfw.MATCH)
         self.assertFalse(check.attention)
-        self.assertEqual(check.seen, "kitt_mega 1")
+        self.assertEqual(check.seen, "kitt_mega 2")
 
     def test_an_older_sketch_or_version_says_what_it_is_and_what_was_expected(self) -> None:
         for line, seen, words in (("READY mega_io B1 pin 24 power 33 32 31", "mega_io", "older sketch"),
                                   ("READY rfid_reader_mega", "rfid_reader_mega", "RFID reader only"),
-                                  ("READY kitt_mega 2 occ B1:24", "kitt_mega 2", "version 2")):
+                                  ("READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31", "kitt_mega 1",
+                                   "version 1")):
             check = book(("rfid", "rx", line, 2.0)).mega(3.0)
             self.assertEqual(check.status, lfw.DIFFERENT, line)
             self.assertTrue(check.attention)
             self.assertEqual(check.seen, seen)
             self.assertIn(words, check.text)
-            self.assertIn("expects kitt_mega 1", check.text)
+            self.assertIn("expects kitt_mega 2", check.text)
             self.assertIn("may be wrong", check.text)
 
     def test_no_answer_to_mega_feeds_question_waits_a_little_then_says_so(self) -> None:
@@ -104,7 +105,7 @@ class MegaTests(unittest.TestCase):
         b.update("rfid", "close", "/dev/ttyACM0", 201.0)
         check = b.mega(1000.0)
         self.assertEqual((check.status, check.attention), (lfw.UNKNOWN, False))
-        self.assertIn("last said kitt_mega 1", check.text)
+        self.assertIn("last said kitt_mega 2", check.text)
         self.assertEqual(lfw.top_bar_text(b.attention(1000.0)), "")
         b.update("rfid", "open", "/dev/ttyACM0", 1001.0)              # restarted: nothing flashes
         live_occ(b, 1002.0, 1003.0)
@@ -153,7 +154,7 @@ class MegaTests(unittest.TestCase):
         check = b.mega(400.0)
         self.assertEqual(check.status, lfw.UNKNOWN)              # never "as expected" from the log
         self.assertFalse(check.attention)
-        self.assertIn("last said kitt_mega 1 5 min ago, before KITT LINK started", check.text)
+        self.assertIn("last said kitt_mega 2 5 min ago, before KITT LINK started", check.text)
         old = book(("rfid", "rx", "READY mega_io B1 pin 24 power 33 32 31", 100.0), history=True).mega(200.0)
         self.assertEqual((old.status, old.attention), (lfw.UNKNOWN, False))
         self.assertIn("last said mega_io", old.text)
@@ -216,7 +217,7 @@ class KittLinkTests(unittest.TestCase):
         rows = {r.key: r for r in lsn.sensor_rows(state, 2.0, lm.fmt_age)}
         mega = rows["firmware:mega"]
         self.assertEqual(mega.health, lsn.STALE)                  # amber: not alarming
-        self.assertIn("expects kitt_mega 1", mega.details[0])
+        self.assertIn("expects kitt_mega 2", mega.details[0])
         self.assertEqual(rows["firmware:csb1"].health, lsn.WAITING)
         self.assertEqual({lx.group_for(k) for k in rows if k.startswith("firmware:")}, {"link"})
         health = ls.live_health(state, 2.0, lm.fmt_age)

@@ -605,6 +605,136 @@ class SilentMegaTests(unittest.TestCase):
             os.close(write_fd)
 
 
+HELLO_2 = "READY kitt_mega 2 occ B1:24 rfid serial2:17 lamp 33,32,31 bar 2,3,4,5,6,7,8,9,10,11,12,13"
+
+
+class StubBarSource:
+    """Stands in for pi_temp_bar.BarSource: hands out the letters given, records what it was asked."""
+
+    def __init__(self, letters="g", problem="", temp_c=61.5) -> None:
+        self.letters = list(letters)
+        self.problem = problem
+        self.temp_c = temp_c
+        self.asked = []
+
+    def next_letter(self, bar_pins):
+        self.asked.append(bar_pins)
+        if bar_pins is None:
+            return None
+        return self.letters.pop(0) if len(self.letters) > 1 else self.letters[0]
+
+
+class BarFeedTests(unittest.TestCase):
+    """The Pi temperature bar's letters (kitt_mega 2), sent by mega_feed under the lamp letters' holds."""
+
+    def setUp(self) -> None:
+        self.mega = MegaEnd()
+        self.tap = RecordingTap()
+        self.clock = FakeClock()
+        self.pulses = []
+        self.source = StubBarSource("g")
+        self.relay = mf.LampRelay(self.tap, clock=self.clock, hello_wait_s=30, pulse_fn=self.pulses.append,
+                                  feeds=[mf.BarFeed(self.source)])
+        self.relay.port_open(self.mega.fd)
+
+    def tearDown(self) -> None:
+        self.relay.port_closed()
+        self.mega.close()
+
+    def test_nothing_before_ready(self) -> None:
+        self.relay.mega_line("OCC B1 CLEAR")
+        self.assertTrue(self.mega.nothing())
+        self.assertEqual(self.source.asked, [])
+
+    def test_a_bar_letter_follows_a_line_at_most_once_a_second(self) -> None:
+        self.relay.mega_line(HELLO_2)
+        self.assertEqual(self.mega.line(), "g")              # right after the READY line
+        self.assertEqual(self.source.asked, [tuple(range(2, 14))])
+        self.clock.now += 0.5
+        self.relay.mega_line("OCC B1 CLEAR")
+        self.assertTrue(self.mega.nothing())                  # too soon
+        self.clock.now += 0.6
+        self.relay.mega_line("OCC B1 CLEAR")
+        self.assertEqual(self.mega.line(), "g")
+
+    def test_no_bar_letters_to_firmware_without_a_bar(self) -> None:
+        self.relay.mega_line(HELLO)                            # kitt_mega 1
+        self.clock.now += 2
+        self.relay.mega_line("OCC B1 CLEAR")
+        self.assertTrue(self.mega.nothing())
+        self.relay.mega_line("READY rfid_reader_mega")
+        self.relay.mega_line("TAG 0A1B2C3D4E")
+        self.assertTrue(self.mega.nothing())
+
+    def test_bar_letters_are_held_while_the_mega_is_quiet_or_being_reset(self) -> None:
+        self.relay.mega_line(HELLO_2)
+        self.assertEqual(self.mega.line(), "g")
+        self.clock.now += mf.SILENT_S + 0.5
+        self.assertTrue(self.relay.tick())                    # a silent Mega is reset
+        self.relay._run_feeds()                               # nothing may follow the reset
+        self.relay.mega_line("x")                             # a stray half line after the reset
+        self.assertTrue(self.mega.nothing())
+        self.relay.mega_line(HELLO_2)                         # back: the bar letter goes out again
+        self.assertEqual(self.mega.line(), "g")
+
+    def test_the_monitor_sees_each_change_once_with_the_reason(self) -> None:
+        self.source.letters = ["g", "g", "z"]
+        self.relay.mega_line(HELLO_2)
+        self.clock.now += 1.1
+        self.relay.mega_line("OCC B1 CLEAR")
+        self.source.problem = "can't read the Pi's temperature"
+        self.clock.now += 1.1
+        self.relay.mega_line("OCC B1 CLEAR")
+        sent = [e for e in self.tap.events if e[0] == "tx"]
+        self.assertEqual([e[1] for e in sent], ["g", "z"])
+        self.assertIn("61.5", sent[0][2])
+        self.assertIn("can't read", sent[1][2])
+
+    def test_a_failing_source_sends_nothing_and_does_not_stop_the_feed(self) -> None:
+        class Broken:
+            problem = ""
+
+            def next_letter(self, pins):
+                raise RuntimeError("sensor gone")
+
+        relay = mf.LampRelay(self.tap, clock=self.clock, hello_wait_s=30, feeds=[mf.BarFeed(Broken())])
+        relay.port_open(self.mega.fd)
+        self.assertTrue(relay.mega_line(HELLO_2))
+        relay.port_closed()
+        self.assertTrue(self.mega.nothing())
+
+    def test_lamp_and_bar_replies_are_each_shown_once(self) -> None:
+        self.relay.mega_line(HELLO_2)
+        shown = [self.relay.mega_line(line) for line in ("OK green", "OK bar 6", "OK green", "OK bar 6",
+                                                          "OK bar 7", "OK green")]
+        self.assertEqual(shown, [True, True, False, False, True, False])
+
+    def test_ok_kind(self) -> None:
+        self.assertEqual(mf.ok_kind("OK bar 6 blink"), "bar")
+        self.assertEqual(mf.ok_kind("OK bar unknown"), "bar")
+        self.assertEqual(mf.ok_kind("OK green"), "lamp")
+        self.assertEqual(mf.ok_kind("OK lights 103333333333"), "lights")
+
+
+class FirmwareCheckAgreementTests(unittest.TestCase):
+    def test_the_reset_note_carries_kitt_links_marker(self) -> None:
+        """KITT LINK's firmware check (link_firmware) waits for READY after a note with this marker."""
+        from services.pi_services import link_firmware as lfw
+        mega, tap, clock = MegaEnd(), RecordingTap(), FakeClock()
+        relay = mf.LampRelay(tap, clock=clock, hello_wait_s=30, pulse_fn=lambda fd: None)
+        try:
+            relay.port_open(mega.fd)
+            relay.mega_line(HELLO)
+            clock.now += mf.SILENT_S + 0.5
+            self.assertTrue(relay.tick())
+        finally:
+            relay.port_closed()
+            mega.close()
+        notes = [e[2] for e in tap.events if e[0] == "linkdown"]
+        self.assertTrue(notes and lfw.RESET_NOTE_MARK in notes[0])
+        self.assertEqual(lfw.HELLO_QUERY, mf.HELLO_QUERY)
+
+
 class RecordingRelay:
     def __init__(self) -> None:
         self.letters = []

@@ -12,6 +12,7 @@ import unittest
 
 from services.pi_services import link_decode as ld
 from services.pi_services import mega_feed as mf
+from services.pi_services import pi_temp_bar as ptb
 from services.pi_services import power_lamp as pl
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -45,7 +46,13 @@ class SketchTests(unittest.TestCase):
         tx, rx = SERIAL_PINS[port]
         used.setdefault(tx, []).append("RFID serial TX (claimed, unconnected)")
         used.setdefault(rx, []).append("RFID reader TX")
+        for i, pin in enumerate(self.bar_pins(), start=1):
+            used.setdefault(pin, []).append(f"temperature bar LED {i}")
         return used
+
+    def bar_pins(self) -> list:
+        text = re.search(r"const uint8_t kBarPins\[\] = \{([^}]*)\};", self.code).group(1)
+        return [int(n) for n in text.split(",")]
 
     # ---- lines to the Pi ------------------------------------------------------------------------
     def test_every_printed_line_is_understood(self) -> None:
@@ -72,7 +79,7 @@ class SketchTests(unittest.TestCase):
 
     def test_hello_line_names_the_firmware_and_version(self) -> None:
         hello = self.hello()
-        self.assertEqual(mf.parse_ready(hello), ("kitt_mega", 1))
+        self.assertEqual(mf.parse_ready(hello), ("kitt_mega", 2))
         self.assertIn("kitt_mega", mf.LAMP_FIRMWARE)
         self.assertEqual(ld.describe_rfid("rx", hello).kind, ld.RESTART)
         self.assertEqual(self.code.count("Serial.println(kHello);"), 2)   # at start-up and in reply to "?"
@@ -114,6 +121,34 @@ class SketchTests(unittest.TestCase):
         self.assertEqual(self.int_const("kRfidRxPin"), SERIAL_PINS[port][1])
         setup = self.code[self.code.index("void setup()"):]
         self.assertLess(setup.index("RFID_SERIAL.begin"), setup.index("pinMode(kRfidRxPin, INPUT_PULLUP);"))
+
+    # ---- the Pi temperature bar (version 2) ------------------------------------------------------
+    def test_the_bar_pins_are_in_the_hello_line_led_1_first(self) -> None:
+        self.assertEqual(self.bar_pins(), list(range(2, 14)))           # D2..D13 (owner's Pin Map, PR 85)
+        self.assertEqual(ptb.parse_bar_pins(self.hello()), tuple(self.bar_pins()))
+        self.assertEqual(len(self.bar_pins()), ptb.MAX_LEDS)
+
+    def test_every_bar_letter_is_handled_and_nothing_else_collides(self) -> None:
+        self.assertIn("if (c >= 'a' && c <= 'z') handleBar(c);", self.code)
+        self.assertEqual(ptb.BAR_LETTERS, frozenset("abcdefghijklmnopqrstuvwxyz"))
+        self.assertFalse(set(pl.LAMP_LETTERS) & ptb.BAR_LETTERS)
+        self.assertNotIn(mf.HELLO_QUERY, ptb.BAR_LETTERS)
+        for letter in sorted(ptb.BAR_LETTERS):
+            self.assertEqual(ld.describe_rfid("tx", letter).kind, ld.DIAG, letter)
+
+    def test_bar_replies_are_decoded(self) -> None:
+        self.assertIn('Serial.print(F("OK bar "));', self.code)
+        self.assertIn('Serial.print(F(" blink"));', self.code)
+        for reply in ("OK bar 0", "OK bar 6", "OK bar 10 blink", "OK bar 12 blink", "OK bar unknown", "WATCHDOG bar"):
+            self.assertEqual(ld.describe_rfid("rx", reply).kind, ld.DIAG, reply)
+
+    def test_the_bar_starts_unknown_and_has_its_own_watchdog(self) -> None:
+        setup = self.code[self.code.index("void setup()"):]
+        self.assertLess(setup.index("setBar(true, 0, false);"), setup.index("Serial.begin"))
+        self.assertEqual(self.int_const("kBarWatchdogMs"), 5000)
+        self.assertEqual(self.int_const("kBarBlinkMs"), 500)
+        self.assertEqual(self.int_const("kBarUnknownMs"), 1000)
+        self.assertLess(mf.FEED_EVERY_S * 2, self.int_const("kBarWatchdogMs") / 1000)
 
     def test_the_hello_line_states_the_pins(self) -> None:
         hello = self.hello()
