@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 from services.pi_services import mega_feed as mf
 from services.pi_services import power_lamp as pl
@@ -318,6 +319,114 @@ class LampRelayTests(unittest.TestCase):
         relay.port_open(self.mega.fd)
         relay.mega_line("READY kitt_mega 1")
         self.assertTrue(self.mega.nothing(0.3))
+
+
+class SilentMegaTests(unittest.TestCase):
+    """A Mega reset while lamp letters flow stays in its bootloader (bench, 2026-12-12). kitt_mega reports every
+    second, so silence is noticed, letters are held and the Mega is reset with nothing else on the line."""
+
+    def setUp(self) -> None:
+        self.mega = MegaEnd()
+        self.tap = RecordingTap()
+        self.clock = FakeClock()
+        self.pulses = []
+        self.relay = mf.LampRelay(self.tap, clock=self.clock, hello_wait_s=30, pulse_fn=self.pulses.append)
+        self.relay.port_open(self.mega.fd)
+        self.relay.mega_line(HELLO)
+
+    def tearDown(self) -> None:
+        self.relay.port_closed()
+        self.mega.close()
+
+    def downs(self):
+        return [e for e in self.tap.events if e[0] == "linkdown"]
+
+    def test_a_reporting_mega_is_not_reset(self) -> None:
+        for _ in range(10):
+            self.clock.now += 1.0
+            self.relay.mega_line("OCC B1 CLEAR")
+            self.relay.tick()
+        self.assertEqual(self.pulses, [])
+
+    def test_silence_holds_letters_and_resets_the_mega(self) -> None:
+        self.relay.letter("G")
+        self.assertEqual(self.mega.line(), "G")
+        self.clock.now += mf.SILENT_S - 0.1
+        self.relay.tick()
+        self.assertEqual(self.pulses, [])
+        self.clock.now += 0.2
+        self.relay.tick()
+        self.assertEqual(self.pulses, [self.mega.fd])
+        self.assertIn("resetting it (DTR)", self.downs()[0][2])
+        self.relay.letter("G")                      # the lap's heartbeat
+        self.assertTrue(self.mega.nothing())        # held while the Mega restarts
+        self.relay.mega_line(HELLO)
+        self.assertEqual(self.mega.line(), "G")     # the sketch is back: the letter goes out
+
+    def test_resets_are_spaced_and_limited(self) -> None:
+        for _ in range(mf.RESET_TRIES + 2):
+            self.clock.now += mf.RESET_RETRY_S + mf.SILENT_S
+            self.relay.tick()
+            self.relay.tick()
+        self.assertEqual(len(self.pulses), mf.RESET_TRIES)
+        self.assertIn("did not start", self.downs()[-1][2])
+        self.assertEqual(len(self.downs()), mf.RESET_TRIES + 1)   # the give-up note is said once
+
+    def test_a_ready_line_starts_the_count_again(self) -> None:
+        self.clock.now += mf.SILENT_S + 1
+        self.relay.tick()
+        self.relay.mega_line(HELLO)
+        self.clock.now += mf.SILENT_S + 1
+        self.relay.tick()
+        self.assertEqual(len(self.pulses), 2)
+
+    def test_a_sketch_that_does_not_report_every_second_is_left_alone(self) -> None:
+        self.relay.mega_line("READY rfid_reader_mega")
+        self.clock.now += 60
+        self.relay.tick()
+        self.assertEqual(self.pulses, [])
+
+    def test_before_any_ready_line_nothing_is_reset(self) -> None:
+        relay = mf.LampRelay(self.tap, clock=self.clock, hello_wait_s=30, pulse_fn=self.pulses.append)
+        relay.port_open(self.mega.fd)
+        self.clock.now += 60
+        relay.tick()
+        relay.port_closed()
+        self.assertEqual(self.pulses, [])
+
+    def test_a_failing_pulse_does_not_stop_the_feed(self) -> None:
+        def broken(fd):
+            raise OSError("port gone")
+
+        relay = mf.LampRelay(self.tap, clock=self.clock, hello_wait_s=30, pulse_fn=broken)
+        relay.port_open(self.mega.fd)
+        relay.mega_line(HELLO)
+        self.clock.now += mf.SILENT_S + 1
+        relay.tick()                                # must not raise
+        relay.port_closed()
+
+    def test_the_pulse_flushes_then_drops_and_raises_dtr(self) -> None:
+        calls = []
+        with mock.patch.object(mf.termios, "tcflush", lambda fd, q: calls.append(("flush", q))), \
+                mock.patch.object(mf.fcntl, "ioctl", lambda fd, req, arg: calls.append(("ioctl", req))), \
+                mock.patch.object(mf.time, "sleep", lambda s: calls.append(("sleep", s))):
+            mf.pulse_dtr(7)
+        self.assertEqual(calls, [("flush", mf.termios.TCOFLUSH), ("ioctl", mf.termios.TIOCMBIC),
+                                 ("sleep", mf.DTR_LOW_S), ("ioctl", mf.termios.TIOCMBIS)])
+
+    def test_the_reader_ticks_while_the_line_is_quiet(self) -> None:
+        read_fd, write_fd = os.pipe()
+        stop, ticks = threading.Event(), []
+        reader = threading.Thread(target=mf.read_lines, args=(read_fd, stop, lambda line: None, lambda: ticks.append(1)),
+                                  daemon=True)
+        reader.start()
+        try:
+            self.assertTrue(wait_for(lambda: len(ticks) >= 2, timeout=3))
+        finally:
+            stop.set()
+            reader.join(3)
+            os.close(read_fd)
+            os.close(write_fd)
 
 
 class RecordingRelay:

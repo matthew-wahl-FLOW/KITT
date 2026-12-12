@@ -94,9 +94,14 @@ arrives. If no `READY` line arrives within 3 s (the port opened without resettin
 sends `?` once. The older `mega_io` answers `?` with a bare `ERR`, which `mega_feed` does not pass on.
 If the lamp socket cannot be served, `mega_feed` keeps reading the sensors and writes nothing.
 
-Not covered: a Mega that resets on its own (a brownout) while the port stays open. The lap's next letter can
-then land in the bootloader's wait; if that holds the bootloader, the lamp goes dark and the `OCC` lines
-stop until the port is reopened (KITT LINK shows the detector as stale after 5 s).
+**A reset while letters flow.** The Mega's bootloader stays stuck if a byte arrives during its wait after a
+reset: on the bench (2026-12-12), three presses of RESET during lamp traffic left it stuck three times. So
+`mega_feed` watches for silence: `kitt_mega` reports `OCC` every second, and after 3 s with no line `mega_feed`
+holds the lamp letters, drops anything queued for the Mega, and resets it with a DTR pulse, with nothing else on
+the line. On the bench this brought `READY` back in about 1.1 s every time. This Pi has HUPCL off, so opening
+or reopening the port does not reset the Mega; the DTR pulse is the reset. `mega_feed` tries at most 3
+times, 10 s apart, then leaves the letters held and says so in KITT LINK. Meanwhile the lamp shows red flashing,
+then dark while the Mega restarts, and KITT LINK shows the detector as stale.
 
 ## Build and flash
 

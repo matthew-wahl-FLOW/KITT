@@ -929,7 +929,9 @@ python3 -m services.pi_services.mega_feed --port /dev/ttyACM0
 Mega: the track-power lamp's letters during a supervised lap, and `?` once if the Mega's start-up line
 was missed (see [RFID reader (Mega)](#rfid-reader-mega)). It writes nothing until the Mega's `READY`
 line has been read after each port opening, so a byte never lands during the bootloader's wait after a
-reset. It holds the port exclusively: it is the Mega's one owner, and opening the port resets the Mega. The block's channel is the `mega` occupancy of `west_curve` in `block_signals.toml`.
+reset. If the Mega falls silent for 3 s (it was reset during lamp traffic and is stuck in its bootloader),
+`mega_feed` holds the letters and resets it with a DTR pulse; the RFID pane shows this as LINK DOWN with
+the reason. It holds the port exclusively: it is the Mega's one owner, and opening the port resets the Mega. The block's channel is the `mega` occupancy of `west_curve` in `block_signals.toml`.
 A cleared block drops its train label, as a CSB1 report does. The monitor shows the block as occupied,
 and a train name only when a tag or an occupied neighbour gives one.
 

@@ -12,7 +12,14 @@ Writing: the only bytes ever sent to the Mega are the lamp letters G B R F Y O a
 (``power_lamp.lamp_socket_path()``), which is the supervised lap's ``--lamp`` (power_lamp.FeedLamp).
 Anything else a client sends is dropped. After the port opens, nothing at all is written until the Mega's
 start-up line (READY) has been read, except one ``?`` 3 s later: the Mega's bootloader runs for about a
-second after a reset, and a byte arriving then can keep it in the bootloader, so the sketch never starts. The lap repeats its letter every second; mega_feed forwards each one,
+second after a reset, and a byte arriving then keeps it in the bootloader, so the sketch never starts
+(seen on the bench, 2026-12-12: three resets during lamp traffic, three stuck bootloaders).
+
+Recovery: kitt_mega reports every second. If it falls silent for 3 s (for example, it was reset while lamp
+letters were flowing and is now stuck in its bootloader), mega_feed holds the lamp letters, drops anything
+queued for the Mega, and resets it with a DTR pulse, with nothing else on the line. This Pi has HUPCL off,
+so reopening the port would not reset the Mega. The next READY ends the hold. A reset is tried at most 3
+times, 10 s apart, until a READY arrives. The lap repeats its letter every second; mega_feed forwards each one,
 so the Mega's 3-second watchdog shows red flashing if the lap, this program or the USB link stops. When the
 client disconnects, mega_feed sends F (red flashing, unknown) at once. When the Mega restarts (a READY line),
 the client's current letter is sent again.
@@ -39,6 +46,7 @@ import select
 import signal
 import socket
 import stat
+import struct
 import sys
 import threading
 import termios
@@ -61,6 +69,20 @@ HELLO_WAIT_S = 3.0         # no READY this long after opening the port: ask once
 FRESH_S = 3 * pl.HEARTBEAT_S   # a client letter older than this is not sent again after a Mega restart
 NO_READY = "(no READY yet)"    # why a letter is held: the firmware has not said what it is since the port opened
 CLIENT_MAX_BYTES = 64      # a client line longer than this is not a letter: drop the client
+SILENT_S = 3.0             # kitt_mega reports every second: this long with no line and it is not running
+RESET_RETRY_S = 10.0       # after a DTR reset, wait this long for READY before trying again
+RESET_TRIES = 3            # DTR resets without a READY before mega_feed stops trying
+REPORTING_FIRMWARE = ("kitt_mega", "mega_io")   # sketches that print a line every second
+DTR_LOW_S = 0.2
+
+
+def pulse_dtr(fd: int) -> None:
+    """Reset the Mega cleanly: drop anything queued for it, then pull DTR low briefly. Raises OSError."""
+    termios.tcflush(fd, termios.TCOFLUSH)
+    bit = struct.pack("I", termios.TIOCM_DTR)
+    fcntl.ioctl(fd, termios.TIOCMBIC, bit)
+    time.sleep(DTR_LOW_S)
+    fcntl.ioctl(fd, termios.TIOCMBIS, bit)
 
 
 def open_port(path: str, baud: int) -> int:
@@ -95,10 +117,16 @@ class LampRelay:
     Never raises into the reader: a failed write is dropped, and the Mega's watchdog shows red flashing.
     """
 
-    def __init__(self, tap, clock: Callable[[], float] = time.monotonic, hello_wait_s: float = HELLO_WAIT_S) -> None:
+    def __init__(self, tap, clock: Callable[[], float] = time.monotonic, hello_wait_s: float = HELLO_WAIT_S,
+                 pulse_fn: Callable[[int], None] = pulse_dtr) -> None:
         self._tap = tap
         self._clock = clock
         self._hello_wait_s = hello_wait_s
+        self._pulse_fn = pulse_fn
+        self._last_rx = clock()               # when the Mega last printed a line
+        self._resets = 0                      # DTR resets since the last READY
+        self._reset_at: Optional[float] = None
+        self._gave_up = False
         self._lock = threading.Lock()
         self._fd: Optional[int] = None
         self._letter: Optional[str] = None    # the client's current letter; None with no client
@@ -123,6 +151,8 @@ class LampRelay:
             self._tapped = None
             self._refused_for = None
             self._asked = False
+            self._last_rx = self._clock()
+            self._resets, self._reset_at, self._gave_up = 0, None, False
             # The fd number is reused when the port is reopened, so the timer is tied to this opening.
             timer = threading.Timer(self._hello_wait_s, self._ask_hello, args=(self._generation,))
             timer.daemon = True
@@ -143,9 +173,12 @@ class LampRelay:
 
     def mega_line(self, line: str) -> bool:
         """Note one line from the Mega. Returns True if it should go to the monitor."""
+        with self._lock:
+            self._last_rx = self._clock()
         ready = parse_ready(line)
         if ready is not None:
             with self._lock:
+                self._resets, self._reset_at, self._gave_up = 0, None, False
                 self.firmware = ready
                 self._last_ok = None
                 self._tapped = None
@@ -166,6 +199,42 @@ class LampRelay:
                     return False      # the reply to a heartbeat: shown once, not every second
                 self._last_ok = line
         return True
+
+    def tick(self) -> None:
+        """Called by the reader at least twice a second. Resets a Mega that has gone silent (see the module
+        notes). Never raises."""
+        with self._lock:
+            fd = self._fd
+            if fd is None:
+                return
+            now = self._clock()
+            if self._reset_at is not None:          # a reset was sent and no READY came yet
+                if now - self._reset_at < RESET_RETRY_S:
+                    return
+                if self._resets >= RESET_TRIES:
+                    if not self._gave_up:
+                        self._gave_up = True
+                        lt.safe_emit(self._tap, "linkdown", "",
+                                     f"the Mega did not start after {RESET_TRIES} resets: lamp letters stay held; "
+                                     "check the Mega, then restart mega_feed")
+                    return
+            else:
+                name = self.firmware[0] if self.firmware else None
+                if name not in REPORTING_FIRMWARE or now - self._last_rx < SILENT_S:
+                    return
+            self.firmware = None                    # from here every lamp letter is held until READY
+            self._refused_for = None
+            self._cancel_hello()                    # nothing at all may reach the Mega while it restarts
+            self._resets += 1
+            self._reset_at = now
+            tries = self._resets
+        lt.safe_emit(self._tap, "linkdown", "",
+                     f"the Mega has been silent for {SILENT_S:.0f} s: lamp letters held, resetting it (DTR), "
+                     f"try {tries} of {RESET_TRIES}")
+        try:
+            self._pulse_fn(fd)
+        except (OSError, termios.error):
+            pass   # the port is failing: the reader reports it
 
     # ---- the client ---------------------------------------------------------------------------
     def letter(self, letter: str) -> bool:
@@ -343,12 +412,15 @@ class LampServer:
         conn.close()
 
 
-def read_lines(fd: int, stop: threading.Event, on_line: Callable[[str], None]) -> None:
+def read_lines(fd: int, stop: threading.Event, on_line: Callable[[str], None],
+               on_tick: Optional[Callable[[], None]] = None) -> None:
     """Call ``on_line`` for each complete line on ``fd`` until ``stop`` is set. A line may arrive in
-    pieces. Raises OSError when the port closes (end of file)."""
+    pieces. ``on_tick`` is called at least every half second. Raises OSError when the port closes (end of file)."""
     pending = b""
     while not stop.is_set():
         ready, _, _ = select.select([fd], [], [], 0.5)
+        if on_tick is not None:
+            on_tick()
         if not ready:
             continue
         chunk = os.read(fd, 256)
@@ -384,7 +456,7 @@ def run(path: str, baud: int, tap, stop: threading.Event, open_fn: Callable[[str
         if relay is not None:
             relay.port_open(fd)
         try:
-            read_lines(fd, stop, on_line)
+            read_lines(fd, stop, on_line, relay.tick if relay is not None else None)
         except OSError as exc:
             lt.safe_emit(tap, "linkdown", "", str(exc))
         finally:
