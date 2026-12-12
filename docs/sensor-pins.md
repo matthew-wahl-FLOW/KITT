@@ -54,7 +54,7 @@ A change is refused, with the reason, when:
 
 ## How a change would flow
 
-1. **Admin mode** (typed `sudo` in the Console). On the Sensors tab, pick a sensor and choose a
+1. **Admin mode** (typed `admin` in the Console). On the Sensors tab, pick a sensor and choose a
    new pin. KITT LINK shows what else uses that pin and every file that names the sensor (the
    where-used index).
 2. **Validate** as above. Nothing is saved if any check fails.

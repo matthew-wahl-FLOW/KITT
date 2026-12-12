@@ -1,6 +1,6 @@
 """Proof of KITT LINK's admin mode for the Throttle window, without a password (owner, 2026-12-11).
 
-Throttle debug opens only from KITT LINK in admin mode: one ``sudo`` in the Console covers it, and the
+Throttle debug opens only from KITT LINK in admin mode: one ``admin`` in the Console covers it, and the
 Throttle window then asks only for typed CONFIRM. To prove admin mode to the Throttle window (its own
 program), KITT LINK hands it a token:
 

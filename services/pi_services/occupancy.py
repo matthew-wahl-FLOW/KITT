@@ -1164,7 +1164,7 @@ def acknowledge_halt(state: EngineState, admin: bool, by: str, now: float, note:
     OCCUPIED, tracked as unidentified trains, until their detectors read clear. Returns (new state, ok,
     message, audit record to write)."""
     if not admin:
-        return state, False, "A halt can be acknowledged only in admin mode (sudo in the Console).", None
+        return state, False, "A halt can be acknowledged only in admin mode (admin in the Console).", None
     if state.halt is None:
         return state, False, "Nothing is halted.", None
     new = copy.deepcopy(state)

@@ -1,10 +1,11 @@
 """Admin mode for KITT LINK: the password check, the session, and the Console tab's commands.
 
 Admin mode is the one privileged state in KITT. It shows the admin-only tabs (Test & routes,
-Users & totals, Roster). It is entered only by typing ``sudo`` in KITT LINK's Console tab; there is
-no button, and ``help`` does not list it.
+Users & totals, Roster). It is entered only by typing ``admin`` in KITT LINK's Console tab (it was
+``sudo`` until 2026-12-12); there is no button, and ``help`` does not list it. ``dev`` is reserved for
+developer mode (docs/permission-modes.md), which is not built yet.
 
-The Pi decides who may enter, exactly like the ``sudo`` command:
+The Pi decides who may enter, exactly like the Pi's own ``sudo`` command:
 - PAM service "sudo" must accept the password (the user's own Pi password), and
 - the user must be in the Pi's "sudo" group (listed member or primary group).
 KITT stores no password. The password is held only for the PAM call; it is never logged, printed,
@@ -362,8 +363,8 @@ class Console:
         return self.ADMIN_PROMPT if self.session.is_admin(self._now(now)) else self.PROMPT
 
     def password_prompt(self) -> str:
-        """Like the Pi's own sudo prompt."""
-        return f"[sudo] password for {self.session.user}: "
+        """Like the Pi's own sudo prompt; the password is the same (PAM service "sudo")."""
+        return f"[admin] password for {self.session.user}: "
 
     def _result(self, lines: Optional[Lines], now: float, action: Optional[str] = None,
                 kind: str = "") -> ConsoleResult:
@@ -426,7 +427,7 @@ class Console:
         handler = {
             "help": self._help, "?": self._help, "status": self._status, "locos": self._locos,
             "users": self._users, "order": self._order, "stats": self._stats, "clear": self._clear,
-            "whoami": self._whoami, "sudo": self._sudo, "exit": self._exit, "leave": self._exit,
+            "whoami": self._whoami, "admin": self._admin, "dev": self._dev, "exit": self._exit, "leave": self._exit,
             "yes": self._yes, "y": self._yes,
         }.get(name)
         if handler is None:
@@ -558,7 +559,11 @@ class Console:
         mode = " (admin mode)" if self.session.is_admin(now) else ""
         return self._result(f"{self.session.user}{mode}", now)
 
-    def _sudo(self, _args: List[str], now: float) -> ConsoleResult:
+    def _dev(self, _args: List[str], now: float) -> ConsoleResult:
+        """Developer mode (owner, 2026-12-12: ``dev`` from normal or admin mode). Not built yet."""
+        return self._result("Developer mode is not built yet.", now)
+
+    def _admin(self, _args: List[str], now: float) -> ConsoleResult:
         if self.session.is_admin(now):
             return self._result("Admin mode is already on.", now)
         if not self.session.allowed():

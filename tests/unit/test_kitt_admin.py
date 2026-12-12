@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 import grp
 import json
+import re
 import pathlib
 import pwd
 import tempfile
@@ -230,7 +231,7 @@ class ConsoleTests(AdminBase):
         self.assertEqual(self.c.feed("help").kind, "")
         self.assertEqual(self.c.feed("nonsense").kind, ka.KIND_ERROR)
         self.assertEqual(self.c.feed("order 0 Sam Lee").kind, ka.KIND_ERROR)
-        self.c.feed("sudo")
+        self.c.feed("admin")
         self.assertEqual(self.c.feed("fake-wrong").kind, ka.KIND_ERROR)
         self.assertEqual(self.c.feed(GOOD).kind, ka.KIND_OK)
         self.assertEqual(self.c.feed("exit").kind, ka.KIND_OK)
@@ -252,22 +253,36 @@ class ConsoleTests(AdminBase):
         self.names.append("**Sam Sample**")
         self.assertIn("**Sam Sample**", self.text(self.c.feed("users")))
 
-    def test_help_does_not_list_sudo(self) -> None:
+    def test_help_does_not_list_admin_or_dev(self) -> None:
+        def words(text):
+            return set(re.findall(r"[a-z]+", text.lower()))
         for line in self.c.feed("help").lines:
-            self.assertNotIn("sudo", line.lower())
+            self.assertFalse({"admin", "dev", "sudo"} & words(line.replace("admin mode", "")), line)
         self.assertNotIn("exit", self.text(self.c.feed("help")))
-        self.assertNotIn("sudo", self.text(self.c.feed("nonsense")).lower())
-        self.c.feed("sudo")
+        self.assertNotIn("admin", self.text(self.c.feed("nonsense")).lower())
+        self.c.feed("admin")
         self.c.feed(GOOD)
         self.assertTrue(self.s.is_admin())
         help_text = self.text(self.c.feed("help"))
         self.assertIn("exit", help_text)
-        self.assertNotIn("sudo", help_text.lower())
+        self.assertFalse({"dev", "sudo"} & words(help_text))
 
-    def test_sudo_prompts_like_the_pi_and_enters_admin_mode(self) -> None:
+    def test_sudo_no_longer_enters_admin_mode_and_dev_is_not_built(self) -> None:
+        """Owner, 2026-12-12: ``admin`` enters admin mode; ``dev`` enters developer mode (not built yet)."""
         result = self.c.feed("sudo")
+        self.assertEqual(result.kind, ka.KIND_ERROR)
+        self.assertIn("unknown command", self.text(result))
+        self.assertFalse(self.c.awaiting_password)
+        result = self.c.feed("dev")
+        self.assertEqual(result.lines, ["Developer mode is not built yet."])
+        self.assertFalse(self.c.awaiting_password)
+        self.assertFalse(self.s.is_admin())
+        self.assertEqual(self.pam.calls, 0)
+
+    def test_admin_prompts_like_the_pi_and_enters_admin_mode(self) -> None:
+        result = self.c.feed("admin")
         self.assertEqual(result.action, ka.ACTION_PASSWORD)
-        self.assertEqual(result.prompt, "[sudo] password for tester: ")
+        self.assertEqual(result.prompt, "[admin] password for tester: ")
         self.assertTrue(result.hidden)
         result = self.c.feed(WRONG)
         self.assertEqual(result.lines, ["Sorry, try again."])
@@ -279,41 +294,41 @@ class ConsoleTests(AdminBase):
         self.assertEqual(result.prompt, ka.Console.ADMIN_PROMPT)
         self.assertNotIn(GOOD, self.text(result))
         self.assertIn("(admin mode)", self.text(self.c.feed("whoami")))
-        self.assertEqual(self.c.feed("sudo").lines, ["Admin mode is already on."])
+        self.assertEqual(self.c.feed("admin").lines, ["Admin mode is already on."])
         result = self.c.feed("exit")
         self.assertEqual(result.action, ka.ACTION_ADMIN_OFF)
         self.assertFalse(self.s.is_admin())
         self.assertEqual(self.c.feed("leave").lines, ["Admin mode is not on."])
 
     def test_three_wrong_passwords_end_the_prompt_and_lock(self) -> None:
-        self.c.feed("sudo")
+        self.c.feed("admin")
         self.c.feed(WRONG)
         self.c.feed(WRONG)
         result = self.c.feed(WRONG)
         self.assertIsNone(result.action)
         self.assertFalse(self.c.awaiting_password)
         self.assertIn("Locked", self.text(result))
-        self.assertIn("Locked", self.text(self.c.feed("sudo")))
+        self.assertIn("Locked", self.text(self.c.feed("admin")))
         self.assertFalse(self.c.awaiting_password)
 
-    def test_sudo_outside_the_group_does_not_prompt(self) -> None:
+    def test_admin_outside_the_group_does_not_prompt(self) -> None:
         c = ka.Console(self.session(group=not_in_sudo))
-        result = c.feed("sudo")
+        result = c.feed("admin")
         self.assertIsNone(result.action)
         self.assertIn("not in the Pi's \"sudo\" group", self.text(result))
         self.assertFalse(c.awaiting_password)
 
     def test_cancel_and_empty_password(self) -> None:
-        self.c.feed("sudo")
+        self.c.feed("admin")
         self.assertFalse(self.c.cancel_password().hidden)
         self.assertFalse(self.c.awaiting_password)
-        self.c.feed("sudo")
+        self.c.feed("admin")
         result = self.c.feed("")
         self.assertIn("No password", self.text(result))
         self.assertEqual(self.pam.calls, 0)
 
     def test_idle_relock_through_poll_and_feed(self) -> None:
-        self.c.feed("sudo")
+        self.c.feed("admin")
         self.c.feed(GOOD)
         self.clock.t += ka.IDLE_S - 1
         self.assertIsNone(self.c.poll())
@@ -326,7 +341,7 @@ class ConsoleTests(AdminBase):
         self.assertFalse(self.s.is_admin())
         self.assertIsNone(self.c.poll())
 
-        self.c.feed("sudo")
+        self.c.feed("admin")
         self.c.feed(GOOD)
         self.clock.t += ka.IDLE_S + 5
         result = self.c.feed("whoami")            # timed out before this command

@@ -14,7 +14,7 @@ Modes:
 - DEBUG ("throttle debug"): any loco, several at once. Overrides the software safeties, never the
   e-stop, and (owner, 2026-12-10) never block protection: no mode may drive a loco into a block known
   to be occupied. Only debug may switch the right-of-way rules off. Raw DCC-EX commands in three
-  tiers; anything not on the throttle's lists is blocked (2026-12-11). Opens only from KITT LINK in admin mode (owner, 2026-12-11): the one sudo in KITT LINK's
+  tiers; anything not on the throttle's lists is blocked (2026-12-11). Opens only from KITT LINK in admin mode (owner, 2026-12-11): the one admin in KITT LINK's
   Console covers it, so it asks no password, only a typed CONFIRM (admin_token.py carries the proof).
 
 Unknown occupancy (owner, 2026-12-11): every throttle mode is driving by hand, so a loco may go into a
@@ -69,7 +69,7 @@ NOT_FROM_ADMIN = "Throttle debug opens only from KITT LINK in admin mode"
 
 
 def debug_option(admin: bool, admin_reason: str = "") -> ModeOption:
-    """Throttle debug: only with proof that KITT LINK is in admin mode (``admin``). No password (the sudo in
+    """Throttle debug: only with proof that KITT LINK is in admin mode (``admin``). No password (the admin in
     KITT LINK's Console covers it), only CONFIRM. ``admin_reason``: why there is no proof, for the greyed
     note."""
     if admin:
