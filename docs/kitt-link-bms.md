@@ -3,7 +3,8 @@
 Status: **design only, nothing built.** This doc replaces KITT LINK's **System** and **Wiring (draft)**
 tabs with one view. **Removing a tab is a major change** (owner, 2026-12-12: "flag major changes
 (e.g. removing a tab from kitt-link, etc.)"), so nothing is removed until the owner approves this plan.
-Mock-up: [kitt-link-bms-mockup.svg](kitt-link-bms-mockup.svg).
+Mock-up: [kitt-link-bms-mockup.svg](kitt-link-bms-mockup.svg) (whole layout, Systems: Delivery & ordering,
+the fridge selected; real data from main).
 
 The owner's request (2026-12-12, through Mom): "combine the system and wiring tabs. redundant. should
 be able to filter by power vs logic or both. level of detail (all wiring, all lights, etc. every
@@ -37,9 +38,9 @@ schedule underneath. See the mock-up.
 |---|---|---|
 | **Layer** | Power · Logic · Both | which links and wires are drawn. Power red, logic blue, as today. Default Both |
 | **Detail** | Devices · Every wire | *Devices*: one box per device and one line per link (today's System drawing). *Every wire*: Cirkitt's pin-level places and wires where they exist (terminal strips, resistors, each LED), and the device-level link where no pin-level wiring is recorded yet, drawn dashed and labelled "not wired in detail yet" |
-| **Systems** | chips, any number: Power supply · Track control · Train detection · Delivery & ordering · Lights · Computers & links · Unassigned | shows only items in the chosen systems. Several chips = items in any of them. All on = everything |
+| **Systems** | chips, any number: Track control · Delivery & ordering · Sensors · Lights · Power · Controllers · Unassigned | shows only items in the chosen systems, plus what they connect to one step out (drawn as "one step out": the Mega for the delivery sensors). Several chips = items in any of them. All on = everything |
 | **Kind** | chips: Boards · Sensors · Lights · Actuators · Power · Wiring parts | the "all lights" kind of filter, from the item's kind (inventory or system `kind`) |
-| **Focus** | an area list: Whole layout · Control enclosure · Test table · Track lift · Elevator · Fridge · Block B1 … B6 · Turnouts | zooms to that area's items and what they connect to one step out (a supply, the Mega). Breadcrumb "Whole layout › Fridge" and **Show all** (or Esc) |
+| **Focus** | an area list (the inventory's areas): Whole layout · Enclosure (ENC-01) · Hut (HUT-01) · Lift (LIFT-01) · Elevator (ELEV-01) · Fridge (COLD-01) · BOS-01 · Blocks B1 … B6 · Turnouts T1 … T4 · a train | zooms to that area's items and what they connect to one step out (a supply, the Mega). Breadcrumb "Whole layout › Fridge" and **Show all** (or Esc) |
 | **Find** | a text box | an equipment tag, a name or an id. Picks and centres it |
 | **Status** | chips: Fault · Stale · No report · Placeholder · OK | shows only items in those live states, e.g. "everything that is a placeholder" |
 
@@ -54,7 +55,7 @@ stub shows that item.
 
 Click a device, a place (pin-level part), a wire or a link. The panel at the right shows:
 
-- **Name, equipment tag, kind, systems, area** (tag from the Equipment Tags scheme: section 3).
+- **Name, equipment tag, kind, system, area** (from the inventory items: section 3).
 - **Stage** from the inventory (planned, acquired, installed, tested, confirmed) with its date and
   evidence.
 - **Now**: the live status and facts KITT LINK already has (`link_system.live_health`, the sensor
@@ -88,51 +89,39 @@ Status chips leave them out, so "what is not known yet" is never hidden by accid
   System**.
 - `--tab wiring` keeps working and opens System (same filters as the old Power/Logic choice).
 
-## 3. Data: one model, two new optional fields
+## 3. Data: one model, grouping and tags on the inventory
 
 The view reads only what exists: `cirkitt_model` (kitt-system.toml + included wiring files + parts),
-`inventory.toml`, the equipment tags, and KITT LINK's live state. It adds **two optional fields** on
-`[[devices]]` in kitt-system.toml, checked against two top-level lists in the same file, so a typo is an
-error, not a new area (agreed with Cirkitt Designer, 2026-12-12):
+`inventory.toml`, and KITT LINK's live state. **System, area and equipment tag have one home: each
+inventory item** (one physical unit), as the Equipment Tags session proposes (draft: docs/equipment-tags.md
+on its branch; prefixes wait for the owner). kitt-system.toml gets no new fields. Reasons: the inventory
+is per unit, so it can say that B3's detector sits in B3 and B5's in B5, which one `detectors` device
+cannot; and the tag, stage and pins already sit there.
 
 ```toml
-# top of kitt-system.toml
-systems = ["power", "track", "detection", "delivery", "lights", "computers"]
-areas = ["enclosure", "table", "lift", "elevator", "fridge"]
-
-[[devices]]
-id = "fridge"
-systems = ["delivery"]          # one or more of the Systems chips
-area = "fridge"                 # one Focus area
+# hardware/wiring/inventory.toml (proposed by Equipment Tags; not on main yet)
+[[items]]
+id = "fridge_door"
+device = "fridge"
+tag = "..."                     # the Equipment Tags scheme
+system = "delivery"             # track-control, delivery, sensors, lights, power, controllers
+area = "COLD-01"                # B1..B6, T1..T4, COLD-01, LIFT-01, ELEV-01, BOS-01, ENC-01, HUT-01, or a train tag
 ```
 
-A `[[place]]` takes its system device's values, or its `of` device's for a wiring-only item (PR 96).
-It sets its own `area` / `systems` only when they differ. `link_system.py` parses the device fields;
-`cirkitt_model` parses the place override. Block areas (`block:B1` …) come from the layout's diagram,
-not from this list.
+How the view joins them (through a small lookup function from the inventory / tags module, never by
+parsing the tag text or the TOML layout):
+- a **Cirkitt place** → the inventory item whose `place` is that id → its tag, system and area;
+- a **kitt-system device** → every inventory item with that `device` (one device can be several units:
+  `power_leds` is three lights). At the Devices level the device box is in **every** system and area its
+  units are in. Focused on one area, it is drawn with "1 of 5 units here (det_b3)";
+- a **train** → its `kind = "train"` item (Equipment Tags: BEER-01 = 6313, BEER-02 = CEFX 3176);
+- a **cable** → a cable tag on the Cirkitt `[[wires]]` entry (proposed by Equipment Tags).
 
-Proposed ids (the owner names them; this is a first list from today's 23 devices):
-
-| System id | Chip | Today's devices |
-|---|---|---|
-| `power` | Power supply | mains, psu_pi, psu_csb1, psu_acc, estop |
-| `track` | Track control | csb1, shield, track_main, track_prog, turnouts |
-| `detection` | Train detection | bd20, detectors, rfid, ir |
-| `delivery` | Delivery & ordering | lift, elevator, fridge, loadcell |
-| `lights` | Lights | signals, power_leds (and the Pi temperature bar, the activity lights when added) |
-| `computers` | Computers & links | pi, mega, pca |
-
-| Area id | Focus | Today's devices |
-|---|---|---|
-| `enclosure` | Control enclosure | pi, csb1, shield, mega, pca, psu_*, estop (until the enclosure session says otherwise) |
-| `table` | Test table | track_main, track_prog, turnouts, signals, bd20, detectors, rfid, ir, power_leds |
-| `lift` / `elevator` / `fridge` | Track lift / Elevator / Fridge | lift / elevator / fridge, loadcell |
-| `block:B1` … | Block B1 … | per block, from the layout's diagram (a detector, its rail feed) |
-
-Unset means **Unassigned**: its own chip, never hidden. Cirkitt Designer owns the schema docs for these
-fields (hardware/wiring/README.md, docs/cirkitt-designer.md section 4); the inventory's `kind` gives the
-Kind chips. Equipment tags come from the Equipment Tags session's scheme (Cirkitt proposed a `tag` on
-`[[place]]`; open: section 6).
+Chips use those values: **Systems** = Track control · Delivery & ordering · Sensors · Lights · Power ·
+Controllers · Unassigned; **Focus** areas show the registry's title with the id ("Fridge (COLD-01)").
+Today 20 of kitt-system.toml's 23 devices have inventory items; `mains`, `track_main` and `track_prog`
+have none, so they are **Unassigned** (their own chip, never hidden) until items are added. The
+inventory's `kind` gives the Kind chips.
 
 ### 3.1 The read-only pieces it uses (from Cirkitt Designer, 2026-12-12)
 
@@ -161,9 +150,8 @@ scene layout is used only at the Every wire level.
 ## 5. Build plan (small PRs, view only)
 
 1. **This design** (doc + mock-up). No code.
-2. **Grouping data**: `systems` and `area` in kitt-system.toml for today's devices, parsed by
-   `link_system` / `cirkitt_model` (optional, checked against the id lists), with tests. With Cirkitt
-   Designer. The equipment tag join, with Equipment Tags.
+2. **Grouping data**: comes from Equipment Tags' registry PR (tag, system, area on inventory items). This
+   view's PR adds only the join (device / place / train / cable → items) on its lookup function, with tests.
 3. **`link_bms.py`**: the filters, focus (one step out), hidden-neighbour stubs, the selection's detail
    lines and the filtered wire schedule, as pure functions over the model (3.1), rendered to SVG by
    extending `link_system.render_svg`. No GTK; tested without a window.
@@ -180,14 +168,16 @@ Each PR that changes KITT LINK is reported to Mom, who decides the version.
 For the owner:
 1. Remove the **Wiring** tab once the new System view lands (PR 4)? (Recommended: yes. The wire
    schedule and both layers move into System.)
-2. The **Systems** and **Areas** lists in section 3: right names? Anything missing (e.g. the brewery,
-   the beer train, the Pi temperature bar as its own system)?
+2. The **Systems** and **Areas** lists in section 3 (shared with Equipment Tags): right names? Anything
+   missing (e.g. the test table as an area)?
 3. Filtered-out items: **hide** them with grey stubs to hidden neighbours (proposed), or **dim** them in
    place?
 
 For other sessions (asked 2026-12-12, answers to be folded in):
-4. **Equipment Tags**: which file holds the tags, the tag format, and which id it joins on
-   (kitt-system device, Cirkitt place, inventory item).
-5. ~~Cirkitt Designer~~: answered 2026-12-12. The fields go on `[[devices]]` with top-level lists, and
-   places inherit (section 3). Reuse `cirkitt_live.snapshot` for the wiring level (3.1).
-6. **Central Control Enclosure** and **Track Lift / Fridge**: which devices sit in their areas.
+4. ~~Equipment Tags~~: answered 2026-12-12. Tag, system and area go on inventory items, read through a
+   lookup function (section 3). Not on main yet; the prefixes wait for the owner.
+5. ~~Cirkitt Designer~~: answered 2026-12-12: the read-only pieces (3.1); reuse `cirkitt_live.snapshot` for
+   the wiring level. (The `systems` / `area` fields on `[[devices]]` first agreed with Cirkitt are dropped:
+   the inventory holds them.)
+6. Which units sit in which area (enclosure, hut, lift, fridge …) is set on the inventory items by
+   Equipment Tags with those sessions, not by this view.

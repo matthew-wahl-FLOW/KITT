@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 820" width="1280" height="820" font-family="D-DIN, 'DejaVu Sans', sans-serif" font-size="12">
-  <title>KITT LINK System tab (BMS view): mock-up, focus on the fridge</title>
+  <title>KITT LINK System tab (BMS view): mock-up, Delivery &amp; ordering, the fridge selected</title>
   <!-- MOCK-UP for docs/kitt-link-bms.md. Data from kitt-system.toml and inventory.toml on main, 2026-12-12. Not a screenshot. -->
   <defs>
     <style>
@@ -46,7 +46,7 @@
     <rect x="286" y="2" width="64" height="22" rx="3" class="chipon"/><text x="296" y="17" class="t head">Devices</text>
     <rect x="354" y="2" width="80" height="22" rx="3" class="chip"/><text x="364" y="17" class="t">Every wire</text>
     <text x="458" y="16" class="dim head">FOCUS</text>
-    <rect x="504" y="2" width="170" height="22" rx="3" class="chip"/><text x="514" y="17" class="t head">Fridge</text><text x="660" y="17" class="dim">▾</text>
+    <rect x="504" y="2" width="170" height="22" rx="3" class="chip"/><text x="514" y="17" class="t head">Whole layout</text><text x="660" y="17" class="dim">▾</text>
     <text x="698" y="16" class="dim head">FIND</text>
     <rect x="736" y="2" width="200" height="22" rx="3" class="chip"/><text x="746" y="17" class="dim">equipment tag, name or id</text>
     <text x="960" y="16" class="dim head">STATUS</text>
@@ -58,12 +58,12 @@
   <!-- toolbar row 2: systems and kinds -->
   <g transform="translate(8,96)">
     <text x="0" y="16" class="dim head">SYSTEMS</text>
-    <rect x="62" y="2" width="92" height="22" rx="3" class="chip"/><text x="70" y="17" class="t">Power supply</text>
-    <rect x="158" y="2" width="92" height="22" rx="3" class="chip"/><text x="166" y="17" class="t">Track control</text>
-    <rect x="254" y="2" width="106" height="22" rx="3" class="chip"/><text x="262" y="17" class="t">Train detection</text>
+    <rect x="62" y="2" width="92" height="22" rx="3" class="chip"/><text x="70" y="17" class="t">Track control</text>
+    <rect x="158" y="2" width="92" height="22" rx="3" class="chip"/><text x="166" y="17" class="t">Sensors</text>
+    <rect x="254" y="2" width="106" height="22" rx="3" class="chip"/><text x="262" y="17" class="t">Power</text>
     <rect x="364" y="2" width="134" height="22" rx="3" class="chipon"/><text x="372" y="17" class="t head">Delivery &amp; ordering</text>
     <rect x="502" y="2" width="54" height="22" rx="3" class="chip"/><text x="510" y="17" class="t">Lights</text>
-    <rect x="560" y="2" width="124" height="22" rx="3" class="chip"/><text x="568" y="17" class="t">Computers &amp; links</text>
+    <rect x="560" y="2" width="124" height="22" rx="3" class="chip"/><text x="568" y="17" class="t">Controllers</text>
     <rect x="688" y="2" width="82" height="22" rx="3" class="chip"/><text x="696" y="17" class="dim">Unassigned</text>
     <text x="796" y="16" class="dim head">KIND</text>
     <rect x="834" y="2" width="56" height="22" rx="3" class="chipon"/><text x="842" y="17" class="t">Boards</text>
@@ -76,7 +76,7 @@
   <!-- what is shown -->
   <g transform="translate(8,126)">
     <rect width="1264" height="22" fill="#DDE7FB"/>
-    <text x="8" y="15" class="t"><tspan class="head">Whole layout › Fridge</tspan>  ·  Showing 5 of 23 devices, 5 of 27 links  ·  Layer: Both  ·  Systems: Delivery &amp; ordering (+ one step out)</text>
+    <text x="8" y="15" class="t"><tspan class="head">Whole layout</tspan>  ·  Systems: Delivery &amp; ordering (+ one step out)  ·  Showing 5 of 23 devices, 5 of 27 links  ·  Layer: Both  ·  Selected: Fridge</text>
     <rect x="1170" y="2" width="86" height="18" rx="3" class="chip"/><text x="1186" y="15" class="t">Show all</text>
   </g>
   <text x="16" y="164" fill="#B45309" class="head">DRAFT WITH PLACEHOLDERS: do not wire from this.</text>
@@ -131,10 +131,10 @@
   <rect x="846" y="172" width="426" height="430" fill="#FFFFFF" stroke="#DDDDDD"/>
   <g transform="translate(860,194)">
     <text x="0" y="0" class="t head" font-size="16">Fridge</text>
-    <text x="0" y="20" class="dim">TAG</text><text x="80" y="20" class="t">from the Equipment Tags scheme (open)</text>
+    <text x="0" y="20" class="dim">TAG</text><text x="80" y="20" class="t">per unit, from the inventory (Equipment Tags; pending)</text>
     <text x="0" y="38" class="dim">KIND</text><text x="80" y="38" class="t">sensor (door, dispense, stock, temperature)</text>
-    <text x="0" y="56" class="dim">SYSTEMS</text><text x="80" y="56" class="t">Delivery &amp; ordering</text>
-    <text x="0" y="74" class="dim">AREA</text><text x="80" y="74" class="t">Fridge</text>
+    <text x="0" y="56" class="dim">SYSTEM</text><text x="80" y="56" class="t">Delivery &amp; ordering</text>
+    <text x="0" y="74" class="dim">AREA</text><text x="80" y="74" class="t">Fridge (COLD-01)</text>
     <text x="0" y="92" class="dim">STAGE</text><text x="80" y="92" class="t">planned (inventory: fridge_door, fridge_dispense,</text>
     <text x="80" y="108" class="t">fridge_stock, fridge_temp)</text>
     <text x="0" y="132" class="dim head">NOW</text>
