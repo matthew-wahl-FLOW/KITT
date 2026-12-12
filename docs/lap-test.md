@@ -222,6 +222,9 @@ Not changed here.
 
 ## Flashed build
 
+KITT LINK's firmware check expects the `<iDCC-EX ...>` line recorded here (`CSB1_BUILD` in
+`services/pi_services/link_firmware.py`): after a reflash with a new DCC-EX build, update both.
+
 **Reflashed 2026-12-10 for the 45 s lap** (`LAP_TIME_MS` 30000 -> 45000, nothing else changed). Same
 toolchain, FQBN and `config.h` as below. It uses 459,197 bytes of flash (35%), and the uploader
 verified the hash of every block it wrote. After the reset the CSB1 reported the same

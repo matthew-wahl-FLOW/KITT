@@ -95,6 +95,7 @@ from services.pi_services import link_decode as ld
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
 from services.pi_services import link_occupancy as lo
+from services.pi_services import link_firmware as lfw
 from services.pi_services import link_plan as lp
 from services.pi_services import link_roster as lr
 from services.pi_services import link_roster_view as lrv
@@ -168,6 +169,9 @@ def header_markup(state: lm.MonitorState, now: float) -> Tuple[str, str]:
     status += "   " + _span(f"filter: {state.filter}", None if state.filter != "all" else DIM, state.filter != "all")
     if state.log_error:
         status += "   " + _span(state.log_error, "#B45309")
+    firmware = lfw.top_bar_text(state.firmware.attention(now))     # KITT LINK checks the firmware (view only)
+    if firmware:
+        status += "   " + _span(firmware, "#B45309", True)
 
     last = state.last
 
@@ -3507,7 +3511,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                   EYE_DROP: "occupancy_unidentified_train_removed"}
 
     def eye_refused(event: str, reason: str, **extra) -> None:
-        """A refused check by eye is logged too (docs/permission-modes.md); nothing changed, so not strict."""
+        """A refused check by eye is logged too (refused admin actions are logged); nothing changed, so not
+        strict."""
         session.audit("admin_action_refused", action=event, reason=reason, **extra)
 
     def eye_apply(choice) -> Tuple[bool, str]:

@@ -351,6 +351,39 @@ and EX-RAIL tasks carry on.
 - Not covered yet: when the Throttle window (or later the dispatch service) owns the port, it
   should apply the same saved setting. That comes with those programs.
 
+### Firmware check
+
+The Stable and Dev KITT LINK icons share the one Mega and the one CSB1, so a board flashed for one
+may not be what the other expects. KITT LINK checks the firmware from lines it already sees (owner,
+2026-12-11). **It never sends anything to ask**: a board that has not said what it runs is "not known
+yet", never guessed. `services/pi_services/link_firmware.py` does the check.
+
+| Check | What KITT LINK compares | Expected |
+|---|---|---|
+| **Mega firmware** | the Mega's `READY <firmware> <version> ...` line, printed when it starts (kitt_mega also answers mega_feed's `?` with it). Opening the Mega's port resets it, so a READY line from before the last port open no longer counts | `kitt_mega 1` (`MEGA_FIRMWARE`, `MEGA_VERSION`), as in firmware/arduino/kitt_mega's READY line (PR 64) |
+| **CSB1 firmware** | the CSB1's `<iDCC-EX ...>` line, printed when it starts or when the program that owns its port sends `<s>`. It names the DCC-EX build, not the EX-RAIL sketch | `DCC-EX V-5.6.6 / ESP32 / EXCSB1 G-master-202609231425Z` (`CSB1_BUILD`), the build in [lap-test.md](lap-test.md) "Flashed build" |
+| **CSB1 sketch (routes)** | the CSB1's `<jA ...>` route list, its reply when a program sends `<JA>`. A list seen before the CSB1's last restart no longer counts | the ROUTE and AUTOMATION ids in the flashed sketch file `kitt/ex-csb1/myAutomation.ino` (today 1 2 3 101 10 20 30) |
+
+Where it shows:
+- **Sensors tab, Board links** (and the Monitor tab's SENSORS list): one row per check. Green OK when it
+  matches; amber when it differs, or when the Mega has not said; grey "not known yet" while nothing was
+  seen. Select a row for the full sentence: what the board said, what was expected, and what it means.
+- **System tab:** the CSB1 and Mega boxes list the checks in their facts, and turn amber (not red)
+  when a check differs.
+- **Top bar,** in amber, only when something needs attention: a different Mega sketch or version, a
+  Mega that has not said which firmware it runs 10 s after its port opened (the old `mega_io` and
+  `rfid_reader_mega` sketches say it only at start-up), or a CSB1 build or route list that differs.
+  A CSB1 that has not been seen saying its build is not shown there: KITT LINK cannot ask it.
+
+What it means: the readings from that board may be wrong or missing (a different sketch may use
+other pins or other line formats). It is not an alarm, and it changes nothing on the boards.
+
+Keep the expectations in step: after flashing the Mega with a new READY line, change `MEGA_FIRMWARE` /
+`MEGA_VERSION`; after reflashing the CSB1 with a new DCC-EX build, record its `<iDCC-EX ...>` line in
+lap-test.md "Flashed build" and change `CSB1_BUILD` (a test checks the two agree). The routes come from
+the sketch file itself. A reflash that only changes a route's contents (a lap time, say) does not
+change the route list, so the check cannot see it.
+
 ### Where the Schedule and Statistics figures come from
 
 `link_schedule.py` and `link_stats.py` only read files and `/proc`; they never import the lap

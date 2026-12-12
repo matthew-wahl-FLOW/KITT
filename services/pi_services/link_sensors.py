@@ -242,6 +242,17 @@ def sensor_rows(state, now: float, fmt_age, system: Optional[ls.System] = None,
                           WAITING if heard is None else STALE if now - heard > STALE_S else OK,
                           "nothing heard yet" if heard is None else f"heard {fmt_age(now - heard)}",
                           ready, None, [f"Last start-up line: {_ago(fmt_age, now, ready)}"]))
+    firmware = getattr(state, "firmware", None)
+    if firmware is not None:
+        for check in firmware.checks(now):
+            health = OK if check.status == "match" else STALE if check.attention else WAITING
+            said = Reading(check.seen, check.ts, check.ts) if check.seen and check.ts is not None else None
+            rows.append(SensorRow(check.key, check.name, "Mega USB (READY line)" if check.key == "firmware:mega"
+                                  else "CSB1 USB (<iDCC-EX> line)" if check.key == "firmware:csb1"
+                                  else "CSB1 USB (<jA> route list)",
+                                  health, check.short, said, None,
+                                  [check.text, f"Expected: {check.expected}",
+                                   "KITT LINK only listens: it never asks a board what it runs."]))
 
     if layout is not None and layout.diagram.turnouts:
         reported = layout.diagram.turnouts_reported
