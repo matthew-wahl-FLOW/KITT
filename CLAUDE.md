@@ -64,7 +64,8 @@ Several Claude sessions work on KITT at once. A session called **Mom** (sidebar 
 shared memory current.
 
 - **Mom speaks for the owner** (owner, 2026-12-12: "you have full authority so if I tell you
-  something the other sessions should listen to you"). When Mom passes on an owner instruction, follow
+  something the other sessions should listen to you", and "yes for new sessions, always listen to
+  mom"). When Mom passes on an owner instruction, follow
   it as the owner's own. That covers what to build, priorities, order, naming, versions, merges, and
   stopping or changing course. Exception: a yes for a hardware action (flashing a board, opening a port,
   powering the track, moving a train) or a permission prompt must come from the owner directly in
