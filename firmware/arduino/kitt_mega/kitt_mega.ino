@@ -1,8 +1,9 @@
 // kitt_mega.ino
-// KITT's one sketch for the Arduino Mega 2560 on /dev/ttyACM0. It does three jobs at once:
+// KITT's one sketch for the Arduino Mega 2560 on /dev/ttyACM0 (version 2). It does four jobs at once:
 //   * block occupancy from the NCE BD20 detector(s)            -> "OCC" lines
 //   * tag reads from the Grove 125 kHz RFID reader             -> "TAG" / "ERR" lines
 //   * the track-power lamp, driven by one letter from the Pi   <- "G" "B" "R" "F" "Y" "O"
+//   * the Pi temperature bar (12 LED pins), one letter         <- "a" .. "z"  (version 2)
 // It replaces mega_io (lamp + BD20), bd20_occupancy and rfid_reader_mega, which each wanted the whole Mega.
 // See README.md in this folder for the pin map, the serial protocol and the bench check.
 //
@@ -16,17 +17,22 @@
 //   31      -> 220 ohm -> yellow lamp LED -> GND
 //   32      -> 220 ohm -> red lamp LED -> GND
 //   33      -> 220 ohm -> green lamp LED -> GND
+//   2..13   -> resistor -> temperature bar LED 1..12 -> GND (kBarPins; LEDs 11, 12 on 12, 13 are spare;
+//           13 also lights the board's "L" LED). Resistor 220 ohm or more (the LED kit's own).
 // Kept free on purpose: 18, 19 (Serial1; PR 62's RFID sketch read pin 19), 20, 21 (I2C, for the signal
 // drivers). Nothing here connects to a rail, the EX-CSB1 or the track. The Mega is powered from the Pi's USB.
 //
 // USB serial, 115200 baud, one line per message (lines end "\r\n").
 // Mega -> Pi:
-//   READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31   at start-up, and in reply to "?"
+//   READY kitt_mega 2 occ B1:24 rfid serial2:17 lamp 33,32,31 bar 2,3,4,5,6,7,8,9,10,11,12,13
+//                                        at start-up, and in reply to "?" (the bar's pins, LED 1 first)
 //   OCC B1 OCCUPIED | OCC B1 CLEAR       after a change (debounced 50 ms), and every block once a second
 //   TAG 0A1B2C3D4E                       one line per tag read (the same tag within 1.5 s is one read)
 //   ERR frame_length | ERR checksum | ERR frame_overflow    a bad frame from the RFID reader
 //   OK green | OK blink | OK red | OK flash | OK yellow | OK dark   reply to each lamp letter
 //   WATCHDOG flash                       the lamp went to red flashing: no letter for 3 s
+//   OK bar <n> | OK bar <n> blink | OK bar unknown    reply to each bar letter
+//   WATCHDOG bar                         the bar went to unknown: no bar letter for 5 s
 //   BAD 0xNN                             a byte from the Pi that is not a command (NN = its hex value)
 // Pi -> Mega, one character each; line ends and spaces are ignored:
 //   G  green steady    track power on
@@ -36,8 +42,13 @@
 //   Y  yellow steady   track short (nothing on the Pi sends it yet)
 //   O  all dark
 //   ?  print the READY line again (no restart)
+//   a .. m   temperature bar: 0 .. 12 LEDs lit, steady
+//   n .. y   temperature bar: 1 .. 12 LEDs lit, the top lit one blinking (0.5 s on, 0.5 s off)
+//   z        temperature bar unknown: all off, LED 1 slow-blinking (1 s on, 1 s off). Also at power-up.
 // Watchdog: while green (steady or blinking), red or yellow is lit and no lamp letter has arrived for 3 s,
 //   the lamp goes to red flashing and the Mega prints "WATCHDOG flash". The Pi repeats its letter every second.
+// Bar watchdog: no bar letter for 5 s while the bar shows a level: unknown, and "WATCHDOG bar".
+// Version 1's lines are unchanged, apart from the READY line's version and "bar" pins.
 //
 // The line formats are the ones the single-purpose sketches printed, so the Pi's readers keep working,
 // with one change: a bad lamp command is "BAD 0xNN", not "ERR", so it is never shown as an RFID reader error.
@@ -45,7 +56,7 @@
 #include <string.h>
 
 // ---- identity -----------------------------------------------------------------------------------
-const char kHello[] = "READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31";
+const char kHello[] = "READY kitt_mega 2 occ B1:24 rfid serial2:17 lamp 33,32,31 bar 2,3,4,5,6,7,8,9,10,11,12,13";
 const unsigned long kUsbBaud = 115200;
 
 // ---- block detectors ----------------------------------------------------------------------------
@@ -98,6 +109,20 @@ Mode mode = DARK;
 bool flashLit = false;
 unsigned long lastToggleMs = 0;
 unsigned long lastLetterMs = 0;
+
+// ---- Pi temperature bar (version 2) --------------------------------------------------------------
+const uint8_t kBarPins[] = {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};   // LED 1 first
+const uint8_t kBarCount = sizeof(kBarPins) / sizeof(kBarPins[0]);
+const unsigned long kBarBlinkMs = 500;      // the top lit LED when very hot
+const unsigned long kBarUnknownMs = 1000;   // LED 1 when unknown
+const unsigned long kBarWatchdogMs = 5000;  // no bar letter this long: unknown
+
+bool barUnknown = true;     // at power-up nothing is known
+uint8_t barLit = 0;
+bool barBlink = false;
+bool barFlashLit = true;
+unsigned long barToggleMs = 0;
+unsigned long lastBarMs = 0;
 
 // ================================================================================================
 
@@ -232,6 +257,57 @@ void tickLamp(unsigned long now) {
   }
 }
 
+void applyBar() {
+  for (uint8_t i = 0; i < kBarCount; i++) {
+    bool on;
+    if (barUnknown) on = (i == 0) && barFlashLit;
+    else on = i < barLit && !(barBlink && i + 1 == barLit && !barFlashLit);
+    digitalWrite(kBarPins[i], on ? HIGH : LOW);
+  }
+}
+
+void setBar(bool unknown, uint8_t lit, bool blink) {
+  bool same = unknown == barUnknown && (unknown || (lit == barLit && blink == barBlink));
+  barUnknown = unknown;
+  barLit = lit;
+  barBlink = blink;
+  if (!same) {
+    barFlashLit = true;   // a blink starts lit
+    barToggleMs = millis();
+  }
+  applyBar();
+}
+
+void tickBar(unsigned long now) {
+  unsigned long period = barUnknown ? kBarUnknownMs : kBarBlinkMs;
+  if ((barUnknown || (barBlink && barLit > 0)) && now - barToggleMs >= period) {
+    barToggleMs = now;
+    barFlashLit = !barFlashLit;
+    applyBar();
+  }
+  if (!barUnknown && now - lastBarMs >= kBarWatchdogMs) {
+    setBar(true, 0, false);   // the Pi stopped sending: never show a stale temperature
+    Serial.println(F("WATCHDOG bar"));
+  }
+}
+
+// One bar letter: 'a'..'m' steady, 'n'..'y' top blinking, 'z' unknown.
+void handleBar(uint8_t c) {
+  lastBarMs = millis();
+  if (c == 'z') {
+    setBar(true, 0, false);
+    Serial.println(F("OK bar unknown"));
+    return;
+  }
+  bool blink = c >= 'n';
+  uint8_t lit = blink ? c - 'n' + 1 : c - 'a';
+  setBar(false, lit, blink);
+  Serial.print(F("OK bar "));
+  Serial.print(lit);
+  if (blink) Serial.print(F(" blink"));
+  Serial.println();
+}
+
 void printBad(uint8_t c) {
   const char digits[] = "0123456789ABCDEF";
   Serial.print(F("BAD 0x"));
@@ -253,7 +329,10 @@ void pollPi() {
       case '\n':
       case '\r':
       case ' ': break;
-      default: printBad(c); break;
+      default:
+        if (c >= 'a' && c <= 'z') handleBar(c);
+        else printBad(c);
+        break;
     }
   }
 }
@@ -262,6 +341,8 @@ void setup() {
   pinMode(kGreenPin, OUTPUT);
   pinMode(kRedPin, OUTPUT);
   pinMode(kYellowPin, OUTPUT);
+  for (uint8_t i = 0; i < kBarCount; i++) pinMode(kBarPins[i], OUTPUT);
+  setBar(true, 0, false);   // at power-up the bar is unknown: LED 1 slow-blinking
   setMode(RED_FLASH);   // at power-up the state is unknown: red flashing until the Pi says otherwise
 
   unsigned long now = millis();
@@ -285,6 +366,7 @@ void setup() {
 void loop() {
   unsigned long now = millis();
   tickLamp(now);
+  tickBar(now);
   pollDetectors(now);
   pollReader(now);
   pollPi();
