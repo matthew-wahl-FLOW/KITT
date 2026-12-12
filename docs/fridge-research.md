@@ -85,7 +85,13 @@ disagree, show "no reading" and ask an admin. This follows the occupancy rule.
 - **Cooling, bought mini fridge** (thermoelectric or compressor): KITT adds sensors and the dispenser only.
   Fewer parts to design, but the fridge's own thermostat stays in charge.
 - **Board**: the draft is an ESP32. The current rule puts all sensors and lights on the Mega (inventory
-  notes). Cooling outputs (relay or MOSFET) have no board chosen, like the other actuators.
+  notes). Cooling outputs (relay or MOSFET) have no board chosen, like the other actuators. The
+  dispenser servo is planned as a Maestro channel.
+  - Mega pins are tight. Ask the inventory session (Hardware Architecture & Pin Map) before taking new ones.
+  - Owner, 2026-12-12: every Arduino gets its own power supply, and USB is for data only. If the fridge
+    gets its own board, add a `psu_<board>` item next to it (like `psu_mega`, PR 104).
+  - If an SHT3x/SHT4x is chosen, add `i2c = ["0x44"]` to `fridge_temp` (0x44/0x45 are held for it);
+    the inventory checker flags clashes.
 
 ## 6. "Beer being ordered" light row (from EPICAC, PR 102)
 
