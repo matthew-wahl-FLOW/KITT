@@ -279,7 +279,7 @@ class CirkittStaticSafetyTests(tlm.StaticSafetyTests):
     no device opened."""
     MODULES = ("cirkitt_wire.py", "cirkitt_checks.py", "cirkitt_model.py", "cirkitt_erc.py", "cirkitt_scene.py",
                "cirkitt_build.py", "cirkitt_inventory.py", "cirkitt_edit.py", "cirkitt_toml.py",
-               "cirkitt_editor_gui.py", "cirkitt_wirechecks.py",
+               "cirkitt_editor_gui.py", "cirkitt_wirechecks.py", "cirkitt_mna.py",
                "cirkitt_gui.py")
 
     def _trees(self):
