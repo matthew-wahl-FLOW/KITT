@@ -106,13 +106,16 @@ qty = 1
 stage = "planned"
 notes = [
     "? The owner asked how to power it on 2026-12-10, so it may already be bought: confirm, then set acquired.",
-    "12 servo channels. Logic from USB or VIN 5-16 V; servo power on the corner header (memory: mini-maestro-servo-power).",
-    "? Who commands it is not decided: USB from the Pi (no Mega pin) or TTL serial from the Mega (TX1, D18).",
+    "12 servo channels. Logic from USB or VIN 5-16 V (at least 50 mA); servo power on the 2-pin corner header (memory: mini-maestro-servo-power).",
+    "Servo power comes from psu_acc (the 5 V driver and servo supply), so the VSRV=VIN shorting block stays OFF.",
+    "Owner 2026-12-12 (dcc-accessory-turnouts): the Pi never moves servos. A hut Arduino decodes DCC, checks the IR, and",
+    "commands the Maestro over TTL serial (0-5 V). Block Controller Hut proposes a Micro Maestro 6 per turnout hut on the",
+    "full-size layout. No Mega pin is planned for it: the test-table Mega has no hardware UART to spare.",
 ]
 part_choice = "Pololu Mini Maestro 12-channel USB servo controller"
 confirm = [
     "Is the Pololu Mini Maestro 12 already bought? (You asked how to power it on 2026-12-10.)",
-    "Should the Maestro take commands over USB from the Pi, or over serial from the Mega's pin 18?",
+    "Which Arduino commands the test-table Maestro over TTL serial? (The shared Mega has no hardware UART to spare.)",
 ]
 
 [[items]]
@@ -510,6 +513,8 @@ notes = [
     "D19 is an external interrupt (NmraDcc needs one). D2/D3 go to the Pi temp bar and D20/D21 to I2C, so Serial1 gives up D19;",
     "D18 (TX1) stays free while Serial1 is unused. The optocoupler isolates the Mega from the track's DCC.",
     "Connecting it to the track is a hardware step with the owner's yes; any CSB1 accessory config change needs the owner's yes too.",
+    "BEFORE D19 is used: check where RFID reader 1's TX (yellow) is wired. kitt_mega reads D17, PR 62's sketch said D19, and",
+    "nobody has checked it (rfid_line_probe settles it, with the owner's yes). If it is on D19, move it to D17 first.",
 ]
 confirm = [
     "DCC input circuit: which optocoupler and parts (the hut design uses a 6N137 with its input diode and resistor)?",
@@ -792,7 +797,7 @@ confirm = [
 
 [[items]]
 id = "turnout_motors"
-title = "Turnout motors T1-T4"
+title = "Turnout servos T1-T4"
 kind = "servo"
 device = "turnouts"
 board = "?"
@@ -800,11 +805,29 @@ qty = 4
 stage = "planned"
 needs = { servo = 4 }
 notes = [
-    "? Type not chosen: DCC accessory, servo or pin (VIRTUAL_TURNOUT placeholders in myAutomation.ino).",
-    "If servos: four Maestro channels. Every throw needs its IR foul sensor clear first.",
+    "Owner 2026-12-12 (dcc-accessory-turnouts): servos, moved by the hut Arduino after it decodes the DCC accessory",
+    "command and checks the IR foul sensor. Four Maestro channels. Power from psu_acc (5 V).",
+    "The Maestro reports only the pulse it sends, not where the points are: see turnout_position.",
 ]
 confirm = [
-    "Which turnout motors: servos on the Maestro, DCC accessory decoders, or another kind?",
+    "Turnout servos: which model, and how many (one per turnout, four on the test table)?",
+]
+
+[[items]]
+id = "turnout_position"
+title = "Turnout point-position sensors T1-T4"
+kind = "sensor"
+device = "turnouts"
+board = "?"
+qty = 4
+stage = "planned"
+notes = [
+    "Owner 2026-12-12: each hut reports its turnout's REAL position, never the command it sent. A servo's pulse is not",
+    "proof the points moved, so a position sensor per turnout is needed (raised by the Turnout Servos session).",
+    "Pins not counted until the sensor and the board (hut Arduino or test-table Mega) are chosen: one or two inputs each.",
+]
+confirm = [
+    "Turnout position: which sensor proves where the points are (for example a microswitch or a Hall sensor at the throwbar), one or two per turnout?",
 ]
 
 [[items]]
