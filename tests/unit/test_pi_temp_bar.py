@@ -263,5 +263,77 @@ class WordsTests(unittest.TestCase):
         self.assertIn("cannot read", err.getvalue())
 
 
+class BarSourceTests(unittest.TestCase):
+    """What mega_feed calls. Temperatures come from a fake reader; the data file is a temp copy."""
+
+    PINS = tuple(range(2, 14))
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = pathlib.Path(self.tmp.name) / "bar.toml"
+        self.path.write_bytes(tb.CONFIG_PATH.read_bytes())
+        self.temps = [65.0]
+        self.source = tb.BarSource(self.path, pathlib.Path("/nonexistent/kitt/temp"),
+                                   read=lambda path: self.temps[0])
+
+    def test_letters_and_state(self):
+        self.assertEqual(self.source.next_letter(self.PINS), "g")
+        self.assertEqual(self.source.problem, "")
+        self.assertEqual(self.source.temp_c, 65.0)
+        self.assertEqual(self.source.level, tb.Level(6))
+        self.temps[0] = 86.0
+        self.assertEqual(self.source.next_letter(self.PINS), "w")
+
+    def test_no_bar_firmware_sends_nothing(self):
+        self.assertIsNone(self.source.next_letter(None))
+        self.assertIn("kitt_mega 2", self.source.problem)
+
+    def test_unreadable_temperature_is_unknown(self):
+        self.temps[0] = None
+        self.assertEqual(self.source.next_letter(self.PINS), "z")
+        self.assertIn("temperature", self.source.problem)
+
+    def test_too_few_pins_is_unknown(self):
+        self.assertEqual(self.source.next_letter((2, 3, 4)), "z")
+        self.assertIn("10 LEDs", self.source.problem)
+
+    def test_bad_or_missing_file_is_unknown_then_recovers(self):
+        good = self.path.read_bytes()
+        self.path.write_text("blink_at_c = = 1\n")
+        self.assertEqual(self.source.next_letter(self.PINS), "z")
+        self.assertIn("cannot read", self.source.problem)
+        self.path.unlink()
+        self.assertEqual(self.source.next_letter(self.PINS), "z")
+        self.assertIn("cannot read", self.source.problem)
+        self.path.write_bytes(good)
+        self.assertEqual(self.source.next_letter(self.PINS), "g")
+        self.assertEqual(self.source.problem, "")
+
+    def test_missing_file_from_the_start(self):
+        source = tb.BarSource(pathlib.Path(self.tmp.name) / "none.toml", read=lambda path: 50.0)
+        self.assertEqual(source.next_letter(self.PINS), "z")
+        self.assertIn("cannot read", source.problem)
+
+    def test_edited_file_takes_effect(self):
+        self.assertEqual(self.source.next_letter(self.PINS), "g")
+        text = self.path.read_text().replace("on_at_c = [60.0, 65.0, 70.0]", "on_at_c = [60.0, 66.0, 70.0]")
+        self.path.write_text(text + "\n")   # a different size, so the change is seen whatever the mtime
+        self.assertEqual(self.source.next_letter(self.PINS), "f")
+
+    def test_never_raises(self):
+        def boom(path):
+            raise RuntimeError("sensor exploded")
+        source = tb.BarSource(self.path, read=boom)
+        self.assertEqual(source.next_letter(self.PINS), "z")
+        self.assertIn("sensor exploded", source.problem)
+
+    def test_default_reader_is_the_sysfs_file(self):
+        sensor = pathlib.Path(self.tmp.name) / "temp"
+        sensor.write_text("45500\n")
+        source = tb.BarSource(self.path, sensor)
+        self.assertEqual(source.next_letter(self.PINS), "c")
+
+
 if __name__ == "__main__":
     unittest.main()

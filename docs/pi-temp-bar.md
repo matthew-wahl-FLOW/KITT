@@ -44,7 +44,12 @@ An LED goes dark again only 1 °C below its value (hysteresis), so the bar doesn
   python3 -m services.pi_services.pi_temp_bar --temp 86
   ```
 
-- **Sending:** `mega_feed` (on top of PR 64 / PR 83), once a second, with the same holds as the lamp letters:
+- **What mega_feed calls:** `source = pi_temp_bar.BarSource()` once, then
+  `source.next_letter(pi_temp_bar.parse_bar_pins(ready_line))` for each letter. It never raises. It returns None
+  only when the firmware has no bar, and `z` (unknown) when the data file, the pin count or the temperature is
+  wrong; `source.problem` says why. An edited data file is picked up without a restart.
+- **Sending:** `mega_feed` (on top of PR 64 / PR 83), about once a second, right after a line arrives from the
+  Mega (never on a free-running timer), with the same holds as the lamp letters:
   nothing before the Mega's READY line, nothing while it recovers a stuck bootloader, and only to firmware
   whose READY line lists bar pins.
 - **Firmware:** `firmware/arduino/kitt_mega`, version 2. Every kitt_mega 1 line stays the same, so the
@@ -59,6 +64,8 @@ One byte per command, lowercase so it never collides with the lamp letters `G B 
 | `a` … `m` | 0 … 12 LEDs lit, steady (`a` = none, `g` = 6, `k` = 10) |
 | `n` … `y` | 1 … 12 LEDs lit, the top lit LED blinking (`w` = 10, top blinking) |
 | `z` | unknown (the Pi can't read its temperature): all off, LED 1 slow-blinking |
+
+Blink rates: the top lit LED blinks 0.5 s on / 0.5 s off (like the lamp); unknown blinks LED 1 slowly, 1 s on / 1 s off.
 
 | Mega → Pi | meaning |
 |---|---|
@@ -93,7 +100,7 @@ Each LED: Mega pin → resistor → LED → GND. **Any resistor from 220 Ω up i
 
 Even at 220 Ω: every pin stays under 20 mA, each port group stays under 100 mA (D6–D9 on port H carry
 the most, ≈ 50 mA), the chip stays under its 200 mA total, and the Mega with the RFID reader stays well
-within what the Pi's USB port supplies. Higher values only make the bar dimmer. Blue often looks brighter
+within what the Pi's USB ports supply (this Pi detects a 5 A supply, `usb_max_current_enable=1`, so 1.6 A shared). Higher values only make the bar dimmer. Blue often looks brighter
 than red at the same resistor; a larger resistor on the blue LEDs evens that out.
 
 ## Not done yet

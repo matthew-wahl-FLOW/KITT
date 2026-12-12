@@ -35,7 +35,7 @@ import sys
 import time
 import tomllib
 from dataclasses import dataclass
-from typing import Optional, Sequence, Tuple
+from typing import Callable, Optional, Sequence, Tuple
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 CONFIG_PATH = REPO / "kitt" / "pi_temp_bar.toml"
@@ -203,6 +203,79 @@ class TempBar:
     def letter(self, temp_c: Optional[float]) -> str:
         """update(), then the letter to send to the Mega."""
         return encode(self.update(temp_c))
+
+
+class BarSource:
+    """What mega_feed calls: the next bar letter to send, worked out from the data file and the sensor.
+
+    next_letter() never raises. It returns None only when the Mega's firmware has no bar (nothing to send);
+    otherwise a letter, which is "z" (unknown) whenever something is wrong: the data file can't be read, has
+    more LEDs than the firmware's bar pins, or the temperature can't be read. ``problem`` then says why, in
+    words for KITT LINK ("" when all is well). The data file is read again when it changes on disk, so an
+    edited threshold takes effect without restarting mega_feed.
+    """
+
+    def __init__(self, config_path: pathlib.Path = CONFIG_PATH, sensor_path: pathlib.Path = SENSOR_PATH,
+                 read: Callable[[pathlib.Path], Optional[float]] = read_temp_c) -> None:
+        self.config_path = pathlib.Path(config_path)
+        self.sensor_path = pathlib.Path(sensor_path)
+        self._read = read
+        self._loaded = False
+        self._stamp: Optional[Tuple[int, int]] = None   # (mtime_ns, size) of the data file last loaded
+        self._bar: Optional[TempBar] = None
+        self._config_problem = ""
+        self.problem = ""
+        self.temp_c: Optional[float] = None
+        self.level: Optional[Level] = None
+
+    @property
+    def config(self) -> Optional[BarConfig]:
+        return self._bar.config if self._bar is not None else None
+
+    def _load(self) -> None:
+        try:
+            st = self.config_path.stat()
+            stamp: Optional[Tuple[int, int]] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            stamp = None
+        if self._loaded and stamp == self._stamp:
+            return
+        self._loaded = True
+        self._stamp = stamp
+        try:
+            self._bar = TempBar(load_config(self.config_path))
+            self._config_problem = ""
+        except ConfigError as exc:
+            self._bar = None
+            self._config_problem = str(exc)
+
+    def next_letter(self, bar_pins: Optional[Sequence[int]]) -> Optional[str]:
+        """The letter to send now, for firmware whose READY line listed ``bar_pins`` (parse_bar_pins);
+        None if it listed none. Never raises."""
+        try:
+            if bar_pins is None:
+                self.problem = fit_problem(self.config or _ANY, None)
+                return None
+            self._load()
+            self.temp_c, self.level = None, None
+            if self._bar is None:
+                self.problem = self._config_problem
+                return UNKNOWN_LETTER
+            fit = fit_problem(self._bar.config, bar_pins)
+            if fit:
+                self.problem = fit
+                return UNKNOWN_LETTER
+            self.temp_c = self._read(self.sensor_path)
+            self.level = self._bar.update(self.temp_c)
+            self.problem = "" if self.temp_c is not None else f"can't read the Pi's temperature ({self.sensor_path})"
+            return encode(self.level)
+        except Exception as exc:   # never into mega_feed's reader loop
+            self.problem = f"temperature bar: {exc}"
+            self.level = None
+            return UNKNOWN_LETTER
+
+
+_ANY = BarConfig(("blue",), (0.0,), 0.0, 0.0)   # stands in for a config when only the firmware matters
 
 
 def encode(level: Optional[Level]) -> str:
