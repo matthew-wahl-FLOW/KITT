@@ -1,5 +1,6 @@
 id = "led"
 title = "LED"
+generic = true
 notes = ["Forward voltage and current are recorded where the LED is placed, from its part number."]
 
 [[pins]]

@@ -1,61 +1,203 @@
 id = "ex-csb1"
-title = "DCC-EX EX-CSB1 command station"
+title = "DCC-EX EX-CSB1 command station / booster"
 datasheet = "https://dcc-ex.com/mkdocs-test/support/ex-csb1/ex-csb1-full-guide/"
-sources = ["https://dcc-ex.com/mkdocs-test/products/ex-csb1/",
-           "https://dcc-ex.com/mkdocs-test/support/ex-csb1/ex-csb1-full-guide/"]
+sources = [
+    "S1: https://dcc-ex.com/mkdocs-test/products/ex-csb1/ : EX-CSB1 product page, footer 2026-10-28, read 2026-12-12 (Features)",
+    "S2: https://dcc-ex.com/mkdocs-test/support/ex-csb1/ex-csb1-full-guide/ : EX-CSB1 Full Technical Manual, page date 2026-12-11, no revision (Input Power Barrel Jack, Track A and B Outputs, I2C, GPIO Headers, Powering)",
+    "S4: https://dcc-ex.com/mkdocs-test/reference/microcontrollers/ex-csb1/csb1-technical/ : EX-CSB1 Technical Reference, 2026-10-22",
+    "S5: https://dcc-ex.com/mkdocs-test/_static/images/schematics/csb1-schematic.pdf : EX-CSB1 schematic, 2 pages, printed 2025-04-23, no revision in the title block (image only)",
+    "S6: https://github.com/DCC-EX/EX-CSB1 : KiCad design files at commit 1551b3c (2025-02-18); schematic title block 'EX-ESP32-CS RevB 2024-07-01'; gerbers 2024-09-10",
+    "S7: https://dcc-ex.com/mkdocs-test/reference/microcontrollers/ex-csb1/csb1-errors-faq/ : EX-CSB1 FAQ, 2026-10-31",
+    "S8: https://store.dcc-ex.com/products/EX-CSB1-Express-Command-Station-Booster-With-Power-Supply-p716321310 : DCC-EX store page, read 2026-12-12",
+    "TI: https://www.ti.com/lit/ds/symlink/drv8874.pdf : TI DRV8874 datasheet SLVSF66A (Aug 2019, rev. Dec 2019), 6.5 p.6",
+    "W2: https://www.wch-ic.com/download/file?id=79 : WCH CH340 datasheet CH340DS1, cover 'Version: 3D', 2025-03-12 (download page says 3.4)",
+]
+licence = "DCC-EX: software GNU (no version, https://dcc-ex.com/mkdocs-test/about/licence/); no licence found for the docs or the hardware files (the EX-CSB1 repo has no LICENSE). Link only."
 notes = [
-    "ESP32 board with the DRV8874 output stage (as the EX-MotorShield8874).",
-    "Track voltage equals the supply voltage. Two outputs, A = MAIN and B = PROG by default.",
-    "Pin names here are by function; the terminal labels printed on the board are not recorded.",
+    "ESP32-WROOM-32E module (U103) with two TI DRV8874 drivers: U102 = track A, U101 = track B (S5, S6). Docs just say 'ESP32' (S2).",
+    "Track voltage equals the supply voltage (S2). Output A is usually MAIN, B is PROG (S2); silkscreen 'A (main.)' and 'B (prog.)' on the RevB render (S6). Programming track trips at 250 mA when not reading or writing CVs (S7).",
+    "Rated up to 5 A per output (S1, S8). DRV8874: 6 A peak, overcurrent trip 6 A minimum, 10 A typical (TI 6.5). Set motor-shield-max-current to about 90% of a supply under 5 A (S7).",
+    "USB: USB-C J114 to an on-board WCH CH340C (U106), 3.3 V, to ESP32 UART0 through 470 ohm; DTR/RTS do the auto-reset and boot, so there is no BOOT button (S5, S6). The written guide mentions a CH340 only for clone boards (S2) and that USB 'powers the board but not the track outputs' (S3: https://dcc-ex.com/ex-commandstation/rtr-manual.html). KITT's shows USB 1a86:7523 at /dev/ttyUSB0 (Pi lsusb 2026-12-12).",
+    "Supply: 12-25 V DC, at least 2 A, 4 A or more suggested (S2 Powering). The barrel-jack section and the RevB silkscreen say 10-25 V (S2, S6): DCC-EX disagree with themselves; v_min 10 is the jack's own rating.",
+    "I2C is 3.3 V: SDA = IO21, SCL = IO22, 5.1 kohm pull-ups via solder jumpers JP101/JP102 (S5; S2 'I2C Jumper Pads'). Qwiic J105 (JST SH 1 mm, 4-pin) is 'ALWAYS 3.3V' (S2). OLED header J111 order GND, V+, SCL, SDA; dual I2C header J106 rows 'SCL, GND, SDA, V+' (S2).",
+    "Four Uno-shaped headers (J107, J108, J112, J113) take an EX-MotorShield8874 as tracks C/D; with a shield fitted no GPIO is free (S2, S3). Their ESP32 mapping is on the schematic (S5); not listed as pins because KITT uses none.",
+    "Reset button SW101 (hard reset, S2). LEDs: yellow pairs across each track output, blue WiFi/user LED on IO33, green 3.3 V and 5 V LEDs (S2, S5). WiFi antenna on the ESP32 module: keep objects 2 cm away (S2).",
+    "? Shipped board revision not confirmed: S6 files are RevB, the repo also has a RevC-Proto gerber. Check the revision printed on the bottom of KITT's board.",
 ]
 
 [ratings]
-v_in = [10.0, 25.0]          # full guide; the product page says 12-25 V
-wire_awg = [16, 28]          # what the track terminals accept
+v_in = [10.0, 25.0]          # S2 barrel jack and RevB silkscreen; S1 and S8 say 12-25 V
+wire_awg = [16, 28]          # S2: track terminals take 16-28 AWG; 18-22 AWG suggested
 terminal_pins = ["TRACK_A_1", "TRACK_A_2", "TRACK_B_1", "TRACK_B_2"]   # not the barrel jack or USB
+
+[mechanical]
+size_mm = [65.9, 52.9]       # derived from S6 EX-CSB1-EdgeCuts.gbr (RevB fabrication files); no official dimension published
+origin = "S6 gerber origin, Y up; ? not checked against a photo of which corner it is"
+holes = [
+    { x = 3.0, y = 50.0, d = 2.2 },
+    { x = 17.0, y = 7.0, d = 2.2 },
+    { x = 56.0, y = 46.5, d = 2.2 },
+    { x = 56.0, y = 28.0, d = 2.2 },
+]
+hole_notes = ["S6: H101-H104 MountingHole_2.2mm_M2, centres from EX-CSB1-PTH.drl converted from inches. RevB files: confirm on KITT's board."]
+
+[[connectors]]
+id = "J201"
+kind = "DC barrel jack, 2.1 mm pin x 5.5 mm sleeve (S2), reverse-polarity protected by P-MOSFET Q201 (S5)"
+pins = ["PWR_IN_POS", "PWR_IN_NEG"]
+
+[[connectors]]
+id = "J101"
+kind = "Track A: pluggable 2-pin 3.5 mm screw terminal, Phoenix MC 1,5/ 2-G-3,5 (S6)"
+pins = ["TRACK_A_1", "TRACK_A_2"]
+
+[[connectors]]
+id = "J103"
+kind = "Track B: pluggable 2-pin 3.5 mm screw terminal, Phoenix MC 1,5/ 2-G-3,5 (S6)"
+pins = ["TRACK_B_1", "TRACK_B_2"]
+
+[[connectors]]
+id = "J110"
+kind = "RailSync / booster input: 2-pin 3.5 mm pluggable terminal, silkscreen 'Booster in' (S5, S6)"
+pins = ["RAILSYNC_C", "RAILSYNC_D"]
+
+[[connectors]]
+id = "J114"
+kind = "USB-C receptacle (USB 2.0), to the on-board CH340C (S5, S6)"
+pins = ["USB"]
+
+[[connectors]]
+id = "J111"
+kind = "OLED header, 1x4 socket (S2, S6)"
+pins = ["OLED_GND", "OLED_VCC", "OLED_SCL", "OLED_SDA"]
 
 [[pins]]
 name = "PWR_IN_POS"
-number = "J_PWR-tip"
+number = "J201-1"
 type = "power_in"
 v_min = 10.0
 v_max = 25.0
-notes = ["5.5 x 2.1 mm barrel jack, reverse protected. A supply of 4 A or more is recommended."]
+connector = "J201"
+position = 1
+notes = ["Net v_conn into the reverse-polarity MOSFET (S5 p.2). 10-25 V (S2 jack, silkscreen) or 12-25 V (S1, S8). ? Whether pin 1 is the centre contact is not stated by DCC-EX: check the supply's label."]
 
 [[pins]]
 name = "PWR_IN_NEG"
-number = "J_PWR-sleeve"
+number = "J201-2"
 type = "passive"
+connector = "J201"
+position = 2
+notes = ["GND (S5 p.2)."]
 
 [[pins]]
 name = "TRACK_A_1"
-number = "TRACK_A-1"
+number = "J101-1"
 type = "power_out"
 i_max_a = 5.0
+connector = "J101"
+position = 1
+notes = ["out1a of the track A DRV8874 (S5 p.1). 5 A rating (S1, S8)."]
 
 [[pins]]
 name = "TRACK_A_2"
-number = "TRACK_A-2"
+number = "J101-2"
 type = "power_out"
 i_max_a = 5.0
+connector = "J101"
+position = 2
+notes = ["out2a (S5 p.1)."]
 
 [[pins]]
 name = "TRACK_B_1"
-number = "TRACK_B-1"
+number = "J103-1"
 type = "power_out"
 i_max_a = 5.0
+connector = "J103"
+position = 1
+notes = ["out1b of the track B DRV8874 (S5 p.1)."]
 
 [[pins]]
 name = "TRACK_B_2"
-number = "TRACK_B-2"
+number = "J103-2"
 type = "power_out"
 i_max_a = 5.0
+connector = "J103"
+position = 2
+notes = ["out2b (S5 p.1)."]
+
+[[pins]]
+name = "RAILSYNC_C"
+number = "J110-1"
+type = "input"
+connector = "J110"
+position = 1
+notes = ["'Booster-C' into a TLP2361 optocoupler through 1 kohm, to ESP32 IO32 (S5 p.1). Input 5-26 V (S3). Not used by KITT."]
+
+[[pins]]
+name = "RAILSYNC_D"
+number = "J110-2"
+type = "input"
+connector = "J110"
+position = 2
+notes = ["'Booster-D' (S5 p.1). Not used by KITT."]
 
 [[pins]]
 name = "USB"
-number = "USB"
+number = "J114"
 type = "passive"
-notes = ["USB serial through a CH340 adapter (/dev/ttyUSB0 on the Pi)."]
+connector = "J114"
+position = 1
+notes = ["USB-C to the on-board CH340C (S5, S6): /dev/ttyUSB0 on the Pi. USB power runs the logic only, not the track outputs (S3)."]
+
+[[pins]]
+name = "OLED_GND"
+number = "J111-1"
+type = "passive"
+connector = "J111"
+position = 1
+notes = ["GND (S2 pin order). ? Pad numbering taken from the order S2 lists."]
+
+[[pins]]
+name = "OLED_VCC"
+number = "J111-2"
+type = "power_out"
+connector = "J111"
+position = 2
+notes = ["V+ (S2). I2C is 3.3 V on the EX-CSB1 (S2)."]
+
+[[pins]]
+name = "OLED_SCL"
+number = "J111-3"
+type = "bidirectional"
+v_max = 3.3
+connector = "J111"
+position = 3
+notes = ["SCL, ESP32 IO22 (S2, S5)."]
+
+[[pins]]
+name = "OLED_SDA"
+number = "J111-4"
+type = "bidirectional"
+v_max = 3.3
+connector = "J111"
+position = 4
+notes = ["SDA, ESP32 IO21 (S2, S5)."]
+
+# The two track outputs. Track voltage = the CSB1's supply voltage (S2), so no number here.
+[[drives]]
+plus = "TRACK_A_1"
+minus = "TRACK_A_2"
+kind = "dcc"
+
+[[drives]]
+plus = "TRACK_B_1"
+minus = "TRACK_B_2"
+kind = "dcc"
+
+# Its own draw (draw_a in kitt-system.toml) comes from the barrel jack.
+[[loads]]
+plus = "PWR_IN_POS"
+minus = "PWR_IN_NEG"
 
 [footprint]
 kicad = ""

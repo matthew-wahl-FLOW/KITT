@@ -1,5 +1,6 @@
 id = "resistor"
 title = "Resistor"
+generic = true
 notes = ["Value and power rating are recorded where the resistor is placed."]
 
 [[pins]]

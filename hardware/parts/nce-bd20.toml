@@ -1,18 +1,41 @@
 id = "nce-bd20"
-title = "NCE BD20 block detector"
+title = "NCE BD20 current-sensing block detector (NCE 524-205)"
 datasheet = "https://ncedcc.zendesk.com/hc/en-us/article_attachments/200554199"
-sources = ["NCE BD20 manual, rev 07/01/02"]
+sources = [
+    "B1: https://ncedcc.zendesk.com/hc/en-us/article_attachments/200554199 : NCE 'Power Pro BD-20 DCC Block Detector Manual', 4 pages, 'Last Revised: 07/01/02', (c) 2002; resolves 2026-12-12",
+    "B2: https://www.ncedcc.com/_files/ugd/f2c702_cdf41352aaac4330ac84a3d1ea4d249a.pdf : NCE MSRP price list dated 9-1-26 (as printed), read 2026-12-12, p.2: '524-205 BD20 Current sensing block detector' (still sold)",
+]
+licence = "NCE manual: copyright 2002, no licence to copy stated. Link only."
 notes = [
-    "Current transformer: one rail's feeder passes through the hole; no electrical contact with the track.",
-    "Trips at 8 mA with one turn through the hole (4 mA two turns, 2.5 mA three, 1.9 mA four, 1.5 mA five).",
-    "Works with boosters up to 12 A. Long blocks can false-trigger: fit a 500 ohm to 10 kohm desensitising resistor.",
+    "Current transformer: one rail's feeder passes through the hole; no electrical contact with the track (B1 p.1).",
+    "Works with DCC boosters up to 12 A (B1 p.1).",
+    "Sensitivity (B1 p.3 Table 2, 0.7 V output, 10 kohm pull-up to 5 V): 1 turn 8 mA, 2 turns 4 mA, 3 turns 2.5 mA, 4 turns 1.9 mA, 5 turns 1.5 mA.",
+    "Turns allowed (B1 p.3 Table 1): 3 A and 4 A boosters 1-5 turns, 5 A booster 1-4 turns, 10 A booster 1-2 turns. KITT's CSB1 is rated 5 A per output: at most 4 turns.",
+    "Long blocks can false-trigger from rail capacitance; desensitise with a 500 ohm to 10 kohm resistor or 5-10 kohm pot, 1/4 W or more (B1 pp.1-2).",
+    "? Hole size, board dimensions and terminal pitch are not in the manual (Figure 3 shows a 4-way screw terminal and two mounting holes).",
 ]
 bridges = [["SENSE_IN", "SENSE_OUT"]]
+
+[mechanical]
+hole_notes = ["B1 Figure 3 shows two mounting holes; size and positions not given."]
+
+[[connectors]]
+id = "TB"
+kind = "4-way screw terminal block (B1 Figure 3)"
+pins = ["GND", "LOGIC", "RELAY", "V_POS"]
+
+[[connectors]]
+id = "HOLE"
+kind = "current-transformer hole: a feeder wire passes through, 1-5 turns"
+pins = ["SENSE_IN", "SENSE_OUT"]
 
 [[pins]]
 name = "GND"
 number = "1"
 type = "passive"
+connector = "TB"
+position = 1
+notes = ["Terminal 1: ground for the LOGIC output and the LED/relay supply (B1 pp.2-3)."]
 
 [[pins]]
 name = "LOGIC"
@@ -20,14 +43,18 @@ number = "2"
 type = "open_collector"
 i_max_a = 0.010
 v_max = 12.0
-notes = ["Pulled to GND (terminal 1) while the block is occupied. No pull-up of its own: specified with 10 kohm to 5 V."]
+connector = "TB"
+position = 2
+notes = ["Terminal 2: open collector, no pull-up; turns on to GND (terminal 1) while the block is occupied. Transistor rated 10 mA at 12 V; specified with 500 uA load (10 kohm to 5 V); 0.47 uF across the output in Figure 2 (B1 p.2)."]
 
 [[pins]]
 name = "RELAY"
 number = "3"
 type = "open_collector"
 i_max_a = 0.150
-notes = ["Drives a relay coil."]
+connector = "TB"
+position = 3
+notes = ["Terminal 3: relay coil driver; coil between terminals 3 and 4; 150 mA maximum (B1 p.3)."]
 
 [[pins]]
 name = "V_POS"
@@ -35,18 +62,24 @@ number = "4"
 type = "power_in"
 v_min = 5.0
 v_max = 12.0
-notes = ["For the LED and relay outputs."]
+connector = "TB"
+position = 4
+notes = ["Terminal 4: + of a 5-12 V DC supply for the LED and relay outputs (B1 p.3)."]
 
 [[pins]]
 name = "SENSE_IN"
 number = "HOLE-in"
 type = "passive"
+connector = "HOLE"
+position = 1
 notes = ["The feeder wire entering the sense hole."]
 
 [[pins]]
 name = "SENSE_OUT"
 number = "HOLE-out"
 type = "passive"
+connector = "HOLE"
+position = 2
 notes = ["The same feeder wire leaving the hole, on to the detected rail."]
 
 [footprint]
