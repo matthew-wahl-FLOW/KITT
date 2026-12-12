@@ -476,29 +476,40 @@ def preflight(ask: Ask, say: Callable[[str], None], *, layout: Optional[str] = N
     return layout, names, mute
 
 
+# The signals that stop a run: Ctrl-C, closing the terminal, kill. A subclass may add more (HANDLED_SIGNALS).
+RUN_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
 class _RunSignals:
     """Signal handling for the whole run (main thread only). The first Ctrl-C raises KeyboardInterrupt and
-    the first SIGHUP/SIGTERM raises Hangup; after that all three are ignored. Ctrl-Z is ignored throughout."""
+    the first of the other handled signals (SIGHUP, SIGTERM) raises Hangup; after that all of them are
+    ignored. Ctrl-Z is ignored throughout. ``signals``: the handled set (default RUN_SIGNALS).
+    ``caught`` records the first handled signal, so a run can still act on it if the exception it raised
+    was caught and dropped somewhere (the supervised drive checks it on every tick)."""
 
-    def __init__(self) -> None:
+    def __init__(self, signals: Sequence[int] = RUN_SIGNALS) -> None:
+        self._signals = tuple(signals)
         self._previous = {}
         self._active = threading.current_thread() is threading.main_thread()
+        self.caught: Optional[int] = None
 
     def _first(self, signum, frame) -> None:
+        if self.caught is None:
+            self.caught = signum
         self.ignore_all()
         raise KeyboardInterrupt if signum == signal.SIGINT else Hangup(signal.Signals(signum).name)
 
     def install(self) -> None:
         if not self._active:
             return
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        for sig in self._signals:
             self._previous[sig] = signal.signal(sig, self._first)
         self._previous[signal.SIGTSTP] = signal.signal(signal.SIGTSTP, signal.SIG_IGN)
 
     def ignore_all(self) -> None:
         if not self._active:
             return
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        for sig in self._signals:
             signal.signal(sig, signal.SIG_IGN)
 
     def restore(self) -> None:
@@ -509,6 +520,9 @@ class _RunSignals:
 
 class SupervisedLap:
     """Runs the hardware part of one supervised lap on a transport that can be opened."""
+
+    # Signals that stop the run (see _RunSignals), and that the stop sequence ignores while it runs.
+    HANDLED_SIGNALS: Tuple[int, ...] = RUN_SIGNALS
 
     def __init__(self, transport, lap_ms: int, *, ask: Ask, say: Callable[[str], None],
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
@@ -547,6 +561,7 @@ class SupervisedLap:
         self.stop_ok: Optional[bool] = None
         self.power_off_confirmed = False
         self.sent: List[str] = []
+        self._run_signals: Optional[_RunSignals] = None
 
     def _say(self, msg: str) -> None:
         try:  # output must never stop the run or the stop sequence (closed terminal, broken pipe)
@@ -623,7 +638,7 @@ class SupervisedLap:
         power_off_sent = False
         saved = {}
         if threading.current_thread() is threading.main_thread():
-            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            for sig in self.HANDLED_SIGNALS:
                 saved[sig] = signal.signal(sig, signal.SIG_IGN)
         try:
             ok, power_off_sent = self._stop_commands()
@@ -688,7 +703,8 @@ class SupervisedLap:
     def run(self) -> str:
         """Open, clear, power on, start, watch, stop. Returns 'completed' or 'stop not confirmed', or raises.
         The stop sequence runs on every path once the port is open."""
-        signals = _RunSignals()
+        signals = _RunSignals(self.HANDLED_SIGNALS)
+        self._run_signals = signals
         signals.install()
         try:
             self._t.open()
@@ -708,7 +724,11 @@ class SupervisedLap:
         finally:
             signals.restore()
 
-    def _run_open(self) -> str:
+    def _power_on(self, prompt: str, typed: str) -> None:
+        """Shared by the lap and the supervised drive: wait out a CSB1 restart, clear leftover state with
+        power off, ask for ON, turn main-track power on and check it, then send the mute answer.
+        ``prompt`` is the ON question; ``typed`` is the answer already typed after it ("" types nothing).
+        Raises Aborted when a check fails."""
         boot = self._read_for(SETTLE_S)
         if any(line.startswith(RESTART_MARKERS) for line in boot):
             self.restarted_on_open = True
@@ -720,7 +740,7 @@ class SupervisedLap:
         self._say("Clearing leftover tasks and speeds with track power off. The CSB1 may answer with the status "
                   f"of locos it already knows (<l N ...>); only loco {self._plan.loco} is this lap's.")
         self._clear_state()
-        if self._ask(on_prompt(self._plan.loco), "ON").strip() != "ON":
+        if self._ask(prompt, typed).strip() != "ON":
             raise Aborted("power-on not confirmed")
         self._send(POWER_ON)
         replies = self._read_for(POWER_REPLY_S, stop_when=lambda line: line.startswith("<p1"))
@@ -740,6 +760,9 @@ class SupervisedLap:
             # The CSB1 answers an F8 change with an <l 6313 ...> line. Read it now, so it cannot be taken for
             # the sign that the lap started after GO.
             self._read_for(CLEAR_READ_S)
+
+    def _run_open(self) -> str:
+        self._power_on(on_prompt(self._plan.loco), "ON")
         if self._ask(go_prompt(self._plan.loco), "GO").strip() != "GO":
             raise Aborted("start not confirmed")
         if self._plan.reserve is not None:
