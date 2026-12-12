@@ -30,6 +30,7 @@ import sys
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from services.pi_services import cirkitt_edit as ced
 from services.pi_services import cirkitt_model as cm
 from services.pi_services import cirkitt_wire as cw
 from services.pi_services import link_system as ls
@@ -194,9 +195,7 @@ def write_outputs(wiring: cm.Wiring, folder: pathlib.Path, slack: float = DEFAUL
     written = []
     for name, text in outputs(wiring, slack).items():
         path = folder / name
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text(text)
-        tmp.replace(path)
+        ced.write_atomic(path, text)             # mkstemp + os.replace: never follows a planted .tmp symlink
         written.append(path)
     return written
 
