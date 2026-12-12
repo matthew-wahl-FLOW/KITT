@@ -19,7 +19,7 @@
 - Orders: the Order beer box (a saved name or a new one, 1 to 24 beers, recorded through the order
   service), the fridge line, the big-order question and the live beer queue with Cancel (OrdersTab,
   beer_orders.py). Delivery is not built yet, so orders wait in the queue;
-- Console: a few KITT commands (kitt_admin.Console). It is not a shell. Typing ``sudo`` there (and
+- Console: a few KITT commands (kitt_admin.Console). It is not a shell. Typing ``admin`` there (and
   nowhere else) asks for the Pi password: admin mode turns on only if the Pi accepts it (PAM service
   "sudo") and the user is in the Pi's "sudo" group. KITT LINK's own light look and colours, with
   Markdown-style output (link_admin.console_spans).
@@ -1208,7 +1208,7 @@ def add_user_dialog(Gtk, window, users: ku.Users, by: str, allowed: Callable[[],
                 note.set_markup(_span(f"{name} is already saved as {saved}. Type a different name.", BAD_RED, True))
                 continue
             if not allowed():          # admin mode may have re-locked while the dialog was open
-                return False, "Admin mode is off: nothing was changed. Type sudo on the Console tab."
+                return False, "Admin mode is off: nothing was changed. Type admin on the Console tab."
             try:
                 return True, f"Added {users.add(name, by=by, audited=True)}."
             except (ku.UserError, OSError) as exc:
@@ -2670,7 +2670,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     def refresh_names() -> None:
         orders_tab.refresh_names()
 
-    # -- Console tab: kitt_admin's few commands; sudo here (and only here) turns admin mode on --
+    # -- Console tab: kitt_admin's few commands; admin here (and only here) turns admin mode on --
     console_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     console_page.set_border_width(8)
     console_head = Gtk.Label(xalign=0)
@@ -3188,7 +3188,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         if session.is_admin():
             session.touch()
             return True
-        result.set_markup(_span("Admin mode is off: nothing was changed. Type sudo on the Console tab.",
+        result.set_markup(_span("Admin mode is off: nothing was changed. Type admin on the Console tab.",
                                 "#C62828", True))
         apply_admin_view()
         return False
@@ -3399,7 +3399,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         """Every roster edit first checks that admin mode is still on, then reloads the roster."""
         if not session.is_admin():
             apply_admin_view()
-            return False, "Admin mode is off: nothing was changed. Type sudo on the Console tab."
+            return False, "Admin mode is off: nothing was changed. Type admin on the Console tab."
         session.touch()
         ok, message = change()
         reload_roster()
@@ -3510,7 +3510,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         if occ is None:
             return
         if not session.is_admin():          # a --snapshot-admin picture, or admin mode re-locked
-            occ_ui["note"] = "Admin mode is off: type sudo on the Console tab."
+            occ_ui["note"] = "Admin mode is off: type admin on the Console tab."
             refresh_occupancy()
             return
         session.touch()
@@ -3543,7 +3543,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             return False, occ_problem or "Occupancy is not tracked."
         if not session.is_admin():          # admin mode re-locked while the dialog was open
             eye_refused(event, "admin mode is off", **detail)
-            return False, "Admin mode is off: nothing was changed. Type sudo on the Console tab."
+            return False, "Admin mode is off: nothing was changed. Type admin on the Console tab."
         session.touch()
         if kind == EYE_CLEAR:
             ok, message, _ = occ.confirm_clear(choice[1], True, session.user, now, log=lambda rec: session.audit(
@@ -3565,7 +3565,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             return
         if not session.is_admin():
             session.audit("admin_action_refused", action="occupancy_checked_by_eye", reason="admin mode is off")
-            console_write(["Admin mode is off: type sudo on the Console tab."], "admin")
+            console_write(["Admin mode is off: type admin on the Console tab."], "admin")
             refresh_occupancy()
             return
         session.touch()
@@ -3668,7 +3668,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         if time.monotonic() < debug["starting"]:
             return                          # a second click while the first lap is still starting
         if not session.is_admin():
-            debug["lap_note"] = "Not started: admin mode is off (type sudo on the Console tab)."
+            debug["lap_note"] = "Not started: admin mode is off (type admin on the Console tab)."
             refresh(clock(), force=True)
             return
         session.touch()
@@ -4339,8 +4339,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     notebook.set_current_page(TABS.index(args.tab))     # showing the notebook selects page 0 first
     if args.snapshot is not None:                        # TEST ONLY: lines typed into the Console for a picture
         for line in getattr(args, "console_input", None) or []:
-            if (line.split() or [""])[0].lower() == "sudo":
-                console_write(["(sudo is not run in a test snapshot)"], "dim")
+            if (line.split() or [""])[0].lower() in ("admin", "dev"):
+                console_write(["(admin and dev are not run in a test snapshot)"], "dim")
                 continue
             console_echo(console.prompt(), line)
             console_show(console.feed(line))

@@ -114,8 +114,8 @@ three modes. This page says how, and what stays protected in every mode.
 - **Right of way (2026-12-10):** see below. Only debug may switch the rules off.
 - **Password = the Pi's own login password** (the one the terminal and `sudo` ask for). KITT keeps
   no password of its own.
-- **Changed 2026-12-11: throttle debug needs admin mode, not a second password.** Typing `sudo` in
-  KITT LINK's Console (admin mode) covers it; the Throttle window then asks only for typed CONFIRM.
+- **Changed 2026-12-11: throttle debug needs admin mode, not a second password.** Typing `admin` in
+  KITT LINK's Console (admin mode; the word was `sudo` until 2026-12-12) covers it; the Throttle window then asks only for typed CONFIRM.
   Full control still asks for the Pi login password.
 - **Semi-auto needs no password.** It changes only the speed of a train on a set route, with every
   interlock on.
@@ -240,7 +240,7 @@ for step in rw.simulate(track, trains, {b: rw.CLEAR for b in track.blocks},
 
 ## Throttle debug and admin mode (2026-12-11)
 
-Owner decision: throttle debug is reachable only from KITT LINK's admin mode. One `sudo` in the
+Owner decision: throttle debug is reachable only from KITT LINK's admin mode. One `admin` in the
 Console covers it; the Throttle window then asks only for typed CONFIRM, never a second password.
 Full control keeps the Pi login password. How the Throttle window (its own program) knows KITT LINK
 is in admin mode, without any password being passed (`services/pi_services/admin_token.py`):

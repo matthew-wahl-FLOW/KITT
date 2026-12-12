@@ -204,7 +204,7 @@ Up and Down keys bring back earlier commands (never a password).
 **Look.** The Console matches the rest of KITT LINK: its normal light background, the same
 monospace font as the CSB1 and Mega panes, and KITT LINK's colours: headings, commands and numbers
 in blue `#0B6E99`, "ok" in green `#1A7F37`, errors in red `#C62828`, notes in grey `#8A8A8A`, and the
-lines that say admin mode is on or off (after `sudo`, `exit` or the Leave button) in bold admin
+lines that say admin mode is on or off (after `admin`, `exit` or the Leave button) in bold admin
 purple `#6A1B9A`, like the admin prompt `kitt#`. (From 2026-12-11 it was briefly a dark Darcula
 terminal; the owner asked for it back in LINK's colours the same day. The lap terminal on the Test &
 routes tab stays dark.) The output is formatted like a Markdown view: `# heading` is bold and
@@ -218,9 +218,11 @@ is shown exactly as typed. The formatting is worked out in
 Admin mode is the one privileged state in KITT LINK. It shows the three admin tabs (Test & routes,
 Users & totals, Roster).
 
-- **Entering it:** type `sudo` on the Console tab. There is no button, and `help` does not list it.
-  The Console asks `[sudo] password for <user>:` like the Pi does, and the text box hides what is
-  typed. The Pi decides, exactly as for the `sudo` command: PAM service `sudo` must accept the
+- **Entering it:** type `admin` on the Console tab (it was `sudo` until 2026-12-12; `sudo` is now an
+  unknown command). There is no button, and `help` does not list it. `dev` is kept for developer
+  mode (`docs/permission-modes.md`), which is not built yet: today it only says so.
+  The Console asks `[admin] password for <user>:`, and the text box hides what is
+  typed. The Pi decides, exactly as for the Pi's own `sudo` command: PAM service `sudo` must accept the
   password, and the user KITT LINK runs as must be in the Pi's `sudo` group. The check runs in the
   background (PAM waits about 3 s after a wrong password), so the window keeps updating. A wrong
   password asks again ("Sorry, try again."); after 3 wrong passwords it locks for 60 s. Esc or
@@ -1080,7 +1082,7 @@ Other options:
 **Test snapshots only.** `--snapshot FILE.png` draws the window off screen and saves a picture.
 `--snapshot-admin` (only with `--snapshot`) draws it as in admin mode so the admin tabs can be
 checked; it never turns admin mode on, and nothing can be changed. `--console-input LINE`
-(repeatable, only with `--snapshot`) types Console commands before the picture; `sudo` is never
+(repeatable, only with `--snapshot`) types Console commands before the picture; `admin` and `dev` are never
 run there. `--pick-sensor KEY` (Monitor tab: the sensor's popover, saved as `<snapshot>-popover.png`;
 Sensors tab: the sensor selected and its group open), `--focus-sensor KEY` (the Sensors tab showing only
 that sensor), `--where-used` (with a picked sensor: its "Where this sensor is used" window, saved as

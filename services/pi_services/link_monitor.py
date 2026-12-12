@@ -1073,7 +1073,7 @@ def build_parser() -> argparse.ArgumentParser:
     # TEST ONLY, for screenshots: with --snapshot (off screen), draw the window as in admin mode so the admin
     # tabs can be checked. Refused without --snapshot. It never turns admin mode on: nothing can be changed.
     p.add_argument("--snapshot-admin", action="store_true", help=argparse.SUPPRESS)
-    # TEST ONLY, with --snapshot: lines typed into the Console before the picture (never sudo or a password).
+    # TEST ONLY, with --snapshot: lines typed into the Console before the picture (never admin, dev or a password).
     p.add_argument("--console-input", action="append", default=[], help=argparse.SUPPRESS)
     # TEST ONLY, with --snapshot --snapshot-admin: a user selected on the Users & totals tab, and with
     # --edit-user its edit controls opened (drawn only; nothing can be changed in a snapshot).

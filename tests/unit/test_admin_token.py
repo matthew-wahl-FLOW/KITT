@@ -110,7 +110,7 @@ class LifecycleTests(Base):
     def test_exit_in_the_console_deletes_the_proof(self) -> None:
         s = self.session()
         console = ka.Console(s)
-        console.feed("sudo")
+        console.feed("admin")
         console.feed(GOOD)
         self.assertTrue(self.path.exists())
         console.feed("exit")

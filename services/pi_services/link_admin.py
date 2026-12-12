@@ -1,7 +1,7 @@
 """KITT LINK's tabs, admin mode view rules, and the text for the Console, Users & totals, Roster and
 order-beer controls. No GTK here, so all of it can be tested; link_monitor_gui.py draws it.
 
-Admin mode itself (the Pi's sudo check, the 15 min idle re-lock, the Console commands) is in
+Admin mode itself (the Pi's sudo password check, the 15 min idle re-lock, the Console commands) is in
 kitt_admin.py; the users, orders and totals in kitt_users.py; the backups in kitt_backup.py; the
 roster, train types and history in link_locos.py.
 
@@ -101,7 +101,7 @@ def check_tab_arg(tab: str, snapshot: bool, snapshot_admin: bool, developer: boo
         return (f"the {TAB_TITLES[tab]} tab is a developer-mode tab; until developer mode exists, start KITT "
                 "LINK with --cirkitt-preview to see it")
     if tab in ADMIN_TABS and not snapshot_admin:
-        return (f"the {TAB_TITLES[tab]} tab is shown only in admin mode: open KITT LINK, type sudo on the "
+        return (f"the {TAB_TITLES[tab]} tab is shown only in admin mode: open KITT LINK, type admin on the "
                 "Console tab, then pick the tab")
     return ""
 
