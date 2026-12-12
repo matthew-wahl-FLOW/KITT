@@ -265,6 +265,7 @@ Same pattern as `mega_feed`:
 | `PROG ON` / `PROG OFF` | programming feed (accepted only in LOCKED_LOW, section 9) |
 | `STOP` | stop now, from any client, always accepted |
 | `H` | heartbeat, once a second while a commanding client is connected |
+| `B<letter>` | beer-order light row (section 6.3), once a second; display only |
 
 | Lift → Pi | Meaning |
 |---|---|
@@ -284,6 +285,20 @@ Same pattern as `mega_feed`:
   open the real port, like `prog_reader`.
 
 KITT LINK stays view only: it shows the lift's state from the tap and never sends anything.
+
+### 6.3 Beer-order light row (proposed, pending the owner)
+
+The owner wants a blue "beer being ordered" light row on the lift too, matching EPICAC's
+(EPICAC proposal, `docs/epicac.md` section 7.3, PR 102; Mom is putting it to the owner). If approved:
+
+- `lift_feed` works out the state with `services/pi_services/beer_signal.py` (it reads
+  `beer_queue.json` only) and sends `B<letter>` (`u a d q i n`) to the lift board once a second, as
+  part of its allowlist. Like every byte to the board, nothing goes before READY.
+- The lift board draws it with the same `row_brightness()` curves, so it looks like EPICAC's row,
+  and shows off after 5 s with no `B` line.
+- It is display only: it shares no pins, timers or decisions with the motion and interlock code, and
+  a broken light row never stops or allows a move.
+- LED count and placement on the lift wait for the photos (section 1). Parts: row 24 in 11.1.
 
 ## 7. E-stop and human safety
 
@@ -441,6 +456,7 @@ style (printed parts plus small machine screws, heat-set inserts).
 | 21 | Approach-section rail gaps / insulated joiners | 2 | isolate the approach section | where (photos) |
 | 22 | Edge stop (sprung/hinged bumper) | 1 | open-edge protection | shape from photos |
 | 23 | Printed frame, deck, guards; M3/M4 machine screws, heat-set inserts | set | structure | with Central Control Enclosure |
+| 24 | Blue LEDs + resistors (or one PWM row) for the beer-order light row | ? | section 6.3, if the owner approves | count and placement from the photos |
 
 ### 11.2 Signals on the lift controller
 
@@ -458,8 +474,9 @@ style (printed parts plus small machine screws, heat-set inserts).
 | Deck occupancy | in | 1 | |
 | Buttons: raise, reset, (prog) | in | 2–3 | |
 | Status LEDs | out | 2 | |
+| Beer-order light row | out (PWM) | 1+ | section 6.3, if approved |
 | USB serial to the Pi | — | — | `lift_feed` |
-| **Total** | | **21–25** | fits a Mega easily; tight on an Uno/Nano (20 I/O) |
+| **Total** | | **22–26** | fits a Mega easily; too many for an Uno/Nano (20 I/O) |
 
 The two lift rows already in `hardware/wiring/inventory.toml` (`lift_limit_up` on Mega A8,
 `lift_limit_down` on A9, `lift_drive` with 3 digital pins) predate this design and should follow Q1:
@@ -517,5 +534,7 @@ Step 5 replaces it; removing the draft is part of that PR.
 | Q6 | Lowering automatic for a beer run; raising needs the local "raise" button | Yes (section 7.3) |
 | Q7 | Lift faults cleared only by a local reset button | Yes (section 6.2) |
 | Q8 | Full layout programming: switched feed on the lift rails (9a) or separate spur (9b); any programming on the test-track lift? | 9a; none on the test track unless wanted |
+
+| Q9 | Blue beer-order light row on the lift, like EPICAC's (Mom is asking) | Yes if approved there; display only (section 6.3) |
 
 And the measurements and photos in section 1.
