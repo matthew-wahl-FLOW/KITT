@@ -40,3 +40,4 @@ between hardware, firmware, and software teams.
 - `MQTT_TOPICS.md` - Message bus topic hierarchy and QoS guidance.
 - `SAFETY.md` - Safety procedures and expectations.
 - `TEST_PLAN.md` - Testing scope and acceptance criteria.
+- `track-lift.md` - Track Lift design (draft): mechanism, locks, interlocks, e-stop, `lift_feed`.
