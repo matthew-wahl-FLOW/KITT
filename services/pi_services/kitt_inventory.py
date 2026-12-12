@@ -52,7 +52,7 @@ NEEDS_EVIDENCE = ("tested", "confirmed")
 # Rule (owner, 2026-12-12): never suggest buying a part whose choice is not confirmed.
 PROCUREMENT = ("to buy", "outstanding", "on hold", "acquired")
 
-KINDS = ("sensor", "light", "servo", "actuator", "controller", "board", "power")
+KINDS = ("sensor", "light", "servo", "actuator", "controller", "board", "power", "peripheral", "cable")
 BOARDS = ("mega", "csb1", "maestro", "pi", "none", "?")
 ROLES = ("digital-in", "digital-out", "pwm", "analog-in", "serial-rx", "serial-tx", "i2c-sda", "i2c-scl",
          "spi-miso", "spi-mosi", "spi-sck", "spi-ss", "interrupt", "servo", "vpin")
