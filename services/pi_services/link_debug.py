@@ -11,6 +11,7 @@ sequence itself.
   selector, a roster loco; the lap itself refuses any other) are filled in.
 - ``selected_lap_loco()`` reads the Loco selector. The lap Start button and "Run this route" (route 101)
   both start the lap with that loco, and neither ever changes the selector.
+- The track-power lamp is always driven (``--lamp``). A lamp fault never stops the lap.
 - ``start_check()`` refuses a second lap, a lap while another program holds the CSB1 port, and any lap
   while KITT LINK shows demo or replayed traffic.
 - ``stop_laps()`` sends SIGINT (exactly what Ctrl-C sends) to running supervised laps, and to nothing
@@ -59,7 +60,7 @@ def lap_argv(port: str, data_dir: Optional[pathlib.Path] = None, python: str = s
         raise ValueError(f"not a serial device path: {port!r}")
     if loco is not None and (isinstance(loco, bool) or not isinstance(loco, int) or not 1 <= loco <= CAB_MAX):
         raise ValueError(f"not a DCC loco address: {loco!r}")
-    argv = [python, "-m", LAP_MODULE, LAP_COMMAND, "--port", port]
+    argv = [python, "-m", LAP_MODULE, LAP_COMMAND, "--port", port, "--lamp"]
     if data_dir is not None:
         data_dir = pathlib.Path(data_dir)
         argv += ["--mute-state", str(data_dir / MUTE_STATE_NAME), "--log", str(data_dir / LAP_LOG_NAME)]

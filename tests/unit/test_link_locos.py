@@ -59,7 +59,7 @@ class LocoBookTests(unittest.TestCase):
         state = lm.MonitorState()
         feed(state, 1.0, "<t 1 6313 20 1>", "tx", "usbmon")
         seen = state.locos.locos[6313]
-        self.assertEqual(llo.control(seen, 2.0, ["chromium"]), (llo.MANUAL, "manual: WebThrottle (browser)"))
+        self.assertEqual(llo.control(seen, 2.0, ["chromium"]), (llo.MANUAL, "manual: another program (chromium)"))
         feed(state, 3.0, "<t 6313 0 1>", "tx", "supervised_lap")
         self.assertEqual(llo.control(seen, 4.0), (llo.MANUAL, "manual: supervised_lap"))
         self.assertEqual(llo.control(llo.LocoSeen(1), 4.0)[0], llo.UNKNOWN_CONTROL)
@@ -292,6 +292,21 @@ class PathTests(unittest.TestCase):
         self.assertEqual(list(found), ["A"])                  # leaving by the north end
         both = llo.paths(self.layout, llo.Location("west_curve", "RFID tag"))
         self.assertEqual(sorted(both), ["A", "B"])
+
+    def test_next_block_only_when_nothing_is_guessed(self) -> None:
+        """The plan's "next block ahead" (owner, 2026-12-11; never guess where trains are)."""
+        going = llo.Location("west_curve", "RFID tag", heading_from="south_main")
+        self.assertEqual(llo.next_block(self.layout, going), "north_main")       # T1 reported closed
+        self.assertIsNone(llo.next_block(self.layout, llo.Location("west_curve", "RFID tag")))   # direction?
+        assumed = llo.Location("west_curve", "assumed: the only active loco", heading_from="south_main")
+        self.assertIsNone(llo.next_block(self.layout, assumed))                  # place not known for sure
+        self.layout.update("csb1", "rx", "<Q 103>", 2.0)                          # north main occupied
+        self.assertIsNone(llo.next_block(self.layout, going))                     # drawn as occupied instead
+        self.layout.update("csb1", "rx", "<q 103>", 3.0)
+        self.layout.turnouts["T1"] = None                                         # unknown points
+        self.assertIsNone(llo.next_block(self.layout, going))
+        self.layout.turnouts["T1"] = lay.ASSUMED_CLOSED                           # assumed, not reported
+        self.assertIsNone(llo.next_block(self.layout, going))
 
 
 class LocateAndFocusTests(unittest.TestCase):

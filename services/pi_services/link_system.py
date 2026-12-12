@@ -352,6 +352,15 @@ def live_health(state, now: float, fmt_age, stale_s: float = 5.0) -> Dict[str, H
     mega.facts = [f"Last line: {_age(fmt_age, now, heard)}",
                   "Sends OCC lines once a second, so silence over "
                   f"{stale_s:.0f} s means the link or the sketch stopped"]
+    firmware = getattr(state, "firmware", None)
+    if firmware is not None:
+        for device, checks in (("csb1", (firmware.csb1(now), firmware.csb1_sketch(now))), ("mega", (firmware.mega(now),))):
+            health = csb1 if device == "csb1" else mega
+            for check in checks:
+                health.facts.append(f"{check.name}: {check.text}")
+                if check.attention and health.health == OK:     # a different sketch: amber, not red
+                    health.health = STALE
+                    health.text = f"{health.text} · {check.name.lower()}: {check.short.lower()}"
     out["mega"] = mega
 
     tag = state.last.tag

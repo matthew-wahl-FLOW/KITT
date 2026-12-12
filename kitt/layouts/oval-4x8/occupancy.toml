@@ -39,13 +39,18 @@ clear_holdoff_s = 1.0  # a detector's CLEAR after OCCUPIED counts only once it h
 # (the Mega does), so a missing report means the reading is stale. The CSB1 reports only on change.
 # The other five blocks have no detector yet: their occupancy is UNKNOWN unless logic proves it.
 
+# B1 UNCOMMISSIONED 2026-12-12 (owner: "Yes, uncommission B1"): the BD20 is not wired right now. With it
+# unplugged, kitt_mega's pin-24 pull-up reports "OCC B1 CLEAR", which is not a real reading. Uncommissioned,
+# B1's CLEAR is never trusted (the block stays UNKNOWN); its OCCUPIED still is. Set commissioned = true again
+# only after the BD20 is rewired and the loco on/off test passes (loco on B1 reads OCCUPIED, lifted off reads
+# CLEAR), with the owner at the track (docs/commissioning.md).
 [[detectors]]
 block = "west_curve"
 sensor = "mega:B1"
 repeats = true
-commissioned = true
-date = "2026-12-11"
-notes = "Accepted by owner 2026-12-11: the BD20 on the west curve's feed, read by the Mega on pin 24 (test track)."
+commissioned = false
+date = "2026-12-12"
+notes = "Uncommissioned 2026-12-12 (owner): BD20 unwired, so its CLEAR is not a reading. Recommission only after the loco on/off test passes. Was accepted by owner 2026-12-11: the BD20 on the west curve's feed, read by the Mega on pin 24 (test track)."
 
 # -- RFID readers -------------------------------------------------------------------------------
 # PLACEHOLDERS: no reader is mounted on the oval yet. A read identifies the train in the reader's block.

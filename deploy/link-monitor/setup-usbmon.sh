@@ -1,6 +1,6 @@
 #!/bin/sh
 # One-time setup so KITT LINK can see the CSB1's USB traffic, whichever program has the port open
-# (the DCC-EX WebThrottle in Chromium, JMRI, or KITT itself). Run it yourself, from the desktop user:
+# (KITT itself, DecoderPro while programming, or any other program). Run it yourself, from the desktop user:
 #
 #     sudo sh deploy/link-monitor/setup-usbmon.sh          # set up
 #     sudo sh deploy/link-monitor/setup-usbmon.sh --undo   # remove it again

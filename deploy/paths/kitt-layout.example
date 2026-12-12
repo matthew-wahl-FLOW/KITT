@@ -2,7 +2,7 @@
 #   Document the intended on-disk layout after installation.
 #
 # /opt/kitt/
-#   src/                 ← application source (orchestrator, camera, health, jmri scripts)
+#   src/                 ← application source (orchestrator, camera, health)
 #   venv/                ← optional Python virtualenv (if you choose to use one)
 #
 # /etc/kitt/
