@@ -340,7 +340,9 @@ hardware/wiring/inventory.toml          the device inventory: stages and pin ass
 ```
 
 Writing TOML back: `tomllib` only reads, so the editor (step 8) has its own small writer for its own
-schema, with stable ordering, so a saved file diffs cleanly in git.
+schema, with stable ordering and the files' comments kept, so an exported change diffs cleanly. The
+editor never writes these files: it keeps a draft on the Pi (`services/data/cirkitt/draft/`, outside
+git) and exports a patch, which a person applies in a worktree for a pull request.
 
 ### 4.3 The schema as built (steps 1 and 2)
 
@@ -409,6 +411,8 @@ need later:
 id = "ex-csb1"
 title = "DCC-EX EX-CSB1 command station"
 datasheet = "https://dcc-ex.com/…"
+# bridges = [["SENSE_IN", "SENSE_OUT"]]  # top level, before any [table]: pins that are one conductor
+#                                        # inside the part (see hardware/parts/nce-bd20.toml)
 [ratings]
 v_in = [10.0, 25.0]                # allowed input range, from dcc-ex.com (cited)
 wire_awg = [16, 28]                # what the track terminals accept
@@ -419,7 +423,6 @@ type = "power_out"                 # KiCad ERC types: input | output | bidirecti
                                    # passive | power_in | power_out | open_collector | open_emitter |
                                    # no_connect (rails and ground pins are passive)
 i_max_a = 5.0
-bridges = [["SENSE_IN", "SENSE_OUT"]]   # pins that are one conductor inside the part (BD20 sense hole)
 [footprint]                        # later, for PCB: a KiCad footprint name; empty for now
 kicad = ""
 ```
@@ -656,17 +659,21 @@ none of them can import a serial module or a command path, or open a device.
 
 | Module | Job | GUI? |
 |---|---|---|
-| `cirkitt_model.py` | Load, include, validate and save the model; the shared loader `link_system` re-exports | No |
-| `cirkitt_parts.py` | The parts library (`hardware/parts/*.toml`) | No |
-| `cirkitt_wire.py` | Gauge tables: diameter, Ω/m, ampacity, bundle derating; IPC-2221 traces later | No |
-| `cirkitt_checks.py` | Level 1 checks and ERC | No |
+| `cirkitt_wire.py` | Gauge tables: diameter, Ω/m, ampacity, bundle derating | No |
+| `cirkitt_checks.py` | Link-level checks: gauge, voltage drop, short trip, fuses, LEDs, supplies | No |
+| `cirkitt_model.py` | Parts library and wiring files: places, wires, nets (read only) | No |
+| `cirkitt_erc.py` | Electrical rules check over the nets; wires against the links they detail | No |
+| `cirkitt_inventory.py` | Cross-checks with the device inventory (`kitt_inventory.py`) and `occupancy.toml` | No |
+| `cirkitt_wirechecks.py` | Per-wire gauge, voltage drop, terminal gauges, colour note | No |
+| `cirkitt_scene.py` | Where the Design drawing puts boxes, pins and wires; hit-testing | No |
+| `cirkitt_build.py` | Wire list, cut list, labels, BOM, netlist | No |
+| `cirkitt_toml.py`, `cirkitt_edit.py` | TOML writer; the draft editor with undo, save, patch export | No |
 | `cirkitt_mna.py` | The circuit solver (6.2) | No |
-| `cirkitt_dcc.py` | DCC packet → bit timing → waveform, and the packet decoder for the scope | No |
-| `cirkitt_scope.py` | Scope traces: ring buffers, scaling, triggers, cursors, min/max | No |
-| `cirkitt_build.py` | Wire list, cut list, labels, BOM, netlist; later KiCad export | No |
-| `cirkitt_test.py` | Test steps from the design; results | No |
-| `cirkitt_live.py` | Maps `MonitorState`/`SensorBook` readings onto model objects | No |
-| `cirkitt_gui.py` | The tab: canvas, side panel, tables, scope widget | Yes |
+| `cirkitt_gui.py`, `cirkitt_editor_gui.py` | The tab, and the editor's toolbar and dialogs | Yes |
+
+Still planned: `cirkitt_dcc.py` (DCC packets to a waveform, and the decoder under the scope trace),
+`cirkitt_scope.py` (scope traces, triggers, cursors), `cirkitt_live.py` (LIVE readings onto the model)
+and `cirkitt_test.py` (Test steps and results).
 
 Each text-only module has a command line (`python3 -m services.pi_services.cirkitt_checks`) and unit
 tests, as `link_system` does today. `link_monitor_gui.py` only gains one call that adds the tab when
@@ -744,8 +751,8 @@ the frame rate, and simulate only the selected net.
 What never changes, in any mode:
 
 - The viewer import ban holds for every Cirkitt module (`CirkittStaticSafetyTests`, the same tests as
-  `VIEWER_MODULES`): no `serial`, no `dccex_serial`, no dispatcher, no lap scheduler, no
-  `send_command`.
+  `VIEWER_MODULES`): no `serial`, no `dccex_serial` except its `parse_*` parsers, no dispatcher, no
+  lap scheduler, no `send_command`.
 - No serial port is opened. LIVE uses only what KITT LINK already reads.
 - Simulate and Build results are advice. They never arm, unlock or allow anything in the
   dispatcher, the throttle or the occupancy engine.
@@ -776,7 +783,7 @@ collide with the sessions restyling `link_monitor_gui.py`.
 | # | PR | What it delivers | GUI? |
 |---|---|---|---|
 | 1 | **Gauge and load checks over today's file** | Optional `awg`, `colour`, `length_m`, `current_a`, `fuse_a` on links; ratings on supplies; `cirkitt_wire.py` tables; `cirkitt_checks.py` level 1 checks with CLI report. On today's file it mostly says "cannot check", which becomes the list of facts to measure | No |
-| 2 | **Parts, pins, wires, nets** | `schema_version = 2` (v1 still loads), `hardware/parts/` with the first parts, pin-level `[[wires]]` for the test track, ERC, and the design ↔ pin table ↔ firmware cross-check (catches the lamp pin gap) | No |
+| 2 | **Parts, pins, wires, nets** | `schema_version` stays 1 (every addition optional), `include`d wiring files, `hardware/parts/` with the first parts, pin-level `[[wires]]` for the test track, and the ERC. The pin table and firmware cross-check went to the device inventory (4.5) | No |
 | 3 | **The tab, read-only** | Cirkitt Designer tab behind developer mode; Design canvas (view, zoom, select), wire schedule, Simulate check list | Yes |
 | 4 | **Build outputs** | Wire list, cut list, labels, BOM, netlist, binder PDF | Small |
 | 5 | **LIVE** | Overlay from `MonitorState`/`SensorBook`, compare, replay, LIVE scope of readings | Yes |
