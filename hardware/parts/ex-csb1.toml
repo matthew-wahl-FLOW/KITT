@@ -1,0 +1,61 @@
+id = "ex-csb1"
+title = "DCC-EX EX-CSB1 command station"
+datasheet = "https://dcc-ex.com/mkdocs-test/support/ex-csb1/ex-csb1-full-guide/"
+sources = ["https://dcc-ex.com/mkdocs-test/products/ex-csb1/",
+           "https://dcc-ex.com/mkdocs-test/support/ex-csb1/ex-csb1-full-guide/"]
+notes = [
+    "ESP32 board with the DRV8874 output stage (as the EX-MotorShield8874).",
+    "Track voltage equals the supply voltage. Two outputs, A = MAIN and B = PROG by default.",
+    "Pin names here are by function; the terminal labels printed on the board are not recorded.",
+]
+
+[ratings]
+v_in = [10.0, 25.0]          # full guide; the product page says 12-25 V
+wire_awg = [16, 28]          # what the track terminals accept
+terminal_pins = ["TRACK_A_1", "TRACK_A_2", "TRACK_B_1", "TRACK_B_2"]   # not the barrel jack or USB
+
+[[pins]]
+name = "PWR_IN_POS"
+number = "J_PWR-tip"
+type = "power_in"
+v_min = 10.0
+v_max = 25.0
+notes = ["5.5 x 2.1 mm barrel jack, reverse protected. A supply of 4 A or more is recommended."]
+
+[[pins]]
+name = "PWR_IN_NEG"
+number = "J_PWR-sleeve"
+type = "passive"
+
+[[pins]]
+name = "TRACK_A_1"
+number = "TRACK_A-1"
+type = "power_out"
+i_max_a = 5.0
+
+[[pins]]
+name = "TRACK_A_2"
+number = "TRACK_A-2"
+type = "power_out"
+i_max_a = 5.0
+
+[[pins]]
+name = "TRACK_B_1"
+number = "TRACK_B-1"
+type = "power_out"
+i_max_a = 5.0
+
+[[pins]]
+name = "TRACK_B_2"
+number = "TRACK_B-2"
+type = "power_out"
+i_max_a = 5.0
+
+[[pins]]
+name = "USB"
+number = "USB"
+type = "passive"
+notes = ["USB serial through a CH340 adapter (/dev/ttyUSB0 on the Pi)."]
+
+[footprint]
+kicad = ""

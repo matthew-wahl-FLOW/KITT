@@ -55,6 +55,70 @@ python3 -m services.pi_services.link_system --write
 
 A unit test fails if the SVGs are out of date with the TOML.
 
+## Gauge and load checks (Cirkitt Designer, first step)
+
+`kitt-system.toml` can also carry electrical facts. Cirkitt Designer's checks use them to say
+whether a wire's gauge, a voltage drop, a fuse, a supply or a resistor-and-LED pair is suitable:
+
+```bash
+python3 -m services.pi_services.cirkitt_checks
+```
+
+Each result is OK, WARN, FAIL, CANNOT CHECK (with the facts it still needs) or NOT CHECKED (mains
+wiring). A fact that is not in the file is reported as missing; it is never guessed. The thresholds
+are the ones recommended in `docs/cirkitt-designer.md` (decision 9.5), not yet decided by the owner.
+The checks are advice only and touch no hardware.
+
+Fill in a fact once it is known. All are optional; numbers must be above 0. Lengths are one way, in
+metres (the report also shows feet and inches).
+
+| On | Field | Meaning |
+|---|---|---|
+| device | `supply_v`, `supply_a` | a supply's output voltage and current rating |
+| device | `draw_a` | worst-case current the device draws; on a track, the trains on it |
+| link | `net` | `dc`, `ac` (mains: not checked), `dcc` (track power) or `logic` |
+| link | `volts` | voltage on the link, when there is no supply upstream with `supply_v` |
+| link | `awg` | wire gauge, 10 to 30 |
+| link | `colour` | insulation colour(s) as bought, e.g. `"red/black"` |
+| link | `length_m` | one-way length in metres |
+| link | `bundle` | current-carrying wires sharing the bundle or cable (derates the gauge) |
+| link | `current_a` | running current, when known or measured (otherwise worked out from `draw_a`) |
+| link | `fuse_a` | fuse rating on this link |
+| link | `trip_a` | the booster output's short-circuit trip current (DCC links) |
+| link | `resistor_ohm`, `resistor_w` | a series resistor and its power rating |
+| link | `led_vf`, `led_if_a` | the LED's forward voltage and current rating |
+| link | `pin_limit_a` | the driving pin's recommended current limit |
+
+## Pin-level wiring (Cirkitt Designer, second step)
+
+`kitt-system.toml` stays the system level: devices and links, as drawn by the System and Wiring
+tabs. Its `include` lists wiring files in this folder that go down to pins and wires:
+
+- `[[place]]`: a part from `hardware/parts/` placed in the wiring, either a system device
+  (`id = "csb1"`) or a wiring-only item with its own `title` (a terminal strip, a gapped rail).
+  `ref` is a stable reference designator (U2, TB1), never reused. `pullups` lists pins with a
+  pull-up.
+- `[[wires]]`: `from = "csb1:TRACK_A_1"`, `to = "track_main:RAIL_1"`, plus `net`, `colour`, `awg`,
+  `length_m`, `current_a` (when known or measured), `status` and `link = "csb1 -> track_main"` when
+  the wire details a system link.
+
+Which board pin each device uses (and the sketch constant behind it) and how far each device has got
+(planned, acquired, installed, tested, confirmed) are kept once, in the device inventory
+(`inventory.toml`, added by the device inventory work, PR 71), not in these files.
+`python3 -m services.pi_services.cirkitt_erc` also checks the two against each other
+(`cirkitt_inventory.py`).
+
+Nets are worked out from the wires and never typed twice. KITT LINK's Cirkitt Designer tab can edit
+these files as a draft (Edit draft) and export the change as a patch for a pull request; it never
+writes them itself. Check everything with:
+
+```bash
+python3 -m services.pi_services.cirkitt_erc --nets
+```
+
+`test-track.toml` holds the test track's track and detector wiring, all placeholders for now. The
+Mega's pins are left out until the combined Mega sketch settles its pin map.
+
 ## Sections
 - Track power bus routes and feeder drops.
 - Accessory power bus for switches, signals, and lights.

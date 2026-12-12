@@ -14,7 +14,7 @@ Modes:
 - DEBUG ("throttle debug"): any loco, several at once. Overrides the software safeties, never the
   e-stop, and (owner, 2026-12-10) never block protection: no mode may drive a loco into a block known
   to be occupied. Only debug may switch the right-of-way rules off. Raw DCC-EX commands in three
-  tiers. Opens only from KITT LINK in admin mode (owner, 2026-12-11): the one sudo in KITT LINK's
+  tiers; anything not on the throttle's lists is blocked (2026-12-11). Opens only from KITT LINK in admin mode (owner, 2026-12-11): the one sudo in KITT LINK's
   Console covers it, so it asks no password, only a typed CONFIRM (admin_token.py carries the proof).
 
 Unknown occupancy (owner, 2026-12-11): every throttle mode is driving by hand, so a loco may go into a
@@ -205,36 +205,134 @@ ESTOP = ("<!>", "<0>")       # every loco stopped, then all track power off
 # is what is sent.
 
 _UNTIL_IR = "(blocked until the IR foul sensors are fitted)"
+
+# Hardened 2026-12-11 (docs/permission-modes.md, gap 12): the throttle sends only commands on an explicit
+# list. Anything else is BLOCKED, never "CONFIRM and hope". Checked against CommandStation-EX 5.6.6, the
+# CSB1's firmware (DCCEXParser.cpp, EXRAIL2Parser.cpp, TrackManager.cpp); tests/unit/test_throttle_raw.py
+# pins every command letter it knows and the tier each gets.
+
+# CVs a raw write may never touch: the address (1, 17, 18) and consist address and functions (19-22: CV20
+# extends the consist address, RCN-225 / S-9.2.2; a loco in a consist ignores its own speed packets); what a
+# speed step means (2, 5, 6, 25, 29, 65-95: start, top and mid voltage, speed table, configuration incl. direction,
+# kick start and trims); momentum (3, 4, 23, 24), which makes a stop coast; the version and the reset (7, 8).
+PROTECTED_CVS = frozenset((*range(1, 9), *range(17, 26), 29, *range(65, 96)))
+
 _BLOCKED = (
     (re.compile(r"^<e>$"), "erases the CSB1's stored settings, with no undo"),
     (re.compile(r"^<E>$"), "saves the current definitions permanently"),
-    (re.compile(r"^<= ?[A-H] DCX?\b", re.I), "puts DC on the rails: every loco runs uncontrolled"),
     (re.compile(r"^<\+"), "WiFi/AT passthrough to the radio module"),
-    (re.compile(r"^</ ?(RESUME|FREE|LATCH|UNLATCH)\b", re.I),
+    (re.compile(r"^<= [A-H] (?!(MAIN|PROG|OFF|NONE)>$)", re.I),
+     "sets a track output to a mode other than MAIN, PROG or off: DC modes run every loco uncontrolled"),
+    (re.compile(r"^<1 JOIN>$", re.I), "joins the programming track to the main: PROG goes live at full power"),
+    (re.compile(r"^<! R>$", re.I), "releases the CSB1's e-stop lock"),
+    (re.compile(r"^</ (RESUME|FREE|FREEALL|LATCH|UNLATCH)\b", re.I),
      "lets waiting EX-RAIL sequences go on, which can throw turnouts with no IR foul check " + _UNTIL_IR),
-    (re.compile(r"^</ ?start\b(?! (\d{1,5} )?\d{1,5}>$)", re.I),
-     "an EX-RAIL start in a form the throttle cannot check"),
+    (re.compile(r"^</ RESERVE\b", re.I), "reserves a block that only a blocked </ FREE> could release"),
+    (re.compile(r"^</ START \d{1,5} \d{1,5}>$", re.I),
+     "starts an EX-RAIL sequence driving a loco, with no block protection, HALT or right-of-way check"),
+    (re.compile(r"^</ start\b(?! \d{1,5}>$)", re.I), "an EX-RAIL start in a form the throttle cannot check"),
+    (re.compile(r"^</ (RED|AMBER|GREEN)\b", re.I), "sets a signal by hand"),
     (re.compile(r"^<a "), "drives an accessory decoder directly: it can move points with no IR foul check"),
-    (re.compile(r"^<Z \d"), "drives or defines a CSB1 output pin, which can move points with no IR foul check"),
+    (re.compile(r"^<A "), "sends an extended accessory packet: it can move points with no IR foul check"),
+    (re.compile(r"^<[MP] "), "sends a raw DCC packet: it can drive any loco or move any points with no check"),
+    (re.compile(r"^<[zZ] "), "drives or defines a CSB1 output pin, which can move points with no IR foul check"),
+    (re.compile(r"^<D (SERVO|ANOUT|HAL|TT)\b", re.I),
+     "moves a servo, an analogue output or a turntable directly: it can move points with no IR foul check"),
+    (re.compile(r"^<o "), "drives a NeoPixel output"),
+    (re.compile(r"^<I "), "moves a turntable"),
+    (re.compile(r"^<m "), "changes a loco's momentum: a stop could then coast"),
+    (re.compile(r"^<-"), "makes the CSB1 forget a loco: it would stop refreshing that loco's speed"),
+    (re.compile(r"^<\^"), "makes or breaks a consist: one command would then drive several locos"),
+    (re.compile(r"^<T \d{1,5}>$"), "deletes a turnout definition"),
+    (re.compile(r"^<T \d{1,5} \S+ \S+"),
+     "defines a turnout: it could point a turnout id at other points, so the IR check reads the wrong one"),
+    (re.compile(r"^<S \d"), "defines or deletes a sensor: a block could then read clear while occupied"),
+    (re.compile(r"^<W \d{1,5}>$"), "writes a loco address on the programming track"),
 )
 _ALLOWED = (
     (re.compile(r"^<t( -?\d{1,5})? \d{1,5} -?\d{1,3} [01]>$"), "loco speed and direction"),
     (re.compile(r"^<F \d{1,5} \d{1,2} [01]>$"), "loco function"),
     (re.compile(r"^<!>$"), "emergency stop all locos"),
     (re.compile(r"^<T \d{1,5} [01TCX]>$"), "throw or close a turnout"),
-    (re.compile(r"^</ ?START (\d{1,5} )?\d{1,5}>$", re.I),
-     "starts an EX-RAIL route (refused if it sets turnouts: they have no IR foul check yet)"),
-    (re.compile(r"^</ ?(PAUSE|KILL ALL|KILL \d+|RESERVE \d+)\b[^>]*>$"), "EX-RAIL control"),
-    (re.compile(r"^<[01]( (MAIN|PROG))?>$"), "track power"),
-    (re.compile(r"^<(s|R|Q|c|#|=|T|S|Z|J [A-Z]+|D CABS|V \d+ \d+)>$"), "a read or status query"),
+    (re.compile(r"^</ START \d{1,5}>$", re.I),
+     "starts an EX-RAIL route (refused if it sets turnouts or drives a loco)"),
+    (re.compile(r"^</ (PAUSE|KILL ALL|KILL \d{1,5})>$", re.I), "EX-RAIL pause or kill"),
+    (re.compile(r"^<0( (MAIN|PROG|[A-H]))?>$"), "track power off"),
+    (re.compile(r"^<(s|R|Q|c|#|=|T|S|Z|/|J [A-Z]+|D CABS|V \d{1,4} \d{1,3}|t \d{1,5}|! Q)>$"), "a read or status query"),
 )
 _CONFIRM_WHY = (
-    (re.compile(r"^<[wbWB] "), "writes decoder CVs (CV1 changes the address, CV8 = 8 resets the decoder)"),
-    (re.compile(r"^<D RESET>$"), "reboots the CSB1: power drops, every sequence stops"),
-    (re.compile(r"^<= ?[A-H] "), "changes what a track output is"),
-    (re.compile(r"^<1 JOIN>$"), "joins the programming track to the main: PROG goes live at full power"),
-    (re.compile(r"^<[TS] \d+ "), "defines a turnout or sensor"),
+    (re.compile(r"^<1( (MAIN|PROG|[A-H]))?>$"), "turns track power on (never while a stop is latched in this window)"),
+    (re.compile(r"^<! P>$", re.I),
+     "locks the CSB1's e-stop: every loco stops, but the CSB1 keeps each loco's speed and resumes it when the lock "
+     "is released, which only <! R> from a laptop does. The window also sends <!> so every stored speed becomes "
+     "stop"),
+    (re.compile(r"^<C RESET>$", re.I), "reboots the CSB1: power drops, every sequence stops"),
+    (re.compile(r"^<= [A-H] (MAIN|PROG|OFF|NONE)>$", re.I), "changes what a track output is"),
 )
+_NOT_ON_LIST = "not on the throttle's list of commands it can check"
+
+# CV writes: <w cab cv value>, <b cab cv bit value> on the main; <W cv value [cb sub]>, <B cv bit value [cb sub]>
+# on the programming track. The CV is the second number on the main, the first on the programming track.
+_CV_PARAMS = {"w": (3,), "b": (4,), "W": (2, 4), "B": (3, 5)}
+_NUMBER = re.compile(r"-?[0-9]{1,5}")
+MAX_CAB = 10239                     # the highest DCC loco address
+
+
+def raw_cv_cab(command: str) -> Optional[int]:
+    """The loco a raw CV write on the main (<w cab ...>, <b cab ...>) is for, else None."""
+    if raw_cv_write(command) is None:
+        return None
+    command = canonical_raw(command)
+    return int(command[2:-1].split()[0]) if command[1:2] in ("w", "b") else None
+
+
+def raw_cv_write(command: str) -> Optional[int]:
+    """The CV a raw command writes, or None when it is not a CV write in a form the throttle can read.
+
+    The CV must be 1-1024, the value 0-255 (0 or 1 for a bit write), a bit 0-7 and, on the main, the
+    cab 1-10239. The CSB1 does not refuse others: it takes a
+    CV above 1023 modulo 1024 (DCC.cpp, cv1/cv2), so CV 1025 would write CV1, and a number can equal a
+    keyword's hash (<W -25345 3> is <W CONSIST 3>, which writes CV19/20). Anything outside is refused."""
+    command = canonical_raw(command)
+    letter, params = command[1:2], command[2:-1].split()
+    if letter not in _CV_PARAMS or len(params) not in _CV_PARAMS[letter]:
+        return None
+    if not all(_NUMBER.fullmatch(x) for x in params):
+        return None
+    numbers = [int(x) for x in params]
+    if letter in "wb":
+        # The CSB1 does no check on the cab of a write on the main: 0 broadcasts it to every loco, and a
+        # negative or wrapped cab builds a packet some other decoder reads as a write to another CV.
+        if not 1 <= numbers[0] <= MAX_CAB:
+            return None
+        numbers = numbers[1:]
+    cv, rest = numbers[0], numbers[1:]
+    bit, value = (rest[0], rest[1]) if letter in "bB" else (None, rest[0])
+    if not 1 <= cv <= 1024 or not 0 <= value <= (255 if bit is None else 1):
+        return None
+    if bit is not None and not 0 <= bit <= 7:
+        return None
+    return cv
+
+
+_RAW_POWER_ON = re.compile(r"^<1( (MAIN|PROG|[A-H]))?>$")
+_RAW_FUNCTION = re.compile(r"^<F (\d{1,5}) \d{1,2} [01]>$")
+
+
+def raw_power_on(command: str) -> bool:
+    """True when a raw command turns track power on."""
+    return bool(_RAW_POWER_ON.match(canonical_raw(command)))
+
+
+def raw_function(command: str) -> Optional[int]:
+    """The cab a raw <F cab fn state> command is for, else None."""
+    match = _RAW_FUNCTION.match(canonical_raw(command))
+    return int(match.group(1)) if match else None
+
+
+def raw_estop(command: str) -> bool:
+    """True when a raw command is an emergency stop (<!> or <! P>)."""
+    return canonical_raw(command).upper() in ("<!>", "<! P>")
 
 
 _RAW_SPEED = re.compile(r"^<t (?:-?\d{1,5} )?(\d{1,5}) (-?\d{1,3}) ([01])>$")
@@ -278,15 +376,19 @@ def raw_start(command: str) -> Optional[int]:
     return int(match.group(1)) if match else None
 
 
-def refuse_start(route: Optional[int], sets_turnouts: Optional[bool]) -> str:
+def refuse_start(route: Optional[int], sets_turnouts: Optional[bool], drives_loco: Optional[int] = None) -> str:
     """Why starting EX-RAIL route ``route`` from a raw command is refused, or "". ``sets_turnouts``: from
     the flashed sketch; None when the route is not in it. A route that sets turnouts would move them with
-    no IR foul check, so it is refused until those sensors are fitted."""
+    no IR foul check, so it is refused until those sensors are fitted. ``drives_loco``: the loco the route
+    sends out (SENDLOCO), which would then run with no block protection, HALT or right-of-way check."""
     if sets_turnouts is None:
         return f"route {route} is not in the flashed sketch, so what it does cannot be checked"
     if sets_turnouts:
         return (f"route {route} sets turnouts, and the CSB1 would throw them with no IR foul check "
                 + _UNTIL_IR)
+    if drives_loco is not None:
+        return (f"route {route} sends loco {drives_loco} out, which would then run with no block protection, "
+                "HALT or right-of-way check")
     return ""
 
 
@@ -301,7 +403,11 @@ def _unchecked_form(command: str) -> str:
 
 
 def classify_raw(command: str) -> Tuple[str, str]:
-    """(ALLOWED / CONFIRM / BLOCKED, what it does). Anything not recognised needs CONFIRM."""
+    """(ALLOWED / CONFIRM / BLOCKED, what it does). Only commands on the throttle's lists are allowed or
+    confirmable; anything else is blocked (hardened 2026-12-11)."""
+    if not command.isascii():
+        # Python's \d, int() and split() take other scripts' digits and spaces too; the CSB1 reads only ASCII.
+        return BLOCKED, "contains characters that are not plain ASCII"
     command = command.strip()
     if not (command.startswith("<") and command.endswith(">")) or "\n" in command or "\r" in command:
         return BLOCKED, "not a single DCC-EX command (<...>)"
@@ -320,7 +426,15 @@ def classify_raw(command: str) -> Tuple[str, str]:
     for pattern, why in _CONFIRM_WHY:
         if pattern.match(command):
             return CONFIRM, why
-    return CONFIRM, "not a command the throttle knows: check what it does before confirming"
+    if command[1:2] in ("w", "b", "W", "B"):
+        cv = raw_cv_write(command)
+        if cv is None:
+            return BLOCKED, "a CV write in a form the throttle cannot check (CV 1-1024, value 0-255, bit 0-7 set to 0 or 1)"
+        if cv in PROTECTED_CVS:
+            return BLOCKED, (f"writes CV{cv}, which changes the loco's address, consist, direction, speed steps or momentum, "
+                             "or resets the decoder: do this from DecoderPro")
+        return CONFIRM, f"writes decoder CV{cv} (permanent until written again)"
+    return BLOCKED, _NOT_ON_LIST
 
 
 # -- warnings and refusals ------------------------------------------------------------------

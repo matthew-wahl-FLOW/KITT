@@ -1,0 +1,16 @@
+id = "resistor"
+title = "Resistor"
+notes = ["Value and power rating are recorded where the resistor is placed."]
+
+[[pins]]
+name = "1"
+number = "1"
+type = "passive"
+
+[[pins]]
+name = "2"
+number = "2"
+type = "passive"
+
+[footprint]
+kicad = ""

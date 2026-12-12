@@ -85,6 +85,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from services.pi_services import admin_token as at
 from services.pi_services import beer_orders as bo
+from services.pi_services import cirkitt_gui as cgui
 from services.pi_services import kitt_admin as ka
 from services.pi_services import kitt_backup as kb
 from services.pi_services import kitt_mute as km
@@ -95,6 +96,7 @@ from services.pi_services import link_decode as ld
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
 from services.pi_services import link_occupancy as lo
+from services.pi_services import link_firmware as lfw
 from services.pi_services import link_plan as lp
 from services.pi_services import link_roster as lr
 from services.pi_services import link_roster_view as lrv
@@ -169,6 +171,9 @@ def header_markup(state: lm.MonitorState, now: float) -> Tuple[str, str]:
     status += "   " + _span(f"filter: {state.filter}", None if state.filter != "all" else DIM, state.filter != "all")
     if state.log_error:
         status += "   " + _span(state.log_error, "#B45309")
+    firmware = lfw.top_bar_text(state.firmware.attention(now))     # KITT LINK checks the firmware (view only)
+    if firmware:
+        status += "   " + _span(firmware, "#B45309", True)
 
     last = state.last
 
@@ -1336,7 +1341,10 @@ def checked_by_eye_dialog(Gtk, window, blocks: Sequence[Tuple[str, str]], locos:
 
 def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     snapshot_admin = bool(getattr(args, "snapshot_admin", False))
-    refused = lad.check_tab_arg(args.tab, args.snapshot is not None, snapshot_admin)
+    # PLACEHOLDER gate for developer-mode tabs until developer mode (kitt_modes.py, docs/permission-modes.md)
+    # exists: the Cirkitt Designer tab is shown only when KITT LINK is started with --cirkitt-preview.
+    developer_preview = bool(getattr(args, "cirkitt_preview", False))
+    refused = lad.check_tab_arg(args.tab, args.snapshot is not None, snapshot_admin, developer_preview)
     if refused:
         print(f"KITT Link Monitor: {refused}", file=sys.stderr)
         return 2
@@ -3412,6 +3420,17 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     roster_page = roster_view
     notebook.append_page(roster_page, Gtk.Label(label=TAB_TITLES["roster"]))
 
+    # -- Cirkitt Designer (developer mode; edits only as a draft, never the repository; cirkitt_gui.py) --
+    # Built only behind the developer gate, and it can never stop KITT LINK from starting: if a wiring or
+    # part file is broken, the tab says so instead (cgui.safe_page). Without the gate an empty page keeps the
+    # notebook's page numbers in step with TABS; it is never shown.
+    cirkitt_page, cirkitt = (cgui.safe_page(Gtk, Gdk, args.system, pathlib.Path(args.data_dir) / "cirkitt") if developer_preview
+                             else (Gtk.Box(), {}))
+    if args.snapshot is not None and getattr(args, "cirkitt_panel", None) and "open" in cirkitt:
+        # TEST ONLY: a --snapshot picture of that panel (or "Devices" for Design's Devices & pins)
+        GLib.idle_add(lambda: cirkitt["open"](args.cirkitt_panel) and False)
+    notebook.append_page(cirkitt_page, Gtk.Label(label=TAB_TITLES["cirkitt"]))
+
     def reload_roster() -> None:
         nonlocal roster, roster_problem, type_ranks
         roster, roster_problem = llo.load_roster(overrides=overrides_path)
@@ -3423,7 +3442,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                            pick_controls=pick_controls)
 
     # -- admin mode: which tabs are shown, and the banner --
-    pages = {"test": debug_page, "users": users_page, "roster": roster_page}
+    pages = {"test": debug_page, "users": users_page, "roster": roster_page, "cirkitt": cirkitt_page}
 
     def lap_active() -> bool:
         """A lap runs, or has just ended and its last lines have not been looked at yet: Test & routes
@@ -3440,7 +3459,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             admin_ui["was_on"], admin_ui["off_said"] = real, False
             console_prompt_set(console.prompt(), console.awaiting_password)
         on = admin_view()
-        shown = lad.visible_tabs(on, lap_active())
+        shown = lad.visible_tabs(on, lap_active(), developer_preview)
         if on:
             text = lad.banner_text(session.user, session.remaining_s(), snapshot_admin and not session.is_admin())
         else:
@@ -3508,7 +3527,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                   EYE_DROP: "occupancy_unidentified_train_removed"}
 
     def eye_refused(event: str, reason: str, **extra) -> None:
-        """A refused check by eye is logged too (docs/permission-modes.md); nothing changed, so not strict."""
+        """A refused check by eye is logged too (refused admin actions are logged); nothing changed, so not
+        strict."""
         session.audit("admin_action_refused", action=event, reason=reason, **extra)
 
     def eye_apply(choice) -> Tuple[bool, str]:
@@ -3806,7 +3826,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                 + _span("→ Pi to board  ", TEXT_COLOURS["tx"]) + _span("← board to Pi  ", TEXT_COLOURS["rx"])
                 + _span("✖ refused  ", TEXT_COLOURS["refused"]) + _span("◆◇⚠ link", TEXT_COLOURS["open"]))
 
-    footer.set_markup(footer_markup(lad.visible_tabs(False)))
+    footer.set_markup(footer_markup(lad.visible_tabs(False, developer=developer_preview)))
     outer.pack_start(footer, False, False, 0)
 
     # -- updating --
@@ -4291,7 +4311,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             ui["loco"], ui["note"], ui["card"] = None, "", None
             refresh(clock(), force=True)
         elif name in lad.TAB_KEYS:
-            tab = lad.tab_for_key(name, admin_ui["shown"] or lad.visible_tabs(False))
+            tab = lad.tab_for_key(name, admin_ui["shown"] or lad.visible_tabs(False, developer=developer_preview))
             if tab is not None:          # only tabs that are shown: never an admin tab outside admin mode
                 notebook.set_current_page(TABS.index(tab))
         return True

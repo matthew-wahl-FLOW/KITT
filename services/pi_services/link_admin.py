@@ -30,11 +30,15 @@ from services.pi_services import link_locos as llo
 from services.pi_services import link_roster as lr
 
 TABS = ("monitor", "sensors", "system", "wiring", "schedule", "statistics", "orders", "console", "test", "users",
-        "roster")
+        "roster", "cirkitt")
 TAB_TITLES = {"monitor": "Monitor", "sensors": "Sensors", "system": "System", "wiring": "Wiring (draft)",
               "schedule": "Schedule", "statistics": "Statistics", "orders": "Orders", "console": "Console",
-              "test": "Test & routes", "users": "Users & totals", "roster": "Roster"}
+              "test": "Test & routes", "users": "Users & totals", "roster": "Roster", "cirkitt": "Cirkitt Designer"}
 ADMIN_TABS = ("test", "users", "roster")
+# Developer-mode tabs (docs/permission-modes.md, row X10). Developer mode is not built yet: until
+# kitt_modes.py exists, KITT LINK shows these only when started with --cirkitt-preview (a PLACEHOLDER gate).
+# They are read only.
+DEVELOPER_TABS = ("cirkitt",)
 # Gdk key names: 1 is the first tab shown, 0 the tenth, - (minus) the eleventh.
 TAB_KEYS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "minus")
 ORDER_BY = "KITT LINK"          # who placed an order from KITT LINK (the Pi user is added in brackets)
@@ -45,10 +49,12 @@ AUDIT_SHOWN = 8
 
 # -- tabs ------------------------------------------------------------------------------------------
 
-def visible_tabs(admin: bool, lap_running: bool = False) -> Tuple[str, ...]:
+def visible_tabs(admin: bool, lap_running: bool = False, developer: bool = False) -> Tuple[str, ...]:
     """The tabs shown, in order. Admin tabs only in admin mode. While a supervised lap runs, Test & routes
-    stays shown even outside admin mode, so its STOP LAP button never disappears under a running lap."""
-    return tuple(t for t in TABS if t not in ADMIN_TABS or admin or (t == "test" and lap_running))
+    stays shown even outside admin mode, so its STOP LAP button never disappears under a running lap.
+    Developer tabs only with ``developer`` (today the --cirkitt-preview placeholder gate)."""
+    return tuple(t for t in TABS if (t not in ADMIN_TABS or admin or (t == "test" and lap_running))
+                 and (t not in DEVELOPER_TABS or developer))
 
 
 LAP_KEY_TO_LAP, LAP_KEY_STOP, LAP_KEY_DROP = "to lap", "stop", "drop"
@@ -75,20 +81,25 @@ def tab_for_key(key: str, shown: Sequence[str]) -> Optional[str]:
 
 
 def keys_text(shown: Sequence[str]) -> str:
-    """'1-8', '1-9, 0' or '1-9, 0, -', for the footer."""
+    """'1-8', '1-9, 0' or '1-9, 0, -', for the footer; '1-9, 0, - (first 11)' when more tabs are shown
+    than there are number keys (the Cirkitt preview tab is then the twelfth)."""
     count = min(len(shown), len(TAB_KEYS))
     if count <= 9:
         return f"1-{count}"
-    return "1-9, 0" if count == 10 else "1-9, 0, -"
+    text = "1-9, 0" if count == 10 else "1-9, 0, -"
+    return text + f" (first {len(TAB_KEYS)})" if len(shown) > len(TAB_KEYS) else text
 
 
-def check_tab_arg(tab: str, snapshot: bool, snapshot_admin: bool) -> str:
+def check_tab_arg(tab: str, snapshot: bool, snapshot_admin: bool, developer: bool = False) -> str:
     """'' if KITT LINK may open on ``tab``; otherwise why not. An admin tab needs admin mode, which is
     entered only in the Console; the one exception is an off-screen test snapshot."""
     if snapshot_admin and not snapshot:
         return "--snapshot-admin is for test snapshots only and needs --snapshot"
     if tab not in TABS:
         return f"there is no tab called {tab}"
+    if tab in DEVELOPER_TABS and not developer:
+        return (f"the {TAB_TITLES[tab]} tab is a developer-mode tab; until developer mode exists, start KITT "
+                "LINK with --cirkitt-preview to see it")
     if tab in ADMIN_TABS and not snapshot_admin:
         return (f"the {TAB_TITLES[tab]} tab is shown only in admin mode: open KITT LINK, type sudo on the "
                 "Console tab, then pick the tab")

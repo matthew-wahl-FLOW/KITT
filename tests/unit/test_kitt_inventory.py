@@ -3,7 +3,7 @@ Text only: a fake sketch string stands in for the Mega firmware; no board, no se
 
 import io
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 from services.pi_services import kitt_inventory as inv
 from services.pi_services import link_system as ls
@@ -67,7 +67,7 @@ class RealFileTests(unittest.TestCase):
         data = inv.load()
         for ident in ("lamp_green", "lamp_red", "lamp_yellow"):
             self.assertEqual(data.item(ident).stage, "confirmed")
-        self.assertEqual(data.item("bd20_b1").stage, "tested")
+        self.assertEqual(data.item("bd20_b1").stage, "acquired")   # owner 2026-12-11: not wired
 
     def test_report_runs_and_has_every_section(self):
         text = inv.report(inv.load(), ls.load_system(), FAKE_SKETCH)
@@ -86,6 +86,11 @@ class RealFileTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as out:
             self.assertEqual(inv.main(["--pins"]), 0)
         self.assertIn("D24", out.getvalue())
+
+    def test_missing_sketch_named_on_the_command_line_is_an_error(self):
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(inv.main(["--sketch", "/nonexistent/kitt_mega.ino"]), 2)
+        self.assertIn("cannot read --sketch", err.getvalue())
 
 
 class ParseTests(unittest.TestCase):
@@ -241,7 +246,7 @@ class RowTests(unittest.TestCase):
         self.assertEqual(rows[0]["stage"], "confirmed")
         self.assertEqual(rows[-1]["stage"], "planned")
         bd20 = next(r for r in rows if r["id"] == "bd20_b1")
-        self.assertEqual((bd20["panel"], bd20["place"], bd20["pins"]), ("Test", "bd20", "D24"))
+        self.assertEqual((bd20["panel"], bd20["place"], bd20["pins"]), ("Design", "bd20", "D24"))
 
     def test_real_file_pins_name_the_device_pin(self):
         uses = {u.item: u.item_pin for u in inv.mega_uses(inv.load())}

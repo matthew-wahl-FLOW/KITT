@@ -1,0 +1,53 @@
+id = "nce-bd20"
+title = "NCE BD20 block detector"
+datasheet = "https://ncedcc.zendesk.com/hc/en-us/article_attachments/200554199"
+sources = ["NCE BD20 manual, rev 07/01/02"]
+notes = [
+    "Current transformer: one rail's feeder passes through the hole; no electrical contact with the track.",
+    "Trips at 8 mA with one turn through the hole (4 mA two turns, 2.5 mA three, 1.9 mA four, 1.5 mA five).",
+    "Works with boosters up to 12 A. Long blocks can false-trigger: fit a 500 ohm to 10 kohm desensitising resistor.",
+]
+bridges = [["SENSE_IN", "SENSE_OUT"]]
+
+[[pins]]
+name = "GND"
+number = "1"
+type = "passive"
+
+[[pins]]
+name = "LOGIC"
+number = "2"
+type = "open_collector"
+i_max_a = 0.010
+v_max = 12.0
+notes = ["Pulled to GND (terminal 1) while the block is occupied. No pull-up of its own: specified with 10 kohm to 5 V."]
+
+[[pins]]
+name = "RELAY"
+number = "3"
+type = "open_collector"
+i_max_a = 0.150
+notes = ["Drives a relay coil."]
+
+[[pins]]
+name = "V_POS"
+number = "4"
+type = "power_in"
+v_min = 5.0
+v_max = 12.0
+notes = ["For the LED and relay outputs."]
+
+[[pins]]
+name = "SENSE_IN"
+number = "HOLE-in"
+type = "passive"
+notes = ["The feeder wire entering the sense hole."]
+
+[[pins]]
+name = "SENSE_OUT"
+number = "HOLE-out"
+type = "passive"
+notes = ["The same feeder wire leaving the hole, on to the detected rail."]
+
+[footprint]
+kicad = ""

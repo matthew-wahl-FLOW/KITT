@@ -15,13 +15,17 @@ start-up line (READY) has been read, except one ``?`` 3 s later: the Mega's boot
 second after a reset, and a byte arriving then keeps it in the bootloader, so the sketch never starts
 (seen on the bench, 2026-12-11: three resets during lamp traffic, three stuck bootloaders).
 
-Recovery: kitt_mega reports every second. If it falls silent for 3 s (for example, it was reset while lamp
-letters were flowing and is now stuck in its bootloader), mega_feed holds the lamp letters, drops anything
-queued for the Mega, and resets it with a DTR pulse, with nothing else on the line. This Pi has HUPCL off,
+Recovery: kitt_mega reports every second. After 2 s with no line mega_feed holds the lamp letters, so none
+is in flight when it resets the Mega. After 3 s (for example, it was reset while lamp letters were flowing
+and is now stuck in its bootloader), it drops anything queued for the Mega and resets it with a DTR pulse,
+with nothing else on the line. This Pi has HUPCL off,
 so reopening the port would not reset the Mega. The next READY ends the hold. If the Mega talks again after
-a reset without a READY (the READY was lost in a half-read line), it is asked ``?`` rather than reset again.
-At most 3 resets in any 60 s; then mega_feed gives up and says so once. The count clears after a READY and
-10 s of normal reporting. The lap repeats its letter every second; mega_feed forwards each one,
+a reset without a READY (the READY was lost in a half-read line), it is asked ``?`` (2 s after the reset,
+then at most every 10 s) rather than reset again. Each reset follows at least 3 s of silence (10 s after a
+reset that brought no READY), and there are at most 3 in any 60 s; then mega_feed gives up and says so (again
+for each new silence after a READY). Only a READY ends the hold: the older mega_io answers ``?`` with a bare
+ERR, which does not. A reset stops counting 60 s after it was sent; a READY and 10 s of normal reporting end a
+give-up. The lap repeats its letter every second; mega_feed forwards each one,
 so the Mega's 3-second watchdog shows red flashing if the lap, this program or the USB link stops. When the
 client disconnects, mega_feed sends F (red flashing, unknown) at once. When the Mega restarts (a READY line),
 the client's current letter is sent again.
@@ -70,7 +74,9 @@ HELLO_QUERY = "?"          # kitt_mega answers with its READY line
 HELLO_WAIT_S = 3.0         # no READY this long after opening the port: ask once
 FRESH_S = 3 * pl.HEARTBEAT_S   # a client letter older than this is not sent again after a Mega restart
 NO_READY = "(no READY yet)"    # why a letter is held: the firmware has not said what it is since the port opened
+QUIET = "(quiet)"              # why a letter is held: the Mega has printed nothing for HOLD_S
 CLIENT_MAX_BYTES = 64      # a client line longer than this is not a letter: drop the client
+HOLD_S = 2.0               # this long with no line: lamp letters are held, so none is in flight at a reset
 SILENT_S = 3.0             # kitt_mega reports every second: this long with no line and it is not running
 RESET_RETRY_S = 10.0       # after a DTR reset, wait this long for READY before trying again
 RESET_TRIES = 3            # at most this many DTR resets ...
@@ -134,6 +140,8 @@ class LampRelay:
         self._asked_at: Optional[float] = None   # "?" sent after that reset
         self._ready_at: Optional[float] = None   # the last READY
         self._gave_up = False
+        self._note_due = False                # a READY since the give-up note: a fresh silence is said again
+        self._quiet = False                   # HOLD_S without a line: lamp letters held
         self._lock = threading.Lock()
         self._fd: Optional[int] = None
         self._letter: Optional[str] = None    # the client's current letter; None with no client
@@ -161,6 +169,7 @@ class LampRelay:
             self._last_rx = self._clock()
             self._reset_times, self._reset_at, self._asked_at = [], None, None
             self._ready_at, self._gave_up = None, False
+            self._note_due, self._quiet = False, False
             # The fd number is reused when the port is reopened, so the timer is tied to this opening.
             timer = threading.Timer(self._hello_wait_s, self._ask_hello, args=(self._generation,))
             timer.daemon = True
@@ -183,11 +192,15 @@ class LampRelay:
         """Note one line from the Mega. Returns True if it should go to the monitor."""
         with self._lock:
             self._last_rx = self._clock()
+            self._quiet = False
+            if self._refused_for == QUIET:
+                self._refused_for = None            # the next quiet spell is said again
         ready = parse_ready(line)
         if ready is not None:
             with self._lock:
                 # The reset count is not cleared here: only after STABLE_S of normal reporting (tick).
                 self._reset_at, self._asked_at, self._ready_at = None, None, self._clock()
+                self._note_due = self._gave_up
                 self.firmware = ready
                 self._last_ok = None
                 self._tapped = None
@@ -223,11 +236,14 @@ class LampRelay:
             generation = self._generation
             name = self.firmware[0] if self.firmware else None
             silent = now - self._last_rx >= SILENT_S
+            if name in REPORTING_FIRMWARE and now - self._last_rx >= HOLD_S:
+                self._quiet = True                  # hold lamp letters a second before any reset
             if name in REPORTING_FIRMWARE:
                 if not silent:
-                    if (self._ready_at is not None and now - self._ready_at >= STABLE_S
-                            and (self._reset_times or self._gave_up)):
-                        self._reset_times, self._gave_up = [], False   # running normally again
+                    if self._ready_at is not None and now - self._ready_at >= STABLE_S and self._gave_up:
+                        # Running normally again: resets may be tried again, but the resets of the last
+                        # RESET_WINDOW_S still count (pruned in the reset branch), so the bound holds.
+                        self._gave_up, self._note_due = False, False
                     return False
                 self.firmware = None                # from here every lamp letter is held until READY
                 self._refused_for = None
@@ -246,8 +262,11 @@ class LampRelay:
             if not ask:
                 self._reset_times = [t for t in self._reset_times if now - t < RESET_WINDOW_S]
                 if self._gave_up or len(self._reset_times) >= RESET_TRIES:
-                    if not self._gave_up:
-                        self._gave_up = True
+                    # Hold as after a reset, so a Mega that talks again without a READY is still asked "?".
+                    if self._reset_at is None:
+                        self._reset_at, self._asked_at = now, None
+                    if not self._gave_up or self._note_due:
+                        self._gave_up, self._note_due = True, False
                         note = (f"the Mega did not keep running after {RESET_TRIES} resets in "
                                 f"{RESET_WINDOW_S:.0f} s: lamp letters stay held. With no lap running, press the "
                                 "Mega's RESET button or replug its USB cable; mega_feed picks it up when it starts")
@@ -306,6 +325,14 @@ class LampRelay:
                     if self._refused_for != NO_READY:
                         self._refused_for = NO_READY
                         lt.safe_emit(self._tap, "refused", text, "held until the Mega's start-up line (READY)")
+                    return
+                if self._quiet:
+                    # The Mega has been quiet for HOLD_S: it may be about to be reset. The lap repeats its
+                    # letter every second, so the next one goes out once the Mega reports again.
+                    if self._refused_for != QUIET:
+                        self._refused_for = QUIET
+                        lt.safe_emit(self._tap, "refused", text,
+                                     f"held: the Mega has been quiet for {HOLD_S:.0f} s")
                     return
                 if name not in LAMP_FIRMWARE:
                     if self._refused_for != name:
