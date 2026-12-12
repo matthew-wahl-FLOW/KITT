@@ -44,6 +44,14 @@ STAGE_PANEL = {"planned": "Design", "acquired": "Design", "installed": "Build", 
                "confirmed": "LIVE"}
 NEEDS_EVIDENCE = ("tested", "confirmed")
 
+# Procurement, worked out from the stage and the part choice (never typed, so it cannot drift):
+#   acquired     the stage is acquired or later: KITT has it
+#   to buy       planned, the owner confirmed the exact part, and nothing is left to confirm
+#   outstanding  planned and needed, but the part choice is not confirmed: confirm first, never buy
+#   on hold      planned, but the owner put it off (`on_hold` says why)
+# Rule (owner, 2026-12-12): never suggest buying a part whose choice is not confirmed.
+PROCUREMENT = ("to buy", "outstanding", "on hold", "acquired")
+
 KINDS = ("sensor", "light", "servo", "actuator", "controller", "board", "power")
 BOARDS = ("mega", "csb1", "maestro", "pi", "none", "?")
 ROLES = ("digital-in", "digital-out", "pwm", "analog-in", "serial-rx", "serial-tx", "i2c-sda", "i2c-scl",
@@ -100,10 +108,38 @@ class Item:
     needs: Tuple[Tuple[str, int], ...] = ()
     draw_ma: Optional[float] = None
     notes: Tuple[str, ...] = ()
+    part_choice: str = ""           # the exact part (maker, model, listing), when one is chosen
+    choice_confirmed: str = ""      # who confirmed that part and when ("owner, 2026-12-12")
+    confirm: Tuple[str, ...] = ()   # questions for the owner before it is bought, wired or trusted
+    on_hold: str = ""               # why the owner put it off
+    source: str = ""                # a candidate source, only for a part that is to buy
+    price: str = ""                 # the price seen there, with the date
 
     @property
     def unsure(self) -> bool:
         return any(note.startswith("?") for note in self.notes)
+
+    @property
+    def procurement(self) -> str:
+        if self.stage != "planned":
+            return "acquired"
+        if self.on_hold:
+            return "on hold"
+        if self.part_choice and self.choice_confirmed and not self.confirm:
+            return "to buy"
+        return "outstanding"
+
+    @property
+    def questions(self) -> Tuple[str, ...]:
+        """What the owner must confirm first. A planned item with no confirmed part always has one."""
+        if self.stage == "planned" and not self.on_hold and not (self.part_choice and self.choice_confirmed) \
+                and not self.confirm:
+            return ("Which part exactly (maker and model)? None is recorded.",)
+        return self.confirm
+
+    @property
+    def confirmation(self) -> str:
+        return "confirm first" if self.questions else "confirmed"
 
 
 @dataclass
@@ -192,6 +228,9 @@ def _item(raw: dict, where: str) -> Item:
     notes = raw.get("notes", ())
     if isinstance(notes, str) or not all(isinstance(n, str) for n in notes):
         raise InventoryError(f"{where}: notes must be a list of strings")
+    confirm = raw.get("confirm", ())
+    if isinstance(confirm, str) or not all(isinstance(q, str) and q for q in confirm):
+        raise InventoryError(f"{where}: confirm must be a list of questions")
     draw = raw.get("draw_ma")
     if draw is not None and (not isinstance(draw, (int, float)) or isinstance(draw, bool) or draw <= 0):
         raise InventoryError(f"{where}: draw_ma must be a number above 0")
@@ -200,7 +239,11 @@ def _item(raw: dict, where: str) -> Item:
                 qty=qty, device=_text(raw, "device", where, ""), place=_text(raw, "place", where, ""),
                 part=_text(raw, "part", where, ""), stage_date=_date(raw, where),
                 evidence=_text(raw, "evidence", where, ""), pins=pins, needs=tuple(needs),
-                draw_ma=None if draw is None else float(draw), notes=tuple(notes))
+                draw_ma=None if draw is None else float(draw), notes=tuple(notes),
+                part_choice=_text(raw, "part_choice", where, ""),
+                choice_confirmed=_text(raw, "choice_confirmed", where, ""), confirm=tuple(confirm),
+                on_hold=_text(raw, "on_hold", where, ""), source=_text(raw, "source", where, ""),
+                price=_text(raw, "price", where, ""))
 
 
 def parse(data: dict) -> Inventory:
@@ -314,6 +357,11 @@ def check(inv: Inventory, system: Optional[ls.System] = None, sketch_text: Optio
             out.append(Finding(ERROR, f"{item.id}: an item with pins or a place is one unit (qty 1); split it"))
         if item.place and (item.device or item.part):
             out.append(Finding(ERROR, f"{item.id}: place {item.place!r} gives the device and part; leave them out"))
+        if (item.source or item.price) and item.procurement != "to buy":
+            out.append(Finding(WARN, f"{item.id}: a source or price is listed, but it is {item.procurement}, "
+                                     "not to buy: never suggest buying a part that is not confirmed"))
+        if item.choice_confirmed and not item.part_choice:
+            out.append(Finding(ERROR, f"{item.id}: choice_confirmed without a part_choice"))
         if system is not None and item.device and item.device not in system.devices:
             out.append(Finding(ERROR, f"{item.id}: device {item.device!r} is not in kitt-system.toml"))
         for use in item.pins:
@@ -495,6 +543,10 @@ def device_rows(inv: Inventory) -> List[Dict[str, object]]:
             "stage_date": item.stage_date, "evidence": item.evidence, "board": item.board,
             "qty": "?" if item.qty is None else item.qty, "device": item.device, "place": item.place,
             "part": item.part, "pins": _pins_text(item), "unsure": item.unsure, "notes": list(item.notes),
+            "procurement": item.procurement, "confirmation": item.confirmation,
+            "questions": list(item.questions), "part_choice": item.part_choice,
+            "choice_confirmed": item.choice_confirmed, "on_hold": item.on_hold,
+            "source": item.source, "price": item.price,
         })
     return rows
 
@@ -580,6 +632,9 @@ def report(inv: Inventory, system: Optional[ls.System] = None, sketch_text: Opti
     for stage, n, units in stage_counts(inv):
         out.append(f"  {STAGE_LABELS[stage]:32} {n:3} / {units:6}  Cirkitt: {STAGE_PANEL[stage]}")
     out.append(f"  {'total':32} {len(inv.items):3} / {_units(inv.items)}")
+    out.append("Procurement (details: --shopping):")
+    for state, n, units in procurement_counts(inv):
+        out.append(f"  {state:32} {n:3} / {units}")
     out += ["", "Devices (pins: * = proposed, not wired; ? = something not sure, see notes):"]
     out.append(f"  {'id':16} {'stage':10} {'date':10} {'board':7} {'qty':3}  {'pins':28} title")
     for row in device_rows(inv):
@@ -614,6 +669,47 @@ def report(inv: Inventory, system: Optional[ls.System] = None, sketch_text: Opti
     return "\n".join(out)
 
 
+def procurement_counts(inv: Inventory) -> List[Tuple[str, int, str]]:
+    return [(state, sum(1 for i in inv.items if i.procurement == state),
+             _units([i for i in inv.items if i.procurement == state])) for state in PROCUREMENT]
+
+
+def open_questions(inv: Inventory) -> List[Tuple[str, List[str]]]:
+    """Each question for the owner once, with the items waiting on it, in file order."""
+    asked: Dict[str, List[str]] = {}
+    for item in inv.items:
+        for question in item.questions:
+            asked.setdefault(question, []).append(item.id)
+    return list(asked.items())
+
+
+def shopping_text(inv: Inventory) -> str:
+    out = ["KITT shopping list (hardware/wiring/inventory.toml)",
+           "Rule: never buy a part whose choice the owner has not confirmed.", ""]
+    for state, n, units in procurement_counts(inv):
+        out.append(f"  {state:12} {n:3} items / {units} units")
+    buy = [i for i in inv.items if i.procurement == "to buy"]
+    out += ["", "TO BUY (part confirmed by the owner):"]
+    for i in buy:
+        qty = "?" if i.qty is None else i.qty
+        out.append(f"  {qty!s:>3} x {i.part_choice}  [{i.id}]  confirmed: {i.choice_confirmed}")
+        out.append(f"        source: {i.source or 'none found yet'}   price: {i.price or '-'}")
+    if not buy:
+        out.append("  Nothing yet: no planned part has an owner-confirmed choice. Answer the questions below first.")
+    out += ["", "CONFIRM FIRST (questions for the owner; nothing waiting on one is to be bought):"]
+    for n, (question, items) in enumerate(open_questions(inv), 1):
+        out.append(f"  Q{n}. {question}")
+        out.append(f"       for: {', '.join(items)}")
+    hold = [i for i in inv.items if i.procurement == "on hold"]
+    out += ["", "ON HOLD (owner put off):"]
+    out += [f"  {i.id:22} {i.title}: {i.on_hold}" for i in hold] or ["  none"]
+    have = [i for i in inv.items if i.procurement == "acquired"]
+    out += ["", "ACQUIRED (KITT has it; stage acquired or later):"]
+    out += [f"  {i.id:22} {i.stage:10} {i.title}{'  (open question)' if i.questions else ''}" for i in have] \
+        or ["  none"]
+    return "\n".join(out)
+
+
 def pin_map_text(inv: Inventory) -> str:
     lines = ["Arduino Mega 2560 pin map:"]
     for pin, caps, use in pin_map_rows(inv):
@@ -631,6 +727,8 @@ def main(argv=None) -> int:
     parser.add_argument("--system", default=str(ls.DEFAULT_SYSTEM))
     parser.add_argument("--sketch", help="the Mega sketch to check pins against (default: the file's `sketch`)")
     parser.add_argument("--pins", action="store_true", help="print the Mega pin map only")
+    parser.add_argument("--shopping", action="store_true",
+                        help="print the shopping list: to buy, confirm first, on hold, acquired")
     args = parser.parse_args(argv)
     try:
         inv = load(args.inventory)
@@ -640,6 +738,9 @@ def main(argv=None) -> int:
         return 2
     if args.pins:
         print(pin_map_text(inv))
+        return 0
+    if args.shopping:
+        print(shopping_text(inv))
         return 0
     sketch_text = None
     if args.sketch:                       # asked for by name: it must be there

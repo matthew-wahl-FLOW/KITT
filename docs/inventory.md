@@ -7,6 +7,7 @@ confirmed working, so every Arduino pin can be assigned and it is clear whether 
 ```bash
 python3 -m services.pi_services.kitt_inventory            # the whole report
 python3 -m services.pi_services.kitt_inventory --pins     # the Mega pin map only
+python3 -m services.pi_services.kitt_inventory --shopping # to buy, confirm first, on hold, acquired
 ```
 
 Data: [`hardware/wiring/inventory.toml`](../hardware/wiring/inventory.toml). Code:
@@ -31,6 +32,30 @@ with a note that starts with `?`.
 
 The field is called `stage`, not `status`, because Cirkitt's `status` (`placeholder`, `known`,
 `verified`) says how sure a *fact* is, and `stage` says how far a *device* has got.
+
+## Procurement: what to buy, and what to confirm first
+
+The owner asked on 2026-12-12 for a list of components that are outstanding, acquired, and still to
+be bought, and said nothing may be suggested for purchase until its choice is confirmed. Each item
+gets a procurement state. It is worked out from other fields, never typed, so it cannot drift:
+
+| Procurement | When |
+|---|---|
+| `acquired` | the stage is `acquired` or later |
+| `on hold` | planned, and `on_hold` says why the owner put it off |
+| `to buy` | planned, `part_choice` names the exact part, `choice_confirmed` says who confirmed it and when, and no `confirm` question is left |
+| `outstanding` | everything else that is planned: confirm first, never buy |
+
+Fields: `part_choice` (maker, model, listing), `choice_confirmed` (for example "owner, 2026-12-12"),
+`confirm` (the exact questions for the owner), `on_hold`, and `source` and `price` (a candidate
+source and the price seen, with the date). The checker warns when a source or price is written on a
+part that is not `to buy`. A planned item with no confirmed part and no question written still
+shows the question "Which part exactly?", so nothing falls through silently. Acquired items can
+carry questions too, such as a supply's rating or a reader's pin.
+
+`--shopping` prints four lists: to buy (with quantity, source and price), confirm first (each
+question once, with the items waiting on it), on hold, and acquired. `device_rows()` carries the
+same fields for Cirkitt's Devices & pins view.
 
 ## One model with Cirkitt Designer
 
