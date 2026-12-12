@@ -260,9 +260,14 @@ Worked example at 12 V: fans 0.36 A, plus about 0.3 A of 5 V load through a buck
 
 - **One 12 V accessory bus**, separate from DCC. It feeds every hut and is never connected to a
   rail.
-- In each hut, a **12 → 5 V buck** for the Mega and sensors (fed to the Mega's 5 V pin, so it bypasses
-  the on-board regulator; if the Mega is fed on VIN or the jack instead, 9 V suits its LD1117
-  regulator better than 12 V, per Component Datasheets' `docs/hardware-reference.md`, PR 123), and a **separate 12 → 5 V buck for the
+- In each hut, a **12 → 9 V buck feeding the Mega's VIN/jack** for the Mega and its sensors. Don't
+  feed the 5 V pin while USB is plugged in. Arduino's MEGA2560_Rev3e schematic shows a comparator
+  (VIN/2 against 3.3 V) that, with nothing on VIN, turns on a MOSFET joining USB VBUS to the board's
+  +5 V. A buck on the 5 V pin would then run in parallel with the Pi's USB 5 V, which breaks the
+  owner's "USB is data only" rule. With 9 V on VIN, that MOSFET is off (above about 6.6 V, derived),
+  and 9 V suits the Mega's LD1117 better than 12 V. Source: Component Datasheets, PR 123,
+  `hardware/parts/arduino-mega-2560.toml`. The 5 V-pin route would need USB VBUS broken (a data-only
+  cable), chosen at the bench. Then a **separate 12 → 5 V buck for the
   PCA9685 boards' servos and lights** (owner: "LED driver boards and servos on their own 5 V supply").
   Fans run on 12 V through the MOSFET.
 - Feed the bus from the middle of the layout, half going each way, or split it into sections with

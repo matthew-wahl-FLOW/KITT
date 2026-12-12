@@ -52,7 +52,7 @@ Inside the walls (166 × 88.3 mm):
   added once the board model is known (Q8).
 - **Interface bay**, 30 mm deep along the front wall, the whole length of the hut. It holds the
   RS-485 module and its two RJ45 jacks, the DCC optocoupler, the fan MOSFET, the two 12→5 V
-  buck converters (one for the Mega, one for the servo and light boards), and **the block's light
+  buck converters (12 → 9 V into the Mega's VIN, 12 → 5 V for the servo and light boards), and **the block's light
   connectors**. These modules aren't chosen yet, so the bay
   has zip-tie anchors and flat floor rather than fixed holes. A strip of 2.54 mm headers or JST-XH
   sockets for the lights fits along the front wall.
