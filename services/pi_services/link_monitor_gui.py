@@ -252,8 +252,9 @@ def sensor_detail_markup(row: lsn.SensorRow, now: float) -> str:
     """The panel beside the sensor table for the selected sensor."""
     colour = HEALTH_COLOURS[row.health]
     lines = [_span(row.name, None, True, "large"), _span(row.where, DIM), "",
-             _span("NOW  ", DIM) + _span(ls.HEALTH_WORDS[row.health], colour, True),
-             _span(row.now, colour, row.health != ls.PLACEHOLDER)]
+             _span("NOW  ", DIM) + _span(ls.HEALTH_WORDS[row.health], colour, True)]
+    if row.now != ls.HEALTH_WORDS[row.health]:       # the reading, unless it only repeats the status
+        lines.append(_span(row.now, colour, row.health != ls.PLACEHOLDER))
     if row.last is not None:
         lines.append(_span("LAST REPORT  ", DIM) + _esc(f"{row.last.value}, {lm.fmt_age(now - row.last.ts)}"
                                                         f" (this value since {lm.fmt_age(now - row.last.since)})"))
@@ -2827,7 +2828,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     sensors_title.set_markup(_span("SENSORS", None, True) + "  " + _span("live; details on the Sensors tab", DIM))
     sensor_frame_small.set_label_widget(sensors_title)
     sensor_mini = Gtk.TreeView(model=sensor_store)    # the same rows as the Sensors tab
-    for index, heading in ((1, "Sensor"), (3, "Status"), (4, "Now"), (5, "Last report")):
+    # Sensor, status and reading only (the last report is on the Sensors tab), so the names stay readable.
+    for index, heading in ((1, "Sensor"), (3, "Status"), (4, "Now")):
         renderer = Gtk.CellRendererText()
         column = Gtk.TreeViewColumn(heading, renderer, text=index)
         if index in (3, 4):
@@ -2835,6 +2837,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             renderer.set_property("weight", Pango.Weight.BOLD)
         renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
         column.set_resizable(True)
+        column.set_min_width({1: 170, 3: 90}.get(index, 80))
         column.set_expand(index == 4)
         sensor_mini.append_column(column)
     sensor_mini_scroll = Gtk.ScrolledWindow()
@@ -3706,6 +3709,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                     job_store[row.iter] = v
         chosen = next((j for j in found if j.key == ui["job"]), None)
         job_revealer.set_reveal_child(chosen is not None)
+        for index in (3, 4, 5):          # When, Next, Last run: in the side panel while it is open
+            job_table.get_column(index).set_visible(chosen is None)
         if chosen is None:
             code_box.set_visible(False)
             return

@@ -211,7 +211,7 @@ def roster_view_class():
             writeup_scroll = Gtk.ScrolledWindow()
             writeup_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             writeup_scroll.set_propagate_natural_height(True)
-            writeup_scroll.set_max_content_height(300)
+            writeup_scroll.set_max_content_height(220)      # leaves the history above it room to show
             writeup_scroll.add(self.writeup_label)
             box.pack_start(writeup_scroll, True, True, 0)
             close = Gtk.Button(label="Close write-up")
