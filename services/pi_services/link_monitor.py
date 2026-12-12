@@ -302,6 +302,10 @@ def describe_holders(link: str, dev_path: str, holders: Sequence[Holder], unread
             style = "bold yellow"
         elif h.pid in tapped:
             parts.append(f"{tapped[h.pid] or name} pid {h.pid}: tapped")
+        elif link == "rfid" and "mega_feed" in h.cmdline:
+            # mega_feed taps every line, but a holder counts as tapped only once a line arrives, and
+            # the RFID sketch is silent between tags. Not an alarm: its next line will be seen.
+            parts.append(f"mega_feed pid {h.pid}: no line received since KITT LINK started")
         else:
             hint = " (read the Mega with mega_feed instead)" if link == "rfid" else ""
             parts.append(f"{name} pid {h.pid}: not tapped, traffic not visible{hint}")
@@ -800,7 +804,7 @@ class RichRenderer:
         events = state.visible(link, max(0, rows - 1))
         if not events:
             body.append("no traffic seen" if link == "csb1" else
-                        "no traffic seen (start mega_feed to read the Mega)", style="dim")
+                        "no line seen since KITT LINK started (mega_feed reads the Mega; the RFID sketch is quiet between tags)", style="dim")
         for i, event in enumerate(events):
             style = "dim" if event.history else event_style(event)
             line = Text(no_wrap=True, overflow="ellipsis")

@@ -118,7 +118,8 @@ DIM = "#8A8A8A"
 READER_COLOUR = "#7B3FA0"     # bytes the RFID reader sent to the Mega, forwarded by the Mega
 EMPTY_NOTES = {
     "csb1": "no traffic seen",
-    "rfid": ("no traffic seen. Pi ↔ Mega lines appear while mega_feed holds the Mega's port;\n"
+    "rfid": ("no line seen since KITT LINK started. Pi ↔ Mega lines appear while mega_feed holds the Mega's port;\n"
+             "the RFID sketch prints only when a tag is read.\n"
              "reader → Mega bytes also need the Mega sketch to forward them as BYTES: lines."),
 }
 HOLDER_COLOURS = {"green": "#1A7F37", "dim": DIM, "bold yellow": "#B45309"}
