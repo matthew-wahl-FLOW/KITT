@@ -90,11 +90,15 @@ class FirmwareTableTests(unittest.TestCase):
             self.assertEqual(tm.classify_raw(f"<{letter} 1 2>")[0], B, letter)
 
     def test_protected_cvs(self) -> None:
-        for cv in (1, 2, 3, 4, 5, 6, 7, 8, 17, 18, 19, 23, 24, 25, 29, 65, 66, 67, 80, 94, 95):
+        for cv in (1, 2, 3, 4, 5, 6, 7, 8, 17, 18, 19, 20, 21, 22, 23, 24, 25, 29, 65, 66, 67, 80, 94, 95):
             self.assertIn(cv, tm.PROTECTED_CVS, cv)
             self.assertEqual(tm.classify_raw(f"<w 6313 {cv} 1>")[0], B, cv)
         for cv in (9, 47, 50, 96, 112, 1024):
             self.assertEqual(tm.classify_raw(f"<w 6313 {cv} 1>")[0], C, cv)
+        # CV20 extends the consist address (RCN-225): <w 6313 20 1> would put 6313 in consist 100, where it
+        # ignores speed packets to 6313. CV21/22 are the consist function enables.
+        for command in ("<w 6313 20 1>", "<b 6313 20 0 1>", "<W 20 1>", "<B 20 0 1>", "<w 6313 21 255>", "<W 22 1>"):
+            self.assertEqual(tm.classify_raw(command)[0], B, command)
 
     def test_cvs_values_and_bits_out_of_range_are_blocked(self) -> None:
         # The CSB1 takes a CV above 1023 modulo 1024 (DCC.cpp cv1/cv2): 1025 is CV1, 1032 is CV8 (decoder

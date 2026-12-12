@@ -340,7 +340,7 @@ to type CONFIRM):
 | `<a …>`, `<A …>`, `<M …>`, `<P …>` | Accessory or raw DCC packets: they can drive any loco or move any points with no check |
 | `<z …>`, `<Z n …>`, `<D SERVO/ANOUT/HAL/TT …>`, `<o …>`, `<I …>` | Drive pins, servos, outputs or a turntable directly: points can move with no IR foul check |
 | `<T id>`, `<T id …definition…>`, `<S id …>` | Delete or define turnouts and sensors: the IR check or a block's detector would then read the wrong thing |
-| CV writes to CV 1-8, 17-19, 23-25, 29, 65-95; `<W addr>` | Address, consist, direction, speed steps and speed table, trims, momentum, decoder reset |
+| CV writes to CV 1-8, 17-25, 29, 65-95; `<W addr>` | Address, consist address and functions (CV20 extends the consist address: a loco in a consist ignores its own speed packets), direction, speed steps and speed table, trims, momentum, decoder reset |
 | `<m …>` | Changes a loco's momentum: a stop could then coast |
 | `<- …>`, `<^ …>` | Forget a loco (its speed stops being refreshed); make or break a consist |
 | `</ START cab id>` | Starts a sequence driving a loco with no block protection, HALT or right-of-way check |
@@ -355,7 +355,11 @@ loco and turns track power off (`<0>` follows, as from the button), and latches 
 no speed above 0 (slider or raw) and no raw power-on is sent until the person types `ON` under
 EMERGENCY STOP and presses **Clear stop** (a fresh start). Stopping always works. After a `<! P>` the
 window also asks for no speed while the CSB1's e-stop lock may be on (the lock keeps any speed asked
-for and resumes it on `<! R>`), until it is released from a laptop and the window is opened again. The latch and its clearing go in the audit. The stop on
+for and resumes it on `<! R>`), until it is released from a laptop and the window is opened again.
+**Known limit:** the window keeps the stop latch and the e-stop lock only while it is open. A new
+window starts without them, so check the layout (and send `<! R>` from a laptop if `<! P>` was used)
+before driving from a reopened window. Keeping them across windows comes with the deadman, which
+runs outside the window (`docs/permission-modes.md`, step 8). The latch and its clearing go in the audit. The stop on
 a CSB1 fault, when it is built, will set the same latch.
 
 ## Testing

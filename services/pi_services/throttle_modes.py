@@ -211,10 +211,11 @@ _UNTIL_IR = "(blocked until the IR foul sensors are fitted)"
 # CSB1's firmware (DCCEXParser.cpp, EXRAIL2Parser.cpp, TrackManager.cpp); tests/unit/test_throttle_raw.py
 # pins every command letter it knows and the tier each gets.
 
-# CVs a raw write may never touch: the address (1, 17, 18) and consist address (19); what a speed step
-# means (2, 5, 6, 25, 29, 65-95: start, top and mid voltage, speed table, configuration incl. direction,
+# CVs a raw write may never touch: the address (1, 17, 18) and consist address and functions (19-22: CV20
+# extends the consist address, RCN-225 / S-9.2.2; a loco in a consist ignores its own speed packets); what a
+# speed step means (2, 5, 6, 25, 29, 65-95: start, top and mid voltage, speed table, configuration incl. direction,
 # kick start and trims); momentum (3, 4, 23, 24), which makes a stop coast; the version and the reset (7, 8).
-PROTECTED_CVS = frozenset((*range(1, 9), 17, 18, 19, 23, 24, 25, 29, *range(65, 96)))
+PROTECTED_CVS = frozenset((*range(1, 9), *range(17, 26), 29, *range(65, 96)))
 
 _BLOCKED = (
     (re.compile(r"^<e>$"), "erases the CSB1's stored settings, with no undo"),
@@ -430,7 +431,7 @@ def classify_raw(command: str) -> Tuple[str, str]:
         if cv is None:
             return BLOCKED, "a CV write in a form the throttle cannot check (CV 1-1024, value 0-255, bit 0-7 set to 0 or 1)"
         if cv in PROTECTED_CVS:
-            return BLOCKED, (f"writes CV{cv}, which changes the loco's address, direction, speed steps or momentum, "
+            return BLOCKED, (f"writes CV{cv}, which changes the loco's address, consist, direction, speed steps or momentum, "
                              "or resets the decoder: do this from DecoderPro")
         return CONFIRM, f"writes decoder CV{cv} (permanent until written again)"
     return BLOCKED, _NOT_ON_LIST
