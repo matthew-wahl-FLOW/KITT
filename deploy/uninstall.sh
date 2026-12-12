@@ -20,7 +20,6 @@ set -euo pipefail
 # sudo systemctl stop kitt-health.service || true
 # sudo systemctl stop kitt-camera.service || true
 # sudo systemctl stop kitt-orchestrator.service || true
-# sudo systemctl stop kitt-jmri.service || true
 # sudo systemctl stop kitt-mqtt.service || true
 # sudo systemctl stop kitt.target || true
 
@@ -28,12 +27,11 @@ set -euo pipefail
 # sudo systemctl disable kitt-health.service || true
 # sudo systemctl disable kitt-camera.service || true
 # sudo systemctl disable kitt-orchestrator.service || true
-# sudo systemctl disable kitt-jmri.service || true
 # sudo systemctl disable kitt-mqtt.service || true
 # sudo systemctl disable kitt.target || true
 
 # Remove unit files (pseudo)
-# sudo rm -f /etc/systemd/system/kitt-{orchestrator,jmri,mqtt,camera,health}.service
+# sudo rm -f /etc/systemd/system/kitt-{orchestrator,mqtt,camera,health}.service
 # sudo rm -f /etc/systemd/system/kitt.target
 
 # Remove udev (pseudo)
