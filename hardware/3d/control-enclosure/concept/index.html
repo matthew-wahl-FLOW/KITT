@@ -87,10 +87,10 @@ svg text { font-family: var(--font-mono); }
   <header>
     <div class="eyebrow">KITT · test table · central control enclosure · concept 1, rev 2 · 2026-12-12</div>
     <h1>The control room as the Columbia Brewery</h1>
-    <p class="lede">A 3D-printed brewery building that holds the Pi 5, the Mega and its sensor shield, the Mini Maestro, the EX-CSB1, two USB hubs, every power supply and the power bar. Three fans on the roof form the cooling tower. All the status lights share one panel on the tower front, facing you: the Pi temperature bar, the track-power lamp and EPICAC. This is a concept for your approval. Nothing is printed or wired yet.</p>
+    <p class="lede">A 3D-printed brewery building that holds the Pi 5, the Mega and its sensor shield, a PCA9685 servo board, the EX-CSB1, two USB hubs, every power supply and the power bar. Three fans on the roof form the cooling tower. All the status lights share one panel on the tower front, facing you: the Pi temperature bar, the track-power lamp and EPICAC. This is a concept for your approval. Nothing is printed or wired yet.</p>
     <div class="status">
       <span class="chip wait">Waiting for your approval</span>
-      <span class="chip wait">9 questions for you</span>
+      <span class="chip wait">10 questions for you</span>
       <span class="chip ok">Parametric OpenSCAD source</span>
     </div>
   </header>
@@ -110,8 +110,8 @@ svg text { font-family: var(--font-mono); }
         <figcaption><b>Front (sign side) from the south-east.</b> Blue parts lift off: two roof lids and the tower cap. The status face fills the tower front. Intake louvres run along the front just above the deck.</figcaption></figure>
       <figure><img src="2-rear-nw.png" alt="Rear of the enclosure with three dark cable downspouts and the cooling tower on the grey fixed roof strip" width="1400" height="1000">
         <figcaption><b>Rear from the north-west.</b> Three downspouts carry the low-voltage wiring down the outside. The grey rear roof strip stays put and carries the cooling tower.</figcaption></figure>
-      <figure><img src="3-cutaway.png" alt="Cutaway with the front wall above the deck removed, showing the Pi 5, two USB hubs, the Mega with shield, the Maestro, the EX-CSB1 and two spaces for future Megas on the deck" width="1400" height="1000">
-        <figcaption><b>Cutaway, lids off.</b> Boards sit on printed sleds that bolt anywhere on a 20 mm grid. Mega and Maestro are at the front, under the lids, because they get plugged most. Two spaces are kept for more Megas. The future EX-MotorShield8874 stacks straight onto the CSB1, which is hidden behind the tower in this view, and there is a spare bay in the tower corner.</figcaption></figure>
+      <figure><img src="3-cutaway.png" alt="Cutaway with the front wall above the deck removed, showing the Pi 5, two USB hubs, the Mega with shield, the PCA9685 servo board, the DCC input board, the EX-CSB1 and two spaces for future Megas on the deck" width="1400" height="1000">
+        <figcaption><b>Cutaway, lids off.</b> Boards sit on printed sleds that bolt anywhere on a 20 mm grid. The Mega and the PCA9685 servo board are at the front, under the lids, because they get plugged most. The Mini Maestro is gone, as you decided. Servos run from a PCA9685 on the Mega, and a small DCC input board lets the Mega read turnout commands from the CSB1. Two spaces are kept for more Megas. The future EX-MotorShield8874 stacks straight onto the CSB1, which is hidden behind the tower in this view, and there is a spare bay in the tower corner.</figcaption></figure>
       <figure><img src="4-exploded.png" alt="Exploded view: lids, tower and rear roof lifted, west power panel pulled out" width="1400" height="1000">
         <figcaption><b>Exploded.</b> Lids lift straight up with no tools. They are held by gravity on an 8 mm lip that drops inside the walls. The west power panel (blue, lower left) pulls out.</figcaption></figure>
       <figure><img src="5-power-panel-off.png" alt="West side with the lower panel removed, showing the power room under the deck" width="1400" height="1000">
@@ -121,7 +121,7 @@ svg text { font-family: var(--font-mono); }
       <figure><img src="8-power-plan.png" alt="Top-down plan of the power storey with the deck lifted out: the power bar along the rear wall, a row of four supplies in front of it (Pi 5 V, CSB1 12 V, LED and servo 5 V, hubs) and a second row (Mega 1, Mega 2 future, Mega 3 future, fans 12 V), with free floor in front and the empty annex to the north-east" width="1400" height="1000">
         <figcaption><b>Power storey from above, deck lifted out.</b> The supply sizes are space allowances until you send the models. Each Mega has its own supply on the same power bar as the CSB1, and USB carries data only after the swap. LED driver boards and servos share their own 5 V supply. The fans have a 12 V supply. The front of the floor and the annex are still free for more.</figcaption></figure>
       <figure><img src="6-fan-tower.png" alt="Three-cell cooling tower module: louvred casing with three round fan stacks and finger guards" width="1400" height="1000">
-        <figcaption><b>Cooling-tower module.</b> It is shared with the Block Controller Hut and the Turnout Stop Lights. It has a casing, three stacks and three guards, held by 4 × M3 per fan and 4 × M3 to the roof. It is drawn here with 40 mm fans as a <em>placeholder</em> until your fan is measured.</figcaption></figure>
+        <figcaption><b>Cooling-tower module.</b> It is shared with the Block Controller Hut and the Turnout Stop Lights. It has a casing, three stacks and three guards, held by 4 × M3 per fan and 4 × M3 to the roof. It is drawn with your 40 × 40 × 10 mm fans. Only the screw-hole spacing is still a placeholder.</figcaption></figure>
     </div>
   </section>
 
@@ -130,9 +130,9 @@ svg text { font-family: var(--font-mono); }
       <h2>How it is laid out</h2>
       <ul>
         <li><b>Power storey</b> (floor to 100 mm): the power bar and every supply. Planned: the Pi, the CSB1 12 V, one 5 V supply shared by the LED driver boards and servos, the hubs, a supply for each Mega (one now, two future) and 12 V for the fans. The Megas' supplies plug into the same power bar as the CSB1, and after the swap their USB carries data only. The lights and fans never draw through an Arduino's regulator, and all grounds are common. A solid deck separates it from the boards. The deck height follows your power bar and supply sizes.</li>
-        <li><b>Power cords up to the boards</b>: DC cords rise through two slots in the deck. A slot along the west wall brings the Megas' cords up right at their barrel jacks. The rear slot, under the fans, serves the Pi, the hubs, the CSB1 and the Maestro.</li>
+        <li><b>Power cords up to the boards</b>: DC cords rise through two slots in the deck. A slot along the west wall brings the Megas' cords up right at their barrel jacks. The rear slot, under the fans, serves the Pi, the hubs, the CSB1 and the 5 V for the PCA9685 boards.</li>
         <li><b>Deck</b>: 4 lift-out tiles, each smaller than the bed. Every tile has M3 nut pockets on a 20 mm grid, so a board sled bolts anywhere.</li>
-        <li><b>Electronics storey</b> (100 to 230 mm): Pi 5 and the hubs at the back under the fans. Mega, Maestro and the spare Mega spaces at the front under the west lid. CSB1 on the east side.</li>
+        <li><b>Electronics storey</b> (100 to 230 mm): Pi 5 and the hubs at the back under the fans. The Mega, the PCA9685 servo board, the DCC input board and the spare Mega spaces are at the front under the west lid. More PCA9685 boards, for lights, can bolt anywhere on the grid. CSB1 on the east side.</li>
         <li><b>Roof</b>: west and east lids lift off with a finger notch at the front edge. The rear strip is fixed and carries the fans.</li>
         <li><b>Downspouts</b>: U-channels with snap-on covers. Three are on the rear wall and one is on the east wall, next to the CSB1 for the track bus. They take track, sensor, servo, fan and light wiring down to the table. Only the plug-in power cords stay inside, and the power bar cord leaves at the rear-west corner.</li>
         <li><b>Status face</b>: one removable panel, 98 × 166 mm, in the tower front. It holds the Pi temperature bar (Mega D2–D11), the track-power lamp (D33 green, D32 red, D31 yellow) and EPICAC's grid and blue row. It sits on the face you see from the table.</li>
@@ -283,13 +283,14 @@ svg text { font-family: var(--font-mono); }
           <tr><td>Raspberry Pi 5</td><td class="mono">85 × 56</td><td>4 × Ø2.7 on 58 × 49; left holes 3.5 from edge</td><td><span class="have">Have</span> · Sourced. Height and the holes' offset from the long edges are not on the drawing, so they come from the official STEP model.</td><td>Pi 5 mechanical drawing RP-008347-DS-1</td></tr>
           <tr><td>Arduino Mega 2560 Rev3</td><td class="mono">101.6 × 53.34</td><td>6 × Ø3.2 (not 4); USB-B 6.3 past the edge</td><td><span class="have">Have</span> · Sourced</td><td>Arduino CAD files A000067, MEGA2560_Rev3e.brd</td></tr>
           <tr><td>Mega sensor shield</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · Only seller figures exist, and they disagree (100 × 54 to 106 × 55). Question 4.</td><td>—</td></tr>
-          <tr><td>Pololu Mini Maestro 12</td><td class="mono">27.9 × 36.1 (36.8 with USB), about 12 high with headers</td><td>2 × Ø2.18 (M2) at (2.5, 2.5), (15.2, 33.1)</td><td><span class="have">Have</span> · Sourced</td><td>Pololu dimension diagram 0J1173</td></tr>
+          <tr><td>PCA9685 servo board (replaces the Maestro)</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · Which breakout is not recorded yet (question 10). Drawn as a space allowance.</td><td>—</td></tr>
+          <tr><td>DCC input board (optocoupler)</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · Board not chosen yet. Drawn as a space allowance.</td><td>—</td></tr>
           <tr><td>DCC-EX EX-CSB1 (Rev B)</td><td class="mono">65.9 × 52.9</td><td>4 × Ø2.2 (M2)</td><td><span class="have">Have</span> · Sourced. Height not published. Jack and track terminals are on one short edge, USB-C on the other.</td><td>github.com/DCC-EX/EX-CSB1 KiCad files</td></tr>
           <tr><td>EX-MotorShield8874 (future)</td><td class="mono">65.9 × 52.9, stacks on the CSB1</td><td>no holes of its own</td><td><span class="have">Have</span> · Outline sourced. Stacked height comes from its STEP model.</td><td>github.com/DCC-EX/EX-MotorShield8874</td></tr>
           <tr><td>USB hubs × 2</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · Question 5</td><td>—</td></tr>
           <tr><td>Power supplies</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · Question 6</td><td>—</td></tr>
           <tr><td>Power bar</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · Question 7</td><td>—</td></tr>
-          <tr><td>CJY 12 V 0.12 A fan</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · Question 3. Drawn as 40 mm for now.</td><td>—</td></tr>
+          <tr><td>CJY 12 V 0.12 A fan</td><td class="mono">40 × 40 × 10</td><td>?</td><td><span class="have">Have</span> size (your answer, 2026-12-12) · <span class="need">Need</span> hole spacing and hole Ø (question 3)</td><td>Owner</td></tr>
           <tr><td>LEDs for the status face (B073QMYKDM)</td><td class="mono">?</td><td>?</td><td><span class="need">Need</span> · 3 mm or 5 mm (question 9). Only the face panel depends on it; it is drawn at a 10 mm pitch.</td><td>—</td></tr>
         </tbody>
       </table>
@@ -301,19 +302,20 @@ svg text { font-family: var(--font-mono); }
     <ol class="asks">
       <li><b>Scale: 1:86 or 1:87?</b><span>The brewery plan is 1:87. 1:86 makes everything 1.2 % bigger, about 6 mm on the long side.</span></li>
       <li><b>The clear space inside the west curve</b><span>Send a photo from above with a tape measure in it. I also need two numbers: west to east from the inside rail to where the bypasses start, and north to south between the inside rails at the widest point, both in mm. Also tell me which side you stand on, so the sign side and the access panel face you.</span></li>
-      <li><b>The CJY fan</b><span>A photo of the label, plus: frame size (mm), thickness (mm), screw-hole spacing centre to centre (mm), hole diameter, and whether it has 2 or 3 wires. You have one fan, and each structure needs three.</span></li>
+      <li><b>The CJY fan's screw holes</b><span>You've given the size: 40 × 40 × 10 mm. I still need the screw-hole spacing centre to centre (mm), the hole diameter, and whether it has 2 or 3 wires. Each building needs three fans, and you have one.</span></li>
       <li><b>Mega sensor shield</b><span>Photos from the top and the side, with the shield on the Mega and the sensor plugs fitted. Also the total height of the stack in mm.</span></li>
       <li><b>The two USB hubs</b><span>The model names, or a photo of each with a ruler: length × width × height, and which faces have ports. Also: do they have their own power supply?</span></li>
       <li><b>Each power supply</b><span>The model, or a photo with a ruler, of each: the Pi supply, the CSB1 12 V supply, any hub supplies, the Mega's own supply, the 5 V supply for the LED driver boards and servos (EPICAC's lights alone need about 0.5 A, plus the servos), and the 12 V for the fans. Tell me which of these you already have. Eight or more supplies may be too many for one power bar, so tell me the outlet count. A second bar fits in the power storey if needed. I need the body size, and whether it is a wall-wart that plugs into the bar or a brick on a cord.</span></li>
       <li><b>The power bar</b><span>Length × width × height, the number of outlets and their spacing, which end the cord leaves from, and whether it has a switch.</span></li>
       <li><b>Printer and fasteners</b><span>Is your bed 220 × 220? What height can it print? Which filament (PETG near the supplies is my suggestion)? And are brass M3 heat-set inserts OK, or should I stick to M3 screws and nuts only?</span></li>
+      <li><b>Which PCA9685 board?</b><span>The model or a link, for the servo board, and for the light boards if they're the same. I need its outline and mounting holes. The Maestro you own stays a spare.</span></li>
       <li><b>Your LEDs: 3 mm or 5 mm?</b><span>From the kit (Amazon B073QMYKDM): a photo of the box or one LED next to a ruler. This sets the hole size and spacing on the status face.</span></li>
     </ol>
   </section>
 
   <section class="sheet">
     <h2>Printing, first pass</h2>
-    <p>Every part is split to fit a 220 × 220 bed, with joints behind pilasters or at the deck line. There are about 40 parts: base tiles 4, lower walls 6 plus 2 power panels, upper walls 8, deck tiles 4, lids 2, rear roof 2, tower 6 including the cap and the status face, annex 4, downspouts 4 plus covers, cooling tower 7, board sleds 1 per board. Fasteners are M3 throughout, M2.5 for the Pi and the Mega, and M2 for the Maestro if its holes call for it. Print orientation, supports and a filament estimate come with the real STLs after approval.</p>
+    <p>Every part is split to fit a 220 × 220 bed, with joints behind pilasters or at the deck line. There are about 40 parts: base tiles 4, lower walls 6 plus 2 power panels, upper walls 8, deck tiles 4, lids 2, rear roof 2, tower 6 including the cap and the status face, annex 4, downspouts 4 plus covers, cooling tower 7, board sleds 1 per board. Fasteners are M3 throughout, M2.5 for the Pi and the Mega, and M2 for the CSB1. Print orientation, supports and a filament estimate come with the real STLs after approval.</p>
   </section>
 
   <footer class="note">Source: <code>hardware/3d/control-enclosure/</code> (OpenSCAD) and <code>hardware/3d/common/fan_tower.scad</code>, on branch <code>feature/control-enclosure</code>. Massing from the Columbia Brewery 1:87 plan, which is estimated from a photo.</footer>

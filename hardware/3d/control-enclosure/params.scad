@@ -48,7 +48,7 @@ m3_tap    = 2.8;     // M3 screwed straight into plastic (fine for parts that ar
 m3_nut_af = 5.5;     // M3 hex nut across flats, for printed nut pockets
 m3_nut_h  = 2.4;
 m25_tap   = 2.2;     // M2.5 into a printed standoff (Pi 5, Mega)
-m2_tap    = 1.7;     // M2 into a printed standoff (Maestro, CSB1)
+m2_tap    = 1.7;     // M2 into a printed standoff (CSB1)
 sled_grid = 20;      // deck tiles carry M3 nut pockets on this grid, so any sled bolts anywhere
 
 // ---- boards (SOURCED from official drawings; see README "Measurements" table) ---------------
@@ -70,13 +70,11 @@ mega_holes = [[13.97, 2.54], [15.24, 50.80], [66.04, 7.62], [66.04, 35.56], [90.
 mega_usb_overhang = 6.3;
 mega_stack_h_allow = 45;   // Mega + sensor shield + plugs: no maker drawing exists; owner to measure
 
-// Pololu Mini Maestro 12 (#1352/#1353): 27.9 x 36.1 mm (36.8 with the mini-USB), PCB 1.57 mm,
-// 2 x Ø2.18 holes (M2 or #2) at (2.5, 2.5) and (15.2, 33.1), mini-USB on the top (36.1) edge.
-// Height with through-hole headers about 12 mm. Source: Pololu dimension diagram 0J1173 (2017-07-10).
-maestro_l = 27.9;  maestro_w = 36.1;
-maestro_hole_d = 2.18;
-maestro_holes = [[2.5, 2.5], [15.2, 33.1]];
-maestro_h = 12;
+// Mini Maestro 12: DROPPED from every design (owner 2026-12-12, memory no-maestro-pca9685-hut0). Servos
+// and lights run from PCA9685 boards on the Mega's I2C (D20/D21); the test table is "hut 0". Which PCA9685
+// breakout is not recorded yet, so its size is an ALLOWANCE (ask, never guess).
+pca9685_allow = [65, 30, 15];       // servo board; owner/Datasheets to name the breakout
+dcc_opto_allow = [40, 30, 15];      // DCC accessory-decoder optocoupler input for the Mega; board not chosen
 
 // DCC-EX EX-CSB1 (Rev B): 65.9 x 52.9 mm, PCB 1.6 mm, 4 x Ø2.2 (M2) plated holes. Barrel jack and
 // both track terminals on the left edge, USB-C on the right edge, booster-in on the top edge.
@@ -115,10 +113,10 @@ epicac_rows = 8;
 epicac_blue = 8;
 
 // ---- cooling-tower fans --------------------------------------------------------------------
-// Owner has one CJY brushless 12 V 0.12 A fan. Frame size, thickness and hole pitch are NOT
-// known yet. fan_size below is a DRAWING PLACEHOLDER so the concept can be seen; the module is
-// fully parametric and is rebuilt from the owner's measurement.
-fan_size_placeholder  = 40;
-fan_thick_placeholder = 10;
+// CJY brushless 12 V 0.12 A fan: 40 x 40 x 10 mm (owner 2026-12-12, to the Block Hut session; memory
+// no-maestro-pca9685-hut0). Screw-hole pitch and hole diameter are NOT known yet: the two values below are
+// PLACEHOLDERS until the owner measures them (question 3).
+fan_size  = 40;
+fan_thick = 10;
 fan_hole_pitch_placeholder = 32;
 fan_hole_d_placeholder     = 3.4;

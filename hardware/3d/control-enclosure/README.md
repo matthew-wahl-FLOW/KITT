@@ -1,7 +1,7 @@
 # Central control enclosure (Columbia Brewery)
 
 The 3D-printed building inside the test table's west curve. It holds the Pi 5, the Mega and its sensor
-shield, the Mini Maestro 12, the EX-CSB1, two USB hubs, the power supplies and the power bar.
+shield, a PCA9685 servo board (the Mini Maestro is dropped, owner 2026-12-12), a DCC input board, the EX-CSB1, two USB hubs, the power supplies and the power bar.
 
 **Stage: concept 1, waiting for the owner's approval (2026-12-12).** No printable parts have been
 released, and nothing is printed or wired yet. Concept page:
@@ -33,15 +33,15 @@ openscad -D 'view="assembled"' --imgsize=1400,1000 --camera=240,140,120,60,0,25,
   has its own supply on the same power bar as the CSB1, and USB is data only after the swap. LED driver boards and servos share their
   own 5 V supply. Allowed for: Pi 5 V, CSB1 12 V, LED+servo 5 V, hubs, Mega 1, Mega 2 and 3 (future), fans 12 V. Lights and fans
   never draw through an Arduino's regulator, and grounds are common. Supply sizes are allowances until the owner confirms models.
-  DC cords rise through a west-wall deck slot (at the Megas' barrel jacks) and the rear slot (Pi, hubs, CSB1, Maestro). View
+  DC cords rise through a west-wall deck slot (at the Megas' barrel jacks) and the rear slot (Pi, hubs, CSB1, 5 V to the PCA9685 boards). View
   `power_plan` shows it from above.
 - **Deck**: 4 lift-out tiles with M3 nut pockets on a 20 mm grid. Each board sits on a printed sled that bolts anywhere on it.
-- **Electronics storey**, 100 to 230 mm: the Mega, the Maestro and two spare Mega spaces at the front under the west lid. The Pi 5
+- **Electronics storey**, 100 to 230 mm: the Mega, the PCA9685 servo board, the DCC input board and two spare Mega spaces at the front under the west lid. The Pi 5
   and the hubs sit at the back under the fans. The CSB1 is on the east side, with the future EX-MotorShield8874 stacked on it.
 - **Roof**: two gravity lids lift off, with no tools. The fixed rear strip carries the cooling tower.
 - **Downspouts**: hollow U-channels with snap covers, one wiring group each (Test Table Wiring, PR 106). East wall, 62 mm from
   the front: DCC trunks, 22 x 15 mm outside, about 16 % fill with nine 16 AWG wires. Rear wall at 40 mm: B1's feed through its
-  BD20. Rear at 230 mm: logic (Mega). Rear at 360 mm: servo (Maestro). Rear channels are 16 x 12 mm. The mains cord leaves at
+  BD20. Rear at 230 mm: logic (Mega). Rear at 360 mm: servo (PCA9685). Rear channels are 16 x 12 mm. The mains cord leaves at
   the rear-west corner.
 - **Status face**: one removable panel, 98 x 166 mm, in the tower front, facing the person at the table. Left: the Pi temperature
   bar, 10 LEDs up the edge, LED 1 at the bottom, Mega D2-D11. Top: the track-power lamp, D33 green, D32 red and D31 yellow. Below
@@ -62,6 +62,6 @@ the sensor fails. The Mega has no temperature sensor of its own. The owner appro
 
 ## Waiting on the owner
 
-Scale (1:86 or 1:87), the clear space inside the west curve, the fan's frame size, thickness and hole pitch, a sensor shield
+Scale (1:86 or 1:87), the clear space inside the west curve, the fan's hole pitch and hole size (size known: 40 x 40 x 10 mm), which PCA9685 breakout, a sensor shield
 photo and stack height, the USB hubs, the power supplies (plus a 5 V supply for EPICAC, about 0.5 A), the power bar, the printer
 bed and fastener choice, and the LED size (3 or 5 mm).

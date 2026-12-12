@@ -28,8 +28,8 @@ C_DECK  = [0.90, 0.88, 0.82];
 C_PANEL = [0.42, 0.58, 0.78];
 C_SPOUT = [0.30, 0.31, 0.33];
 
-fan   = fan_size_placeholder;
-fthk  = fan_thick_placeholder;
+fan   = fan_size;
+fthk  = fan_thick;
 fpit  = fan_hole_pitch_placeholder;
 fhole = fan_hole_d_placeholder;
 
@@ -241,7 +241,7 @@ module rear_strip() {
 // Cable downspouts: U-channel with a snap-on cover, hopper head at the scupper. They carry all
 // low-voltage wiring (track bus, sensors, servos, fan, lights) down the outside to the table.
 // One group per downspout (Test Table Wiring, PR 106): east = DCC trunks, rear 40 = B1 feed via
-// its BD20, rear 230 = logic (Mega), rear 360 = servo (Maestro). Mains stays at the rear-west corner.
+// its BD20, rear 230 = logic (Mega), rear 360 = servo (PCA9685). Mains stays at the rear-west corner.
 // [outside width along the wall, outside depth off the wall]; walls 1.6, snap cover 1.2.
 spout_x_rear = [40, 230, 360];
 spout_y_east = [62];          // east wall, front section (the west wall is the power panel: keep it clear)
@@ -317,7 +317,8 @@ board_layout = [
     ["Mega+shield", [ 18,  24], [mega_l, mega_w], [0.05, 0.40, 0.60], 30],
     ["Mega 2 (future)", [ 18, 104], [mega_l, mega_w], [0.55, 0.62, 0.70], 6],
     ["Mega 3 (future)", [134, 104], [mega_l, mega_w], [0.55, 0.62, 0.70], 6],
-    ["Maestro",     [134,  24], [maestro_l, maestro_w], [0.15, 0.30, 0.55], maestro_h],
+    ["PCA9685 servo", [134,  24], [pca9685_allow[0], pca9685_allow[1]], [0.15, 0.30, 0.55], pca9685_allow[2]],
+    ["DCC opto",    [134,  62], [dcc_opto_allow[0], dcc_opto_allow[1]], [0.35, 0.25, 0.50], dcc_opto_allow[2]],
     ["EX-CSB1 + shield", [262, 150], [csb1_l, csb1_w], [0.60, 0.15, 0.15], 30],
     ["spare bay",   [292,  14], [96, 90], [0.80, 0.55, 0.55], 4],
 ];
