@@ -50,7 +50,7 @@ Admin tabs, shown only in admin mode:
 | **Test & routes** | Every route and automation under a descriptive name, the last route run, ★ quick-access pins; the supervised test lap in a terminal on the tab with a STOP LAP button; and a live readout of the CSB1 link, the Mega link and every sensor. |
 | **Users & totals** | **Add user…** at the top; every user with this week's and all-time beers; select a user, then **Edit <name>** to rename, delete or correct a total (with a reason); the backups with **Backup now** and **Restore selected…**; the newest admin changes. |
 | **Roster** | The four locos: picture, ID, name, model, road, TYPE and priority; click one for its history and the write-ups. The same view as the read-only Roster window, plus the edit controls: a loco's train type, its own priority, and the priority of each type. |
-| **Cirkitt Designer** | Developer-mode tab, read only, shown only with `--cirkitt-preview` until developer mode exists. Design: the pin-level wiring drawn with wire colours and gauges (zoom, pan, click for details) over the wire schedule. Simulate: the gauge and load checks and the electrical rules check. Build, Test and LIVE come in later steps (`docs/cirkitt-designer.md`). |
+| **Cirkitt Designer** | Developer-mode tab, read only, shown only with `--cirkitt-preview` until developer mode exists. Design: the pin-level wiring drawn with wire colours and gauges (zoom, pan, click for details) over the wire schedule. Simulate: the gauge and load checks and the electrical rules check. Build: wire list, cut list, BOM, netlist, and an export with printable labels. Test and LIVE come in later steps (`docs/cirkitt-designer.md`). |
 
 The System and Wiring tabs both draw `hardware/wiring/kitt-system.toml`. **It is a draft.** Items
 taken from KITT's firmware and BOM notes are drawn solid, but they have not been checked against
@@ -533,6 +533,12 @@ python3 -m services.pi_services.link_monitor --gui --cirkitt-preview --tab cirki
   schedule underneath selects the same wire.
 - **Simulate** lists the gauge and load checks (`cirkitt_checks`) and the electrical rules check
   (`cirkitt_erc`), worst first. Advice only.
+- **Build** shows the wire list, the cut list (wire to buy per gauge and colour, with 15% slack),
+  the BOM and the netlist, all made from the wiring files. **Export files…** writes
+  `wire-list.csv`, `cut-list.csv`, `labels.svg` (a Letter sheet of 3 x 10 labels, one per wire
+  end), `bom.csv` and `netlist.txt` into a folder you choose. The same from a terminal:
+  `python3 -m services.pi_services.cirkitt_build --out DIR`. While wires are placeholders the lists
+  say DRAFT: do not wire from them.
 - **Reload files** re-reads the files after an edit.
 
 ### Roster tab
