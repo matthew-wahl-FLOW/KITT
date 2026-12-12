@@ -1,11 +1,33 @@
 # Permission modes: ADMIN and DEVELOPER (design for review)
 
-Status: **design only, 2026-12-11. Nothing here is built.** The owner reviews and marks up the
-tables in sections 3 and 6. Code follows only after that, in the small PRs of section 7.
+Status: **design only, 2026-12-11. Nothing here is built.** The owner answered the nine summary
+questions on 2026-12-11 (next section). Still open: Q4 (what "yes" means), Q7 (release from an
+order) and Q9 (commissioning). Code follows only after that, in the small PRs of section 7.
 
 The owner's request (2026-12-11): *"figure out how we can split the permission of admin / debug
 into an admin mode and developer mode. admin should be able to change certain things, while
 developer should have full reign and ability to turn off essentially all safe guards etc."*
+
+## Owner answers (2026-12-11)
+
+| Q | Question | Answer | What it changes here |
+|---|---|---|---|
+| 1 | Keep the e-stop, stop sequence, power-off on a fault, deadman and audit on in developer mode? | "I trust your judgement" | Kept: N1-N5 stay on in every mode |
+| 2 | May developer mode drive into a block known to be occupied? | "yes but by default no. requires a password if user trying to do that. only ask once per session" | New developer switch X13, ON by default; switching it off asks the Pi password (D2) |
+| 3 | May developer mode throw points without the IR foul check? | "same as 2" | New developer switch X14, same rule (D6) |
+| 4 | May developer mode widen the allowlists or the drive limits? | "yes but make this its own PR if you think thats better" | **Open:** does "yes" mean developer may widen them, or that they stay PR-by-PR approvals? N6, N7, D8, D11 wait for the answer |
+| 5 | How is developer mode entered? | "dev then password. same as admin." | `dev`, then the Pi password, with the same check as admin (PAM `sudo` + the `sudo` group). No `kitt-dev` group, no required reason (4.2) |
+| 6 | Developer motion switches on the test track only? | "both. only test track exists but allow for full track" | Allowed on both. The full layout keeps its two-person and e-stop checklist (D7, N12) |
+| 7 | Release a beer train from its order: admin? | "elaborate please" | **Open**, explained to the owner (D12) |
+| 8 | Full control also needs the `sudo` group? | "yes. that fine regarding the password comment." | A10, D13 decided. The second password at `dev` (reversing "no second password" for debug) is accepted (D9) |
+| 9 | Commissioning recorded in developer mode? | "elaborate on this please" | **Open**, explained to the owner (D15) |
+
+**One password per developer session for the two hard switches (Q2, Q3).** Read as: the first
+time in a developer session that someone switches off X13 or X14, the Pi password is asked; after
+that, both may be switched off and on again until developer mode ends without asking again. Each
+flip is still logged. A new developer session asks again. This is separate from the password typed
+at `dev`. Rows of sections 3 and 6 that the nine questions did not cover keep the recommendation
+unless the owner marks them.
 
 ## In short
 
@@ -18,11 +40,13 @@ developer should have full reign and ability to turn off essentially all safe gu
   switch starts ON, each flip is logged before it takes effect, and every switch goes back ON when
   developer mode ends.
 - **A short list stays on in every mode** (section 5): the e-stop, the stop sequence, power-off on a
-  fault and no power-on after one without a fresh start, the deadman, the audit log, the transport
-  allowlists, the approved drive limits, the raw commands outside the throttle's explicit list,
-  "never into a block known to be occupied", the IR foul check and "nothing automatic on UNKNOWN".
-  Some of these go against "turn off essentially all safeguards". Section 6 lists each conflict for
-  the owner to decide.
+  fault and no power-on after one without a fresh start, the deadman, the audit log, the raw commands
+  outside the throttle's explicit list, and "nothing automatic on UNKNOWN or into an occupied block".
+  The transport allowlists and the approved drive limits stay on too, pending Q4.
+- **Two hard switches** (owner, 2026-12-11): developer mode may drive a loco by hand into a block known
+  to be occupied (X13) and throw points with no IR foul check (X14). Both are ON by default; switching
+  either off asks the Pi password once per developer session. Neither ever applies to anything
+  automatic.
 - **Before developer mode exists, the raw-command box must be tightened** (gaps 12-15): today any
   command it does not recognise can be sent after CONFIRM, and several of those defeat the "never"
   list. That is the first build step (section 7).
@@ -212,6 +236,10 @@ is OFF.
 
 Developer mode is today's throttle debug, made explicit. Each row is a switch, ON by default, in
 the Throttle window (or KITT LINK where noted). It applies only to the locos driven in that window.
+No switch ever applies to anything automatic (scheduled runs, right-of-way diverts, beer runs, the
+lap, the drive): those keep every rule (N11). Switches that affect motion work on the test track and
+on the full layout; on the full layout the first one switched off in a developer session asks the
+full-layout checklist (N12).
 
 | # | Switch / item | Proposed | Today | Owner |
 |---|---|---|---|---|
@@ -227,23 +255,25 @@ the Throttle window (or KITT LINK where noted). It applies only to the locos dri
 | X10 | See the Cirkitt Designer tab (wiring IDE, branch `docs/cirkitt-designer`) | Developer | not built. It commands no hardware | |
 | X11 | Edit the wiring model (`hardware/wiring/*.toml`, `hardware/parts/*.toml`), saved as a draft for a PR | Developer | not built | |
 | X12 | Record passive commissioning results: `verified = <date>` on a wire; `commissioned` and its date on a detector in `occupancy.toml` | Developer, logged strict | not built (`docs/commissioning.md` today). Not a bypass, but a commissioned detector is trusted for CLEAR, which lets automation use a block (N11), so it needs the higher level and a record | |
+| X13 | **Enter a block known to be occupied**, for locos driven by hand in this window | Developer, switch ON by default; switching it off asks the Pi password once per developer session | refused in every mode (N9 before 2026-12-11) | decided 2026-12-11 (Q2) |
+| X14 | **Throw a turnout with no IR foul check** (hand throws from this window, the throw button and raw `<T id 0/1>`) | Developer, same as X13 | refused in every mode; no sensors fitted, so every KITT throw is refused (N10 before 2026-12-11) | decided 2026-12-11 (Q3) |
 
 ### 3.4 Nobody: stays on in every mode (recommended; section 5 says why)
 
 | # | Safeguard | Today | Owner |
 |---|---|---|---|
-| N1 | Hardware e-stop; pulling track power by hand | hardware | |
-| N2 | Stop sequence, with power-off confirmed (lap, drive, throttle) | nobody | |
-| N3 | Power-off on a fault (FaultWatch; the throttle's stop on fault), and **no power-on after an e-stop or a fault without a fresh start**: the fault reading cleared, then a typed `ON`, as the lap asks | FaultWatch: nobody. Throttle: not built, and `<1>` is allowed today (gap 13) | |
-| N4 | Deadman and stall watchdogs (2 s) | nobody | |
-| N5 | Audit: every bypass logged, and "logged or not done" | admin audit strict; throttle audit best effort (gap 5) | |
-| N6 | Transport allowlists and exact command sets: changed only by a PR with a pinned test and an owner approval date | nobody at runtime | |
-| N7 | Supervised drive limits: 6313, forward, step 24, test track, no SSH | nobody | |
+| N1 | Hardware e-stop; pulling track power by hand | hardware | Keep (Q1) |
+| N2 | Stop sequence, with power-off confirmed (lap, drive, throttle) | nobody | Keep (Q1) |
+| N3 | Power-off on a fault (FaultWatch; the throttle's stop on fault), and **no power-on after an e-stop or a fault without a fresh start**: the fault reading cleared, then a typed `ON`, as the lap asks | FaultWatch: nobody. Throttle: not built, and `<1>` is allowed today (gap 13) | Keep (Q1) |
+| N4 | Deadman and stall watchdogs (2 s) | nobody | Keep (Q1) |
+| N5 | Audit: every bypass logged, and "logged or not done" | admin audit strict; throttle audit best effort (gap 5) | Keep (Q1) |
+| N6 | Transport allowlists and exact command sets: changed only by a PR with a pinned test and an owner approval date | nobody at runtime | open (Q4) |
+| N7 | Supervised drive limits: 6313, forward, step 24, test track, no SSH | nobody | open (Q4) |
 | N8 | **Raw commands outside the throttle's explicit allowed and CONFIRM lists are blocked.** Always blocked, by name: `<e>`, `<E>`, any DC/DC_INV/BOOST/EXT track mode, `<1 JOIN>`, `<a>`, `<A>`, `<M>`, `<P>`, `<Z>`/`<z>`, `<D SERVO/ANOUT/HAL …>`, `</ RESUME>`, `</ FREE…>` incl. `FREEALL`, `</ LATCH>`, `</ UNLATCH>`, `</ RESERVE>`, `<+`, turnout and sensor definitions for ids on the layout, CV writes to CV 1-6, 17-19, 29, 67-94, momentum, unparseable forms. A pinned test lists every DCC-EX 5.6.6 command letter with its tier | today unknown commands go to CONFIRM (gap 12) | |
-| N9 | Never into a block known to be occupied | nobody (owner 2026-12-10) | |
-| N10 | Turnout IR foul check (no reading = fouled) | nobody (owner 2026-12-10) | |
+| N9 | Never into a block known to be occupied: **now for everything automatic, and by default by hand**; a developer may switch it off by hand (X13) | nobody (owner 2026-12-10) | changed 2026-12-11 (Q2) |
+| N10 | Turnout IR foul check (no reading = fouled): **for everything automatic, and by default by hand**; a developer may switch it off by hand (X14) | nobody (owner 2026-12-10) | changed 2026-12-11 (Q3) |
 | N11 | Anything automatic needs every block KNOWN clear and no HALT | nobody (owner 2026-12-11) | |
-| N12 | Full layout: second person and e-stop in the checklist | nobody | |
+| N12 | Full layout: second person and e-stop in the checklist (the lap's preflight; for developer switches, asked the first time one affecting motion is switched off on the full layout in a session) | nobody | motion switches allowed on the full layout (Q6) |
 | N13 | One program owns the CSB1 port | partly enforced (S21) | |
 | N14 | Developer mode only at the Pi's own screen: not over SSH, tmux/screen/mosh, or a known screen-sharing session | new; best effort (4.2) | |
 
@@ -262,25 +292,12 @@ the Throttle window (or KITT LINK where noted). It applies only to the locos dri
 
 - **Only from admin mode.** Type `dev` in the Console while admin mode is on. Like `sudo`, it is not
   listed in `help`. Outside admin mode `dev` answers "unknown command", the same as any other word.
-- **Who:** membership of a new Pi group `kitt-dev`, in addition to `sudo`. The owner adds it once:
-
-  ```bash
-  sudo groupadd kitt-dev
-  ```
-
-  ```bash
-  sudo usermod -aG kitt-dev "$USER"
-  ```
-
-  KITT still stores nothing; the Pi decides. Without the group, `dev` says "not allowed" and asks
-  for no password (same as `sudo` today). **This is an opt-in per Pi, not protection:** admin and
-  developer are the same Unix user with the same password, and any `sudo` member can add themselves
-  to `kitt-dev`. It keeps developer mode off on a Pi (or for a future second admin) until someone
-  deliberately turns it on.
-- **Password again:** the Pi password, through PAM service `sudo`, even though admin mode is on.
-  Admin mode can be left on unattended for up to 15 min; developer mode should need the person to
-  be there now. This reverses the 2026-12-11 decision "throttle debug needs admin mode, not a second
-  password" (D9 gives the alternative).
+- **Password, the same check as admin (owner, Q5):** `dev`, then `[sudo] password for <user>:`. PAM
+  service `sudo` must accept it and the user must be in the Pi's `sudo` group, exactly as for `sudo`.
+  The same 3-tries, 60 s lock. KITT stores nothing. It is asked even though admin mode is on: admin
+  mode can be left on unattended for up to 15 min, and developer mode should need the person to be
+  there now. (This reverses "throttle debug needs admin mode, not a second password"; the owner
+  accepted that, Q8.) No separate `kitt-dev` group.
 - **At the layout only, best effort:** refused when KITT LINK's environment shows SSH
   (`SSH_CONNECTION`, `SSH_TTY`), when a parent process is sshd, tmux, screen or mosh (reusing the
   supervised drive's parent walk, `supervised_drive.py:186-200` on d2dadce), or when a known
@@ -288,8 +305,10 @@ the Throttle window (or KITT LINK where noted). It applies only to the locos dri
   desktop icon, so its own environment never shows a remote viewer; screen sharing can only be
   detected by looking for those servers, and a new one would not be caught. The person who lifts a
   safeguard must be within reach of track power.
-- **A reason:** one line, required ("testing ROW off with 645 on the oval"). It goes in the audit with
-  every bypass made in that session, so the log reads as intent, not just events.
+- **A reason, optional:** `dev testing ROW off with 645` records the words after `dev` as the
+  session's reason, in the audit with every bypass made in that session. `dev` alone works too.
+- **The two hard switches (X13, X14)** ask the Pi password again the first time either is switched off
+  in a developer session (Q2, Q3); see "Owner answers".
 - **Then a screen that lists** what developer mode lets you switch off and what stays on (section 3.4),
   with **Enter developer mode** and **Cancel**.
 - **Timeouts:** 10 min idle, and 60 min in all, whichever comes first (today throttle debug times out
@@ -326,7 +345,7 @@ the Throttle window (or KITT LINK where noted). It applies only to the locos dri
   `developer`) and its own shorter expiry. The Throttle window shows DEBUG only for `developer`.
   Old records without `level` count as `admin`.
 - **On screen:** a banner in its own colour (the KITT LINK restyle session picks the exact shade),
-  `DEVELOPER MODE · <user> · <reason> · N safeguards off · re-locks in M min`, naming each switch that
+  `DEVELOPER MODE · <user> · <reason, if given> · N safeguards off · re-locks in M min`, naming each switch that
   is OFF. The switches live in each Throttle window's own process, so each window writes its switch
   state (and its heartbeat) to a small file next to the token record in `$XDG_RUNTIME_DIR`, which KITT
   LINK reads every 2 s; a window that stops writing it counts as gone and its switches as unknown. The Console prompt becomes `kitt!`. In the Throttle window each OFF switch shows as a red
@@ -374,12 +393,12 @@ checks read the wrong thing, and some CV writes change what the drive's approved
 belong at a laptop with the CSB1 off the layout, done on purpose. The raw box must therefore be an
 explicit list: anything not on it is blocked, never "CONFIRM and hope" (gap 12).
 
-**Collisions and points (N9-N13).** "Never into a block known to be occupied", the IR foul check and
-"nothing automatic on UNKNOWN" are rules the owner made absolute on 2026-12-10 and 2026-12-11 and
-called "critical, must not fail". A developer driving by hand already gets UNKNOWN blocks with a
-warning; what stays refused is a block KITT *knows* is occupied, and a throw over points no sensor has
-cleared. The full-layout checklist and the single port owner are procedural or practical rules that a
-mode cannot change in the real world.
+**Collisions and points (N9-N13).** On 2026-12-11 the owner chose to let a developer, by hand, drive
+into a block known to be occupied and throw points with no IR foul check: switches X13 and X14, ON by
+default, behind the Pi password once per developer session. What stays absolute is everything
+automatic: no scheduled run, right-of-way divert, beer run, lap or drive ever enters an occupied or
+UNKNOWN block or throws unchecked points, in any mode (N11). The full-layout checklist and the single
+port owner are procedural or practical rules that a mode cannot change in the real world.
 
 ## 6. Conflicts with earlier decisions: for the owner to decide
 
@@ -388,21 +407,21 @@ recommendation. Mark each **Keep**, **Change** or a note.
 
 | # | Earlier decision | The new request would... | Recommendation | Owner |
 |---|---|---|---|---|
-| D1 | Throttle debug bypasses software interlocks but **never** the e-stop, the stop sequence or power-off on a fault, and is always logged (2026-12-10) | let developer mode turn these off | **Keep.** These are N1-N5. They cost a developer nothing and are what make the other switches safe | |
-| D2 | **Never enter a block known to be occupied**, every mode, debug included (2026-12-10) | let developer drive into an occupied block | **Keep for now.** If coupling or shunting onto stock is ever needed, design a separate "coupling move" (crawl speed, one block, CONFIRM per move) and approve it on its own | |
+| D1 | Throttle debug bypasses software interlocks but **never** the e-stop, the stop sequence or power-off on a fault, and is always logged (2026-12-10) | let developer mode turn these off | **Keep.** These are N1-N5. They cost a developer nothing and are what make the other switches safe | Keep (Q1) |
+| D2 | **Never enter a block known to be occupied**, every mode, debug included (2026-12-10) | let developer drive into an occupied block | **Keep for now.** If coupling or shunting onto stock is ever needed, design a separate "coupling move" (crawl speed, one block, CONFIRM per move) and approve it on its own | **Changed (Q2):** developer switch X13, ON by default, Pi password once per developer session |
 | D3 | Debug may override the occupancy HALT **only with typed CONFIRM**, for the locos it drives (2026-12-11) | let developer ignore the HALT | **Keep, move to developer** (X8). Never for anything automatic. Clearing the HALT stays an admin action | |
 | D4 | **Hardware safety overrides software.** The e-stop is hardware (`docs/SAFETY.md`) | (no change possible: software cannot reach it) | **Keep**, and add: no software path turns power back on after a fault or e-stop without a fresh start | |
 | D5 | Turnout interlock off in **full control** needs the password again (2026-12-10) | (unaffected, but the split invites moving it) | **Keep in full control as decided.** The IR foul check still applies under it (N10) | |
-| D6 | **Every turnout throw needs its IR foul sensor clear**, every mode, debug included (2026-12-10) | let developer throw unchecked points | **Keep.** With no sensors fitted, no KITT throw happens at all; throw by hand. Revisit when servos are fitted before the IR sensors | |
-| D7 | **Full layout needs two people and e-stop access** for live tests (`docs/SAFETY.md`) | let developer run on the full layout alone | **Keep.** Also: developer switches that affect motion (X2, X4-X8) work on the **test track only** until the full layout has commissioned detectors. The test track is known from the layout KITT LINK loaded: its `layout.toml` gets `test_track = true` (oval-4x8 only), passed to the Throttle window with the layout folder | |
-| D8 | **Supervised drive:** 6313, forward, step 24, test track; not widened without a new approval (2026-12-11) | let developer raise the cap, reverse, add locos | **Keep.** A mode never widens an approval; a new approval comes with its own PR and pinned test | |
-| D9 | **Throttle debug only from admin mode;** one `sudo` covers it, then CONFIRM; "throttle debug needs admin mode, not a second password"; 15 min timeout (2026-12-11) | (this split changes it) | **Change:** debug needs developer mode: `dev`, the Pi password again, `kitt-dev` group, a reason; 10 min idle, 60 min in all. Alternative if a second password is unwanted: `dev` + reason + CONFIRM with no password, and admin's idle re-lock shortened to 5 min while developer mode is on | |
+| D6 | **Every turnout throw needs its IR foul sensor clear**, every mode, debug included (2026-12-10) | let developer throw unchecked points | **Keep.** With no sensors fitted, no KITT throw happens at all; throw by hand. Revisit when servos are fitted before the IR sensors | **Changed (Q3):** developer switch X14, same as X13 |
+| D7 | **Full layout needs two people and e-stop access** for live tests (`docs/SAFETY.md`) | let developer run on the full layout alone | **Keep.** Also: developer switches that affect motion (X2, X4-X8) work on the **test track only** until the full layout has commissioned detectors. The test track is known from the layout KITT LINK loaded: its `layout.toml` gets `test_track = true` (oval-4x8 only), passed to the Throttle window with the layout folder. (Owner chose both layouts; the flag is then used to ask the full-layout checklist instead) | **Both layouts (Q6).** Full layout keeps the two-person and e-stop checklist |
+| D8 | **Supervised drive:** 6313, forward, step 24, test track; not widened without a new approval (2026-12-11) | let developer raise the cap, reverse, add locos | **Keep.** A mode never widens an approval; a new approval comes with its own PR and pinned test | open (Q4) |
+| D9 | **Throttle debug only from admin mode;** one `sudo` covers it, then CONFIRM; "throttle debug needs admin mode, not a second password"; 15 min timeout (2026-12-11) | (this split changes it) | **Change:** debug needs developer mode: `dev`, the Pi password again, `kitt-dev` group, a reason; 10 min idle, 60 min in all. Alternative if a second password is unwanted: `dev` + reason + CONFIRM with no password, and admin's idle re-lock shortened to 5 min while developer mode is on | **Change (Q5, Q8):** `dev` then password, same check as admin |
 | D10 | **Nothing automatic on UNKNOWN; never guess** (2026-12-11) | let developer run automation on unknown blocks | **Keep.** A developer drives UNKNOWN blocks by hand with a warning, as today | |
-| D11 | **Transport allowlists** change only with an owner approval date (pinned tests, 2026-12-09/10/11) | let developer send anything | **Keep.** Developer's raw box has its own tiers (X2, X3, N8); arming that box live is itself a future allowlist change for the owner to approve | |
-| D12 | **Debug may release a beer train mid-order** with a warning and CONFIRM (2026-12-11) | (this split changes it) | **Change:** move it to admin (A7). It ends KITT's control of an order; it lifts no safety rule. The warning and CONFIRM stay | |
-| D13 | **Full control password = the Pi's own login password** (2026-12-10); any Pi user today | (A10 adds a group) | **Change:** also require the Pi's `sudo` group, so a non-admin Pi account cannot drive in full control | |
+| D11 | **Transport allowlists** change only with an owner approval date (pinned tests, 2026-12-09/10/11) | let developer send anything | **Keep.** Developer's raw box has its own tiers (X2, X3, N8); arming that box live is itself a future allowlist change for the owner to approve | open (Q4) |
+| D12 | **Debug may release a beer train mid-order** with a warning and CONFIRM (2026-12-11) | (this split changes it) | **Change:** move it to admin (A7). It ends KITT's control of an order; it lifts no safety rule. The warning and CONFIRM stay | open (Q7) |
+| D13 | **Full control password = the Pi's own login password** (2026-12-10); any Pi user today | (A10 adds a group) | **Change:** also require the Pi's `sudo` group, so a non-admin Pi account cannot drive in full control | **Change (Q8)** |
 | D14 | Debug overrides **block reservations and the dispatcher's checks** (2026-12-10) | (the split has to place them) | Raw commands never pass through the dispatcher, so its checks do not apply to the Throttle window at all; the dispatcher's own refusals stay on (nobody). Raw `</ RESERVE>` is blocked (gap 15), so there is no raw reservation to override. The Throttle window's own block protection is N9 | |
-| D15 | Commissioning is a written procedure; an **admin** wizard was planned (`docs/commissioning.md`) | (Cirkitt Designer asks for developer) | **Developer** (X12): a commissioned detector is trusted for CLEAR, which lets automation use its block, so recording it needs the higher bar and a strict audit line. Alternative: admin with a checklist | |
+| D15 | Commissioning is a written procedure; an **admin** wizard was planned (`docs/commissioning.md`) | (Cirkitt Designer asks for developer) | **Developer** (X12): a commissioned detector is trusted for CLEAR, which lets automation use its block, so recording it needs the higher bar and a strict audit line. Alternative: admin with a checklist | open (Q9) |
 
 ## 7. Build plan (small PRs, each ending in a pull request)
 
@@ -428,16 +447,18 @@ from KITT (only DecoderPro stays on the Pi, for programming decoders).
    entry. A pinned test lists the `NEVER` safeguards (section 3.4) so changing that list needs an
    edited test. `admin_token.py` gets the `level` field and the heartbeat/switch-state file. Bypass
    lines in the throttle audit become strict (gap 5).
-4. **Developer mode in KITT LINK.** `dev` in the Console, `kitt-dev` group, password again, SSH
-   refusal, reason, the confirm screen, banner, timeouts, leaving, audit summary. Developer mode
+4. **Developer mode in KITT LINK.** `dev` in the Console, password again (same check as admin), SSH
+   refusal, optional reason, the confirm screen, banner, timeouts, leaving, audit summary. Developer mode
    unlocks nothing yet. Waits for the KITT LINK restyle session (Console look, banner) to merge, as
    both touch the Console and the banner.
 5. **Throttle window on the new levels.** DEBUG needs `developer`; each debug bypass becomes a switch
-   (X4-X8); the test-track-only rule (D7); release from an order moves to admin (A7, if approved);
+   (X4-X8), and the two hard switches X13, X14 with the password once per developer session; the
+   full-layout checklist for motion switches (D7, N12); release from an order moves to admin (A7, if
+   approved);
    full control adds the `sudo` group check (A10). Closes gap 1 (raw `</ START cab n>` of a sequence
    that drives a loco is refused, or goes through block protection), gap 4 (block protection checked
    every tick, not only on speed-up) and gap 9 (assumed turnouts count as UNKNOWN). The test-track
-   flag in `layout.toml` (D7).
+   flag in `layout.toml`, used to tell the full layout from the test track (D7).
 6. **Admin gaps in KITT LINK.** Lap starts, pins and MUTE in the audit; refused admin actions
    logged; the docs fixes in gap 11.
 7. **Later, after the supervised drive merges, each needing its own owner approval:** the lap's own
@@ -449,4 +470,6 @@ from KITT (only DecoderPro stays on the Pi, for programming decoders).
    (S10).
 
 Nothing in this plan widens an allowlist, arms the Throttle window or changes the drive's limits.
+If the owner's answer to Q4 is that developer mode may widen them, that is its own PR after step 5,
+designed and approved on its own.
 The Cirkitt Designer tab (X10-X12) is built by its own session against the levels from step 3.
