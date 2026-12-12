@@ -52,7 +52,7 @@ The count below assumes up to 16 LED outputs per hut; it is easy to recompute.
 |---|---|---|
 | USB serial, service only (flashing, bench) | 2 | D0, D1 |
 | RS-485 bus | 3 | Serial1: TX1 D18, RX1 D19, driver enable D22 |
-| Maestro, TTL serial (Pololu: TTL, 5 V) | 2 | Serial2: TX2 D16 → Maestro RX, RX2 D17 ← Maestro TX (position read-back) |
+| Maestro, TTL serial (Pololu: TTL, 5 V) | 1–2 | Serial2: TX2 D16 → Maestro RX; RX2 D17 ← Maestro TX (position read-back) unless a second RFID reader needs it |
 | RFID reader (if this block has one) | 1–2 | Serial3: RX3 D15 (TX3 D14 spare) |
 | DCC input via 6N137 optocoupler | 1 | D2 (external interrupt, NmraDcc library) |
 | Block detectors | 2 | digital inputs |
@@ -248,6 +248,37 @@ The bucks hold 5 V and 6 V regardless; the fans just spin a little slower at the
   most once, and with an isolated RS-485 adapter it doesn't meet it at all.
 - Keep DCC feeders and the 12 V/RS-485 bundle apart where possible, and cross them at right angles.
   Twist the DCC bus.
+
+## Failing safe: unknown never reads as clear
+
+The Full-Size Layout Design session (docs/full-size-layout.md, PR 101) asked for these. They
+follow CLAUDE.md: "Occupancy is never guessed ... unknown counts as occupied."
+
+| Failure | What the Pi sees | How |
+|---|---|---|
+| Hut silent (power lost, cable cut, firmware hung) | every block and turnout of that hut UNKNOWN after 3 missed polls | polling, above |
+| Detector unplugged | that block UNKNOWN, never CLEAR | **Each detector plug carries a presence wire.** One pin in the plug is tied to ground. The Mega reads it on a pulled-up input: high means unplugged, so the block is reported UNKNOWN. On the test table a pull-up alone reads an unplugged BD20 as CLEAR; this closes that gap |
+| IR foul sensor unplugged | that turnout FOULED | same presence wire |
+| Hut reset (brown-out, watchdog) | a "boot" flag and a reset counter in the next reply; blocks UNKNOWN until the hut has read every detector twice | the reply format |
+| Hut stuck in its bootloader | silent, so UNKNOWN | RS-485 is on Serial1, so bus traffic never reaches the bootloader (it listens on Serial0/USB only). The 2026-12-11 stuck-bootloader case (memory: `mega-reset-bootloader-gap`) needed data arriving on the USB port during a reset, which can't happen here. The AVR watchdog restarts hung firmware |
+| Two huts set to the same address | garbled replies fail the CRC | the Pi reports a duplicate address at start-up (each hut also reports its serial number) |
+
+### Two RFID readers on one hut (a direction-pair block)
+
+RFID readers only send. On the Mega, the Maestro only needs to receive. So:
+
+- reader 1 → RX3 (D15),
+- reader 2 → RX2 (D17), with TX2 (D16) still driving the Maestro.
+
+The Maestro's position read-back then isn't available, so turnout position comes from a switch on
+each throwbar (2 digital inputs, already in the pin budget).
+
+### Lights per hut
+
+The limits are 20 mA per pin (Arduino Mega 2560 datasheet; the ATmega2560's absolute maximum is
+40 mA) and 200 mA through the chip's VCC and GND pins in total (ATmega2560 absolute maximum). 16 LEDs at 10 mA = 160 mA is within that. Past about 16 LEDs, or for brighter ones,
+drive them through a ULN2803 (8 sinks, 500 mA each) or an I2C LED driver. The LED values are not
+known yet (memory: `owner-led-stock`).
 
 ## Open questions for the owner
 
