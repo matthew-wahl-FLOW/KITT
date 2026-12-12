@@ -86,6 +86,8 @@ class MeaningTests(unittest.TestCase):
         ready = "READY kitt_mega 3 occ B1:24 rfid serial2:17 lamp 33,32,31 bar 2,3 lights A0,A1,A2,A3,D44,D45"
         self.assertEqual(bl.parse_light_pins(ready), ("A0", "A1", "A2", "A3", "D44", "D45"))
         self.assertIsNone(bl.parse_light_pins("READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31"))
+        pca = "READY kitt_mega 3 occ B1:24 lights " + ",".join(f"0x40:{c}" for c in range(12)) + " bar 2,3"
+        self.assertEqual(bl.parse_light_pins(pca), tuple(f"0x40:{c}" for c in range(12)))
 
 
 class ConfigTests(unittest.TestCase):

@@ -72,7 +72,8 @@ APPROACHING_KEY = lo.APPROACHING_KEY          # the report file's list of blocks
 LIGHTS_PREFIX = "L"                      # Pi -> Mega: "L" + two digits per block (light 2, light 3) + "\n"
 MAX_BLOCKS = 16
 
-_LIGHTS_RE = re.compile(r"\blights\s+([A-Za-z]?\d+(?:,[A-Za-z]?\d+)*)")
+_LIGHT_OUT = r"[0-9A-Za-z]+(?::[0-9A-Za-z]+)?"     # a pin ("54", "A0") or a board channel ("0x40:3")
+_LIGHTS_RE = re.compile(r"\blights\s+(" + _LIGHT_OUT + r"(?:," + _LIGHT_OUT + r")*)")
 _LABEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,15}$")
 
 
@@ -205,7 +206,8 @@ def read_shared(data_dir: Optional[pathlib.Path], now: float) -> Tuple[Optional[
 
 
 def parse_light_pins(ready: str) -> Optional[Tuple[str, ...]]:
-    """The light pins a kitt_mega READY line lists after "lights" (two per block), or None."""
+    """The light outputs a kitt_mega READY line lists after "lights" (two per block), or None: Arduino pins
+    ("54,55,...") or PCA9685 channels ("0x40:0,0x40:1,..."). Only their number matters here."""
     found = _LIGHTS_RE.search(ready or "")
     return tuple(found.group(1).split(",")) if found else None
 
