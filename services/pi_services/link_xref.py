@@ -209,7 +209,7 @@ def group_for(key: str) -> str:
         return "exrail"
     if key.startswith("device:"):
         return "planned"
-    if key == "mega":
+    if key == "mega" or key.startswith("firmware:"):
         return "link"
     return "other"
 
@@ -444,6 +444,14 @@ def build(diagram=None, system: Optional[ls.System] = None, layout_dir: pathlib.
                    False, ("rfid",)))
     add(SensorSpec("mega", "Mega link", "link", "the USB serial link from the Arduino Mega",
                    "Raspberry Pi 5", "USB /dev/ttyACM0", "every sensor on the Mega", False))
+    # KITT LINK checks the firmware (link_firmware.py): what each board says it runs, never asked.
+    add(SensorSpec("firmware:mega", "Mega firmware", "link", "the sketch the Mega says it runs (its READY line)",
+                   "Arduino Mega 2560", "USB /dev/ttyACM0", "every sensor on the Mega", False))
+    add(SensorSpec("firmware:csb1", "CSB1 firmware", "link", "the DCC-EX build the CSB1 says it runs (<iDCC-EX ...>)",
+                   "EX-CSB1", "USB /dev/ttyUSB0", "track power, locos, turnouts and routes", False))
+    add(SensorSpec("firmware:csb1-sketch", "CSB1 sketch (routes)", "link",
+                   "the routes the CSB1 lists (<jA ...>), against the flashed sketch file", "EX-CSB1",
+                   "USB /dev/ttyUSB0", "the EX-RAIL routes and automations", False))
 
     if diagram is not None:
         board, pin = _link_pin(system, "turnouts") if system is not None and "turnouts" in system.devices \

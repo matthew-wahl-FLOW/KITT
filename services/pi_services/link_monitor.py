@@ -42,6 +42,7 @@ from typing import Callable, Deque, Dict, Iterable, List, Optional, Sequence, Tu
 
 from services.pi_services import link_admin as lad
 from services.pi_services import link_decode as ld
+from services.pi_services import link_firmware as lfw
 from services.pi_services import link_layout as lay
 from services.pi_services import link_locos as llo
 from services.pi_services import link_routes as lro
@@ -151,6 +152,7 @@ class MonitorState:
         routes, _ = lro.load_routes()
         self.routes = lro.RouteHistory(locos={r.id: r.loco for r in routes   # every </ START n> the Pi sent
                                               if r.kind == "ROUTE" and r.loco is not None})
+        self.firmware = lfw.FirmwareBook(r.id for r in routes)   # which sketch each board says it runs
 
     @property
     def filter(self) -> str:
@@ -164,6 +166,7 @@ class MonitorState:
         self.sensors.update(event.link, event.dir, event.line, event.ts)
         self.locos.update(event.link, event.dir, event.line, event.ts, event.prog)
         self.routes.update(event.link, event.dir, event.line, event.ts, event.prog)
+        self.firmware.update(event.link, event.dir, event.line, event.ts, event.history, event.note)
         if self.layout is not None:
             self.layout.update(event.link, event.dir, event.line, event.ts)
         if not event.history:
@@ -302,8 +305,12 @@ def describe_holders(link: str, dev_path: str, holders: Sequence[Holder], unread
             style = "bold yellow"
         elif h.pid in tapped:
             parts.append(f"{tapped[h.pid] or name} pid {h.pid}: tapped")
+        elif link == "rfid" and "mega_feed" in h.cmdline:
+            # mega_feed taps every line, but a holder counts as tapped only once a line arrives, and
+            # the RFID sketch is silent between tags. Not an alarm: its next line will be seen.
+            parts.append(f"mega_feed pid {h.pid}: no line received since KITT LINK started")
         else:
-            hint = " (add the PR 20 tap hook)" if link == "rfid" and "rfid_bridge" in h.cmdline else ""
+            hint = " (read the Mega with mega_feed instead)" if link == "rfid" else ""
             parts.append(f"{name} pid {h.pid}: not tapped, traffic not visible{hint}")
             style = "bold yellow"
     return f"{dev_path} held by " + "; ".join(parts), style
@@ -412,9 +419,9 @@ class SocketSource:
 # Diagram.with_demo_wiring(); the real map has no detectors yet.
 DEMO_SCRIPT: Tuple[Tuple[float, str, str, str, str], ...] = (
     (0.4, "rfid", "open", "/dev/ttyACM0", "115200 baud"),
-    (0.2, "rfid", "rx", "READY rfid_reader_mega", ""),
+    (0.2, "rfid", "rx", "READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31", ""),
     (0.4, "csb1", "open", "/dev/ttyUSB0", "115200 baud, flock held"),
-    (0.3, "csb1", "rx", "<iDCC-EX V-5.6.6 / MEGA / EX-CSB1 G-c389fe9>", ""),
+    (0.3, "csb1", "rx", "<iDCC-EX V-5.6.6 / ESP32 / EXCSB1 G-master-202609231425Z>", ""),
     (0.2, "csb1", "rx", "<* LCD3:Ready *>", ""),
     (0.6, "csb1", "tx", "<0>", ""),
     (0.1, "csb1", "rx", "<p0>", ""),
@@ -492,7 +499,7 @@ class DemoSource:
             self._due = now
         while now >= self._due and len(events) < 50:
             _, link, direction, line, note = DEMO_SCRIPT[self._index]
-            prog = "lap_scheduler supervised (demo)" if link == "csb1" else "rfid_bridge (demo)"
+            prog = "lap_scheduler supervised (demo)" if link == "csb1" else "mega_feed (demo)"
             events.append(Event(ts=self._clock(), link=link, dir=direction, line=line, note=note,
                                 pid=DEMO_PID if link == "csb1" else DEMO_PID + 1, prog=prog))
             self._index = (self._index + 1) % len(DEMO_SCRIPT)
@@ -800,7 +807,7 @@ class RichRenderer:
         events = state.visible(link, max(0, rows - 1))
         if not events:
             body.append("no traffic seen" if link == "csb1" else
-                        "no traffic seen (the RFID bridge needs the tap hook from PR 20)", style="dim")
+                        "no line seen since KITT LINK started (mega_feed reads the Mega; the RFID sketch is quiet between tags)", style="dim")
         for i, event in enumerate(events):
             style = "dim" if event.history else event_style(event)
             line = Text(no_wrap=True, overflow="ellipsis")
@@ -999,7 +1006,7 @@ def scan_holders(state: MonitorState, ports: Dict[str, str], proc_root: str = "/
 
 def demo_holders(state: MonitorState) -> None:
     state.holders["csb1"] = (f"/dev/ttyUSB0 held by lap_scheduler supervised (demo) pid {DEMO_PID}: tapped", "green")
-    state.holders["rfid"] = (f"/dev/ttyACM0 held by rfid_bridge (demo) pid {DEMO_PID + 1}: tapped", "green")
+    state.holders["rfid"] = (f"/dev/ttyACM0 held by mega_feed (demo) pid {DEMO_PID + 1}: tapped", "green")
 
 
 class _Stop(Exception):

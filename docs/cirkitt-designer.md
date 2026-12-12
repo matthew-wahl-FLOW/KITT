@@ -315,13 +315,14 @@ one or more **wires** (`wires = ["W012", "W013"]`). A link without wires is draw
 marked "not detailed yet". The checker refuses a model where a link's wires do not join the link's
 two devices, so the two levels cannot drift apart.
 
-Status gets one more step, so every fact says how sure it is:
+`status` says how sure the drawing is:
 
 | status | Meaning | Drawn |
 |---|---|---|
 | `placeholder` | Not known yet | Grey, dashed, PLACEHOLDER (as today) |
 | `known` | From KITT's firmware, BOM or notes; not checked on the layout | Solid (as today) |
-| `verified` | Checked on the real layout by the Test panel, with a date | Solid with a tick and the date |
+
+How far each device has got is a separate axis, its **stage**, kept in the device inventory (4.5).
 
 ### 4.2 Files
 
@@ -371,7 +372,6 @@ length_m = 1.8                     # stored in metres; shown in feet/inches too 
 cable = "C03"                      # optional: wires sharing a jacket/bundle (for derating)
 current_a = 2.0                    # expected; omitted = worked out from the loads
 status = "known"
-verified = ""                      # date the Test panel last proved it
 notes = ["Bus run under the north edge."]
 
 [[fuses]]                          # also: polyfuses, the CSB1's own trip
@@ -430,6 +430,29 @@ KiCad is easy, rather than a rewrite:
   formula) when a board exists.
 - Positions per view (`[views.*]`), so a later `[views.pcb]` is just another view.
 
+### 4.5 Device stage and pin assignments (agreed with the device inventory, 2026-12-12)
+
+The owner asked (2026-12-12) for a full list of every sensor, servo and board with how far each has
+got, and for every Arduino pin to be assigned, working with Cirkitt as one model. The "KITT device
+inventory, status and pin plan" session owns that part:
+
+- `hardware/wiring/inventory.toml` (read by `kitt_inventory.py`): one item per physical device, with
+  its **stage**: `planned` → `acquired` → `installed` (built, not tested) → `tested` (tested, not
+  confirmed working) → `confirmed` (confirmed working), with the date and the evidence.
+- Its `[[items.pins]]` rows are **the pin assignment table**: board pin, the device's own pin, role,
+  pull-up, sketch and constant, and whether the assignment is in the firmware or only proposed.
+  Changes to the Mega's pins are proposals to the Mega sketch's owner (`firmware/arduino/kitt_mega`).
+- An item names Cirkitt's `[[place]]` when it has one; the place's part and system device are then
+  not repeated in the item.
+
+So each fact has one home: the wiring files hold parts, places and copper (wires); the inventory
+holds stage and pin assignments; `occupancy.toml` keeps `commissioned` for the occupancy engine.
+Cirkitt reads the inventory and checks that a wire landing on a board pin agrees with its
+assignment. Every panel shows each device's stage (badge and shading in Design; "to buy" and "to
+build" in Build; Test is where `installed` becomes `tested` and `confirmed`; LIVE shows `installed`
+and later). A "Devices & pins" view in the Cirkitt tab shows the inventory and the free pins of each
+board, to answer "do we need another Arduino?".
+
 ---
 
 ## 5. The five panels
@@ -458,7 +481,7 @@ fat bus stands out. Wire colour convention (`hardware/wiring/README.md`: red/bla
 yellow/black accessories) is checked, as a warning only (9.5).
 
 **Wire schedule.** The table under the canvas: number, from (device:pin), to, net, colour, AWG,
-length, current, status, verified date. It is editable in place and sortable; it is the same data
+length, current, status, and the device's stage. It is editable in place and sortable; it is the same data
 as the drawing.
 
 **Editing** (developer mode only): place a part from the library; drag from pin to pin to make a
@@ -538,7 +561,7 @@ Everything here is generated from the design and written to files; nothing is ty
 - **BOM**: parts with quantity, part number, supplier, datasheet; replaces `hardware/bom/parts.csv`.
 - **Netlist**: a plain text netlist of KITT's own; later a KiCad netlist and `.kicad_sch` export.
 - **Build progress**: tick wires off as they are installed; this sets `status = "known"` on a
-  placeholder wire, not `verified` (only Test can say verified).
+  placeholder wire, and a device's stage to `installed`. Only Test moves a stage past `installed`.
 - **Drawings for the binder**: power and logic schematics, per-board views and the wire list as one
   PDF, through pycairo's PDF surface (no new package).
 
@@ -561,11 +584,13 @@ Step kinds, all **passive**: a person does something, KITT watches or the person
 | Track current | Runs a known loco on the test track (via the existing lap process, not Cirkitt) | CSB1-reported mA vs the scenario's predicted current |
 | Short trip ("quarter test") | Lays a coin across the rails at the step's point, with the e-stop rules for that layout | CSB1 reports the short and cuts that track within its trip time |
 
-A passing step writes `verified = <date>` to that wire, or `commissioned`/`date` to the detector in
-the layout's `occupancy.toml` (the occupancy engine's existing fields, so there is one record).
-Results and readings also go to `services/data/cirkitt_tests.jsonl` on the Pi (not in git, like lap
-logs). A wiring change on a verified wire clears its `verified` date, as `docs/commissioning.md`
-already asks for sensors.
+A passing step moves the device's stage from `installed` to `tested` in the device inventory, with
+the date and the evidence (4.5); the owner's confirmation moves it to `confirmed`. For a detector it
+also writes `commissioned`/`date` in the layout's `occupancy.toml`, which the occupancy engine reads;
+a cross-check flags a detector whose two records disagree. Results and readings also go to
+`services/data/cirkitt_tests.jsonl` on the Pi (not in git, like lap logs). A wiring change on a
+tested or confirmed device takes it back to `installed`, as `docs/commissioning.md` already asks for
+sensors.
 
 **Commanded steps** (KITT itself switches something, e.g. lights a lamp, moves a servo, turns track
 power on): **none are planned.** If one is ever wanted, it is a separate proposal with its own owner
@@ -692,7 +717,7 @@ the frame rate, and simulate only the selected net.
 | Design, editing | Model | A draft of the model (9.1) | None | Developer mode |
 | Simulate | Model | Saved scenarios (in the draft) | None | Developer mode; check *results* (warnings) could appear read-only in the Wiring/System tabs for everyone (9.3) |
 | Build | Model | Export files the person chooses | None | Developer mode |
-| Test, passive steps | Model, LIVE readings, typed readings | `verified` dates, `commissioned` in `occupancy.toml`, a results log | None: a person does the action | Developer mode. The live-test rules still apply to the person (test track: one person; full layout: two people and the e-stop) |
+| Test, passive steps | Model, LIVE readings, typed readings | stage (`tested`, `confirmed`) in `inventory.toml`, `commissioned` in `occupancy.toml`, a results log | None: a person does the action | Developer mode. The live-test rules still apply to the person (test track: one person; full layout: two people and the e-stop) |
 | Test, commanded steps | — | — | Would command hardware | **Not planned.** Each one a separate design, separate owner approval, a separate process through the port's owner, never the viewer |
 | LIVE | Taps, usbmon, logs | Nothing | Reads only, as KITT LINK does today | Developer mode (the tab); could be admin or normal mode later (9.3) |
 
@@ -703,8 +728,8 @@ What never changes, in any mode:
 - No serial port is opened. LIVE uses only what KITT LINK already reads.
 - Simulate and Build results are advice. They never arm, unlock or allow anything in the
   dispatcher, the throttle or the occupancy engine.
-- Only Test's passive steps can mark something `verified` or `commissioned`, and only after a person
-  has done the step and KITT has seen the expected result.
+- Only Test's passive steps can move a device to `tested` or `confirmed`, or mark a detector
+  `commissioned`, and only after a person has done the step and KITT has seen the expected result.
 
 Cirkitt needs three permissions, and no hardware permission at all. They are rows in
 `docs/permission-modes.md` (PR 55), all at developer level, and the tab checks them through that
@@ -714,7 +739,7 @@ design's `kitt_modes.py` levels (its build step 3) rather than any check of its 
 |---|---|---|---|
 | X10 | See the Cirkitt Designer tab | Developer | All five |
 | X11 | Edit the wiring model (`hardware/wiring/*.toml`, `hardware/parts/*.toml`), saved as a draft for a PR | Developer | Design (editing), Build (progress ticks), Simulate (saved scenarios) |
-| X12 | Record passive commissioning results (`verified` on a wire; `commissioned` and date in `occupancy.toml`) | Developer, with a strict audit line: if the line cannot be written, the result is not recorded | Test |
+| X12 | Record passive commissioning results (a device's stage in `inventory.toml`; `commissioned` and date in `occupancy.toml`) | Developer, with a strict audit line: if the line cannot be written, the result is not recorded | Test |
 
 **Decided by the owner, 2026-12-11 (D15 in `docs/permission-modes.md`):** recording commissioning
 results is developer mode, with a strict audit line, because a commissioned detector is trusted to
@@ -737,24 +762,30 @@ collide with the sessions restyling `link_monitor_gui.py`.
 | 6 | **Solver and animation** | `cirkitt_mna.py` (DC and slow transients), animated dots, colour modes, scope panels | Yes |
 | 7 | **DCC waveform** | `cirkitt_dcc.py`, reduced-model transients, packet decoder under the trace | Yes |
 | 8 | **Editing** | Place, wire, edit, undo, ERC as you type, save to draft, publish (9.1) | Yes |
-| 9 | **Test, passive** | Steps generated from the design, typed readings, `verified`/`commissioned`, results log | Yes |
+| 9 | **Test, passive** | Steps generated from the design, typed readings, stage and `commissioned`, results log | Yes |
 | 10+ | **Later** | KiCad netlist and `.kicad_sch` export; PCB view and traces; optional ngspice; any commanded test step, each approved separately | — |
 
 The smallest useful first step is PR 1. It needs no decision except approval of this design.
 
-### 8.1 Releasing a version (owner rule, 2026-12-11)
+### 8.1 Releasing a version (owner rules, 2026-12-12)
 
-Every Cirkitt PR that changes KITT LINK's window (PRs 3 to 9, and any later GUI work such as the
-PCB view) is treated as a major KITT LINK change. After each one is **merged to
-GitHub `main`**, and only then, a new versioned desktop icon is made; the old icons stay:
+KITT LINK versions are numbered by era, `vERA.MAJOR`: era 1 the read-only Link Monitor, 2 the
+multi-tab app, 3 operations and admin mode, 4 driving trains. Anything that newly lets KITT LINK or
+its tools send commands starts a new era; a new tab, feature or visible layout change bumps the
+second number; small fixes get no version.
 
-1. Tag the merge commit `kitt-link-vX.Y` on `main`.
-2. Create the worktree `.claude/worktrees/run-vX.Y` at that tag.
-3. Create `~/Desktop/kitt-link-vX.Y.desktop` with `Name=KITT-LINK vX.Y`, launching KITT LINK from
-   that worktree.
+Our Asian mom (the watcher session) decides every version number and makes the tag, the
+`run-vX.Y` worktree and the desktop icon. Cirkitt sessions never make them. When a Cirkitt PR is
+merged into GitHub `main`, the session that built it sends Mom the PR number and one line on what
+changed.
 
-The version number is chosen at merge time. PRs with no change to the window (1, 2, and text-only
-exports) are not KITT LINK releases on their own.
+For Cirkitt, that means:
+
+- PRs that change KITT LINK's window (steps 3 to 9, and later GUI work such as the PCB view) are
+  major changes within the current era.
+- Text-only PRs (steps 1 and 2, text-only exports) are not KITT LINK releases on their own.
+- A Test-panel step that ever commands hardware would start a **new era**, on top of needing its
+  own owner approval (5.4, section 7). None is planned.
 
 ---
 
@@ -774,11 +805,10 @@ the change then goes in through a PR like any other. Cirkitt never commits or pu
 *Alternative:* edit the repository files in place (simpler, but it dirties the run worktree and mixes
 unreviewed wiring into what LIVE shows).
 
-**9.2 One pin table or two?**
-`docs/sensor-pins.md` designs `hardware/wiring/pins.toml`; Cirkitt's pin-level wires carry the same
-facts. *Recommendation:* **one record**: Cirkitt's wires are the pin table, and `pins.toml` becomes
-a generated, read-only file (or is never built). The sensor-pins rules (reserved pins, duplicate,
-wrong type, firmware must match) become Cirkitt checks.
+**9.2 One pin table or two?** *Settled 2026-12-12 with the device inventory session (4.5):* one
+pin table, the inventory's `hardware/wiring/inventory.toml`. It replaces `docs/sensor-pins.md`'s
+`pins.toml`, and its checker applies the sensor-pins rules (reserved pins, duplicates, wrong type,
+firmware must match). Cirkitt's wires are the copper and are checked against it.
 
 **9.3 Who sees what?**
 *Recommendation:* the **Cirkitt Designer tab is developer mode only**, all five panels. In

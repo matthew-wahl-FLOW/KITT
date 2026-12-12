@@ -58,6 +58,18 @@ _OCC_RE = re.compile(r"^OCC ([A-Za-z][A-Za-z0-9_-]{0,31}) (OCCUPIED|CLEAR)$")
 _BYTES_RE = re.compile(r"^BYTES:((?:\s+[0-9A-Fa-f]{2})+)\s*$")
 _STX, _ETX = 0x02, 0x03
 
+# The track-power lamp on the Mega (firmware/arduino/kitt_mega): letters mega_feed sends, replies the Mega prints.
+_LAMP_LETTERS = {
+    "G": "green steady (track power on)",
+    "B": "green blinking (track power on, train running)",
+    "R": "red steady (track power off)",
+    "F": "red flashing (track power unknown)",
+    "Y": "yellow steady (track short)",
+    "O": "dark",
+}
+_LAMP_REPLIES = {"green": "G", "blink": "B", "red": "R", "flash": "F", "yellow": "Y", "dark": "O"}
+_BAD_RE = re.compile(r"^BAD (0x[0-9A-Fa-f]{2})$")
+
 _RFID_ERRORS = {
     "frame_length": "a tag frame had the wrong length",
     "checksum": "a tag frame failed its checksum",
@@ -215,6 +227,19 @@ def describe_reader_bytes(data: bytes) -> str:
 
 def describe_rfid(direction: str, line: str) -> Meaning:
     line = line.strip()
+    if direction in ("tx", "refused"):
+        if line in _LAMP_LETTERS:
+            return Meaning(f"track-power lamp: {_LAMP_LETTERS[line]}", POWER)
+        if line == "?":
+            return Meaning("ask the Mega which firmware it runs", OTHER)
+    if direction == "rx":
+        if line.startswith("OK ") and line[3:] in _LAMP_REPLIES:
+            return Meaning(f"lamp shows {_LAMP_LETTERS[_LAMP_REPLIES[line[3:]]]}", POWER)
+        if line == "WATCHDOG flash":
+            return Meaning("lamp watchdog: no letter for 3 s, now red flashing (unknown)", POWER)
+        bad = _BAD_RE.match(line)
+        if bad:
+            return Meaning(f"the Mega did not understand a byte from the Pi ({bad.group(1)})", ERROR)
     raw = _BYTES_RE.match(line) if direction == "rx" else None
     if raw:
         return Meaning(describe_reader_bytes(bytes(int(h, 16) for h in raw.group(1).split())), READER)
@@ -226,7 +251,7 @@ def describe_rfid(direction: str, line: str) -> Meaning:
     if match:
         return Meaning(f"tag {match.group(1).upper()} read", TAG)
     if line.startswith("READY"):
-        return Meaning(f"reader started/restarted ({line[5:].strip() or 'ready'})", RESTART)
+        return Meaning(f"Mega started/restarted ({line[5:].strip() or 'ready'})", RESTART)
     if line.startswith("ERR"):
         code = line[3:].strip()
         return Meaning(f"reader error: {_RFID_ERRORS.get(code, code or 'unknown')}", ERROR)
