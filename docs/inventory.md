@@ -1,7 +1,7 @@
 # KITT device inventory
 
 Every sensor, servo, light, controller and board in KITT, how far each one has got, and which pins it
-uses. The owner asked for it on 2026-12-12: a full list of what is planned, bought, built, tested and
+uses. The owner asked for it on 2026-12-11: a full list of what is planned, bought, built, tested and
 confirmed working, so every Arduino pin can be assigned and it is clear whether one Mega is enough.
 
 ```bash
@@ -25,7 +25,7 @@ Each device is at one stage, with the date it reached it, who or what showed it,
 | `tested` | tested, not confirmed working | Test |
 | `confirmed` | confirmed working | LIVE |
 
-`evidence` is required for `tested` and `confirmed` ("owner by eye, 2026-12-12", "kitt_mega READY
+`evidence` is required for `tested` and `confirmed` ("owner by eye, 2026-12-11", "kitt_mega READY
 line"). A device is never marked confirmed without evidence. Anything not sure stays `planned`
 with a note that starts with `?`.
 
@@ -56,12 +56,13 @@ is only for groups with no pins yet.
 A place's stage is read from the inventory item that names it; places and wires have no stage of
 their own. Cirkitt's `status` stays `placeholder` or `known` (how sure the drawing is).
 Detectors keep `commissioned` in the layout's `occupancy.toml`, because the occupancy engine reads it.
-Cirkitt flags a detector marked commissioned whose inventory stage is not `confirmed`, and the reverse.
+Cirkitt's `cirkitt_inventory.py` (PR 72, not merged yet) will flag a detector marked commissioned
+whose inventory stage is not `confirmed`, and the reverse. Until then nothing checks it.
 
 The file is not in `kitt-system.toml`'s `include` list. `kitt_inventory` imports only `link_system`,
 and later Cirkitt's parts loader. Cirkitt imports `kitt_inventory`, not the other way round.
 
-Agreed with the Cirkitt Designer session on 2026-12-12.
+Agreed with the Cirkitt Designer session on 2026-12-11.
 
 ## Pins
 
