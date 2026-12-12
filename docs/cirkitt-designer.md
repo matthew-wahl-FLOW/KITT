@@ -742,19 +742,25 @@ collide with the sessions restyling `link_monitor_gui.py`.
 
 The smallest useful first step is PR 1. It needs no decision except approval of this design.
 
-### 8.1 Releasing a version (owner rule, 2026-12-11)
+### 8.1 Releasing a version (owner rules, 2026-12-12)
 
-Every Cirkitt PR that changes KITT LINK's window (PRs 3 to 9, and any later GUI work such as the
-PCB view) is treated as a major KITT LINK change. After each one is **merged to
-GitHub `main`**, and only then, a new versioned desktop icon is made; the old icons stay:
+KITT LINK versions are numbered by era, `vERA.MAJOR`: era 1 the read-only Link Monitor, 2 the
+multi-tab app, 3 operations and admin mode, 4 driving trains. Anything that newly lets KITT LINK or
+its tools send commands starts a new era; a new tab, feature or visible layout change bumps the
+second number; small fixes get no version.
 
-1. Tag the merge commit `kitt-link-vX.Y` on `main`.
-2. Create the worktree `.claude/worktrees/run-vX.Y` at that tag.
-3. Create `~/Desktop/kitt-link-vX.Y.desktop` with `Name=KITT-LINK vX.Y`, launching KITT LINK from
-   that worktree.
+Our Asian mom (the watcher session) decides every version number and makes the tag, the
+`run-vX.Y` worktree and the desktop icon. Cirkitt sessions never make them. When a Cirkitt PR is
+merged into GitHub `main`, the session that built it sends Mom the PR number and one line on what
+changed.
 
-The version number is chosen at merge time. PRs with no change to the window (1, 2, and text-only
-exports) are not KITT LINK releases on their own.
+For Cirkitt, that means:
+
+- PRs that change KITT LINK's window (steps 3 to 9, and later GUI work such as the PCB view) are
+  major changes within the current era.
+- Text-only PRs (steps 1 and 2, text-only exports) are not KITT LINK releases on their own.
+- A Test-panel step that ever commands hardware would start a **new era**, on top of needing its
+  own owner approval (5.4, section 7). None is planned.
 
 ---
 
