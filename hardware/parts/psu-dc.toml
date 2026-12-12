@@ -1,0 +1,16 @@
+id = "psu-dc"
+title = "DC power supply"
+notes = ["Voltage and current rating are recorded on the device (supply_v, supply_a in kitt-system.toml)."]
+
+[[pins]]
+name = "V_POS"
+number = "+"
+type = "power_out"
+
+[[pins]]
+name = "V_NEG"
+number = "-"
+type = "passive"
+
+[footprint]
+kicad = ""

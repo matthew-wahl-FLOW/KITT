@@ -1,0 +1,32 @@
+id = "grove-rfid-125khz"
+title = "Grove 125 kHz RFID reader"
+datasheet = ""                     # not recorded yet
+sources = ["hardware/wiring/kitt-system.toml (wire colours as fitted)", "Grove connector convention: yellow, white, red, black"]
+notes = ["UART output at 9600 baud. Supply and current draw not recorded in KITT yet."]
+
+[[pins]]
+name = "TX"
+number = "1"
+type = "output"
+notes = ["Grove yellow wire."]
+
+[[pins]]
+name = "RX"
+number = "2"
+type = "input"
+notes = ["Grove white wire. Not used by KITT."]
+
+[[pins]]
+name = "VCC"
+number = "3"
+type = "power_in"
+notes = ["Grove red wire."]
+
+[[pins]]
+name = "GND"
+number = "4"
+type = "passive"
+notes = ["Grove black wire."]
+
+[footprint]
+kicad = ""
