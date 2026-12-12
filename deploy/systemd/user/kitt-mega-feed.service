@@ -9,7 +9,8 @@
 # which writes ~/.config/systemd/user/kitt-mega-feed.service and enables nothing. Enabling and starting
 # are the owner's commands (docs/link-monitor.md, "Starting mega_feed automatically").
 #
-# Restarts: mega_feed itself reopens the port after a USB failure. systemd restarts it only if the program
+# Restarts: mega_feed itself reopens the port after a USB failure, and resets a silent Mega with a DTR pulse
+# (at most 3 in 60 s). systemd restarts the program only if it
 # fails (crashes), 5 s later, and gives up after 5 failures in 2 minutes. During a lap, a restart is a gap:
 # the Mega's 3 s watchdog shows red flashing, then the lap's lamp reconnects to the new mega_feed on its
 # next heartbeat (one lamp client, as before). Stopping it (systemctl --user stop) is a clean exit and is

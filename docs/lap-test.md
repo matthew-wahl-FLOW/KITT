@@ -37,7 +37,7 @@ dispatcher, so all dispatcher rules apply (docs/dispatch-design.md).
 For early testing, before any occupancy sensor exists: one timed lap on the real train, with a
 person watching. It does not use the dispatcher, which stays locked for unattended runs.
 
-To set 6313's speed from the keyboard instead of running the timed lap, see the supervised drive (`docs/supervised-drive.md`).
+To set 6313's or 645's speed from the keyboard instead of running the timed lap, see the supervised drive (`docs/supervised-drive.md`).
 
 ```bash
 python3 -m services.pi_services.lap_scheduler supervised --port /dev/ttyUSB0 --checked
@@ -184,7 +184,7 @@ Its letters:
 - flashing red: unknown (the default, at power-up, and after the lap);
 - solid green: track power on, no train known to be running;
 - green blinking: track power on, the lap's train known to be running (from the start evidence until the
-  stop sequence begins);
+  stop sequence's commands have been sent);
 - solid red: track power off.
 
 Nothing is shown as on unless the CSB1 said so.
@@ -248,6 +248,9 @@ after every restart" explicit and keeps it true if a later firmware or config ch
 Not changed here.
 
 ## Flashed build
+
+KITT LINK's firmware check expects the `<iDCC-EX ...>` line recorded here (`CSB1_BUILD` in
+`services/pi_services/link_firmware.py`): after a reflash with a new DCC-EX build, update both.
 
 **Reflashed 2026-12-10 for the 45 s lap** (`LAP_TIME_MS` 30000 -> 45000, nothing else changed). Same
 toolchain, FQBN and `config.h` as below. It uses 459,197 bytes of flash (35%), and the uploader

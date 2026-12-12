@@ -1,0 +1,98 @@
+# Wiring for the 4' x 8' test track (kitt/layouts/oval-4x8), at pin level, for Cirkitt Designer
+# (services/pi_services/cirkitt_model.py, cirkitt_erc.py; docs/cirkitt-designer.md).
+# Included from kitt-system.toml, which stays the system-level drawing.
+#
+# DRAFT. Every wire here is a PLACEHOLDER: which rail each feeder goes to, the gauges, colours and
+# lengths are not recorded. Do not wire anything from this file.
+#
+# NOT HERE YET: the Mega's pins (BD20 LOGIC, RFID, track-power lamp). The Mega's pin map is being
+# changed by the combined Mega sketch work and the open lamp and RFID PRs; its wires and
+# assignments go in the device inventory (inventory.toml, PR 71) once that settles, so this file never fights the firmware.
+#
+#   python3 -m services.pi_services.cirkitt_erc --nets
+
+schema_version = 1
+
+# -- parts placed ---------------------------------------------------------------------------------
+
+[[place]]
+id = "csb1"
+part = "ex-csb1"
+ref = "U2"
+
+[[place]]
+id = "track_main"
+part = "track-section"
+ref = "TR1"
+notes = ["The main oval, with its track A bus. Which rail is RAIL_1 is not recorded."]
+
+[[place]]
+id = "track_prog"
+part = "track-section"
+ref = "TR2"
+
+[[place]]
+id = "track_b1"
+title = "Block B1 detected rail (west curve)"
+part = "rail-section"
+ref = "TR3"
+status = "placeholder"
+notes = ["The gapped rail of B1 that the BD20 watches. Which rail is gapped is not recorded."]
+
+[[place]]
+id = "bd20"
+part = "nce-bd20"
+ref = "U5"
+
+# -- wires ----------------------------------------------------------------------------------------
+
+[[wires]]
+id = "W001"
+from = "csb1:TRACK_A_1"
+to = "track_main:RAIL_1"
+net = "TRACK_A_1"
+link = "csb1 -> track_main"
+status = "placeholder"
+notes = ["Main track feed. Feeder drops, gauge and length not recorded."]
+
+[[wires]]
+id = "W002"
+from = "csb1:TRACK_A_2"
+to = "track_main:RAIL_2"
+net = "TRACK_A_2"
+link = "csb1 -> track_main"
+status = "placeholder"
+
+[[wires]]
+id = "W003"
+from = "track_main:RAIL_2"
+to = "bd20:SENSE_IN"
+net = "TRACK_A_2"
+link = "track_main -> bd20"
+status = "placeholder"
+notes = ["B1's feeder from the bus into the BD20's sense hole. Taken from RAIL_2 here as a stand-in: the gapped rail is not recorded."]
+
+[[wires]]
+id = "W004"
+from = "bd20:SENSE_OUT"
+to = "track_b1:RAIL"
+net = "TRACK_A_2"
+link = "track_main -> bd20"
+status = "placeholder"
+notes = ["The same feeder leaving the sense hole, to B1's gapped rail."]
+
+[[wires]]
+id = "W005"
+from = "csb1:TRACK_B_1"
+to = "track_prog:RAIL_1"
+net = "TRACK_B_1"
+link = "csb1 -> track_prog"
+status = "placeholder"
+
+[[wires]]
+id = "W006"
+from = "csb1:TRACK_B_2"
+to = "track_prog:RAIL_2"
+net = "TRACK_B_2"
+link = "csb1 -> track_prog"
+status = "placeholder"

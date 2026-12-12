@@ -162,7 +162,7 @@ class IndexTests(unittest.TestCase):
         def used(key: str) -> List[str]:
             return [lines[r.line - 1].strip() for r in index.where_used(key) if r.source == source]
 
-        self.assertIn('sensor = "mega:B1"', used("occ:B1"))          # the commissioned west curve detector
+        self.assertIn('sensor = "mega:B1"', used("occ:B1"))          # the west curve detector (uncommissioned 2026-12-12)
         for key, group in (("rfid:RFID-A", "rfid"), ("rfid:RFID-B", "rfid"), ("ir:IR-T1", "ir"),
                            ("ir:IR-SB-E", "ir")):
             spec = index.specs[key]

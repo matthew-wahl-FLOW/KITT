@@ -10,11 +10,12 @@ The letters are the ones the Mega's lamp understands (firmware/arduino/kitt_mega
   R  track power off                           (solid red)
   F  unknown, red flashing                     (the default; nothing heard yet, or the feed has stopped)
 
-A train is known to be running from the moment the lap sees it start until its stop sequence begins.
+A train is known to be running from the moment the lap sees it start until its stop sequence's commands have
+been sent (the lamp is told only then, so lamp traffic can never delay a stop command).
 
 Yellow (short) is not produced: no short source is wired, and the CSB1's overload line is unverified.
 
-Nothing here opens a serial port. The Mega's port has one owner, mega_feed (opening the port resets the
+Nothing here opens a serial port. The Mega's port has one owner, mega_feed (opening the port can reset the
 Mega). FeedLamp connects to mega_feed's lamp socket, and only while a supervised lap runs (lap_scheduler
 supervised); mega_feed forwards the letters to the Mega. LampTap sits in the lap's transport tap and passes
 the CSB1's replies to the belief. Outside a lap nothing drives the lamp, and the end of the lap shows unknown.
@@ -129,7 +130,7 @@ def connect_feed(path: str) -> socket.socket:
 class FeedLamp:
     """The track-power lamp's link to the Mega, through mega_feed. Held only while a supervised lap runs.
 
-    mega_feed is the only program that opens the Mega's port (opening it resets the Mega). This class
+    mega_feed is the only program that opens the Mega's port (opening it can reset the Mega). This class
     connects to mega_feed's lamp socket and sends it letters; mega_feed writes them to the Mega and sends
     the current letter again when the Mega restarts.
 
@@ -251,8 +252,8 @@ class LampTap:
 
 
 def running_reporter(belief: PowerBelief, lamp) -> Callable[[bool], None]:
-    """The lap's callback: True when its train starts, False when its stop sequence begins. It shows the
-    belief's letter on the lamp. Never raises, so a lamp fault cannot change the lap."""
+    """The lap's callback: True when its train starts, False once its stop sequence's commands have been sent.
+    It shows the belief's letter on the lamp. Never raises, so a lamp fault cannot change the lap."""
 
     def report(running: bool) -> None:
         try:

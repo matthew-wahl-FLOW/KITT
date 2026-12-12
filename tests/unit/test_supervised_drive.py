@@ -5,6 +5,7 @@ a serial port or a terminal device.
 
 import ast
 import contextlib
+import dataclasses
 import functools
 import io
 import logging
@@ -44,6 +45,16 @@ APPROVED_DRIVE_COMMANDS = frozenset({
     "<t 6313 24 1>", "<m 6313 120 56>",
     "<1 MAIN>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>", "<m 6313 0 0>",
     "<F 6313 1 0>", "<F 6313 0 0>", "<F 6313 2 0>", "<F 6313 8 1>", "<F 6313 8 0>"})
+# Approved by the owner on 2026-12-11 ("645 is on the track not 6313. allow for changing speed up to 60"): loco
+# 645, <t 645 N 1> for N = 0, 4, ..., 60 and <m 645 120 56>; the rest is the lap's set for 645 (no mute: 645's
+# mute function is not known) without its start or its </ RESERVE 1>. Any change needs the owner's say-so.
+APPROVED_645_DRIVE_COMMANDS = frozenset(
+    {f"<t 645 {n} 1>" for n in range(0, 61, 4)} | {
+        "<m 645 120 56>",
+        "<1 MAIN>", "<0>", "</ KILL ALL>", "<!>", "</ FREE 1>", "<m 645 0 0>",
+        "<F 645 1 0>", "<F 645 0 0>", "<F 645 2 0>"})
+PLAN_645 = sd.DRIVE_PLANS[645]
+STOP_645 = [c for c in PLAN_645.lap.stop_sequence if c is not None]
 CLEAR = list(sl.CLEAR_SEQUENCE)
 STOP = [c for c in sl.STOP_SEQUENCE if c is not None]
 T0, T4, T8, T12, T24 = (PLAN.speed(n) for n in (0, 4, 8, 12, 24))
@@ -134,8 +145,11 @@ class DriveCase(unittest.TestCase):
         self.said = []
         self.asked = []
 
-    def make(self, keys=(), replies=("ON", "GO"), mute=False, **kw):
-        t = sd.FakeCSB1(PLAN.commands, wait=self.clock.advance)
+    def make(self, keys=(), replies=("ON", "GO"), mute=False, plan=None, **kw):
+        if plan is not None:
+            kw["plan"] = plan
+        plan = PLAN if plan is None else plan
+        t = sd.FakeCSB1(plan.commands, wait=self.clock.advance, loco=plan.loco)
         it = iter(replies)
 
         def ask(prompt, default=""):
@@ -203,10 +217,48 @@ class DrivePlanTests(unittest.TestCase):
         state = ld.parse_loco("<l 6313 0 153 0>")    # 0x80 | 25
         self.assertEqual((state.forward, state.speed_step), (True, 24))
 
-    def test_only_6313(self) -> None:
-        for loco in (645, 3176, 0, True, "6313"):
+    def test_only_6313_and_645(self) -> None:
+        self.assertEqual(sorted(sd.DRIVE_LIMITS), [645, 6313])
+        self.assertEqual(sorted(sd.DRIVE_PLANS), [645, 6313])
+        for loco in (3176, 688, 0, True, "6313", "645", 645.0):
             with self.assertRaises(ValueError):
                 sd.drive_plan(loco)
+
+    def test_645_exact_command_set_approved_2026_12_11(self) -> None:
+        # Approved by the owner on 2026-12-11, in their words below. Any change needs the owner's say-so.
+        limits = sd.DRIVE_LIMITS[645]
+        self.assertEqual((limits.cap, limits.notch, limits.mute_function, limits.approved), (60, 4, None, "2026-12-11"))
+        self.assertEqual(limits.owner_words, "645 is on the track not 6313. allow for changing speed up to 60. shorts "
+                                             "will be addressed. right now turnouts set to not short.")
+        self.assertEqual(PLAN_645.commands, APPROVED_645_DRIVE_COMMANDS)
+        self.assertEqual(PLAN_645.lap.commands, PLAN_645.commands)
+        self.assertEqual((PLAN_645.loco, PLAN_645.cap, PLAN_645.notch), (645, 60, 4))
+        self.assertEqual(PLAN_645.steps, tuple(range(0, 61, 4)))        # 15 notches of 4 to step 60
+        self.assertEqual(PLAN_645.momentum, "<m 645 120 56>")
+        self.assertIsNone(PLAN_645.lap.mute_function)
+        self.assertEqual((PLAN_645.lap.mute_on, PLAN_645.lap.mute_off), (None, None))
+
+    def test_6313_limits_unchanged(self) -> None:
+        limits = sd.DRIVE_LIMITS[6313]
+        self.assertEqual((limits.cap, limits.notch, limits.mute_function, limits.approved), (24, 4, 8, "2026-12-11"))
+        self.assertEqual(sd.drive_plan(6313), PLAN)
+
+    def test_645_never_start_reserve_turnout_reverse_or_above_60(self) -> None:
+        for command in PLAN_645.commands:
+            self.assertFalse(command.startswith(("</ START", "</ RESERVE", "<T")), command)
+            self.assertNotIn("6313", command)
+            if command.startswith("<t "):
+                cab, step, direction = command[3:-1].split()
+                self.assertEqual((cab, direction), ("645", "1"))
+                self.assertLessEqual(int(step), 60)
+        self.assertEqual(PLAN_645.lap.start, "")
+        for step in (2, 62, 64, 126):
+            with self.assertRaises(ValueError):
+                PLAN_645.speed(step)
+
+    def test_step_60_speed_byte(self) -> None:
+        state = ld.parse_loco("<l 645 0 189 0>")    # 0x80 | 61
+        self.assertEqual((state.forward, state.speed_step), (True, 60))
 
     def test_lap_lists_and_serial_allowlist_unchanged(self) -> None:
         self.assertEqual([p.pattern for p in dcc.ALLOWED_PATTERNS],
@@ -316,7 +368,7 @@ class CommandLineTests(unittest.TestCase):
         real_csb1 = sd.FakeCSB1
 
         def make_csb1(allowed, **kw):
-            t = real_csb1(allowed, wait=self.clock.advance)
+            t = real_csb1(allowed, wait=self.clock.advance, loco=kw.get("loco", sd.DRIVE_LOCO))
             self.fakes.append(t)
             return t
 
@@ -372,7 +424,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertFalse(self.lap_log.exists())
 
     def test_live_drive_end_to_end_with_a_fake_transport(self) -> None:
-        answers = ["N", "y", "y", "y", "y", "y", "ON", "GO"]
+        answers = ["N", "y", "y", "y", "y", "y", "y", "ON", "GO"]
         code, out, err = self.run_cli(answers, extra=("--drive", "--port", "/dev/ttyUSB0"), live_fake=sd.FakeCSB1,
                                       keys=[(0.0, sd.KEY_UP), (1.0, sd.KEY_UP), (3.0, sd.KEY_FINISH)])
         self.assertEqual(code, 0, err)
@@ -401,7 +453,7 @@ class CommandLineTests(unittest.TestCase):
 
     def test_live_drive_sends_the_same_bytes_as_the_simulation(self) -> None:
         keys = [(0.0, sd.KEY_UP), (1.0, sd.KEY_UP), (2.0, sd.KEY_DOWN), (3.0, sd.KEY_FINISH)]
-        answers = ["Y", "y", "y", "y", "y", "y", "ON", "GO"]
+        answers = ["Y", "y", "y", "y", "y", "y", "y", "ON", "GO"]
         self.run_cli(answers, extra=("--drive", "--simulate"), keys=keys)
         self.clock = FakeClock(0.0)
         self.run_cli(answers, extra=("--drive", "--port", "/dev/ttyUSB0"), keys=keys, live_fake=sd.FakeCSB1)
@@ -413,7 +465,7 @@ class CommandLineTests(unittest.TestCase):
             def open(self):
                 raise dcc.TransportError("cannot open /dev/ttyUSB0: device busy")
 
-        code, out, _ = self.run_cli(["N", "y", "y", "y", "y", "y"], extra=("--drive", "--port", "/dev/ttyUSB0"),
+        code, out, _ = self.run_cli(["N", "y", "y", "y", "y", "y", "y"], extra=("--drive", "--port", "/dev/ttyUSB0"),
                                     live_fake=NoPort)
         self.assertEqual(code, 2)
         self.assertEqual(self.fakes[0].sent, [])
@@ -429,7 +481,7 @@ class CommandLineTests(unittest.TestCase):
                 super().__init__(*a, **k)
                 self.silent.add(sl.POWER_OFF)
 
-        code, out, _ = self.run_cli(["N", "y", "y", "y", "y", "y", "ON", "GO"],
+        code, out, _ = self.run_cli(["N", "y", "y", "y", "y", "y", "y", "ON", "GO"],
                                     extra=("--drive", "--port", "/dev/ttyUSB0"), live_fake=NoPowerOff,
                                     keys=[(0.0, sd.KEY_UP), (2.0, sd.KEY_FINISH)])
         self.assertEqual(code, 2)
@@ -438,10 +490,10 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("power_off_confirmed=no", self.drive_log.read_text())
 
     def test_live_drive_saves_the_mute_answer_and_the_simulation_does_not(self) -> None:
-        self.run_cli(["Y", "y", "y", "y", "y", "y", "ON", "GO"], extra=("--drive", "--simulate"),
+        self.run_cli(["Y", "y", "y", "y", "y", "y", "y", "ON", "GO"], extra=("--drive", "--simulate"),
                      keys=[(0.0, sd.KEY_FINISH)])
         self.assertFalse(self.mute_state.exists())
-        code, _, _ = self.run_cli(["Y", "y", "y", "y", "y", "y", "ON", "GO"],
+        code, _, _ = self.run_cli(["Y", "y", "y", "y", "y", "y", "y", "ON", "GO"],
                                   extra=("--drive", "--port", "/dev/ttyUSB0"), live_fake=sd.FakeCSB1,
                                   keys=[(0.0, sd.KEY_FINISH)])
         self.assertEqual(code, 0)
@@ -480,7 +532,7 @@ class CommandLineTests(unittest.TestCase):
             self.assertEqual(self.fakes[0].sent, [])
             return ["jmri"]
 
-        code, out, _ = self.run_cli(["N", "y", "y", "y", "y", "y"], extra=("--drive", "--port", "/dev/ttyUSB0"),
+        code, out, _ = self.run_cli(["N", "y", "y", "y", "y", "y", "y"], extra=("--drive", "--port", "/dev/ttyUSB0"),
                                     live_fake=sd.FakeCSB1, holders=holders)
         self.assertEqual(code, 2)
         self.assertEqual(self.holders_called, ["/dev/ttyUSB0", "/dev/ttyUSB0"])
@@ -492,7 +544,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("The port was not opened; nothing was sent.", out)
         self.assertFalse(any("Type ON" in p for p in self.prompts))
         self.assertNotIn("STOP NOT CONFIRMED", out)
-        self.assertEqual(len(self.prompts), 6)          # name, mute, checklist: never asked for ON
+        self.assertEqual(len(self.prompts), 7)          # mute, six checklist items: never asked for ON
         self.assertIn("power_off_confirmed=n/a", self.drive_log.read_text())
 
     def test_refusals_before_anything_opens(self) -> None:
@@ -504,7 +556,7 @@ class CommandLineTests(unittest.TestCase):
             ((), {"STY": "1234.pts-0.pi"}, "inside tmux or screen (STY is set)"),
             (("--layout", "full"), {}, "--layout full is refused"),
             (("--checked",), {}, "--checked is refused"),
-            (("--loco", "645"), {}, "loco 6313 only"),
+            (("--loco", "3176"), {}, "loco 6313 (up to step 24) and 645 (up to step 60) only (not 3176)"),
         ]
         for extra, env, expected in cases:
             for mode in ((), ("--simulate",)):
@@ -550,7 +602,7 @@ class CommandLineTests(unittest.TestCase):
         self.assert_nothing_opened()
 
     def test_simulated_drive_end_to_end_opens_no_device(self) -> None:
-        answers = ["N", "y", "y", "y", "y", "y", "ON", "GO"]
+        answers = ["N", "y", "y", "y", "y", "y", "y", "ON", "GO"]
         code, out, err = self.run_cli(answers, extra=("--drive", "--simulate"),
                                       keys=[(0.0, sd.KEY_UP), (1.0, sd.KEY_UP), (3.0, sd.KEY_FINISH)])
         self.assertEqual(code, 0, err)
@@ -570,6 +622,45 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(len(self.prompts), len(answers))
         self.assertTrue(self.prompts[-2].startswith("Type ON") and self.prompts[-1].startswith("Type GO"))
 
+    def test_simulated_drive_with_645_has_no_mute_and_logs_its_cap(self) -> None:
+        answers = ["y", "y", "y", "y", "y", "y", "ON", "GO"]       # no mute question for 645
+        code, out, err = self.run_cli(answers, extra=("--drive", "--simulate", "--loco", "645"),
+                                      keys=[(0.0, sd.KEY_UP), (1.0, sd.KEY_UP), (3.0, sd.KEY_FINISH)])
+        self.assertEqual(code, 0, err)
+        t = self.fakes[0]
+        self.assertEqual(t.loco, 645)
+        self.assertEqual(t.sent, list(PLAN_645.lap.clear_sequence)
+                         + [sl.POWER_ON, "<m 645 120 56>", "<t 645 0 1>", "<t 645 4 1>", "<t 645 8 1>", "<t 645 0 1>"]
+                         + [c for c in PLAN_645.lap.stop_sequence if c is not None])
+        self.assertFalse(any("6313" in c for c in t.sent))
+        self.assertIn("SUPERVISED DRIVE: loco 645, forward only, top speed step 60 in notches of 4", out)
+        self.assertIn("No mute function known for loco 645", out)
+        self.assertIn("The turnouts are set so nothing shorts", out)
+        self.assertFalse(self.mute_state.exists())                   # no mute answer to save
+        line = self.drive_log.read_text()
+        self.assertIn("mode=simulate operators=Pat Example loco=645 cap=60 top_step=8", line)
+        self.assertEqual(len(self.prompts), len(answers))
+        self.assertFalse(any("Mute" in prompt for prompt in self.prompts))
+
+    def test_live_drive_with_645_uses_its_own_allowlist_and_warns_no_guardian(self) -> None:
+        answers = ["y", "y", "y", "y", "y", "y", "ON", "GO"]
+        code, out, err = self.run_cli(answers, extra=("--drive", "--port", "/dev/ttyUSB0", "--loco", "645"),
+                                      live_fake=functools.partial(sd.FakeCSB1, loco=645),
+                                      keys=[(0.0, sd.KEY_UP), (2.0, sd.KEY_FINISH)])
+        self.assertEqual(code, 0, err)
+        _, kw = self.built[0]
+        self.assertEqual(kw["allowed_commands"], APPROVED_645_DRIVE_COMMANDS)
+        self.assertIn("Loco 645, forward only, top speed step 60 in notches of 4", out)
+        self.assertIn("NO GUARDIAN YET: if this Pi or this program dies, loco 645 keeps going at up to step 60 "
+                      "until track power is cut. Keep a hand on the track power.", out)
+        self.assertIn("mode=live operators=Pat Example loco=645 cap=60 top_step=4", self.drive_log.read_text())
+
+    def test_live_banner_for_6313_warns_no_guardian_at_24(self) -> None:
+        code, out, _ = self.run_cli(["N", "n"], extra=("--drive", "--port", "/dev/ttyUSB0"), live_fake=sd.FakeCSB1)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.fakes, [])
+        self.assertIn("NO GUARDIAN YET: if this Pi or this program dies, loco 6313 keeps going at up to step 24", out)
+
     def test_simulated_drive_cancelled_at_the_checklist_sends_nothing(self) -> None:
         code, out, _ = self.run_cli(["N", "y", "n"], extra=("--drive", "--simulate"))
         self.assertEqual(code, 1)
@@ -580,7 +671,7 @@ class CommandLineTests(unittest.TestCase):
         def short():
             self.fakes[0].inject("<* TRACK A POWER OVERLOAD 5668mA *>")
 
-        code, out, _ = self.run_cli(["Y", "y", "y", "y", "y", "y", "ON", "GO"], extra=("--drive", "--simulate"),
+        code, out, _ = self.run_cli(["Y", "y", "y", "y", "y", "y", "y", "ON", "GO"], extra=("--drive", "--simulate"),
                                     keys=[(0.0, sd.KEY_UP), (2.0, short)])
         self.assertEqual(code, 1)
         self.assertIn("Drive stopped: the CSB1 reported a track fault", out)
@@ -595,7 +686,7 @@ class CommandLineTests(unittest.TestCase):
             out.broken = True
             raise sl.Hangup("SIGHUP")
 
-        code, _, _ = self.run_cli(["N", "y", "y", "y", "y", "y", "ON", "GO"], extra=("--drive", "--simulate"),
+        code, _, _ = self.run_cli(["N", "y", "y", "y", "y", "y", "y", "ON", "GO"], extra=("--drive", "--simulate"),
                                   stdout=out, keys=[(0.0, sd.KEY_UP), (2.0, close_window)])
         self.assertEqual(code, 1)
         self.assertEqual(self.fakes[0].sent[-len(STOP):], STOP)
@@ -611,7 +702,7 @@ class CommandLineTests(unittest.TestCase):
             raise KeyboardInterrupt
 
         began = time.monotonic()
-        code, _, _ = self.run_cli(["N", "y", "y", "y", "y", "y", "ON", "GO"], extra=("--drive", "--simulate"),
+        code, _, _ = self.run_cli(["N", "y", "y", "y", "y", "y", "y", "ON", "GO"], extra=("--drive", "--simulate"),
                                   stdout=out, keys=[(0.0, sd.KEY_UP), (2.0, stall)])
         self.assertLess(time.monotonic() - began, 5.0)          # never waits on the terminal
         self.assertEqual(code, 1)
@@ -645,7 +736,12 @@ class CommandLineTests(unittest.TestCase):
         self.assertIs(kw["exclusive"].value, True)
         self.assertIsInstance(kw["arm_live"], ast.Constant)
         self.assertIs(kw["arm_live"].value, True)
-        self.assertEqual(ast.unparse(kw["allowed_commands"]), "DRIVE_PLAN.commands")
+        self.assertEqual(ast.unparse(kw["allowed_commands"]), "plan.commands")
+        # ... and that plan must be one of the approved ones (DRIVE_PLANS), checked just before it.
+        self.assertIn("if DRIVE_PLANS.get(plan.loco) != plan:", source)
+        with self.assertRaises(ValueError):
+            sd.live_transport("/dev/null", 115200, 1.0, holders=lambda port: [],
+                              plan=dataclasses.replace(PLAN_645, cap=64))
         tap = kw["tap"]
         self.assertIsInstance(tap, ast.Call)
         self.assertEqual(name(tap.func), "LinkTap")
@@ -803,19 +899,31 @@ class PreflightTests(unittest.TestCase):
 
     def test_every_item_typed_with_nothing_pre_typed(self) -> None:
         said = []
-        names, mute = sd.drive_preflight(self.ask("Pat Example", "Y", "y", "y", "yes", "Y", "y"), said.append,
+        names, mute = sd.drive_preflight(self.ask("Pat Example", "Y", "y", "y", "yes", "Y", "y", "y"), said.append,
                                          mute_saved=True)
         self.assertEqual((names, mute), (["Pat Example"], True))
-        self.assertEqual([d for _, d in self.asked], [""] * 7)
+        self.assertEqual([d for _, d in self.asked], [""] * 8)
         self.assertIn("(saved setting: Y)", self.asked[1][0])
         self.assertEqual(len(self.asked), 2 + len(sd.CHECKLIST))   # one question per item, one at a time
         for (prompt, _), item in zip(self.asked[2:], sd.CHECKLIST):
             self.assertIn(item, prompt)
 
+    def test_645_has_no_mute_question_and_its_own_checklist(self) -> None:
+        said = []
+        names, mute = sd.drive_preflight(self.ask("y", "y", "y", "y", "y", "y"), said.append, name="Pat Example",
+                                         mute_saved=True, plan=PLAN_645)
+        self.assertEqual((names, mute), (["Pat Example"], None))
+        self.assertEqual(len(self.asked), 6)
+        self.assertFalse(any("Mute" in prompt for prompt, _ in self.asked))
+        self.assertIn("Loco 645 is on the main loop", self.asked[0][0])
+        self.assertIn("No mute function known for loco 645", " ".join(said))
+
     def test_checklist_items(self) -> None:
         text = " ".join(sd.CHECKLIST)
-        self.assertEqual(len(sd.CHECKLIST), 5)
-        for words in ("forward only", "Turnouts 1 and 2 are closed", "bypass pair matching",
+        self.assertEqual(len(sd.CHECKLIST), 6)
+        self.assertEqual(sd.checklist(645)[1:], sd.CHECKLIST[1:])     # only the loco number differs
+        for words in ("turnouts are set so nothing shorts", "B5/B6 shorts are not fixed yet",
+                      "forward only", "Turnouts 1 and 2 are closed", "bypass pair matching",
                       "never sets or moves a turnout",
                       "clear of people", "whole oval", "press Ctrl-C before you restore it"):
             self.assertIn(words, text)
@@ -829,7 +937,7 @@ class PreflightTests(unittest.TestCase):
             sd.drive_preflight(self.ask(""), lambda m: None, name="Pat Example")
 
     def test_name_from_the_command_line(self) -> None:
-        names, mute = sd.drive_preflight(self.ask("N", "y", "y", "y", "y", "y"), lambda m: None, name="Pat Example")
+        names, mute = sd.drive_preflight(self.ask("N", "y", "y", "y", "y", "y", "y"), lambda m: None, name="Pat Example")
         self.assertEqual((names, mute), (["Pat Example"], False))
 
 
@@ -923,6 +1031,23 @@ class KeyTests(DriveCase):
         d.run()
         self.assertEqual(self.speeds(t), [PLAN.speed(n) for n in (0, 4, 8, 12, 16, 20, 24, 0)])
         self.assertTrue(any("top speed" in m for m in self.said))
+
+    def test_645_up_stops_at_60_in_15_notches(self) -> None:
+        d, t = self.make(keys=every(sd.KEY_UP, 0.0, 17.0, 1.0) + [(17.5, sd.KEY_FINISH)], mute=None, plan=PLAN_645)
+        self.assertEqual(d.run(), "completed: finished with q")
+        self.assertEqual(self.speeds(t), [f"<t 645 {n} 1>" for n in range(0, 61, 4)] + ["<t 645 0 1>"])
+        self.assertEqual(d.top_step, 60)
+        self.assertTrue(any("top speed, step 60" in m for m in self.said))
+        self.assertEqual(t.sent[-len(STOP_645):], STOP_645)
+        self.assertTrue(d.stop_ok)
+
+    def test_645_report_above_60_stops(self) -> None:
+        d, t = self.make(keys=[(0.0, sd.KEY_UP), (2.0, lambda: t.inject("<l 645 0 193 0>")), (4.0, sd.KEY_FINISH)],
+                         mute=None, plan=PLAN_645)     # 0x80 | 65: step 64
+        with self.assertRaisesRegex(sl.Aborted, "above"):
+            d.run()
+        self.assertEqual(t.sent[-len(STOP_645):], STOP_645)
+        self.assertTrue(d.stop_ok)
 
     def test_down_space_and_zero(self) -> None:
         d, t = self.make(keys=[(0.0, sd.KEY_UP), (1.0, sd.KEY_UP), (1.2, sd.KEY_DOWN), (2.0, sd.KEY_STOP),

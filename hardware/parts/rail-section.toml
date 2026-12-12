@@ -1,0 +1,11 @@
+id = "rail-section"
+title = "Gapped rail section (one rail of a detected block)"
+notes = ["The rail between insulated joiners that a block detector watches."]
+
+[[pins]]
+name = "RAIL"
+number = "1"
+type = "passive"
+
+[footprint]
+kicad = ""

@@ -1,0 +1,555 @@
+id = "arduino-mega-2560"
+title = "Arduino Mega 2560 (Rev3)"
+datasheet = "https://docs.arduino.cc/hardware/mega-2560/"
+sources = ["https://docs.arduino.cc/hardware/mega-2560/", "ATmega2560 datasheet (pin current limits)"]
+notes = [
+    "Board pins only. Which pin KITT uses for what is in the wiring files and the Mega sketch.",
+    "I/O pins: 20 mA recommended, 40 mA absolute maximum per pin.",
+    "Pin numbers here are the Arduino pin names; a KiCad export maps them to header positions later.",
+]
+
+[ratings]
+v_in = [7.0, 12.0]           # VIN, recommended
+
+[[pins]]
+name = "D0"
+number = "D0"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["RX0 (USB serial)"]
+
+[[pins]]
+name = "D1"
+number = "D1"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["TX0 (USB serial)"]
+
+[[pins]]
+name = "D2"
+number = "D2"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["INT, PWM"]
+
+[[pins]]
+name = "D3"
+number = "D3"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["INT, PWM"]
+
+[[pins]]
+name = "D4"
+number = "D4"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["PWM"]
+
+[[pins]]
+name = "D5"
+number = "D5"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["PWM"]
+
+[[pins]]
+name = "D6"
+number = "D6"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["PWM"]
+
+[[pins]]
+name = "D7"
+number = "D7"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["PWM"]
+
+[[pins]]
+name = "D8"
+number = "D8"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["PWM"]
+
+[[pins]]
+name = "D9"
+number = "D9"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["PWM"]
+
+[[pins]]
+name = "D10"
+number = "D10"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["PWM"]
+
+[[pins]]
+name = "D11"
+number = "D11"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["PWM"]
+
+[[pins]]
+name = "D12"
+number = "D12"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["PWM"]
+
+[[pins]]
+name = "D13"
+number = "D13"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["PWM"]
+
+[[pins]]
+name = "D14"
+number = "D14"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["TX3"]
+
+[[pins]]
+name = "D15"
+number = "D15"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["RX3"]
+
+[[pins]]
+name = "D16"
+number = "D16"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["TX2"]
+
+[[pins]]
+name = "D17"
+number = "D17"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["RX2"]
+
+[[pins]]
+name = "D18"
+number = "D18"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["TX1, INT"]
+
+[[pins]]
+name = "D19"
+number = "D19"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["RX1, INT"]
+
+[[pins]]
+name = "D20"
+number = "D20"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["SDA (I2C), INT"]
+
+[[pins]]
+name = "D21"
+number = "D21"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["SCL (I2C), INT"]
+
+[[pins]]
+name = "D22"
+number = "D22"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D23"
+number = "D23"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D24"
+number = "D24"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D25"
+number = "D25"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D26"
+number = "D26"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D27"
+number = "D27"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D28"
+number = "D28"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D29"
+number = "D29"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D30"
+number = "D30"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D31"
+number = "D31"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D32"
+number = "D32"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D33"
+number = "D33"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D34"
+number = "D34"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D35"
+number = "D35"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D36"
+number = "D36"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D37"
+number = "D37"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D38"
+number = "D38"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D39"
+number = "D39"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D40"
+number = "D40"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D41"
+number = "D41"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D42"
+number = "D42"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D43"
+number = "D43"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D44"
+number = "D44"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["PWM"]
+
+[[pins]]
+name = "D45"
+number = "D45"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["PWM"]
+
+[[pins]]
+name = "D46"
+number = "D46"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["PWM"]
+
+[[pins]]
+name = "D47"
+number = "D47"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D48"
+number = "D48"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D49"
+number = "D49"
+type = "bidirectional"
+i_max_a = 0.02
+
+[[pins]]
+name = "D50"
+number = "D50"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["MISO (SPI)"]
+
+[[pins]]
+name = "D51"
+number = "D51"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["MOSI (SPI)"]
+
+[[pins]]
+name = "D52"
+number = "D52"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["SCK (SPI)"]
+
+[[pins]]
+name = "D53"
+number = "D53"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["SS (SPI)"]
+
+[[pins]]
+name = "A0"
+number = "A0"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 54"]
+
+[[pins]]
+name = "A1"
+number = "A1"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 55"]
+
+[[pins]]
+name = "A2"
+number = "A2"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 56"]
+
+[[pins]]
+name = "A3"
+number = "A3"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 57"]
+
+[[pins]]
+name = "A4"
+number = "A4"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 58"]
+
+[[pins]]
+name = "A5"
+number = "A5"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 59"]
+
+[[pins]]
+name = "A6"
+number = "A6"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 60"]
+
+[[pins]]
+name = "A7"
+number = "A7"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 61"]
+
+[[pins]]
+name = "A8"
+number = "A8"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 62"]
+
+[[pins]]
+name = "A9"
+number = "A9"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 63"]
+
+[[pins]]
+name = "A10"
+number = "A10"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 64"]
+
+[[pins]]
+name = "A11"
+number = "A11"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 65"]
+
+[[pins]]
+name = "A12"
+number = "A12"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 66"]
+
+[[pins]]
+name = "A13"
+number = "A13"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 67"]
+
+[[pins]]
+name = "A14"
+number = "A14"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 68"]
+
+[[pins]]
+name = "A15"
+number = "A15"
+type = "bidirectional"
+i_max_a = 0.02
+notes = ["analog input; also digital pin 69"]
+
+[[pins]]
+name = "5V"
+number = "5V"
+type = "power_out"
+notes = ["5 V from USB or the on-board regulator"]
+
+[[pins]]
+name = "3V3"
+number = "3V3"
+type = "power_out"
+i_max_a = 0.05
+notes = ["3.3 V regulator, 50 mA"]
+
+[[pins]]
+name = "VIN"
+number = "VIN"
+type = "power_in"
+v_min = 7.0
+v_max = 12.0
+notes = ["7-12 V recommended"]
+
+[[pins]]
+name = "GND1"
+number = "GND1"
+type = "passive"
+notes = ["ground"]
+
+[[pins]]
+name = "GND2"
+number = "GND2"
+type = "passive"
+notes = ["ground"]
+
+[[pins]]
+name = "GND3"
+number = "GND3"
+type = "passive"
+notes = ["ground"]
+
+[[pins]]
+name = "GND4"
+number = "GND4"
+type = "passive"
+notes = ["ground"]
+
+[[pins]]
+name = "GND5"
+number = "GND5"
+type = "passive"
+notes = ["ground"]
+
+[[pins]]
+name = "AREF"
+number = "AREF"
+type = "input"
+notes = ["analog reference"]
+
+[[pins]]
+name = "IOREF"
+number = "IOREF"
+type = "power_out"
+notes = ["I/O reference voltage (5 V)"]
+
+[[pins]]
+name = "RESET"
+number = "RESET"
+type = "input"
+notes = ["reset, active low"]
+
+[[pins]]
+name = "USB"
+number = "USB"
+type = "passive"
+notes = ["USB-B: serial to the Pi and 5 V power from it"]
+
+[footprint]
+kicad = ""
