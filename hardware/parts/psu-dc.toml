@@ -12,5 +12,10 @@ name = "V_NEG"
 number = "-"
 type = "passive"
 
+# Its output voltage is the device's supply_v in kitt-system.toml.
+[[drives]]
+plus = "V_POS"
+minus = "V_NEG"
+
 [footprint]
 kicad = ""

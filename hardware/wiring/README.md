@@ -97,7 +97,8 @@ tabs. Its `include` lists wiring files in this folder that go down to pins and w
 - `[[place]]`: a part from `hardware/parts/` placed in the wiring, either a system device
   (`id = "csb1"`) or a wiring-only item with its own `title` (a terminal strip, a gapped rail).
   `ref` is a stable reference designator (U2, TB1), never reused. `pullups` lists pins with a
-  pull-up.
+  pull-up. A placed resistor takes `ohms`, a placed LED `vf` at `if_a` (its datasheet point), so the
+  circuit solver can include them (`python3 -m services.pi_services.cirkitt_circuit`).
 - `[[wires]]`: `from = "csb1:TRACK_A_1"`, `to = "track_main:RAIL_1"`, plus `net`, `colour`, `awg`,
   `length_m`, `current_a` (when known or measured), `status` and `link = "csb1 -> track_main"` when
   the wire details a system link.
