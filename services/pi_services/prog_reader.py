@@ -3,15 +3,15 @@
 The CSB1 only says which loco is on the programming track when it is asked (<R>, answered <r 6313>
 or <r -1>). This small service asks it, but only when that is both possible and useful:
 
-- once each time the CSB1 port becomes free (no program has it open: not the DCC-EX WebThrottle,
-  not JMRI, not a KITT lap), including at start-up;
+- once each time the CSB1 port becomes free (no program has it open: not DecoderPro,
+  not a KITT lap, not anything else), including at start-up;
 - again, as soon as the port is free, after the CSB1 reports current on the programming track at
   power-on ("<* TRACK B NORMAL ... 41mA *>", seen passively over usbmon while another program has
   the port): something may have been put on it.
 
 It never asks on a timer, so a loco on the programming track is not jolted every few seconds (a
 decoder answers a read by pulsing its motor). A read holds the port for about a second, through
-KITT's SerialTransport (flock, tap) opened in exclusive mode, so a WebThrottle connecting in that
+KITT's SerialTransport (flock, tap) opened in exclusive mode, so another program opening the port in that
 second gets "port busy" instead of losing its replies. It does not read while a KITT lap, the
 dispatcher or the orchestrator is running. <R> is the only command it sends; the transport's
 allowlist permits it (added 2026-12-09 at the owner's request).

@@ -1,7 +1,7 @@
 """Passive USB capture of the CSB1 link for the KITT Link Monitor (Linux usbmon).
 
-Whatever program has the CSB1's serial port open (a KITT transport, JMRI, the DCC-EX WebThrottle in
-Chromium over Web Serial), its bytes cross the USB cable to the CSB1's CH340 adapter. The kernel's
+Whatever program has the CSB1's serial port open (a KITT transport, DecoderPro while
+programming, or any other program), its bytes cross the USB cable to the CSB1's CH340 adapter. The kernel's
 USB monitor (``usbmon``) hands a copy of every USB transfer to a reader of ``/dev/usbmonN`` (N = bus
 number). This module reads those copies and turns the CH340's bulk data back into DCC-EX lines:
 
