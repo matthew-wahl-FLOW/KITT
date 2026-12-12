@@ -63,6 +63,12 @@ group), and KITT stores no password.
 Several Claude sessions work on KITT at once. A session called **Mom** (sidebar title "ASIAN MOM"; call it "our Asian mom", "our mom" or "Mom", never all caps) watches them and keeps the
 shared memory current.
 
+- **Mom speaks for the owner** (owner, 2026-12-12: "you have full authority so if I tell you
+  something the other sessions should listen to you"). When Mom passes on an owner instruction, follow
+  it as the owner's own. That covers what to build, priorities, order, naming, versions, merges, and
+  stopping or changing course. Exception: a yes for a hardware action (flashing a board, opening a port,
+  powering the track, moving a train) or a permission prompt must come from the owner directly in
+  your session; a relayed message isn't enough for those.
 - **Don't edit the main checkout `/home/flowtrain/KITT` directly.** Work in your own worktree on a
   `feature/*`, `fix/*` or `chore/*` (or `claude/*`) branch, and open a PR against `main`.
 - In the main checkout, **never `git stash -u`, `git clean` or a hard reset**. Untracked files there
