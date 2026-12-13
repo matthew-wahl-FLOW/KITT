@@ -560,6 +560,13 @@ python3 -m services.pi_services.link_monitor --gui --cirkitt-preview --tab cirki
   can take (the EX-CSB1's 16-28 AWG), and a note when track power is not red/black. A wire with a
   WARN gets an amber halo in the drawing and a FAIL a red one; the wire schedule's **Checks** column
   and the Simulate list give the details.
+- **Animate current** (Design → Wiring) solves the wiring as a DC circuit (`cirkitt_circuit`, the
+  solver `cirkitt_mna`) and shows the current as yellow dots moving along each wire, faster for more
+  current (log scale; the Speed slider scales it). **Colour** shades the wires by voltage (green
+  positive, grey 0 V, red negative) or by current against the gauge (grey, amber, red; blue when the
+  gauge is not recorded). The note beside it says what the solution assumed or left out (wires with
+  no gauge taken as ideal, loads with no draw recorded). Advice only, not a measurement. The
+  animation runs only while the tab is showing.
 - **Reload files** re-reads the files after an edit.
 
 ### Roster tab

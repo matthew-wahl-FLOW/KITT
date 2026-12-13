@@ -22,7 +22,9 @@ from __future__ import annotations
 import pathlib
 from typing import Callable, Dict, List, Optional, Tuple
 
+from services.pi_services import cirkitt_anim as canim
 from services.pi_services import cirkitt_build as cb
+from services.pi_services import cirkitt_circuit as ccir
 from services.pi_services import cirkitt_checks as cc
 from services.pi_services import cirkitt_edit as ed
 from services.pi_services import cirkitt_editor_gui as ceg
@@ -142,10 +144,13 @@ class Model:
 
 def render_png(scene: Optional[cs.Scene], width: int, height: int, scale: float, offset: Tuple[float, float],
                picked: Optional[Tuple[str, str]] = None, family: str = "Sans", error: str = "",
-               flags: Optional[Dict[str, str]] = None) -> bytes:
+               flags: Optional[Dict[str, str]] = None, colours: Optional[Dict[str, Tuple[float, float, float]]] = None,
+               dots: Optional[Dict[str, List[Tuple[float, float]]]] = None) -> bytes:
     """The Design drawing as PNG bytes, drawn with pycairo. (GTK's own Cairo hand-over needs
     python3-gi-cairo, which is not installed; a PNG shown in a Gtk.Image needs nothing extra.)
-    ``flags``: wire id -> its worst per-wire check (cirkitt_wirechecks): WARN and FAIL get a halo."""
+    ``flags``: wire id -> its worst per-wire check (cirkitt_wirechecks): WARN and FAIL get a halo.
+    ``colours``: wire id -> a colour to draw it in instead of its insulation (voltage or current mode).
+    ``dots``: wire id -> the animated current's dot centres (cirkitt_anim)."""
     import cairo
     surface = cairo.ImageSurface(cairo.FORMAT_RGB24, max(1, width), max(1, height))
     cr = cairo.Context(surface)
@@ -187,12 +192,20 @@ def render_png(scene: Optional[cs.Scene], width: int, height: int, scale: float,
                 cr.set_dash([])
                 path(trace.points)
                 cr.stroke()
-            cr.set_source_rgb(*trace.rgb)
+            cr.set_source_rgb(*((colours or {}).get(trace.wire, trace.rgb)))
             cr.set_line_width(trace.width)
             cr.set_dash([6, 4] if trace.dashed else [])
             path(trace.points)
             cr.stroke()
         cr.set_dash([])
+        for wire, centres in (dots or {}).items():          # the moving current (Falstad's yellow dots)
+            for x, y in centres:
+                cr.arc(x, y, 2.6, 0, 6.2832)
+                cr.set_source_rgb(0.98, 0.80, 0.05)
+                cr.fill_preserve()
+                cr.set_source_rgb(0.45, 0.35, 0.0)
+                cr.set_line_width(0.6)
+                cr.stroke()
         for trace in scene.traces:
             x = trace.points[2][0]
             y = (trace.points[2][1] + trace.points[3][1]) / 2
@@ -308,6 +321,8 @@ class Canvas:
         self.drag: Optional[Tuple[float, float, float, float]] = None
         self.moved = False
         self.picked: Optional[Tuple[str, str]] = None
+        # The animated current view: on/off, colour mode, speed, each wire's dot phase, the DC solution.
+        self.anim = {"on": False, "mode": "as built", "slider": 1.0, "phases": {}, "flows": None}
 
     def _allocated(self, widget, alloc) -> None:
         size = (alloc.width, alloc.height)
@@ -328,7 +343,7 @@ class Canvas:
             self.scale, self.offset = fit_view(self.model.scene, width, height)
         try:
             data = render_png(self.model.scene, width, height, self.scale, self.offset, self.picked, self.family,
-                              self.model.error, self.model.wire_flags)
+                              self.model.error, self.model.wire_flags, *self._overlay())
         except Exception as exc:          # never a traceback per mouse move: show why instead
             message = (f"The drawing cannot be shown: {type(exc).__name__}: {exc}\n"
                        "It is tried again on the next change, Reload files or Fit drawing.")
@@ -343,6 +358,20 @@ class Canvas:
         loader.write(data)
         loader.close()
         self.image.set_from_pixbuf(loader.get_pixbuf())
+
+    def _overlay(self):
+        """(colours, dots) for render_png from the animated current view's state."""
+        flows = self.anim["flows"]
+        if flows is None or self.model.wiring is None or self.model.scene is None:
+            return None, None
+        colours = canim.wire_colours(self.anim["mode"], self.model.wiring.wires, flows.wire_amps, flows.pin_volts)
+        dot_map = None
+        if self.anim["on"]:
+            dot_map = {}
+            for trace in self.model.scene.traces:
+                if abs(flows.wire_amps.get(trace.wire, 0.0)) >= canim.MIN_AMPS:
+                    dot_map[trace.wire] = canim.dots(trace.points, self.anim["phases"].get(trace.wire, 0.0))
+        return colours, dot_map
 
     def _note(self, text: str):
         from gi.repository import Gtk
@@ -502,6 +531,83 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
     wiring_split.pack2(schedule_scroll, False, False)
     wiring_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     wiring_view.pack_start(editor.box, False, False, 0)
+    # The animated current view (Falstad-style): a DC solution of the wiring, as moving dots and colours.
+    from gi.repository import GLib
+    view_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    animate = Gtk.ToggleButton(label="Animate current")
+    view_row.pack_start(animate, False, False, 0)
+    view_row.pack_start(Gtk.Label(label="Colour:"), False, False, 0)
+    colour_mode = Gtk.ComboBoxText()
+    for mode in canim.COLOUR_MODES:
+        colour_mode.append(mode, mode)
+    colour_mode.set_active_id("as built")
+    view_row.pack_start(colour_mode, False, False, 0)
+    view_row.pack_start(Gtk.Label(label="Speed:"), False, False, 0)
+    speed_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.2, 5.0, 0.1)
+    speed_scale.set_value(1.0)
+    speed_scale.set_size_request(140, -1)
+    view_row.pack_start(speed_scale, False, False, 0)
+    flow_note = Gtk.Label(xalign=0)
+    flow_note.set_line_wrap(True)
+    flow_note.set_selectable(True)
+    view_row.pack_start(flow_note, True, True, 0)
+    wiring_view.pack_start(view_row, False, False, 0)
+    anim_clock = {"last": None, "timer": None}
+
+    def solve() -> None:
+        """The DC solution of what the drawing shows (repository files, or the draft while editing)."""
+        if model.wiring is None:
+            canvas.anim["flows"] = None
+            flow_note.set_text("")
+            return
+        try:
+            flows = ccir.solve_dc(model.wiring)
+        except Exception as exc:            # never take the tab down over a picture
+            canvas.anim["flows"] = None
+            flow_note.set_text(f"Cannot solve the wiring: {type(exc).__name__}: {exc}")
+            return
+        canvas.anim["flows"] = flows
+        moving = sum(1 for a in flows.wire_amps.values() if abs(a) >= canim.MIN_AMPS)
+        head = (flows.error and f"Cannot solve: {flows.error}. ") or \
+            f"DC solution, advice only: current in {moving} of {len(flows.wire_amps)} wires."
+        why = " ".join(flows.notes[:3]) + (f" (+{len(flows.notes) - 3} more notes)" if len(flows.notes) > 3 else "")
+        flow_note.set_text(f"{head} {why}".strip())
+
+    def view_changed(*_args) -> None:
+        canvas.anim["mode"] = colour_mode.get_active_id() or "as built"
+        canvas.anim["slider"] = speed_scale.get_value()
+        active = animate.get_active() or canvas.anim["mode"] != "as built"
+        canvas.anim["on"] = animate.get_active()
+        if active:
+            solve()
+        else:
+            canvas.anim["flows"] = None
+            flow_note.set_text("")
+        if animate.get_active() and anim_clock["timer"] is None:
+            anim_clock["last"] = None
+            anim_clock["timer"] = GLib.timeout_add(66, tick)       # about 15 frames a second
+        canvas.render()
+
+    def tick() -> bool:
+        if not canvas.anim["on"]:
+            anim_clock["timer"] = None
+            return False                                          # stops the timer
+        if not canvas.area.get_mapped() or canvas.anim["flows"] is None:
+            anim_clock["last"] = None                             # hidden: no work, no catching up later
+            return True
+        import time as _time
+        now = _time.monotonic()
+        last = anim_clock["last"]
+        anim_clock["last"] = now
+        if last is not None:
+            canvas.anim["phases"] = canim.advance(canvas.anim["phases"], canvas.anim["flows"].wire_amps,
+                                                  min(now - last, 0.2), canvas.anim["slider"])
+            canvas.render()
+        return True
+
+    animate.connect("toggled", view_changed)
+    colour_mode.connect("changed", view_changed)
+    speed_scale.connect("value-changed", view_changed)
     wiring_view.pack_start(wiring_split, True, True, 0)
     # Design holds two views: the wiring drawing, and the device inventory with the Mega pin map.
     design = Gtk.Notebook()
@@ -691,6 +797,8 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
             status.set_text(f"{len(model.wiring.places)} parts, {len(model.wiring.wires)} wires from {files} "
                             f"and {model.system_path.name}.")
         fill_build()
+        if canvas.anim["on"] or canvas.anim["mode"] != "as built":
+            solve()                                               # the wiring changed: solve it again
         fill_devices()
         show_details(None)
         canvas.picked = None
@@ -719,7 +827,15 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
         return False
 
     def open_view_or_edit(name: str) -> bool:
-        """TEST ONLY (--snapshot): also "Edit", which opens Design with the draft editor on."""
+        """TEST ONLY (--snapshot): also "Edit" (the draft editor on), "Animate" (the animated current on) and
+        "Voltage" (voltage colours on)."""
+        if name in ("Animate", "Voltage"):
+            panels.set_current_page(PANELS.index("Design"))
+            if name == "Animate":
+                animate.set_active(True)
+            else:
+                colour_mode.set_active_id("voltage")
+            return True
         if name == "Edit":
             panels.set_current_page(PANELS.index("Design"))
             editor.toggle.set_active(True)
