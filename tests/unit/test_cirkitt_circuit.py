@@ -69,6 +69,19 @@ class CircuitTests(unittest.TestCase):
         self.assertAlmostEqual(flows.wire_amps["W1"], 0.0, places=9)
         self.assertLess(max(abs(v) for v in flows.pin_volts.values()), 13.0)
 
+    def test_a_load_behind_an_unvalued_part_is_left_out(self) -> None:
+        """A resistor or LED with no values is open, so a load behind it is not in a closed loop
+        (Mom's review of PR 91: it passed the loop check and the solver showed 7.33e11 V)."""
+        for extra in ([{"id": "r1", "title": "R", "part": "resistor", "ref": "R1"}],
+                      [{"id": "r1", "title": "LED", "part": "led", "ref": "D1", "vf": 2.0}]):
+            pins = ("1", "2") if extra[0]["part"] == "resistor" else ("A", "K")
+            w = wiring([("W1", "csb1:OUT_1", "track:RAIL_1"), ("W2", "track:RAIL_2", f"r1:{pins[0]}"),
+                        ("W3", f"r1:{pins[1]}", "csb1:OUT_2")], extra)
+            flows = ccir.solve_dc(w)
+            self.assertEqual(flows.error, "")
+            self.assertTrue(any("not in a closed loop" in n for n in flows.notes), flows.notes)
+            self.assertLess(max(abs(v) for v in flows.pin_volts.values()), 13.0)
+
     def test_ideal_wires_are_listed(self) -> None:
         w = wiring([("W1", "csb1:OUT_1", "track:RAIL_1"), ("W2", "csb1:OUT_2", "track:RAIL_2")])
         built = ccir.build(w)
