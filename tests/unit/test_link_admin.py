@@ -20,8 +20,8 @@ NOW = dt.datetime(2026, 12, 10, 15, 0).astimezone()
 class TabTests(unittest.TestCase):
     def test_admin_tabs_only_in_admin_mode(self) -> None:
         normal = lad.visible_tabs(False)
-        self.assertEqual(normal, ("monitor", "sensors", "system", "wiring", "schedule", "statistics", "orders",
-                                  "console"))
+        self.assertEqual(normal, ("monitor", "sensors", "system", "schedule", "statistics", "orders", "console"))
+        self.assertNotIn("wiring", lad.TABS)              # in System since the BMS view (owner, 2026-12-12)
         self.assertEqual(lad.TAB_TITLES["orders"], "Orders")
         self.assertEqual(lad.visible_tabs(True), tuple(t for t in lad.TABS if t not in lad.DEVELOPER_TABS))
         self.assertEqual(lad.visible_tabs(True, developer=True), lad.TABS)
@@ -42,10 +42,11 @@ class TabTests(unittest.TestCase):
         self.assertIn("--cirkitt-preview", lad.check_tab_arg("cirkitt", False, False))
         self.assertIn("--cirkitt-preview", lad.check_tab_arg("cirkitt", True, True))
         self.assertEqual(lad.check_tab_arg("cirkitt", False, False, developer=True), "")
-        twelve = lad.visible_tabs(True, developer=True)
-        self.assertEqual(len(twelve), 12)
-        self.assertEqual(lad.keys_text(twelve), "1-9, 0, - (first 11)")      # no key for the twelfth tab
-        self.assertIsNone(lad.tab_for_key("x", twelve))
+        eleven = lad.visible_tabs(True, developer=True)
+        self.assertEqual(len(eleven), 11)
+        self.assertEqual(lad.keys_text(eleven), "1-9, 0, -")
+        self.assertEqual(lad.tab_for_key("minus", eleven), "cirkitt")
+        self.assertIsNone(lad.tab_for_key("x", eleven))
         self.assertIn("admin mode", lad.check_tab_arg("users", False, False, developer=True))
 
     def test_a_running_lap_keeps_its_stop_button_in_view(self) -> None:
@@ -83,22 +84,27 @@ class TabTests(unittest.TestCase):
     def test_number_keys_only_reach_shown_tabs(self) -> None:
         normal = lad.visible_tabs(False)
         self.assertEqual(lad.tab_for_key("1", normal), "monitor")
-        self.assertEqual(lad.tab_for_key("7", normal), "orders")
-        self.assertEqual(lad.tab_for_key("8", normal), "console")
-        self.assertIsNone(lad.tab_for_key("9", normal))
+        self.assertEqual(lad.tab_for_key("3", normal), "system")
+        self.assertEqual(lad.tab_for_key("6", normal), "orders")
+        self.assertEqual(lad.tab_for_key("7", normal), "console")
+        self.assertIsNone(lad.tab_for_key("8", normal))
         self.assertIsNone(lad.tab_for_key("0", normal))
         self.assertIsNone(lad.tab_for_key("minus", normal))
         admin = lad.visible_tabs(True)
-        self.assertEqual(lad.tab_for_key("9", admin), "test")
-        self.assertEqual(lad.tab_for_key("0", admin), "users")
-        self.assertEqual(lad.tab_for_key("minus", admin), "roster")      # the eleventh tab
+        self.assertEqual(lad.tab_for_key("8", admin), "test")
+        self.assertEqual(lad.tab_for_key("9", admin), "users")
+        self.assertEqual(lad.tab_for_key("0", admin), "roster")         # the tenth tab
+        self.assertIsNone(lad.tab_for_key("minus", admin))
         self.assertIsNone(lad.tab_for_key("x", admin))
-        self.assertEqual(lad.keys_text(normal), "1-8")
-        self.assertEqual(lad.keys_text(admin), "1-9, 0, -")
-        self.assertEqual(lad.keys_text(lad.visible_tabs(False, lap_running=True)), "1-9")
+        self.assertEqual(lad.keys_text(normal), "1-7")
+        self.assertEqual(lad.keys_text(admin), "1-9, 0")
+        self.assertEqual(lad.keys_text(lad.visible_tabs(False, lap_running=True)), "1-8")
         self.assertEqual(lad.check_tab_arg("orders", False, False), "")      # the Orders tab is for everyone
 
     def test_tab_argument(self) -> None:
+        self.assertEqual(lad.check_tab_arg("wiring", False, False), "")      # the old name opens System
+        self.assertEqual(lad.tab_name("wiring"), "system")
+        self.assertEqual(lad.tab_name("orders"), "orders")
         self.assertEqual(lad.check_tab_arg("statistics", False, False), "")
         self.assertEqual(lad.check_tab_arg("console", False, False), "")
         for tab in lad.ADMIN_TABS:
@@ -111,6 +117,7 @@ class TabTests(unittest.TestCase):
     def test_parser_knows_the_tabs_and_no_debug_tab(self) -> None:
         parser = lm.build_parser()
         args = parser.parse_args(["--gui", "--tab", "users", "--snapshot", "/tmp/x.png", "--snapshot-admin"])
+        self.assertEqual(parser.parse_args(["--gui", "--tab", "wiring"]).tab, "system")   # the old tab's name
         self.assertEqual(args.tab, "users")
         self.assertTrue(args.snapshot_admin)
         with self.assertRaises(SystemExit):

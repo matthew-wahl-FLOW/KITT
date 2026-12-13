@@ -8,10 +8,11 @@
   CSB1 and Mega link panes across the bottom half;
 - Sensors: every sensor grouped by type (groups open on a click), what it says now, its last report and
   the value before; double-click a sensor for "Where this sensor is used" (link_xref.py), with Go buttons
-  to the Wiring tab (device highlighted), the Schedule tab (code line highlighted) or a read-only file;
-- System: the whole system (Pi, CSB1, Mega, sensors, track, power and logic links) coloured by
-  what KITT LINK sees now. Click a device for details. View only;
-- Wiring: the power and logic wiring drawings, a draft with placeholders;
+  to the System tab (device focused), the Schedule tab (code line highlighted) or a read-only file;
+- System: the BMS-style view (link_bms.py, docs/kitt-link-bms.md) of the whole system (Pi, CSB1, Mega,
+  sensors, track, power and logic links) coloured by what KITT LINK sees now, with filters (layer,
+  systems, kinds, status, focus, find), the selected device's details and the wire schedule of what is
+  shown. It replaced the Wiring tab (owner, 2026-12-12). A draft with placeholders. View only;
 - Schedule: every timed or automatic job and the train it drives; a job opens a side panel with its
   description and, behind "Show code", its EX-RAIL code read-only, sensor and turnout ids clickable;
 - Statistics: beers, volume, delivery distance, the leaderboards (every saved user, 0 too) and the test
@@ -96,6 +97,7 @@ from services.pi_services import link_decode as ld
 from services.pi_services import link_locos as llo
 from services.pi_services import link_monitor as lm
 from services.pi_services import link_occupancy as lo
+from services.pi_services import link_bms as lbms
 from services.pi_services import link_firmware as lfw
 from services.pi_services import link_plan as lp
 from services.pi_services import link_roster as lr
@@ -127,6 +129,7 @@ EMPTY_NOTES = {
 }
 HOLDER_COLOURS = {"green": "#1A7F37", "dim": DIM, "bold yellow": "#B45309"}
 TABS = lad.TABS                 # the notebook's pages, in this order; admin tabs hidden outside admin mode
+STUB_JUMP_GUARD_S = 0.6        # after a stub's label jumps the System view, the rest of a double click is ignored
 TAB_TITLES = lad.TAB_TITLES
 ADMIN_PURPLE = "#6A1B9A"
 ROUTE_COLOURS = {lro.LAP: "#1A7F37", lro.NEEDS_DEBUG: "#B45309", lro.BLOCKED: "#C62828"}
@@ -287,19 +290,6 @@ def device_detail_markup(lines: List[Tuple[str, str]]) -> str:
         else:
             out.append(_esc(text))
     return "\n".join(out)
-
-
-def wire_values(system: ls.System, mode: str, device: Optional[str] = None) -> List[list]:
-    """Rows of the wire table: number, from, to, what, status, colour, weight. The wires of ``device`` (the one
-    highlighted from "Where this sensor is used") are bold and blue."""
-    out = []
-    links = dict(ls.wire_numbers(system, mode))
-    for number, src, dst, what, status, placeholder in ls.schedule_rows(system, mode):
-        link = links.get(number)
-        mine = device is not None and link is not None and device in (link.src, link.dst)
-        colour = ls.LOGIC_BLUE if mine else ls.PLACEHOLDER_GREY if placeholder else ls.INK
-        out.append([number, src, dst, what, status, colour, 700 if mine else 400])
-    return out
 
 
 def code_link_markup(code: lx.CodeView, shown: bool) -> str:
@@ -503,7 +493,7 @@ def sensor_popover_markup(row: Optional[lsn.SensorRow], spec: Optional[lx.Sensor
 
 def ref_go_label(ref: lx.Ref) -> str:
     """The Go button's label for one reference."""
-    return {"wiring": "Go to Wiring", "schedule": "Go to Schedule"}.get(ref.tab or "", "Open file")
+    return {"system": "Go to System", "schedule": "Go to Schedule"}.get(ref.tab or "", "Open file")
 
 
 def ref_markup(ref: lx.Ref) -> str:
@@ -1387,7 +1377,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         window with external scrolling lets the space shrink as well as grow (the picture never
         asks for more room than it has)."""
 
-        def __init__(self, on_click: Optional[Callable[[float, float], None]] = None) -> None:
+        def __init__(self, on_click: Optional[Callable[[float, float], None]] = None,
+                     on_double: Optional[Callable[[float, float], None]] = None) -> None:
             super().__init__()
             self.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.EXTERNAL)
             self.set_shadow_type(Gtk.ShadowType.NONE)
@@ -1402,6 +1393,7 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             self._origin = (0.0, 0.0)
             self._drawn = (0, 0)       # pixel size of the picture as drawn
             self._on_click = on_click
+            self._on_double = on_double
             if on_click is not None:
                 box.connect("button-press-event", self._clicked)
             self.connect("size-allocate", self._on_size)
@@ -1412,8 +1404,14 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             left = (alloc.width - self._drawn[0]) / 2
             top = (alloc.height - self._drawn[1]) / 2
             if self._scale > 0:
-                self._on_click((event.x - left) / self._scale + self._origin[0],
-                               (event.y - top) / self._scale + self._origin[1])
+                point = ((event.x - left) / self._scale + self._origin[0],
+                         (event.y - top) / self._scale + self._origin[1])
+                if self._on_double is None:                     # as before: every press is a click
+                    self._on_click(*point)
+                elif event.type == Gdk.EventType._2BUTTON_PRESS:
+                    self._on_double(*point)
+                elif event.type == Gdk.EventType.BUTTON_PRESS:
+                    self._on_click(*point)
             return True
 
         def to_widget(self, x: float, y: float) -> Optional[Tuple[float, float]]:
@@ -1847,8 +1845,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     quarters.attach(bottom, 0, 1, 2, 1)
 
     ui = {"sensor": None, "device": None, "job": None, "loco": None, "tab": TABS.index(args.tab),
-          "wiring": "power", "note": "", "route": None, "sensor_focus": None, "expanded": set(),
-          "wiring_device": None, "wiring_for": None, "code_shown": False, "code_hl": None, "code_key": None,
+          "note": "", "route": None, "sensor_focus": None, "expanded": set(),
+          "code_shown": False, "code_hl": None, "code_key": None,
           "card": None, "marks": {}, "user": None, "editing": None}
     roster_window: Dict[str, object] = {"window": None, "view": None}
 
@@ -2309,12 +2307,8 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         win.show_all()
 
     def go_to_ref(ref: lx.Ref) -> None:
-        if ref.tab == "wiring" and system is not None:
-            ui["wiring_device"] = ref.target
-            ui["wiring_for"] = ref.key
-            ui["wiring"] = ref.mode or "logic"
-            (power_button if ui["wiring"] == "power" else logic_button).set_active(True)
-            notebook.set_current_page(TABS.index("wiring"))
+        if ref.tab == "system" and system is not None and ref.target in system.devices:
+            show_in_system(ref.target, ref.key)
         elif ref.tab == "schedule":
             notebook.set_current_page(TABS.index("schedule"))
             open_job(ref.target, (ref.source, ref.line))
@@ -2349,50 +2343,113 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         win.show_all()
         GLib.idle_add(lambda: (view.scroll_to_mark(mark, 0.0, True, 0.0, 0.3), False)[1])
 
-    # -- System tab: the drawing, and the clicked device's details beside it --
+    # -- System tab: the BMS-style view (link_bms, docs/kitt-link-bms.md). One drawing of kitt-system.toml
+    # with filters (layer, systems, kinds, status, focus on an area, find), the selected item's details,
+    # and the wire schedule of what is shown. It replaced the Wiring tab (owner, 2026-12-12). View only.
+    bms_groups = lbms.load_groups(system) if system is not None else lbms.Groups(note=system_error)
+    bms_ui: Dict[str, object] = {"filters": lbms.Filters(), "view": None, "for": None, "busy": False}
+
+    def jumped_just_now() -> bool:
+        """A stub's label was just clicked and the view jumped: the rest of that double click (its second
+        press lands on the new view) is ignored, so the jump is kept."""
+        return time.monotonic() - float(bms_ui.get("jumped", 0.0)) < STUB_JUMP_GUARD_S
+
     def system_clicked(x: float, y: float) -> None:
-        if system is not None:
-            ui["device"] = ls.device_at(system, x, y)
+        if system is not None and bms_ui["view"] is not None and not jumped_just_now():
+            ident = lbms.hit(system, bms_ui["view"], x, y)
+            if (ident is not None and ident not in bms_ui["view"].shown
+                    and lbms.FILTERED_OUT == lbms.HIDE):                         # a stub's label: show that item
+                bms_ui["jumped"] = time.monotonic()
+                show_in_system(ident)
+                return
+            ui["device"] = ident
             refresh(clock(), force=True)
 
-    system_page = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    system_page.set_border_width(6)
-    system_view = PlanView(on_click=system_clicked)
-    system_page.pack_start(system_view, True, True, 0)
-    system_frame, system_detail = detail_panel()
-    system_page.pack_start(system_frame, False, False, 0)
-    notebook.append_page(system_page, Gtk.Label(label=TAB_TITLES["system"]))
+    def system_double_clicked(x: float, y: float) -> None:
+        if system is not None and bms_ui["view"] is not None and not jumped_just_now():
+            ident = lbms.hit(system, bms_ui["view"], x, y)
+            if ident is not None:
+                show_in_system(ident)
 
-    # -- Wiring tab: power or logic, static drawings from the system description --
-    wiring_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-    wiring_page.set_border_width(6)
-    wiring_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-    power_button = Gtk.RadioButton.new_with_label(None, "Power wiring")
-    logic_button = Gtk.RadioButton.new_with_label_from_widget(power_button, "Logic wiring")
-    wiring_bar.pack_start(power_button, False, False, 0)
-    wiring_bar.pack_start(logic_button, False, False, 0)
-    wiring_note = Gtk.Label(xalign=0)
-    wiring_note.set_markup(_span("DRAFT WITH PLACEHOLDERS: do not wire from this. ", "#B45309", True)
-                           + _span(f"Fill it in: {ls.DEFAULT_SYSTEM.relative_to(ls.REPO)}", DIM))
-    wiring_bar.pack_start(wiring_note, False, False, 12)
-    wiring_page.pack_start(wiring_bar, False, False, 0)
-    # Shown while a device is highlighted (a Go button in "Where this sensor is used").
-    wiring_focus = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    wiring_focus.get_style_context().add_class("kitt-focus")
-    wiring_focus_label = Gtk.Label(xalign=0)
-    wiring_focus_label.set_margin_start(8)
-    wiring_focus.pack_start(wiring_focus_label, True, True, 0)
-    wiring_all = Gtk.Button(label="Show all")
-    wiring_all.set_margin_top(2)
-    wiring_all.set_margin_bottom(2)
-    wiring_all.set_margin_end(4)
-    wiring_focus.pack_start(wiring_all, False, False, 0)
-    wiring_focus.set_no_show_all(True)
-    wiring_focus_label.show()
-    wiring_all.show()
-    wiring_page.pack_start(wiring_focus, False, False, 0)
-    wiring_view = PlanView()
-    wiring_page.pack_start(wiring_view, True, True, 0)
+    def show_in_system(device: str, sensor_key: Optional[str] = None) -> None:
+        """Focus here: one device and what it connects to, selected (also "Go to System")."""
+        bms_ui["for"] = sensor_key
+        set_filters(lbms.jump(device))
+        ui["device"] = device
+        notebook.set_current_page(TABS.index("system"))
+        refresh(clock(), force=True)
+
+    system_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    system_page.set_border_width(6)
+
+    def bar_label(text: str) -> Gtk.Label:
+        label = Gtk.Label(xalign=0)
+        label.set_markup(_span(text, DIM, True, "small"))
+        label.set_margin_start(6)
+        return label
+
+    bar1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    bar1.pack_start(bar_label("LAYER"), False, False, 0)
+    layer_buttons: Dict[str, Gtk.RadioButton] = {}
+    first_layer = None
+    for key, title in (("both", "Both"), ("power", "Power"), ("logic", "Logic")):
+        button = Gtk.RadioButton.new_with_label_from_widget(first_layer, title)
+        first_layer = first_layer or button
+        layer_buttons[key] = button
+        bar1.pack_start(button, False, False, 0)
+    bar1.pack_start(bar_label("FOCUS"), False, False, 8)
+    focus_combo = Gtk.ComboBoxText()
+    focus_combo.append("", "Whole layout")
+    bms_areas = sorted(set(bms_groups.area_titles) | {u.area for us in bms_groups.units.values() for u in us if u.area})
+    for area in bms_areas:
+        focus_combo.append(area, bms_groups.area_title(area))
+    focus_combo.set_active_id("")
+    if not bms_areas:
+        focus_combo.set_sensitive(False)
+        focus_combo.set_tooltip_text("Areas come with the equipment tags (Equipment Tags session, not on this "
+                                     "version yet).")
+    bar1.pack_start(focus_combo, False, False, 0)
+    bar1.pack_start(bar_label("FIND"), False, False, 8)
+    find_entry = Gtk.SearchEntry()
+    find_entry.set_width_chars(22)
+    find_entry.set_placeholder_text("tag, name or id")
+    bar1.pack_start(find_entry, False, False, 0)
+    show_all_button = Gtk.Button(label="Show all")
+    show_all_button.set_tooltip_text("Clear every filter (Esc on this tab).")
+    bar1.pack_end(show_all_button, False, False, 0)
+    system_page.pack_start(bar1, False, False, 0)
+
+    bar2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
+    chip_groups: Dict[str, Dict[str, Gtk.ToggleButton]] = {"systems": {}, "kinds": {}, "statuses": {}}
+    for group, title, choices in (("systems", "SYSTEMS", lbms.SYSTEMS), ("kinds", "KIND", lbms.KINDS),
+                                  ("statuses", "STATUS", [(st, ls.HEALTH_WORDS[st]) for st in lbms.STATUSES])):
+        bar2.pack_start(bar_label(title), False, False, 4)
+        for key, name in choices:
+            chip = Gtk.ToggleButton(label=name)
+            chip.set_tooltip_text("Show only these (none chosen: all). Several chosen: any of them.")
+            chip_groups[group][key] = chip
+            bar2.pack_start(chip, False, False, 0)
+    bar2_scroll = Gtk.ScrolledWindow()
+    bar2_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+    bar2_scroll.add(bar2)
+    system_page.pack_start(bar2_scroll, False, False, 0)
+
+    system_summary = Gtk.Label(xalign=0)
+    system_summary.set_line_wrap(True)
+    system_summary.get_style_context().add_class("kitt-focus")
+    system_page.pack_start(system_summary, False, False, 0)
+
+    middle = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    system_view = PlanView(on_click=system_clicked, on_double=system_double_clicked)
+    middle.pack_start(system_view, True, True, 0)
+    side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    system_frame, system_detail = detail_panel()
+    side.pack_start(system_frame, True, True, 0)
+    focus_here_button = Gtk.Button(label="Focus here")
+    focus_here_button.set_tooltip_text("Show only this device and what it connects to (or double-click it).")
+    side.pack_start(focus_here_button, False, False, 0)
+    middle.pack_start(side, False, False, 0)
+    system_page.pack_start(middle, True, True, 0)
     # number, from, to, what, status, colour, weight
     wire_store = Gtk.ListStore(str, str, str, str, str, str, int)
     wire_table = Gtk.TreeView(model=wire_store)
@@ -2403,23 +2460,56 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         column.set_expand(index == 3)
         wire_table.append_column(column)
     wire_scroll = Gtk.ScrolledWindow()
-    wire_scroll.set_size_request(-1, 230)
+    wire_scroll.set_size_request(-1, 190)
     wire_scroll.add(wire_table)
-    wiring_page.pack_start(wire_scroll, False, False, 0)
-    notebook.append_page(wiring_page, Gtk.Label(label=TAB_TITLES["wiring"]))
+    system_page.pack_start(wire_scroll, False, False, 0)
+    notebook.append_page(system_page, Gtk.Label(label=TAB_TITLES["system"]))
 
-    def wiring_toggled(button) -> None:
-        if button.get_active():
-            ui["wiring"] = "power" if button is power_button else "logic"
-            refresh(clock(), force=True)
+    def set_filters(filters: "lbms.Filters") -> None:
+        """Put ``filters`` into the toolbar (without each widget's handler firing) and use them."""
+        bms_ui["busy"] = True
+        try:
+            layer_buttons[filters.layer].set_active(True)
+            focus_combo.set_active_id(filters.focus if filters.focus in bms_areas else "")
+            if find_entry.get_text() != filters.find:
+                find_entry.set_text(filters.find)
+            for group, chips in chip_groups.items():
+                chosen = getattr(filters, group)
+                for key, chip in chips.items():
+                    chip.set_active(key in chosen)
+        finally:
+            bms_ui["busy"] = False
+        bms_ui["filters"] = filters
 
-    def wiring_show_all(_button=None) -> None:
-        ui["wiring_device"], ui["wiring_for"] = None, None
+    def filters_changed(*_args) -> None:
+        if bms_ui["busy"]:
+            return
+        layer = next(key for key, b in layer_buttons.items() if b.get_active())
+        chosen = {group: frozenset(k for k, c in chips.items() if c.get_active()) for group, chips in chip_groups.items()}
+        # Any toolbar change ends "Focus here" (it would otherwise stay on, unseen, under Find or a chip).
+        bms_ui["filters"] = lbms.Filters(layer, chosen["systems"], chosen["kinds"], chosen["statuses"],
+                                         focus_combo.get_active_id() or "", find_entry.get_text())
+        bms_ui["for"] = None
         refresh(clock(), force=True)
 
-    power_button.connect("toggled", wiring_toggled)
-    logic_button.connect("toggled", wiring_toggled)
-    wiring_all.connect("clicked", wiring_show_all)
+    def system_show_all(_button=None) -> None:
+        bms_ui["for"] = None
+        set_filters(lbms.Filters(layer=bms_ui["filters"].layer))
+        refresh(clock(), force=True)
+
+    def focus_here(_button) -> None:
+        if ui["device"] is not None:
+            show_in_system(ui["device"])
+
+    for button in layer_buttons.values():
+        button.connect("toggled", lambda b: filters_changed() if b.get_active() else None)
+    focus_combo.connect("changed", filters_changed)
+    find_entry.connect("search-changed", filters_changed)
+    for chips in chip_groups.values():
+        for chip in chips.values():
+            chip.connect("toggled", filters_changed)
+    show_all_button.connect("clicked", system_show_all)
+    focus_here_button.connect("clicked", focus_here)
 
     # -- Schedule tab: every timed or automatic job and the train it drives; a job's side panel with its
     # written description and, behind "Show code", its EX-RAIL code (read-only, ids clickable) --
@@ -3882,28 +3972,6 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
                 timing["slow"] = mono + SLOW_REFRESH_S
                 {"schedule": refresh_schedule, "statistics": refresh_stats, "users": refresh_users,
                  "roster": refresh_roster}[tab]()
-        elif tab == "wiring":
-            if system is None:
-                wiring_view.set_svg("")
-                wiring_note.set_markup(_span(system_error, "#B45309", True))
-            else:
-                device = ui["wiring_device"] if ui["wiring_device"] in system.devices else None
-                wiring_view.set_svg(ls.render_svg(system, ui["wiring"], schedule=False, selected=device))
-                values = wire_values(system, ui["wiring"], device)
-                if [list(r) for r in wire_store] != values:
-                    wire_store.clear()
-                    for v in values:
-                        wire_store.append(v)
-                    first = next((row.path for row in wire_store if row[6] == 700), None)
-                    if first is not None:       # the highlighted device's first wire in view
-                        GLib.idle_add(lambda p=first: (wire_table.scroll_to_cell(p, None, True, 0.2, 0.0), False)[1])
-                wiring_focus.set_visible(device is not None)
-                if device is not None:
-                    spec = xref.specs.get(ui["wiring_for"] or "")
-                    wiring_focus_label.set_markup(
-                        _span("Showing ", None) + _span(system.devices[device].title, ls.LOGIC_BLUE, True)
-                        + (_span(f", where {spec.name} is wired", None) if spec is not None else "")
-                        + _span("  (outlined in blue; its wires are in bold below)", DIM))
 
     def refresh_debug(now: float) -> None:
         mono = time.monotonic()
@@ -4124,17 +4192,48 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         sensor_tree_store.foreach(update)
 
     def refresh_system(now: float) -> None:
+        draft = (_span("DRAFT WITH PLACEHOLDERS: do not wire from this. ", "#B45309", True)
+                 + _span(f"{ls.DEFAULT_SYSTEM.relative_to(ls.REPO)} + inventory.toml", DIM))
         if system is None:
+            system_view.set_svg("")
+            system_summary.set_markup(draft + "\n" + _span(system_error, "#B45309", True))
             system_detail.set_markup(_span(system_error, "#B45309", True))
             return
         live = ls.live_health(state, now, lm.fmt_age)
         health = ls.device_health(system, live)
-        system_view.set_svg(ls.render_svg(system, "system", health, live, ui["device"]))
-        if ui["device"] is None:
-            system_detail.set_markup(_span("Click a device for details.", DIM) + "\n\n"
-                                     + _span("Grey dashed boxes are PLACEHOLDERS: not known yet.", ls.PLACEHOLDER_GREY))
+        filters = bms_ui["filters"]
+        v = lbms.view(system, bms_groups, filters, health)
+        bms_ui["view"] = v
+        selected = ui["device"] if ui["device"] in system.devices else None
+        system_view.set_svg(lbms.render_svg(system, bms_groups, filters, v, health, live, selected))
+        line = _span(v.summary(filters, bms_groups), None, True)
+        spec = xref.specs.get(bms_ui["for"] or "") if bms_ui["for"] else None
+        if spec is not None and filters.only:
+            line += _span(f"  · where {spec.name} is wired", DIM)
+        if bms_groups.note:
+            line += "\n" + _span(bms_groups.note.capitalize() + ".", DIM)
+        system_summary.set_markup(draft + "\n" + line)
+        show_all_button.set_sensitive(filters.active)
+        focus_here_button.set_sensitive(selected is not None)
+        if selected is None:
+            system_detail.set_markup(_span("Click a device for details; double-click to focus on it.", DIM) + "\n\n"
+                                     + _span("Grey dashed boxes are PLACEHOLDERS: not known yet. A grey "
+                                             "\u201c\u2192 name (hidden)\u201d stub leads to something the "
+                                             "filters leave out: click it to show that.", ls.PLACEHOLDER_GREY))
         else:
-            system_detail.set_markup(device_detail_markup(ls.details(system, ui["device"], health[ui["device"]])))
+            system_detail.set_markup(device_detail_markup(
+                lbms.details(system, bms_groups, selected, health[selected], filters)))
+        values = []
+        for number, src, dst, what, status, placeholder, bold in lbms.schedule_rows(system, v, selected):
+            colour = ls.LOGIC_BLUE if bold else ls.PLACEHOLDER_GREY if placeholder else ls.INK
+            values.append([number, src, dst, what, status, colour, 700 if bold else 400])
+        if [list(r) for r in wire_store] != values:
+            wire_store.clear()
+            for row in values:
+                wire_store.append(row)
+            first = next((row.path for row in wire_store if row[6] == 700), None)
+            if first is not None:       # the selected device's first wire in view
+                GLib.idle_add(lambda p=first: (wire_table.scroll_to_cell(p, None, True, 0.2, 0.0), False)[1])
 
     def tick() -> bool:
         now = clock()
@@ -4305,6 +4404,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         elif name == "f":
             state.cycle_filter()
             refresh(clock(), force=True)
+        elif name == "escape" and TABS[notebook.get_current_page()] == "system":
+            ui["device"] = None
+            system_show_all()            # the System tab: clear the filters and the selection
         elif name == "escape":
             sensor_popover.popdown()
             loco_table.get_selection().unselect_all()

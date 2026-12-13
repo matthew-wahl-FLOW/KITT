@@ -269,6 +269,77 @@ class DrawingTests(unittest.TestCase):
         logic = bms.Filters(find="fridge", layer="logic")
         self.assertNotIn("data-nopower", bms.render_svg(SYSTEM, g, logic, bms.view(SYSTEM, g, logic)))
 
+    def test_focus_here_shows_one_device_and_its_neighbours(self) -> None:
+        g = groups()
+        f = bms.Filters(only="fridge")
+        v = bms.view(SYSTEM, g, f)
+        self.assertEqual((v.core, v.neighbours), (["fridge"], ["mega"]))
+        self.assertTrue(f.active)
+        self.assertFalse(bms.Filters(layer="power").active)
+        self.assertIn("Focused on one device", v.summary(f, g))
+
+    def test_a_jump_shows_both_layers(self) -> None:
+        f = bms.jump("ir")
+        self.assertEqual((f.layer, f.only), ("both", "ir"))
+        v = bms.view(SYSTEM, groups(), f)
+        self.assertTrue(any(l.kind == "logic" for l in v.links))       # the IR sensors' wiring is logic only
+
+    def test_clicks_land_on_what_is_drawn_in_either_mode(self) -> None:
+        g = groups()
+        v = bms.view(SYSTEM, g, bms.Filters(kinds=frozenset({"sensors"})))
+        pi = SYSTEM.devices["pi"]
+        self.assertIsNone(bms.hit(SYSTEM, v, pi.x + 5, pi.y + 5))                       # hidden
+        self.assertEqual(bms.hit(SYSTEM, v, pi.x + 5, pi.y + 5, bms.DIM), "pi")           # drawn faint
+        label = next(l for l in bms.stub_labels(SYSTEM, v) if l[0] == "mega")
+        middle = ((label[1] + label[3]) / 2, (label[2] + label[4]) / 2)
+        self.assertEqual(bms.hit(SYSTEM, v, *middle), "mega")
+        mega = SYSTEM.devices["mega"]
+        if not (mega.x <= middle[0] <= mega.x + mega.w and mega.y <= middle[1] <= mega.y + mega.h):
+            self.assertIsNone(bms.hit(SYSTEM, v, *middle, filtered_out=bms.DIM))       # no stub labels drawn
+
+    def test_filtered_out_items_hidden_by_default_or_dimmed_by_the_one_setting(self) -> None:
+        g = groups()
+        f = bms.Filters(only="fridge")
+        v = bms.view(SYSTEM, g, f)
+        self.assertEqual(bms.FILTERED_OUT, bms.HIDE)
+        hidden = bms.render_svg(SYSTEM, g, f, v)
+        self.assertNotIn('data-device="pi"', hidden)
+        dimmed = bms.render_svg(SYSTEM, g, f, v, filtered_out=bms.DIM)
+        self.assertIn(f'data-device="pi" opacity="{bms.DIM_OPACITY}"', dimmed)
+        self.assertIn('data-device="fridge">', dimmed)                  # the chosen device: full strength
+        self.assertNotIn("data-stub", dimmed)
+        with mock.patch.object(bms, "FILTERED_OUT", bms.DIM):            # switching the setting is enough
+            self.assertIn(f'data-device="pi" opacity="{bms.DIM_OPACITY}"', bms.render_svg(SYSTEM, g, f, v))
+
+    def test_live_link_health_wire_numbers_and_legend(self) -> None:
+        g = groups()
+        f = bms.Filters()
+        v = bms.view(SYSTEM, g, f)
+        mega_link = next(l for l in SYSTEM.links if l.live == "mega")
+        key = f'data-link="{mega_link.src}-{mega_link.dst}-{mega_link.kind}"'
+
+        def line(svg):
+            return next(l for l in svg.split("\n") if key in l)
+
+        stale = bms.render_svg(SYSTEM, g, f, v, None, {"mega": ls.Health(ls.STALE, "silent")})
+        self.assertIn('stroke-dasharray="2 3"', line(stale))           # not seen now: dotted, as on main
+        waiting = bms.render_svg(SYSTEM, g, f, v, None, {"mega": ls.Health(ls.WAITING, "no report yet")})
+        self.assertIn('stroke-dasharray="2 3"', line(waiting))         # no report yet: dotted too
+        ok = bms.render_svg(SYSTEM, g, f, v, None, {"mega": ls.Health(ls.OK, "heard")})
+        self.assertNotIn("stroke-dasharray", line(ok))
+        nums = bms.numbers(SYSTEM)
+        for link in v.links:                                            # every drawn wire has its number
+            self.assertIn(f'data-wire="{nums[id(link)]}"', ok)
+        self.assertIn('data-legend="bms"', ok)
+        self.assertIn("dotted: its board link is not seen now", ok)
+        power = bms.Filters(layer="power")
+        legend = bms.legend_rows("power")
+        self.assertNotIn("logic / data", [text for _c, _s, text in legend])
+        svg = bms.render_svg(SYSTEM, g, power, bms.view(SYSTEM, g, power))
+        _x0, y0, _w, h = (float(n) for n in re.search(r'viewBox="([^"]+)"', svg).group(1).split())
+        last = max(float(y) for y in re.findall(r'<text x="-?\d+" y="(-?\d+)" font-size="11" fill="#202020">', svg))
+        self.assertLessEqual(last, y0 + h)                              # the key fits in the picture
+
     def test_nothing_matches_and_hit(self) -> None:
         g = groups()
         f = bms.Filters(statuses=frozenset({ls.FAULT}))                    # nothing is at fault
@@ -276,6 +347,9 @@ class DrawingTests(unittest.TestCase):
         v = bms.view(SYSTEM, g, bms.Filters())
         mega = SYSTEM.devices["mega"]
         self.assertEqual(bms.hit(SYSTEM, v, mega.x + 5, mega.y + 5), "mega")
+        stubbed = bms.view(SYSTEM, g, bms.Filters(kinds=frozenset({"sensors"})))
+        label = next(l for l in bms.stub_labels(SYSTEM, stubbed) if l[0] == "mega")
+        self.assertEqual(bms.hit(SYSTEM, stubbed, (label[1] + label[3]) / 2, (label[2] + label[4]) / 2), "mega")
         hidden = bms.view(SYSTEM, g, bms.Filters(find="fridge"))
         pi = SYSTEM.devices["pi"]
         self.assertIsNone(bms.hit(SYSTEM, hidden, pi.x + 5, pi.y + 5))

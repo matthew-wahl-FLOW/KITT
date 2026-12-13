@@ -109,7 +109,7 @@ class Ref:
     line: int                    # 1-based
     text: str                    # the line itself, stripped
     note: str = ""               # what this file or line is
-    tab: Optional[str] = None    # KITT LINK tab a Go button opens: "wiring", "schedule"; None: a file view
+    tab: Optional[str] = None    # KITT LINK tab a Go button opens: "system", "schedule"; None: a file view
     target: str = ""             # wiring: device id; schedule: job key
     mode: str = ""               # wiring: "power" or "logic"
 
@@ -505,7 +505,7 @@ def build(diagram=None, system: Optional[ls.System] = None, layout_dir: pathlib.
                 d = system.devices[dev]
                 logic = any(l.kind == "logic" for l in system.links_of(dev))
                 index.refs.append(Ref(key, WIRING, sys_rel, device_lines.get(dev, 1), f"device: {d.title} ({d.spec})",
-                                      "PLACEHOLDER" if d.status == ls.PLACEHOLDER else "", "wiring", dev,
+                                      "PLACEHOLDER" if d.status == ls.PLACEHOLDER else "", "system", dev,
                                       "logic" if logic else "power"))
             for line, fields in link_lines:
                 ends = (fields.get("from", ""), fields.get("to", ""))
@@ -517,7 +517,7 @@ def build(diagram=None, system: Optional[ls.System] = None, layout_dir: pathlib.
                         f"{dst.title if dst else '?'}: {fields.get('label', '')}")
                 index.refs.append(Ref(key, WIRING, sys_rel, line, text,
                                       "PLACEHOLDER" if fields.get("status") == ls.PLACEHOLDER else "",
-                                      "wiring", (own or [ends[1]])[0], fields.get("kind", "logic")))
+                                      "system", (own or [ends[1]])[0], fields.get("kind", "logic")))
 
     # -- logic: the layout's configuration files --------------------------------------------------------
     for name, about in LOGIC_FILES:

@@ -436,7 +436,7 @@ VIEWER_MODULES = ("link_monitor.py", "link_decode.py", "link_tap.py", "link_layo
                   "kitt_mute.py", "kitt_admin.py", "throttle_auth.py", "kitt_users.py", "kitt_backup.py",
                   "link_admin.py", "link_xref.py", "admin_token.py", "link_roster.py", "link_roster_view.py",
                   "beer_orders.py", "link_occupancy.py", "occupancy.py", "dispatch_map.py", "link_firmware.py",
-                  "link_bms.py")
+                  "link_bms.py", "kitt_inventory.py", "cirkitt_wire.py")
 # The one device the viewer may open: a usbmon node, read-only, in this one function.
 USBMON_OPEN = ("link_usbmon.py", "_open_readonly")
 FORBIDDEN_IMPORTS = {"serial", "pty", "services.pi_services.lap_scheduler", "services.pi_services.supervised_lap",
@@ -446,6 +446,70 @@ FORBIDDEN_IMPORTS = {"serial", "pty", "services.pi_services.lap_scheduler", "ser
 FORBIDDEN_NAMES = {"send_command", "SerialTransport", "SupervisedSerialTransport", "open_serial_lines",
                    "DryRunTransport", "Dispatcher", "_write_all", "openpty",
                    "FeedLamp", "connect_feed", "LampRelay", "LampServer"}
+
+
+# Modules a viewer module may import although they are not viewer modules themselves, and why.
+VIEWER_IMPORTS_OUTSIDE = {
+    "dccex_serial.py": "parse helpers only (names checked below); the port code is forbidden by name",
+    "cirkitt_gui.py": "the developer-gated Cirkitt tab; tests/unit/test_cirkitt_checks.py CirkittStaticSafetyTests",
+}
+DCCEX_PARSE_ONLY = {"parse_power", "parse_sensor_event", "parse_sensor_list"}
+
+
+def _pi_imports(tree):
+    """(module file, imported names) for every services.pi_services import, function-local ones too."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            if node.module == "services.pi_services":
+                for alias in node.names:
+                    yield f"{alias.name}.py", ()
+            elif node.module.startswith("services.pi_services."):
+                yield f"{node.module.split('.')[2]}.py", tuple(a.name for a in node.names)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("services.pi_services."):
+                    yield f"{alias.name.split('.')[2]}.py", ()
+
+
+class ViewerImportTests(unittest.TestCase):
+    """What KITT LINK runs is checked: every services.pi_services module a viewer module imports is a viewer
+    module too (so the static checks above cover it), or is named in VIEWER_IMPORTS_OUTSIDE with the reason.
+    A module that does not exist yet (Equipment Tags' kitt_tags) must join VIEWER_MODULES when it lands."""
+
+    def test_every_imported_module_is_checked(self) -> None:
+        for name in VIEWER_MODULES:
+            tree = ast.parse((PI / name).read_text())
+            for module, names in _pi_imports(tree):
+                if module in VIEWER_MODULES or not (PI / module).exists():
+                    continue
+                self.assertIn(module, VIEWER_IMPORTS_OUTSIDE, f"{name} imports {module}: add it to VIEWER_MODULES")
+                if module == "dccex_serial.py":
+                    self.assertTrue(names and set(names) <= DCCEX_PARSE_ONLY, f"{name} imports {names} from {module}")
+
+    def test_the_whole_import_closure_is_checked(self) -> None:
+        """Follow every import from the viewer modules, through the gated Cirkitt tab too: each module KITT
+        LINK can load is on VIEWER_MODULES or on Cirkitt's checked list (CirkittStaticSafetyTests.MODULES), so a
+        new module pulled in later (Cirkitt's LIVE or Test panels) can't slip past both. dccex_serial is not
+        followed: only its parse helpers are imported (checked above)."""
+        from tests.unit import test_cirkitt_checks as tcc
+
+        checked = set(VIEWER_MODULES) | set(tcc.CirkittStaticSafetyTests.MODULES)
+        seen, todo = set(), list(VIEWER_MODULES)
+        while todo:
+            name = todo.pop()
+            if name in seen or not (PI / name).exists():
+                continue
+            seen.add(name)
+            for module, _names in _pi_imports(ast.parse((PI / name).read_text())):
+                if module != "dccex_serial.py":
+                    todo.append(module)
+        self.assertIn("cirkitt_editor_gui.py", seen)       # reached through cirkitt_gui
+        self.assertEqual(sorted(m for m in seen if m not in checked), [])
+
+    def test_the_walk_sees_function_local_imports(self) -> None:
+        found = dict(_pi_imports(ast.parse((PI / "link_bms.py").read_text())))
+        self.assertIn("kitt_inventory.py", found)        # imported inside load_groups()
+        self.assertIn("kitt_tags.py", found)
 
 
 class StaticSafetyTests(unittest.TestCase):

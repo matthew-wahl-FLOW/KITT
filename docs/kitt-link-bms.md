@@ -1,6 +1,6 @@
 # KITT LINK: one BMS-style System view (design)
 
-Status: **the model is built** (`link_bms.py`, build steps 2-3); the tab (step 4) is in its own PR. This
+Status: **built**: the model (`link_bms.py`, steps 2-3) and the System tab (step 4); "Every wire" (step 5) is next. This
 doc replaces KITT LINK's **System** and **Wiring (draft)** tabs with one view. **Removing a tab is a major
 change** (owner, 2026-12-12: "flag major changes (e.g. removing a tab from kitt-link, etc.)"); the owner
 approved removing Wiring when the new System view lands (2026-12-12).
@@ -93,7 +93,7 @@ can't narrow anything; the summary line says so instead of a bare "Nothing match
 - "Where this sensor is used" → **Go to Wiring** becomes **Go to System**: focus on the device, both layers.
 - The Monitor tab's sensor popover, the Sensors tab details and the Firmware check rows get **Show in
   System**.
-- `--tab wiring` keeps working and opens System (same filters as the old Power/Logic choice).
+- `--tab wiring` keeps working and opens System (`link_admin.TAB_ALIASES`), with no filter set.
 
 ## 3. Data: one model, grouping and tags on the inventory
 
@@ -171,9 +171,10 @@ scene layout is used only at the Every wire level.
 3. **`link_bms.py`** (built; no tab uses it yet): the filters, focus (one step out), hidden-neighbour stubs, the selection's detail
    lines and the filtered wire schedule, as pure functions over the model (3.1), rendered to SVG by
    extending `link_system.render_svg`. No GTK; tested without a window.
-4. **The new System tab** in KITT LINK: toolbar, drawing, detail panel, wire schedule, links in (2.5).
-   **This PR removes the Wiring tab** (`--tab wiring` opens System). **Owner's approval needed before it
-   merges** (major change). Snapshot pictures in the PR.
+4. **The new System tab** (built) in KITT LINK: toolbar, drawing, detail panel, wire schedule, links in (2.5).
+   It removes the Wiring tab (`--tab wiring` opens System), approved by the owner (2026-12-12). "Go to System"
+   and "Focus here" always show both layers (`link_bms.jump`). Wire numbers, the live dotted lines and a key
+   are drawn as on the old tabs. Every module KITT LINK imports is checked view-only (`ViewerImportTests`).
 5. **Every wire** detail level: Cirkitt's pin-level places and wires, placed with `cirkitt_scene`'s
    geometry, coloured by `cirkitt_live.snapshot` (after PR 93 merges), filtered the same way.
 

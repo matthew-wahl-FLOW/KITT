@@ -17,12 +17,12 @@ HALT override), [commissioning.md](commissioning.md) (proving each sensor sits a
 
 ## Tabs (graphical window)
 
-The graphical window (`--gui`) has eight tabs for everyone, and three **admin tabs** that are shown
+The graphical window (`--gui`) has seven tabs for everyone, and three **admin tabs** that are shown
 only in **admin mode** (see "Admin mode" below). The number keys switch between the tabs that are
-shown: `1` is the first, `0` the tenth and `-` the eleventh (Roster, in admin mode). `--tab NAME`
-opens on one (`monitor`, `sensors`, `system`, `wiring`, `schedule`, `statistics`, `orders`,
-`console`); an admin tab (`test`, `users`, `roster`) is refused, because admin mode is entered only on
-the Console tab.
+shown: `1` is the first, `0` the tenth (Roster, in admin mode) and `-` the eleventh. `--tab NAME`
+opens on one (`monitor`, `sensors`, `system`, `schedule`, `statistics`, `orders`, `console`; the old
+`wiring` opens System); an admin tab (`test`, `users`, `roster`) is refused, because admin mode is
+entered only on the Console tab.
 
 No tab can send anything to a board. Two controls reach *other programs* (never the CSB1): the
 Test & routes tab starts the supervised lap as its own program and can send it Ctrl-C, and the MUTE
@@ -36,8 +36,7 @@ was called Debug is now **Test & routes**.
 |---|---|
 | **Monitor** | In quarters: the track plan top left (always a quarter of the tab, whatever the window size) with the locomotives in a panel at its side that folds away; BLOCKS & TURNOUTS and SENSORS top right; the two link panes across the bottom half. See "Monitor tab" below. |
 | **Sensors** | Every sensor, grouped by type: track power and current, block detectors, RFID readers, turnout positions (one row each), IR sensors, the EX-RAIL sensors of the flashed sketch, the lift, elevator, fridge and load cell, and the board links. Click a group to open it (all start closed; **Expand all** / **Collapse all**). Each row shows the status, the reading now, the last report and the value before that. Select a row for its details, the board and pin it is wired to and what it serves. **Double-click** a sensor for "Where this sensor is used". Sensors that are planned but not wired are grey PLACEHOLDER rows. See "Where a sensor is used" below. |
-| **System** | A BMS-style drawing of the whole system: power supplies, e-stop, Pi, CSB1, Mega, sensors, track and outputs, with power (red) and logic (blue) links. Each device is coloured by what KITT LINK sees now: green OK, amber stale or not visible, red fault, grey no report yet. Click a device for its live facts, notes and connections. |
-| **Wiring (draft)** | The power and logic wiring drawings, with a wire number on each line and a wire schedule underneath (pins, voltage, wire colour). |
+| **System** | One BMS-style view of the whole system (replaced the System drawing and the Wiring tab, owner 2026-12-12): power supplies, e-stop, Pi, CSB1, Mega, sensors, track and outputs, with power (red) and logic (blue) links, each device coloured by what KITT LINK sees now. Filters along the top: layer (Both, Power, Logic), Systems, Kind, Status, Focus on an area and Find. Click a device for its details (tag, system, area, units, live facts, connections); double-click or **Focus here** for it and what it connects to; the wire schedule of what is shown underneath, with the Wiring tab's wire numbers. See "System tab" below. |
 | **Schedule** | Every timed or automatic job and the train it drives: the timed lap test (run times, next run, last run, whether `lap_scheduler serve` is running and in which mode), the supervised lap (its log), the PROG track reader, the CSB1's own EX-RAIL routes and automations from the flashed sketch, and the beer delivery (PLACEHOLDER until it is built). Click a job to open its side panel with the written description (while it is open, the table hides When, Next and Last run, which the panel shows); **Show code** in it shows the job's EX-RAIL code, read-only. See "Schedule: a job's code" below. |
 | **Statistics** | Total beers, total volume, delivery distance and deliveries, the weekly and all-time leaderboards (every saved user, 0 too), deliveries per train, and the test laps run. An **Order beer… (Orders tab)** button opens the Orders tab. |
 | **Orders** | **Order beer** (a name box that completes saved names, 1 to 24 beers, Order), the fridge line, the big-order question when it applies, and the live beer queue: place, name, beers ordered, delivered and outstanding, state, train, and a **Cancel…** button per open order. See "Orders tab". |
@@ -52,7 +51,7 @@ Admin tabs, shown only in admin mode:
 | **Roster** | The four locos: picture, ID, name, model, road, TYPE and priority; click one for its history and the write-ups. The same view as the read-only Roster window, plus the edit controls: a loco's train type, its own priority, and the priority of each type. |
 | **Cirkitt Designer** | Developer-mode tab, shown only with `--cirkitt-preview` until developer mode exists. Design: the pin-level wiring drawn with wire colours and gauges (zoom, pan, click for details) over the wire schedule. Simulate: the gauge and load checks and the electrical rules check. Build: wire list, cut list, BOM, netlist, and an export with printable labels. Edit draft: changes to the wiring as a draft (never the repository files), exported as a patch. Test and LIVE come in later steps (`docs/cirkitt-designer.md`). |
 
-The System and Wiring tabs both draw `hardware/wiring/kitt-system.toml`. **It is a draft.** Items
+The System tab draws `hardware/wiring/kitt-system.toml`. **It is a draft.** Items
 taken from KITT's firmware and BOM notes are drawn solid, but they have not been checked against
 the layout. Everything not known yet is a grey dashed **PLACEHOLDER**. Do not wire from it. Fill
 in the placeholders in that file, then regenerate the drawings in `hardware/wiring/`:
@@ -96,6 +95,34 @@ python3 -m services.pi_services.link_system --write
 - **Bottom half:** the CSB1 pane and the ARDUINO MEGA pane (its sensor link: BD20, RFID and,
   later, the lift, elevator, fridge and IR sensors).
 
+### System tab
+
+One BMS-style view of `hardware/wiring/kitt-system.toml`, built by `services/pi_services/link_bms.py`
+(design: [kitt-link-bms.md](kitt-link-bms.md)). It replaced the separate System drawing and the Wiring
+tab (owner, 2026-12-12: "Yes, remove Wiring when System lands"). View only: nothing on it reaches a
+board or another program.
+
+- **Layer:** Both, Power or Logic.
+- **Systems, Kind, Status:** chips; none chosen shows all, several chosen show any of them. Systems are
+  the equipment tags' systems; until the tag registry is on main every device is **Unassigned** and the
+  line under the filters says so. Kind comes from the inventory (`hardware/wiring/inventory.toml`).
+- **Focus:** an area (from the equipment tags; greyed until they are on main). **Find:** a tag, name or id.
+- A placeholder that doesn't match a filter is still shown ("N placeholders kept"): only Status can
+  leave the unknown out.
+- Systems, Focus, Find and **Focus here** also draw what the chosen devices connect to, **one step out**
+  (faded, "N more hidden"). A link to something the filters leave out ends in a grey "→ name (hidden)"
+  stub: click its label to show that device. A device with no power link recorded gets a dashed red
+  **power ?**: its supply is not known, and nothing is guessed. (Leaving filtered items out is the
+  default; drawing them faint instead is one setting, `link_bms.FILTERED_OUT`, for the owner to choose.)
+- **Show all** or Esc clears the filters. Changing anything on the toolbar ends "Focus here".
+- Each drawn line has its wire number (P1…, L1…, as on the old Wiring tab); a line whose board link KITT
+  LINK does not see now is dotted; the key is under the drawing.
+- The panel at the right: the device's tag, system, area, its units (inventory items, with stage), what
+  KITT LINK sees now, notes and connections. **Focus here** (or a double-click) shows it and its
+  neighbours.
+- The wire schedule underneath lists the links drawn or stubbed, power first, with the wire numbers the
+  Wiring tab used (P1…, L1…); the selected device's wires are bold.
+
 ### Where a sensor is used
 
 Double-click a sensor on the Sensors tab. The window "Where this sensor is used" lists every file
@@ -103,7 +130,7 @@ line that names it, in four groups, each with a button:
 
 | Group | Files | Button |
 |---|---|---|
-| Wiring diagram | `hardware/wiring/kitt-system.toml`: the device and its connections | **Go to Wiring**: the Wiring tab with the device outlined in blue, its wires bold in the table, and a bar "Showing <device> · Show all" |
+| Wiring diagram | `hardware/wiring/kitt-system.toml`: the device and its connections | **Go to System**: the System tab focused on the device and what it connects to, both layers, selected (outlined in blue), its wires bold in the table, and "where <sensor> is wired" in the line above; **Show all** (or Esc) clears it |
 | Logic | the layout folder's `block_signals.toml`, `map.toml`, `automation.toml`, `diagram.toml` and `occupancy.toml` (when it exists), and the IR foul check rule in `throttle_modes.py` | **Open file**: the file, read-only, with the line marked |
 | Routes and EX-RAIL | `kitt/routes/routes.toml`, the flashed sketch `kitt/ex-csb1/myAutomation.ino` and the oval's candidate sketch | flashed sketch and routes.toml: **Go to Schedule**, the job's side panel with its code shown and the line marked; candidate sketch: **Open file** |
 | Firmware pins | the pin constants in `firmware/*/` (pseudocode, not flashed) | **Open file** |
@@ -149,7 +176,7 @@ that sensor on the Sensors tab. Changing the code means reflashing the CSB1; KIT
 
 KITT LINK uses **D-DIN** for everything except terminal-type views (owner, 2026-12-11), once it is
 installed on the Pi; until then it keeps the desktop font and says nothing. The Throttle window does
-the same, and the track plan, System and Wiring drawings put D-DIN first in their font list.
+the same, and the track plan and System drawings put D-DIN first in their font list.
 
 Terminal-type views keep a monospace font, so columns still line up:
 - the CSB1 and Arduino Mega link panes (Monitor and Test & routes tabs);

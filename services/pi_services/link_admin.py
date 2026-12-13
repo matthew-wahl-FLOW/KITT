@@ -29,9 +29,12 @@ from services.pi_services import kitt_users as ku
 from services.pi_services import link_locos as llo
 from services.pi_services import link_roster as lr
 
-TABS = ("monitor", "sensors", "system", "wiring", "schedule", "statistics", "orders", "console", "test", "users",
+TABS = ("monitor", "sensors", "system", "schedule", "statistics", "orders", "console", "test", "users",
         "roster", "cirkitt")
-TAB_TITLES = {"monitor": "Monitor", "sensors": "Sensors", "system": "System", "wiring": "Wiring (draft)",
+# Old tab names that still open a tab: the Wiring tab's drawings and wire schedule are in System since the
+# BMS view (owner, 2026-12-12: "Yes, remove Wiring when System lands").
+TAB_ALIASES = {"wiring": "system"}
+TAB_TITLES = {"monitor": "Monitor", "sensors": "Sensors", "system": "System",
               "schedule": "Schedule", "statistics": "Statistics", "orders": "Orders", "console": "Console",
               "test": "Test & routes", "users": "Users & totals", "roster": "Roster", "cirkitt": "Cirkitt Designer"}
 ADMIN_TABS = ("test", "users", "roster")
@@ -95,6 +98,7 @@ def check_tab_arg(tab: str, snapshot: bool, snapshot_admin: bool, developer: boo
     entered only in the Console; the one exception is an off-screen test snapshot."""
     if snapshot_admin and not snapshot:
         return "--snapshot-admin is for test snapshots only and needs --snapshot"
+    tab = TAB_ALIASES.get(tab, tab)
     if tab not in TABS:
         return f"there is no tab called {tab}"
     if tab in DEVELOPER_TABS and not developer:
@@ -163,7 +167,7 @@ _FONT_ATTR = re.compile(r'font-family="([^"]*)"')
 
 
 def svg_with_font(svg: str) -> str:
-    """``svg`` with UI_FONT first in its root font-family (the track plan, System and Wiring drawings)."""
+    """``svg`` with UI_FONT first in its root font-family (the track plan and System drawings)."""
     opening = _SVG_OPEN.search(svg)
     if opening is None:
         return svg
@@ -500,3 +504,8 @@ def loco_lines(roster: Dict[int, llo.RosterLoco]) -> List[str]:
     for ident, name, model, _road, kind, rank in roster_rows(roster):
         lines.append(ka.md_escape(f"  {ident:>5}  {name:<18} {model:<14} {kind}, priority {rank}"))
     return lines
+
+
+def tab_name(text: str) -> str:
+    """A --tab value: an old name (TAB_ALIASES) becomes the tab that replaced it."""
+    return TAB_ALIASES.get(text, text)

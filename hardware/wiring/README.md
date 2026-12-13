@@ -42,8 +42,8 @@ physical topology.
 
 `kitt-system.toml` lists every device and every power and logic connection KITT knows about.
 `kitt-power.svg` and `kitt-logic.svg` are wiring drawings generated from it, each with a wire
-schedule. `kitt-system.svg` is the whole system on one page. KITT LINK's System and Wiring tabs
-draw the same file.
+schedule. `kitt-system.svg` is the whole system on one page. KITT LINK's System tab draws the same
+file, with power and logic, filters and the wire schedule (the Wiring tab was merged into it, 2026-12-12).
 
 **These are drafts. Do not wire from them.** Solid items come from KITT's firmware and BOM notes
 and have not been checked against the layout. Grey dashed items marked PLACEHOLDER are not known
@@ -91,8 +91,8 @@ metres (the report also shows feet and inches).
 
 ## Pin-level wiring (Cirkitt Designer, second step)
 
-`kitt-system.toml` stays the system level: devices and links, as drawn by the System and Wiring
-tabs. Its `include` lists wiring files in this folder that go down to pins and wires:
+`kitt-system.toml` stays the system level: devices and links, as drawn by KITT LINK's System
+tab. Its `include` lists wiring files in this folder that go down to pins and wires:
 
 - `[[place]]`: a part from `hardware/parts/` placed in the wiring, either a system device
   (`id = "csb1"`) or a wiring-only item with its own `title` (a terminal strip, a gapped rail).

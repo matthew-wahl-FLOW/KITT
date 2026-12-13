@@ -70,7 +70,7 @@ class IndexTests(unittest.TestCase):
         categories = {r.category for r in refs}
         self.assertTrue({lx.WIRING, lx.LOGIC, lx.ROUTES_GROUP} <= categories, categories)
         wiring = [r for r in refs if r.category == lx.WIRING]
-        self.assertTrue(all(r.tab == "wiring" and r.target in self.system.devices for r in wiring))
+        self.assertTrue(all(r.tab == "system" and r.target in self.system.devices for r in wiring))
         self.assertIn("bd20", {r.target for r in wiring})
         sources = {r.source for r in refs}
         for name in ("block_signals.toml", "map.toml", "automation.toml"):
@@ -171,7 +171,7 @@ class IndexTests(unittest.TestCase):
         self.assertIn('first = "RFID-A"', used("rfid:RFID-A"))       # the direction pair names it
         self.assertTrue(any(r.category == lx.LOGIC and r.source.endswith("throttle_modes.py")
                             for r in index.where_used("ir:IR-T1")))   # the IR foul check rule
-        self.assertTrue(any(r.tab == "wiring" and r.target == "ir" for r in index.where_used("ir:IR-T1")))
+        self.assertTrue(any(r.tab == "system" and r.target == "ir" for r in index.where_used("ir:IR-T1")))
         rows = lx.occupancy_rows(index)
         self.assertEqual({k for k, *_ in rows}, {"rfid:RFID-A", "rfid:RFID-B", "ir:IR-T1", "ir:IR-T2", "ir:IR-T3",
                                                  "ir:IR-T4", "ir:IR-NB-W", "ir:IR-NB-E", "ir:IR-SB-W", "ir:IR-SB-E"})
@@ -282,20 +282,11 @@ class GuiHelperTests(unittest.TestCase):
         ref = lx.Ref("occ:B1", lx.LOGIC, "a.toml", 3, 'x = "<b>"', "note & more")
         self.assertIn("&lt;b&gt;", gui.ref_markup(ref))
         self.assertEqual(gui.ref_go_label(ref), "Open file")
-        self.assertEqual(gui.ref_go_label(lx.Ref("k", lx.WIRING, "s", 1, "t", tab="wiring")), "Go to Wiring")
+        self.assertEqual(gui.ref_go_label(lx.Ref("k", lx.WIRING, "s", 1, "t", tab="system")), "Go to System")
         index = lx.build()
         markup = gui.sensor_popover_markup(None, index.specs["occ:B1"], index.where_used("occ:B1"), 1.0)
         self.assertIn("B1 west curve detector", markup)
         self.assertIn("pin 24 &lt;- BD20", markup)
-
-    def test_wire_values_bold_the_highlighted_device(self) -> None:
-        from services.pi_services import link_monitor_gui as gui
-
-        system = ls.load_system()
-        rows = gui.wire_values(system, "logic", "bd20")
-        bold = [r for r in rows if r[6] == 700]
-        self.assertEqual([r[2] for r in bold], ["BD20 block detector"])
-        self.assertTrue(all(r[6] == 400 for r in gui.wire_values(system, "logic")))
 
     def test_job_detail_has_the_code_link_under_the_name(self) -> None:
         from services.pi_services import link_monitor_gui as gui
