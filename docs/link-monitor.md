@@ -50,7 +50,7 @@ Admin tabs, shown only in admin mode:
 | **Test & routes** | Every route and automation under a descriptive name, the last route run, ★ quick-access pins; the supervised test lap in a terminal on the tab with a STOP LAP button; and a live readout of the CSB1 link, the Mega link and every sensor. |
 | **Users & totals** | **Add user…** at the top; every user with this week's and all-time beers; select a user, then **Edit <name>** to rename, delete or correct a total (with a reason); the backups with **Backup now** and **Restore selected…**; the newest admin changes. |
 | **Roster** | The four locos: picture, ID, name, model, road, TYPE and priority; click one for its history and the write-ups. The same view as the read-only Roster window, plus the edit controls: a loco's train type, its own priority, and the priority of each type. |
-| **Cirkitt Designer** | Developer-mode tab, shown only with `--cirkitt-preview` until developer mode exists. Design: the pin-level wiring drawn with wire colours and gauges (zoom, pan, click for details) over the wire schedule. Simulate: the gauge and load checks and the electrical rules check. Build: wire list, cut list, BOM, netlist, and an export with printable labels. Edit draft: changes to the wiring as a draft (never the repository files), exported as a patch. LIVE: the wiring coloured by what KITT LINK hears, read only. Test comes in a later step (`docs/cirkitt-designer.md`). |
+| **Cirkitt Designer** | Developer-mode tab, shown only with `--cirkitt-preview` until developer mode exists. Design: the pin-level wiring drawn with wire colours and gauges (zoom, pan, click for details) over the wire schedule. Simulate: the gauge and load checks and the electrical rules check. Build: wire list, cut list, BOM, netlist, and an export with printable labels. Edit draft: changes to the wiring as a draft (never the repository files), exported as a patch. LIVE: the wiring coloured by what KITT LINK hears, read only. Test: passive commissioning steps, stage changes exported as a patch (`docs/cirkitt-designer.md`). |
 
 The System and Wiring tabs both draw `hardware/wiring/kitt-system.toml`. **It is a draft.** Items
 taken from KITT's firmware and BOM notes are drawn solid, but they have not been checked against
@@ -581,6 +581,16 @@ python3 -m services.pi_services.link_monitor --gui --cirkitt-preview --tab cirki
   lists them worst first. Each track output's current, as the CSB1 last reported it after power-on,
   is set beside the wiring's DC solution; where either is missing it says "not known". It refreshes
   once a second, only while it is showing. Not a safety device.
+- **Test** is passive commissioning: steps made from the device inventory (items installed or tested),
+  the wiring and `occupancy.toml`. A detector's steps are watched in what KITT LINK already hears
+  (CLEAR with nothing on the block; OCCUPIED after you put a loco on it, with no other detector
+  changing; CLEAR again when you lift it off); an RFID reader's step waits for a tag; a wire with its
+  gauge and length gets a continuity step you type from a meter; anything else is a by-eye yes or no
+  with a note. Nothing is sent to any board. **Mark item tested** needs every step passed;
+  **Owner confirms working…** needs the owner's name and the owner's own evidence, never a reading
+  alone (and commissions a detector in the same change). Stage changes go into a test draft with an
+  audit line (`services/data/cirkitt/test/audit.jsonl`: who, when, item, from, to, evidence) and are
+  exported as a patch outside every git working tree; the repository files are never written.
 - **Reload files** re-reads the files after an edit.
 
 ### Roster tab
