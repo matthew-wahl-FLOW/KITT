@@ -482,8 +482,9 @@ class Hut0MapTests(unittest.TestCase):
         self.assertEqual(by_pin["D23"][0], "ir_t1_emitter")
         self.assertEqual(by_pin["D46"], ("pca9685_servo_h0", "digital-out"))
         self.assertEqual(by_pin["D22"], ("rs485_h0", "digital-out"))
-        for n in range(3, 14):                # the temp bar left D3-D13 (D2 is DCC in)
-            self.assertNotIn(f"D{n}", by_pin if n != 5 else {})
+        for n in range(3, 14):                # the temp bar left D3-D13 (D2 is DCC in); D4, D5 are light-board OEs
+            self.assertNotIn(f"D{n}", by_pin if n not in (4, 5) else {})
+        self.assertEqual(by_pin["D4"], ("block_lights_pca", "digital-out"))
         self.assertEqual(by_pin["D5"], ("pi_temp_board", "digital-out"))
 
     def test_temp_bar_on_its_own_board(self):

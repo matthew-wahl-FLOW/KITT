@@ -1869,3 +1869,328 @@ board = "pca9685"
 stage = "planned"
 pins = [{ board = "pca9685", pin = "CH11", role = "pwm-channel", driver = "pi_temp_board", item_pin = "A", assigned = "proposed", label = "bar 12 spare" }]
 on_hold = "spare position, not fitted (owner's design: 12 positions, 10 LEDs)"
+
+# ---- block occupancy lights (docs/block-lights.md; owner 2026-12-12) -------------------------------------
+# Five lights per block on a trackside fixture (hardware/3d/block-lights): 1 white current draw (BD20 lamp
+# driver), 2 white sensor, 3 white logic, 4 red Pi lost, 5 red Mega lost (self-flashing). Lights 2-5 run from
+# their own PCA9685 at 0x46 (hut-0 pin map, owner approved 2026-12-12). Channels 0-13 are SOURCED (channel ->
+# resistor -> LED anode, cathode -> GND: dark when the board is not driven); channels 14-15 are SUNK on purpose
+# (5 V -> resistor -> flashing LED -> channel: lit when the board is not driven, i.e. the Mega is lost).
+
+[[items]]
+id = "block_lights_pca"
+title = "PCA9685 for the block occupancy lights (0x46)"
+kind = "board"
+board = "mega"
+stage = "planned"
+i2c = ["0x46"]
+pins = [
+    { board = "mega", pin = "D20", role = "i2c-sda", item_pin = "SDA", assigned = "proposed" },
+    { board = "mega", pin = "D21", role = "i2c-scl", item_pin = "SCL", assigned = "proposed" },
+    { board = "mega", pin = "D4", role = "digital-out", item_pin = "OE", assigned = "proposed" },
+]
+notes = [
+    "Block lights only (docs/block-lights.md). VDD and the LEDs run off psu_acc (5 V driver and servo supply); its ground is tied to the Mega's through the I2C/OE cable.",
+    "OE on its own Mega pin D4 (hut-0 map), pull-up at the board to its own VDD: a reset, bootloader, unplugged or unpowered Mega leaves OE high and the board dark (light 5 flashing).",
+    "Some PCA9685 breakouts pull OE low on the board: then the pull-up to OFF must be about 1 kohm, or the board's pull-down removed (check the chosen breakout's schematic).",
+    "D4 is free on the owner-approved hut-0 map (2026-12-12): the Pi temperature bar moved to its own board at 0x43.",
+    "MODE2 stays at its defaults (totem pole, not inverted, OUTNE = 00): outputs LOW at power-up and with OE high (NXP PCA9685 datasheet Rev. 4).",
+]
+part_choice = "PCA9685 16-channel PWM board"
+confirm = [
+    "Which PCA9685 breakout exactly for the block lights? (Its series resistors set the LED resistors, and any OE pull-down sets the OE pull-up.)",
+    "Which resistors for the block lights (about 470 ohm white, about 1 kohm red; kit values not known)?",
+]
+
+[[items]]
+id = "block_light_b1_2"
+title = "Block light B1 2: sensor (white, west curve)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH0", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed" }]
+notes = ["Sourced: CH0 -> about 470 ohm -> anode, cathode -> GND. Steady occupied, fast blink about to enter, wink unknown, dark known clear."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b1_3"
+title = "Block light B1 3: logic (white, west curve)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH1", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed" }]
+notes = ["Sourced: CH1 -> about 470 ohm -> anode, cathode -> GND. Steady occupied, fast blink about to enter, wink unknown, dark known clear."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b2_2"
+title = "Block light B2 2: sensor (white, east curve)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH2", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed" }]
+notes = ["Sourced: CH2 -> about 470 ohm -> anode, cathode -> GND. Steady occupied, fast blink about to enter, wink unknown, dark known clear."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b2_3"
+title = "Block light B2 3: logic (white, east curve)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH3", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed" }]
+notes = ["Sourced: CH3 -> about 470 ohm -> anode, cathode -> GND. Steady occupied, fast blink about to enter, wink unknown, dark known clear."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b3_2"
+title = "Block light B3 2: sensor (white, north main)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH4", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed" }]
+notes = ["Sourced: CH4 -> about 470 ohm -> anode, cathode -> GND. Steady occupied, fast blink about to enter, wink unknown, dark known clear."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b3_3"
+title = "Block light B3 3: logic (white, north main)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH5", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed" }]
+notes = ["Sourced: CH5 -> about 470 ohm -> anode, cathode -> GND. Steady occupied, fast blink about to enter, wink unknown, dark known clear."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b4_2"
+title = "Block light B4 2: sensor (white, north bypass)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH6", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed" }]
+notes = ["Sourced: CH6 -> about 470 ohm -> anode, cathode -> GND. Steady occupied, fast blink about to enter, wink unknown, dark known clear."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b4_3"
+title = "Block light B4 3: logic (white, north bypass)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH7", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed" }]
+notes = ["Sourced: CH7 -> about 470 ohm -> anode, cathode -> GND. Steady occupied, fast blink about to enter, wink unknown, dark known clear."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b5_2"
+title = "Block light B5 2: sensor (white, south main)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH8", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed" }]
+notes = ["Sourced: CH8 -> about 470 ohm -> anode, cathode -> GND. Steady occupied, fast blink about to enter, wink unknown, dark known clear."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b5_3"
+title = "Block light B5 3: logic (white, south main)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH9", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed" }]
+notes = ["Sourced: CH9 -> about 470 ohm -> anode, cathode -> GND. Steady occupied, fast blink about to enter, wink unknown, dark known clear."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b6_2"
+title = "Block light B6 2: sensor (white, south bypass)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH10", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed" }]
+notes = ["Sourced: CH10 -> about 470 ohm -> anode, cathode -> GND. Steady occupied, fast blink about to enter, wink unknown, dark known clear."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b6_3"
+title = "Block light B6 3: logic (white, south bypass)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH11", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed" }]
+notes = ["Sourced: CH11 -> about 470 ohm -> anode, cathode -> GND. Steady occupied, fast blink about to enter, wink unknown, dark known clear."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b1_4"
+title = "Block light B1 4: Pi lost (red, west curve)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH12", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed", shared = true }]
+notes = ["Sourced, three LEDs on CH12 (each its own resistor, at most about 3 mA: the channel sources 10 mA). Blinks when kitt_mega's 5 s block-lights watchdog fires."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b2_4"
+title = "Block light B2 4: Pi lost (red, east curve)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH12", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed", shared = true }]
+notes = ["Sourced, three LEDs on CH12 (each its own resistor, at most about 3 mA: the channel sources 10 mA). Blinks when kitt_mega's 5 s block-lights watchdog fires."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b3_4"
+title = "Block light B3 4: Pi lost (red, north main)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH12", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed", shared = true }]
+notes = ["Sourced, three LEDs on CH12 (each its own resistor, at most about 3 mA: the channel sources 10 mA). Blinks when kitt_mega's 5 s block-lights watchdog fires."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b4_4"
+title = "Block light B4 4: Pi lost (red, north bypass)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH13", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed", shared = true }]
+notes = ["Sourced, three LEDs on CH13 (each its own resistor, at most about 3 mA: the channel sources 10 mA). Blinks when kitt_mega's 5 s block-lights watchdog fires."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b5_4"
+title = "Block light B5 4: Pi lost (red, south main)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH13", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed", shared = true }]
+notes = ["Sourced, three LEDs on CH13 (each its own resistor, at most about 3 mA: the channel sources 10 mA). Blinks when kitt_mega's 5 s block-lights watchdog fires."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b6_4"
+title = "Block light B6 4: Pi lost (red, south bypass)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH13", role = "pwm-channel", driver = "block_lights_pca", item_pin = "A", assigned = "proposed", shared = true }]
+notes = ["Sourced, three LEDs on CH13 (each its own resistor, at most about 3 mA: the channel sources 10 mA). Blinks when kitt_mega's 5 s block-lights watchdog fires."]
+confirm = ["LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?"]
+
+[[items]]
+id = "block_light_b1_5"
+title = "Block light B1 5: Mega lost (red self-flashing, west curve)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH14", role = "pwm-channel", driver = "block_lights_pca", item_pin = "K", assigned = "proposed", shared = true }]
+notes = [
+    "SUNK on purpose: 5 V (psu_acc) -> resistor -> flashing LED -> CH14. Lit (flashing) when the board's outputs are LOW: power-up, OE high, Mega lost. kitt_mega drives CH14 HIGH to keep it dark.",
+    "Three per channel only if each draws at most about 8 mA (25 mA sink); otherwise a high-side PNP / P-MOSFET switch that keeps channel LOW = lit (never a low-side NPN / N-MOSFET).",
+]
+confirm = ["Which red self-flashing LED for light 5 (model, supply range and current from its datasheet)?"]
+
+[[items]]
+id = "block_light_b2_5"
+title = "Block light B2 5: Mega lost (red self-flashing, east curve)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH14", role = "pwm-channel", driver = "block_lights_pca", item_pin = "K", assigned = "proposed", shared = true }]
+notes = [
+    "SUNK on purpose: 5 V (psu_acc) -> resistor -> flashing LED -> CH14. Lit (flashing) when the board's outputs are LOW: power-up, OE high, Mega lost. kitt_mega drives CH14 HIGH to keep it dark.",
+    "Three per channel only if each draws at most about 8 mA (25 mA sink); otherwise a high-side PNP / P-MOSFET switch that keeps channel LOW = lit (never a low-side NPN / N-MOSFET).",
+]
+confirm = ["Which red self-flashing LED for light 5 (model, supply range and current from its datasheet)?"]
+
+[[items]]
+id = "block_light_b3_5"
+title = "Block light B3 5: Mega lost (red self-flashing, north main)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH14", role = "pwm-channel", driver = "block_lights_pca", item_pin = "K", assigned = "proposed", shared = true }]
+notes = [
+    "SUNK on purpose: 5 V (psu_acc) -> resistor -> flashing LED -> CH14. Lit (flashing) when the board's outputs are LOW: power-up, OE high, Mega lost. kitt_mega drives CH14 HIGH to keep it dark.",
+    "Three per channel only if each draws at most about 8 mA (25 mA sink); otherwise a high-side PNP / P-MOSFET switch that keeps channel LOW = lit (never a low-side NPN / N-MOSFET).",
+]
+confirm = ["Which red self-flashing LED for light 5 (model, supply range and current from its datasheet)?"]
+
+[[items]]
+id = "block_light_b4_5"
+title = "Block light B4 5: Mega lost (red self-flashing, north bypass)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH15", role = "pwm-channel", driver = "block_lights_pca", item_pin = "K", assigned = "proposed", shared = true }]
+notes = [
+    "SUNK on purpose: 5 V (psu_acc) -> resistor -> flashing LED -> CH15. Lit (flashing) when the board's outputs are LOW: power-up, OE high, Mega lost. kitt_mega drives CH15 HIGH to keep it dark.",
+    "Three per channel only if each draws at most about 8 mA (25 mA sink); otherwise a high-side PNP / P-MOSFET switch that keeps channel LOW = lit (never a low-side NPN / N-MOSFET).",
+]
+confirm = ["Which red self-flashing LED for light 5 (model, supply range and current from its datasheet)?"]
+
+[[items]]
+id = "block_light_b5_5"
+title = "Block light B5 5: Mega lost (red self-flashing, south main)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH15", role = "pwm-channel", driver = "block_lights_pca", item_pin = "K", assigned = "proposed", shared = true }]
+notes = [
+    "SUNK on purpose: 5 V (psu_acc) -> resistor -> flashing LED -> CH15. Lit (flashing) when the board's outputs are LOW: power-up, OE high, Mega lost. kitt_mega drives CH15 HIGH to keep it dark.",
+    "Three per channel only if each draws at most about 8 mA (25 mA sink); otherwise a high-side PNP / P-MOSFET switch that keeps channel LOW = lit (never a low-side NPN / N-MOSFET).",
+]
+confirm = ["Which red self-flashing LED for light 5 (model, supply range and current from its datasheet)?"]
+
+[[items]]
+id = "block_light_b6_5"
+title = "Block light B6 5: Mega lost (red self-flashing, south bypass)"
+kind = "light"
+board = "pca9685"
+stage = "planned"
+pins = [{ board = "pca9685", pin = "CH15", role = "pwm-channel", driver = "block_lights_pca", item_pin = "K", assigned = "proposed", shared = true }]
+notes = [
+    "SUNK on purpose: 5 V (psu_acc) -> resistor -> flashing LED -> CH15. Lit (flashing) when the board's outputs are LOW: power-up, OE high, Mega lost. kitt_mega drives CH15 HIGH to keep it dark.",
+    "Three per channel only if each draws at most about 8 mA (25 mA sink); otherwise a high-side PNP / P-MOSFET switch that keeps channel LOW = lit (never a low-side NPN / N-MOSFET).",
+]
+confirm = ["Which red self-flashing LED for light 5 (model, supply range and current from its datasheet)?"]
+
+[[items]]
+id = "block_light_b1_1"
+title = "Block light B1 1: current draw (white, west curve)"
+kind = "light"
+board = "none"
+stage = "planned"
+notes = [
+    "Wired to B1's NCE BD20, not to a board pin: psu_mega + -> BD20 terminal 4 -> R1 -> anode, cathode -> BD20 terminal 3 (relay driver, 150 mA max), psu_mega - -> terminal 1 (BD20 manual rev 07/01/02).",
+    "R1 from the Mega supply's voltage (about 4 mA for a white LED): 9 V 1.5 kohm, 12 V 2.2 kohm.",
+]
+confirm = ["What voltage is the Mega's own supply (psu_mega)? It sets R1 for the BD20 lights."]
+
+[[items]]
+id = "block_lights_1_b2_b6"
+title = "Block lights 1 (current draw) for B2-B6 (white)"
+kind = "light"
+board = "none"
+qty = 5
+stage = "planned"
+notes = ["Each needs a BD20 on its block; B2-B6 have none on the test track. Wired like block_light_b1_1 once one is fitted."]
+on_hold = "no BD20 on B2-B6 yet"
+
+[[items]]
+id = "block_lights_white_leds"
+title = "White LEDs for block lights 1-3 and red LEDs for light 4 (owner's kit)"
+kind = "light"
+board = "none"
+qty = "?"
+stage = "acquired"
+stage_date = "2026-12-11"
+notes = ["The owner's LED kit, Amazon B073QMYKDM (owner 2026-12-11: \"these are the lights we have\"). The per-light items above are the fitted units."]
+confirm = [
+    "LED kit B073QMYKDM: what diameter (the fixture assumes 5 mm), forward voltage and rated current, and does it have white and red?",
+]
