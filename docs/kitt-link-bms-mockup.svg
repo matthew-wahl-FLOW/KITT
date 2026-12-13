@@ -71,12 +71,12 @@
     <rect x="960" y="2" width="50" height="22" rx="3" class="chipon"/><text x="968" y="17" class="t">Lights</text>
     <rect x="1014" y="2" width="70" height="22" rx="3" class="chipon"/><text x="1022" y="17" class="t">Actuators</text>
     <rect x="1088" y="2" width="52" height="22" rx="3" class="chipon"/><text x="1096" y="17" class="t">Power</text>
-    <rect x="1144" y="2" width="96" height="22" rx="3" class="chipon"/><text x="1152" y="17" class="t">Wiring parts</text>
+    <rect x="1144" y="2" width="52" height="22" rx="3" class="chipon"/><text x="1152" y="17" class="t">Track</text>
   </g>
   <!-- what is shown -->
   <g transform="translate(8,126)">
     <rect width="1264" height="22" fill="#DDE7FB"/>
-    <text x="8" y="15" class="t"><tspan class="head">Whole layout</tspan>  ·  Systems: Delivery &amp; ordering (+ one step out)  ·  Showing 5 of 23 devices, 5 of 27 links  ·  Layer: Both  ·  Selected: Fridge</text>
+    <text x="8" y="15" class="t"><tspan class="head">Whole layout</tspan>  ·  Systems: Delivery &amp; ordering (+ one step out)  ·  Showing 5 of 23 devices, 4 of 27 links  ·  Layer: Both  ·  Selected: Fridge</text>
     <rect x="1170" y="2" width="86" height="18" rx="3" class="chip"/><text x="1186" y="15" class="t">Show all</text>
   </g>
   <text x="16" y="164" fill="#B45309" class="head">DRAFT WITH PLACEHOLDERS: do not wire from this.</text>
@@ -85,12 +85,10 @@
   <!-- drawing -->
   <rect x="8" y="172" width="830" height="430" fill="#FFFFFF" stroke="#DDDDDD"/>
   <!-- Mega (one step out, live OK) -->
-  <rect x="60" y="330" width="190" height="60" rx="4" class="boxok"/>
+  <rect x="60" y="330" width="190" height="60" rx="4" class="boxok" opacity="0.55"/>
   <text x="72" y="352" class="t head">Arduino Mega 2560</text>
-  <text x="72" y="370" class="dim">one step out · OK · heard 0.4 s ago</text>
+  <text x="72" y="370" class="dim">one step out · 10 more hidden</text>
   <!-- hidden neighbour stubs -->
-  <path d="M155 330 L155 292" class="power"/><text x="100" y="286" class="dim">→ Raspberry Pi 5 (hidden) 5 V USB</text>
-  <path d="M60 372 L28 372" class="logic"/><text x="20" y="410" class="dim">→ Pi, BD20, RFID,</text><text x="20" y="424" class="dim">lamp … (hidden, 5)</text>
   <!-- delivery devices, all placeholders -->
   <g>
     <rect x="560" y="200" width="200" height="50" rx="4" class="boxph"/>
@@ -160,14 +158,13 @@
   <!-- wire schedule, filtered -->
   <rect x="8" y="610" width="1264" height="202" fill="#FFFFFF" stroke="#DDDDDD"/>
   <g transform="translate(18,630)">
-    <text x="0" y="0" class="t head">WIRES SHOWN (5)</text><text x="130" y="0" class="dim">filtered like the drawing · the selected item's wires in bold</text>
+    <text x="0" y="0" class="t head">WIRES SHOWN (4)</text><text x="130" y="0" class="dim">filtered like the drawing · the selected item's wires in bold</text>
     <text x="0" y="24" class="dim head">No.</text><text x="50" y="24" class="dim head">From</text><text x="220" y="24" class="dim head">To</text><text x="380" y="24" class="dim head">What (pins, voltage, wire)</text><text x="1060" y="24" class="dim head">Status</text>
     <line x1="0" y1="30" x2="1244" y2="30" stroke="#E0E0E0"/>
     <text x="0" y="48" fill="#1565C0">L7</text><text x="50" y="48" class="t">Arduino Mega</text><text x="220" y="48" class="t">Lift</text><text x="380" y="48" class="t">pins: ?</text><text x="1060" y="48" class="dim">PLACEHOLDER</text>
     <text x="0" y="68" fill="#1565C0">L8</text><text x="50" y="68" class="t">Arduino Mega</text><text x="220" y="68" class="t">Elevator</text><text x="380" y="68" class="t">pins: ?</text><text x="1060" y="68" class="dim">PLACEHOLDER</text>
     <text x="0" y="88" fill="#1565C0" class="head">L9</text><text x="50" y="88" class="t head">Arduino Mega</text><text x="220" y="88" class="t head">Fridge</text><text x="380" y="88" class="t head">pins: ? (inventory proposes D47 door, D48 dispense)</text><text x="1060" y="88" class="dim head">PLACEHOLDER</text>
     <text x="0" y="108" fill="#1565C0">L10</text><text x="50" y="108" class="t">Arduino Mega</text><text x="220" y="108" class="t">Load cell</text><text x="380" y="108" class="t">pins: ?</text><text x="1060" y="108" class="dim">PLACEHOLDER</text>
-    <text x="0" y="128" fill="#C62828">P3</text><text x="50" y="128" class="t">Raspberry Pi 5</text><text x="220" y="128" class="t">Arduino Mega</text><text x="380" y="128" class="t">5 V over the USB cable (one step out)</text><text x="1060" y="128" fill="#1A7F37">known</text>
-    <text x="0" y="160" class="dim">Wire numbers are illustrative in this mock-up.</text>
+        <text x="0" y="160" class="dim">Wire numbers and counts are illustrative in this mock-up. The built view also keeps every placeholder in sight ("N placeholders kept").</text>
   </g>
 </svg>
