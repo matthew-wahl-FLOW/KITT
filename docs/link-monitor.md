@@ -568,8 +568,10 @@ python3 -m services.pi_services.link_monitor --gui --cirkitt-preview --tab cirki
   no gauge taken as ideal, loads with no draw recorded). Advice only, not a measurement. The
   animation runs only while the tab is showing.
 - **Simulate → Scope** is a virtual oscilloscope: pick up to two channels (a pin's voltage or a wire's
-  current), a time window (0.5 to 5 ms) and **Run**. It steps the wiring in time with the solver, the
-  DCC outputs switching polarity (for now a run of "1" bits, 58 us half-bits), and shows 10 x 8
+  current), a time window (0.5 to 20 ms), a **DCC signal** and **Run**. It steps the wiring in time with
+  the solver, the DCC outputs carrying the signal (a run of "1" bits, idle packets, a speed or F0
+  packet to loco 3 or 6313; NMRA S-9.1/S-9.2 timing; `cirkitt_dcc`). The first voltage channel is
+  decoded back into packets, error byte checked, shown on the trace and listed. It shows 10 x 8
   divisions with each channel on its own 1-2-5 scale, a trigger on channel A, and readouts (per
   division, min, max, peak-to-peak, RMS, frequency). Advice only: a simulation of the recorded
   wiring, not a measurement; the notes say what it assumed.

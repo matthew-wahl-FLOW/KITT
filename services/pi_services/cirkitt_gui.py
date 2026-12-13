@@ -20,6 +20,7 @@ GTK 3 through the caller's gi modules (passed in, as the rest of KITT LINK does)
 from __future__ import annotations
 
 import pathlib
+import threading
 from typing import Callable, Dict, List, Optional, Tuple
 
 from services.pi_services import cirkitt_anim as canim
@@ -345,6 +346,20 @@ def render_scope_png(result: Optional[cscope.ScopeResult], width: int, height: i
                 cr.move_to(x, y)
                 moved = True
         cr.stroke()
+    # Decoded packets: a dashed marker at each start bit, its meaning beside it.
+    for n, packet in enumerate(result.decoded):
+        x = left + w * (packet.start_s - t0) / span
+        if not left <= x <= right:
+            continue
+        cr.set_source_rgb(*((0.75, 0.15, 0.15) if not packet.ok else (0.40, 0.40, 0.40)))
+        cr.set_line_width(1.0)
+        cr.set_dash([3, 3])
+        cr.move_to(x, top)
+        cr.line_to(x, bottom)
+        cr.stroke()
+        cr.set_dash([])
+        cr.move_to(min(x + 3, right - 160), top + 28 + 14 * (n % 3))
+        cr.show_text(packet.text())
     cr.set_source_rgb(0.35, 0.35, 0.35)
     cr.move_to(left + 4, top + 13)                        # inside the grid: never clipped by the panel
     cr.show_text(f"{cscope.format_value(span / 10, 's')}/div" + ("  (triggered)" if trigger and start else ""))
@@ -773,10 +788,15 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
     for seconds in cscope.WINDOWS_S:
         scope_window.append(str(seconds), f"{seconds * 1e3:g} ms")
     scope_window.set_active_id(str(1e-3))
+    scope_signal = Gtk.ComboBoxText()
+    for name in cscope.dcc.SIGNALS:
+        scope_signal.append(name, name)
+    scope_signal.set_active_id("1 bits only")
     scope_trigger = Gtk.CheckButton(label="Trigger")
     scope_trigger.set_active(True)
     scope_run = Gtk.Button(label="Run")
-    for label, widget in (("Channel A", scope_a), ("Channel B", scope_b), ("Window", scope_window)):
+    for label, widget in (("Channel A", scope_a), ("Channel B", scope_b), ("Window", scope_window),
+                          ("DCC signal", scope_signal)):
         scope_bar.pack_start(Gtk.Label(label=label), False, False, 0)
         scope_bar.pack_start(widget, False, False, 0)
     scope_bar.pack_start(scope_trigger, False, False, 0)
@@ -784,8 +804,9 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
     scope_page.pack_start(scope_bar, False, False, 0)
     scope_note = Gtk.Label(xalign=0)
     scope_note.set_line_wrap(True)
-    scope_note.set_text("A simulation of the recorded wiring, DCC outputs as a run of '1' bits (58 us half-bits) "
-                        "until the packet generator is built. Advice only, not a measurement.")
+    scope_note.set_text("A simulation of the recorded wiring. DCC outputs carry the chosen signal (NMRA S-9.1/S-9.2 "
+                        "timing; a speed packet to a long address takes about 9 ms, so use a 10-20 ms window), and "
+                        "the first voltage channel is decoded back into packets. Advice only, not a measurement.")
     scope_page.pack_start(scope_note, False, False, 0)
     scope_screen = Gtk.ScrolledWindow()
     scope_screen.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.EXTERNAL)
@@ -838,6 +859,22 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
         if not (keep_b and scope_b.set_active_id(keep_b)):
             scope_b.set_active_id("")
 
+    def scope_show(result, error: str) -> bool:
+        """Back on the GTK thread: show what the worker found, and allow Run again."""
+        scope_run.set_sensitive(True)
+        scope_run.set_label("Run")
+        if result is None:
+            scope_state["result"], scope_state["message"] = None, error
+            scope_readouts.set_text(error)
+            scope_draw()
+            return False
+        scope_state["result"], scope_state["message"] = result, result.error
+        lines = cscope.readout_text(result) + ([f"Cannot simulate: {result.error}"] if result.error else [])
+        notes = " ".join(result.notes[:3]) + (f" (+{len(result.notes) - 3} more notes)" if len(result.notes) > 3 else "")
+        scope_readouts.set_text("\n".join(lines + ([notes] if notes else [])))
+        scope_draw()
+        return False
+
     def scope_go(*_args) -> None:
         if model.wiring is None:
             scope_state["result"], scope_state["message"] = None, "No wiring to simulate."
@@ -849,19 +886,25 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
             if key:
                 kind, ref, label = key.split("|", 2)
                 channels.append(cscope.Channel(kind, ref, label))
-        if not channels:
+        if not channels or not scope_run.get_sensitive():
             return
-        try:
-            result = cscope.run(model.wiring, channels, float(scope_window.get_active_id() or 1e-3))
-        except Exception as exc:
-            scope_state["result"], scope_state["message"] = None, f"Cannot simulate: {type(exc).__name__}: {exc}"
-            scope_draw()
-            return
-        scope_state["result"], scope_state["message"] = result, result.error
-        lines = cscope.readout_text(result) + ([f"Cannot simulate: {result.error}"] if result.error else [])
-        notes = " ".join(result.notes[:3]) + (f" (+{len(result.notes) - 3} more notes)" if len(result.notes) > 3 else "")
-        scope_readouts.set_text("\n".join(lines + ([notes] if notes else [])))
+        wiring, window = model.wiring, float(scope_window.get_active_id() or 1e-3)
+        signal = scope_signal.get_active_id() or "1 bits only"
+
+        def work() -> None:
+            # A 20 ms DCC run is many solver steps: it runs here, off the GTK thread, so the window
+            # keeps drawing; Run stays off until the result is back (Mom's review of PR 92).
+            try:
+                result, error = cscope.run(wiring, channels, window, signal=signal), ""
+            except Exception as exc:                              # shown, never a crash
+                result, error = None, f"Cannot simulate: {type(exc).__name__}: {exc}"
+            GLib.idle_add(scope_show, result, error)
+
+        scope_run.set_sensitive(False)
+        scope_run.set_label("Running…")
+        scope_state["result"], scope_state["message"] = None, "Simulating…"
         scope_draw()
+        threading.Thread(target=work, name="cirkitt-scope", daemon=True).start()
 
     from gi.repository import GdkPixbuf
     scope_screen.connect("size-allocate", scope_sized)
@@ -1014,6 +1057,10 @@ def build_page(Gtk, Gdk, system_path: pathlib.Path = ls.DEFAULT_SYSTEM, draft_di
     def open_view_or_edit(name: str) -> bool:
         """TEST ONLY (--snapshot): also "Edit" (the draft editor on), "Animate" (the animated current on) and
         "Voltage" (voltage colours on)."""
+        if name == "ScopeDCC":                                    # a speed packet to loco 6313, 20 ms
+            scope_window.set_active_id(str(20e-3))
+            scope_signal.set_active_id("loco 6313, forward speed 28")
+            name = "Scope"
         if name == "Scope":                                       # first wire's current and a rail's voltage
             panels.set_current_page(PANELS.index("Simulate"))
             simulate_tabs.set_current_page(1)
