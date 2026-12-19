@@ -32,10 +32,13 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, List, Optional, Tuple
 
-# Keep in step with the Mega sketch's READY line (firmware/arduino/kitt_mega, PR 64):
-#   READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31
+# Keep in step with the Mega sketch's READY line (firmware/arduino/kitt_mega; version 2 adds the Pi temperature bar):
+#   READY kitt_mega 2 occ B1:24 rfid serial2:17 lamp 33,32,31 bar 0,1,2,3,4,5,6,7,8,9,10,11 bar_board 0x43 bar_oe 5
 MEGA_FIRMWARE = "kitt_mega"
-MEGA_VERSION = 1
+MEGA_VERSION = 2
+# Earlier kitt_mega versions this KITT LINK still works with, and what they lack. The Mega keeps running one of
+# these until the owner approves a flash, so it gets a note, not an alert along the top.
+MEGA_OLDER_OK = {1: "no Pi temperature bar or block lights yet; they need kitt_mega 2 flashed"}
 # Keep in step with docs/lap-test.md, "Flashed build" (the CSB1's <iDCC-EX ...> line after the flash).
 CSB1_BUILD = "DCC-EX V-5.6.6 / ESP32 / EXCSB1 G-master-202609231425Z"
 SKETCH_FILE = "kitt/ex-csb1/myAutomation.ino"
@@ -178,6 +181,10 @@ class FirmwareBook:
             seen = f"{firmware} {version}" if version is not None else firmware
             if (firmware, version) == (MEGA_FIRMWARE, MEGA_VERSION):
                 return Check(key, name, MATCH, seen, want, f"The Mega runs {seen}, as this KITT LINK expects.", ts)
+            if firmware == MEGA_FIRMWARE and version in MEGA_OLDER_OK:
+                return Check(key, name, MATCH, seen, want,
+                             f"The Mega runs {seen}, older firmware that this KITT LINK still works with: "
+                             f"{MEGA_OLDER_OK[version]}.", ts)
             if firmware == MEGA_FIRMWARE:
                 what = f"version {version}" if version is not None else "with no version number"
                 text = (f"The Mega runs {MEGA_FIRMWARE} {what}, but this KITT LINK expects {want}. Its "
