@@ -19,6 +19,7 @@ from services.pi_services import link_decode as ld
 from services.pi_services import link_schedule as lsc   # noqa: F401  (re-exported for link_monitor's options)
 from services.pi_services import link_stats as lst      # noqa: F401
 from services.pi_services import link_system as ls
+from services.pi_services import link_lights as lights
 
 STALE_S = 5.0          # the Mega repeats each detector once a second
 ERROR_SHOW_S = 30.0    # a reader error newer than the last tag shows as FAULT this long
@@ -88,6 +89,14 @@ class SensorBook:
         return sorted(out)
 
     def update(self, link: str, direction: str, line: str, ts: float) -> None:
+        if link == "rfid" and direction == "tx":
+            letter = lights.lamp_letter(line)          # the track-power lamp letter mega_feed sent
+            if letter is not None:
+                self.record(lights.LAMP_ASKED_KEY, letter, ts, line)
+            return
+        if link == "rfid" and direction in ("open", "close", "linkdown"):
+            self.record(lights.MEGA_LINK_KEY, direction, ts, line)
+            return
         if direction != "rx":
             return
         line = line.strip()
@@ -125,6 +134,13 @@ class SensorBook:
             if raw:
                 text = ld.describe_reader_bytes(bytes(int(b, 16) for b in raw.group(1).split()))
                 self.record("rfid:frame", text.split(": ", 1)[-1], ts, line)
+                return
+            lamp = lights.lamp_reading(line)
+            if lamp is not None:
+                self.record(lights.LAMP_KEY, lamp, ts, line)
+                return
+            if lights.is_watchdog(line):
+                self.record(lights.LAMP_WATCHDOG_KEY, "watchdog", ts, line)
                 return
             if line.startswith("READY"):
                 self.record("mega:ready", line, ts, line)
@@ -283,6 +299,13 @@ def sensor_rows(state, now: float, fmt_age, system: Optional[ls.System] = None,
             if device.sensor and device.status == ls.PLACEHOLDER and device.id != "detectors":
                 rows.append(SensorRow(f"device:{device.id}", device.title, "Mega (planned)", PLACEHOLDER,
                                       "PLACEHOLDER: not wired yet", None, None, list(device.notes)))
+
+    # The layout's lights (link_lights.py): only what a board reported; the rest is unknown or not built.
+    blocks = lights.block_list(layout.diagram if layout is not None else None)
+    for light in lights.light_rows(now, fmt_age, book, lights.inventory_lights(), blocks):
+        last = book.reading(light.key) if light.key == lights.LAMP_KEY else None
+        rows.append(SensorRow(light.key, light.name, light.where, light.health, light.now, last,
+                              book.previous.get(light.key) if last is not None else None, light.details))
     return rows
 
 

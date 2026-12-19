@@ -37,7 +37,7 @@ was called Debug is now **Test & routes**.
 | Tab | What it shows |
 |---|---|
 | **Monitor** | In quarters: the track plan top left (always a quarter of the tab, whatever the window size) with the locomotives in a panel at its side that folds away; BLOCKS & TURNOUTS and SENSORS top right; the two link panes across the bottom half. See "Monitor tab" below. |
-| **Sensors** | Every sensor, grouped by type: track power and current, block detectors, RFID readers, turnout positions (one row each), IR sensors, the EX-RAIL sensors of the flashed sketch, the lift, elevator, fridge and load cell, and the board links. Click a group to open it (all start closed; **Expand all** / **Collapse all**). Each row shows the status, the reading now, the last report and the value before that. Select a row for its details, the board and pin it is wired to and what it serves. **Double-click** a sensor for "Where this sensor is used". Sensors that are planned but not wired are grey PLACEHOLDER rows. See "Where a sensor is used" below. |
+| **Sensors** | Every sensor, grouped by type: track power and current, block detectors, RFID readers, turnout positions (one row each), IR sensors, the EX-RAIL sensors of the flashed sketch, the lift, elevator, fridge and load cell, the layout's **lights** (see "Lights on the Sensors tab"), and the board links. Click a group to open it (all start closed; **Expand all** / **Collapse all**). Each row shows the status, the reading now, the last report and the value before that. Select a row for its details, the board and pin it is wired to and what it serves. **Double-click** a sensor for "Where this sensor is used". Sensors that are planned but not wired are grey PLACEHOLDER rows. See "Where a sensor is used" below. |
 | **System** | A BMS-style drawing of the whole system: power supplies, e-stop, Pi, CSB1, Mega, sensors, track and outputs, with power (red) and logic (blue) links. Each device is coloured by what KITT LINK sees now: green OK, amber stale or not visible, red fault, grey no report yet. Click a device for its live facts, notes and connections. |
 | **Wiring (draft)** | The power and logic wiring drawings, with a wire number on each line and a wire schedule underneath (pins, voltage, wire colour). |
 | **Schedule** | Every timed or automatic job and the train it drives: the timed lap test (run times, next run, last run, whether `lap_scheduler serve` is running and in which mode), the supervised lap (its log), the PROG track reader, the CSB1's own EX-RAIL routes and automations from the flashed sketch, and the beer delivery (PLACEHOLDER until it is built). Click a job to open its side panel with the written description (while it is open, the table hides When, Next and Last run, which the panel shows); **Show code** in it shows the job's EX-RAIL code, read-only. See "Schedule: a job's code" below. |
@@ -98,6 +98,19 @@ python3 -m services.pi_services.link_system --write
   double-click time, so a double click does not flash it.
 - **Bottom half:** the CSB1 pane and the ARDUINO MEGA pane (its sensor link: BD20, RFID and,
   later, the lift, elevator, fridge and IR sensors).
+
+### Lights on the Sensors tab
+
+The **Lights** group lists the layout's lights (owner, 2026-12-12), from `services/pi_services/link_lights.py`.
+View only: nothing on it switches a light. It shows only what a board reported:
+
+| Light | What it shows |
+|---|---|
+| **Track-power lamp** (Mega D33 green / D32 red / D31 yellow) | the Mega's own answer to mega_feed's lamp letter (`OK green` ... `OK dark`). mega_feed shows an answer only when it changes, so the newest one is **live** while the Mega's link is heard (any line within 5 s), **last known** with its age when the link is silent, and **unknown** after a READY, the link closing or going down, or `WATCHDOG flash` (the next, unchanged answer would not be shown), and when nothing was seen. The letter is in the details, never shown as the lamp's state |
+| The inventory's other lights (`kind = "light"` in `hardware/wiring/inventory.toml`) | by stage: **not built** (planned, acquired), **not commissioned** (installed, tested), or built but not readable by KITT LINK. The block signal lamps note the CROR design (PR 129) |
+| Planned lights not in the inventory yet | grey **not built** rows naming where they come from: the Pi temperature bar (kitt_mega 2, PR 109), each block's occupancy lights 1-5 (PRs 117, 133), the hut street lamps, EPICAC's rows (PRs 87, 102). Each goes away by itself once an inventory light covers it |
+
+The inventory is read when KITT LINK starts. Equipment tags will name the lights once they are on main.
 
 ### Where a sensor is used
 

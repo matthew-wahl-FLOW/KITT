@@ -31,6 +31,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from services.pi_services import link_layout as lay
 from services.pi_services import link_system as ls
+from services.pi_services import link_lights as lights
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 FLASHED = REPO / "kitt" / "ex-csb1" / "myAutomation.ino"
@@ -63,6 +64,7 @@ GROUPS = (
     ("ir", "IR sensors"),
     ("exrail", "EX-RAIL sensors (flashed sketch)"),
     ("planned", "Lift, elevator, fridge and load cell"),
+    ("lights", "Lights"),
     ("link", "Board links"),
     ("other", "Other"),
 )
@@ -209,6 +211,8 @@ def group_for(key: str) -> str:
         return "exrail"
     if key.startswith("device:"):
         return "planned"
+    if key.startswith("light:"):
+        return "lights"
     if key == "mega" or key.startswith("firmware:"):
         return "link"
     return "other"
@@ -444,6 +448,11 @@ def build(diagram=None, system: Optional[ls.System] = None, layout_dir: pathlib.
                    False, ("rfid",)))
     add(SensorSpec("mega", "Mega link", "link", "the USB serial link from the Arduino Mega",
                    "Raspberry Pi 5", "USB /dev/ttyACM0", "every sensor on the Mega", False))
+    # The layout's lights (link_lights.py), shown on the Sensors tab in their own group.
+    for light in lights.light_keys(lights.inventory_lights(), lights.block_list(diagram)):
+        add(SensorSpec(light.key, light.name, "lights", light.details[0] if light.details else "a light",
+                       light.where, "?" if light.health == lights.NOT_BUILT else light.where, "the layout",
+                       light.health == lights.NOT_BUILT))
     # KITT LINK checks the firmware (link_firmware.py): what each board says it runs, never asked.
     add(SensorSpec("firmware:mega", "Mega firmware", "link", "the sketch the Mega says it runs (its READY line)",
                    "Arduino Mega 2560", "USB /dev/ttyACM0", "every sensor on the Mega", False))
