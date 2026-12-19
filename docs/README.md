@@ -40,3 +40,5 @@ between hardware, firmware, and software teams.
 - `MQTT_TOPICS.md` - Message bus topic hierarchy and QoS guidance.
 - `SAFETY.md` - Safety procedures and expectations.
 - `TEST_PLAN.md` - Testing scope and acceptance criteria.
+- `om/` - Operation and maintenance for the test oval: products, installation and wiring diagram,
+  commissioning, maintenance and the 2026-12-15 incident record ([index](om/README.md)).

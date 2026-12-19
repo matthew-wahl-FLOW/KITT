@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 690 475" style="font-family: Arial, Helvetica, sans-serif;fill: #14182b;font-size: 13px" width="690" height="475">
+      
+      <title>BD20 bench test wiring</title><desc>Wiring diagram: shield headers 22, 23, 24 and 30, the BD20 with terminals 1 to 4 and the drive loop through its hole, the resistors and both LEDs</desc><rect x="0.0" y="0.0" width="690.0" height="475.0" fill="#ffffff" /><rect x="12" y="28" width="150" height="442" rx="6" fill="#E8E9F7" stroke="#14182b" stroke-width="1.5" />
+      <text x="87" y="20" text-anchor="middle" style="font-weight: 700;font-size: 14px">Sensor shield</text>
+      <g text-anchor="middle" style="font-family: Consolas, 'Courier New', monospace;font-size: 12px;fill: #5b6977"><text x="90" y="46">G</text><text x="115" y="46">V</text><text x="140" y="46">S</text></g>
+      <g text-anchor="end" style="font-weight: 700;font-size: 14px">
+        <text x="66" y="65">23</text><text x="66" y="105">22</text><text x="66" y="285" style="font-size: 12px;fill: #5b6977">any G</text>
+        <text x="66" y="325">24</text><text x="66" y="385" style="font-size: 12px;fill: #5b6977">any V</text><text x="66" y="435">30</text>
+      </g>
+      <g style="fill: #ffffff;stroke: #14182b;stroke-width: 1.5">
+        <rect x="85" y="55" width="10" height="10" /><rect x="110" y="55" width="10" height="10" />
+        <rect x="85" y="95" width="10" height="10" /><rect x="110" y="95" width="10" height="10" />
+        <rect x="85" y="315" width="10" height="10" /><rect x="110" y="315" width="10" height="10" />
+        <rect x="110" y="425" width="10" height="10" />
+      </g>
+      <g style="fill: #ffffff;stroke: #14182b;stroke-width: 1.5">
+        <rect x="135" y="55" width="10" height="10" /><rect x="135" y="95" width="10" height="10" />
+        <rect x="85" y="275" width="10" height="10" /><rect x="135" y="315" width="10" height="10" />
+        <rect x="110" y="375" width="10" height="10" />
+        <rect x="135" y="425" width="10" height="10" /><rect x="85" y="425" width="10" height="10" />
+      </g>
+
+      
+      <rect x="400" y="78" width="240" height="160" rx="6" fill="#ffffff" stroke="#14182b" stroke-width="2" />
+      <circle cx="520" cy="100" r="18" fill="#f5f7f9" stroke="#14182b" stroke-width="2" />
+      <text x="520" y="136" text-anchor="middle" style="font-size: 12px;fill: #5b6977">hole: drive wire through once</text>
+      <text x="520" y="170" text-anchor="middle" style="font-weight: 700;font-size: 14px">NCE BD20</text>
+      <g text-anchor="middle">
+        <text x="420" y="211" style="font-weight: 700;font-size: 14px">1</text><text x="460" y="211" style="font-weight: 700;font-size: 14px">2</text><text x="540" y="211" style="font-weight: 700;font-size: 14px">3</text><text x="620" y="211" style="font-weight: 700;font-size: 14px">4</text>
+        <text x="420" y="227" style="font-size: 12px;fill: #5b6977">GND</text><text x="460" y="227" style="font-size: 12px;fill: #5b6977">LOGIC</text><text x="540" y="227" style="font-size: 12px;fill: #5b6977">OUT</text><text x="620" y="227" style="font-size: 12px;fill: #5b6977">V+</text>
+      </g>
+      <g fill="#14182b"><circle cx="420" cy="238" r="4.5" /><circle cx="460" cy="238" r="4.5" /><circle cx="540" cy="238" r="4.5" /><circle cx="620" cy="238" r="4.5" /></g>
+
+      
+      <path d="M145,100 H190 M250,100 H670 V60 H145" style="fill: none;stroke: #0000DD;stroke-width: 3.2" />
+      <rect x="190" y="91" width="60" height="18" style="fill: #ffffff;stroke: #14182b;stroke-width: 2" />
+      <text x="220" y="85" text-anchor="middle">330 Ω (220 Ω min)</text>
+      <text x="408" y="52" text-anchor="middle" style="font-size: 12px;fill: #5b6977">Drive loop: 22 S, 330 Ω (220 Ω min), through the hole, 23 S</text>
+
+      
+      <path d="M420,242 V280 H95" style="fill: none;stroke: #14182b;stroke-width: 2" />
+      <text x="300" y="274" text-anchor="middle" style="font-size: 12px;fill: #5b6977">1 GND to any G</text>
+      <path d="M460,242 V320 H145" style="fill: none;stroke: #14182b;stroke-width: 2" />
+      <text x="300" y="314" text-anchor="middle" style="font-size: 12px;fill: #5b6977">2 LOGIC to 24 S</text>
+      <path d="M620,242 V380 H120" style="fill: none;stroke: #14182b;stroke-width: 2" />
+      <text x="300" y="374" text-anchor="middle" style="font-size: 12px;fill: #5b6977">4 V+ to any V</text>
+
+      
+      <path d="M540,242 V255 M540,295 V305 M540,333 V380" style="fill: none;stroke: #14182b;stroke-width: 2" />
+      <rect x="531" y="255" width="18" height="40" style="fill: #ffffff;stroke: #14182b;stroke-width: 2" />
+      <polygon points="526,333 554,333 540,306" style="fill: #ffffff;stroke: #14182b;stroke-width: 2;stroke-linejoin: round" />
+      <line x1="524" y1="305" x2="556" y2="305" stroke="#14182b" stroke-width="2.5" />
+      <circle cx="540" cy="380" r="4.5" fill="#14182b" />
+      <text x="558" y="270" style="font-size: 12px;fill: #5b6977">330 Ω to</text><text x="558" y="285" style="font-size: 12px;fill: #5b6977">1 kΩ</text>
+      <text x="558" y="310" style="font-size: 12px;fill: #5b6977">short leg</text>
+      <text x="558" y="326" style="font-weight:700;font-size:12px">BD20 LED</text>
+      <text x="558" y="350" style="font-size: 12px;fill: #5b6977">long leg</text>
+
+      
+      <path d="M145,430 H200 M228,430 H280 M340,430 H370 V458 H90 V435" style="fill: none;stroke: #14182b;stroke-width: 2" />
+      <polygon points="200,416 200,444 227,430" style="fill: #ffffff;stroke: #14182b;stroke-width: 2;stroke-linejoin: round" />
+      <line x1="228" y1="414" x2="228" y2="446" stroke="#14182b" stroke-width="2.5" />
+      <rect x="280" y="421" width="60" height="18" style="fill: #ffffff;stroke: #14182b;stroke-width: 2" />
+      <text x="214" y="408" text-anchor="middle" style="font-weight:700;font-size:12px">Drive LED</text>
+      <text x="183" y="448" text-anchor="middle" style="font-size: 12px;fill: #5b6977">long</text>
+      <text x="254" y="448" text-anchor="middle" style="font-size: 12px;fill: #5b6977">short</text>
+      <text x="310" y="414" text-anchor="middle">220 Ω</text>
+    </svg>

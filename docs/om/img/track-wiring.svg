@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-165 -112 1140 664" style="font-family: Arial, Helvetica, sans-serif;fill: #14182b;font-size: 14px" width="1140" height="664">
+    <title>KITT test oval: track wiring</title><desc>Oval track plan with six blocks, four turnouts and eight cut gap locations. Red and black buses run from the command station track output to a feeder pair on each block, with a BD20 on each red feeder. Each turnout has a servo on its throw bar, driven by a servo driver, and a frog relay, switched by an MCP23017 output. Both boards are on the command station's I2C bus.</desc><rect x="-165.0" y="-112.0" width="1140.0" height="664.0" fill="#ffffff" /><rect x="10" y="8" width="940" height="464" rx="6" fill="#fafbfc" stroke="#d8dfe6" stroke-width="1.5" />
+    
+    <g stroke="#E8E9F7" style="fill: none;stroke-width: 18;stroke-linecap: butt;stroke-linejoin: round">
+      <path d="M380,40 H250 A200,200 0 0 0 250,440 H380 M300,40 L360,80 H380 M300,440 L360,400 H380" />
+      <path d="M580,40 H710 A200,200 0 0 1 710,440 H580 M660,40 L600,80 H580 M660,440 L600,400 H580" />
+    </g>
+    <g stroke="#e6ebf0" style="fill: none;stroke-width: 18;stroke-linecap: butt;stroke-linejoin: round">
+      <path d="M380,40 H580 M380,80 H580 M380,440 H580 M380,400 H580" />
+    </g>
+    
+    <g style="fill: none;stroke: #14182b;stroke-width: 2.5">
+      <path d="M250,36 H710 A204,204 0 0 1 710,444 H250 A204,204 0 0 1 250,36" />
+      <path d="M302.2,36.7 L362.2,76.7 L360,76 H600 L597.8,76.7 L657.8,36.7" />
+      <path d="M302.2,443.3 L362.2,403.3 L360,404 H600 L597.8,403.3 L657.8,443.3" />
+    </g>
+    
+    <g style="fill: none;stroke: #c4161c;stroke-width: 2.5">
+      <path d="M250,44 H710 A196,196 0 0 1 710,436 H250 A196,196 0 0 1 250,44" />
+      <path d="M297.8,43.3 L357.8,83.3 L360,84 H600 L602.2,83.3 L662.2,43.3" />
+      <path d="M297.8,436.7 L357.8,396.7 L360,396 H600 L602.2,396.7 L662.2,436.7" />
+    </g>
+    
+    <g style="fill: #fff;stroke: #0000DD;stroke-width: 1.5">
+      <rect x="377" y="29" width="6" height="22" /><rect x="577" y="29" width="6" height="22" />
+      <rect x="377" y="69" width="6" height="22" /><rect x="577" y="69" width="6" height="22" />
+      <rect x="377" y="389" width="6" height="22" /><rect x="577" y="389" width="6" height="22" />
+      <rect x="377" y="429" width="6" height="22" /><rect x="577" y="429" width="6" height="22" />
+    </g>
+    
+    <g style="fill: none;stroke-width: 1.6;stroke: #c4161c">
+      <path d="M262,158 V280 H775 M500,200 V310" style="stroke-width: 3.5" />
+      <path d="M262,280 V436 M775,280 V425 M500,200 V84 M500,200 H470 V44 M500,310 V396 M500,310 H470 V436" />
+    </g>
+    <g style="fill: none;stroke-width: 1.6;stroke: #14182b">
+      <path d="M286,158 V250 H800 M530,200 V310" style="stroke-width: 3.5" />
+      <path d="M286,250 V444 M800,250 V423 M530,200 V76 M530,200 H560 V36 M530,310 V404 M530,310 H560 V444" />
+    </g>
+    
+    <g fill="#c4161c">
+      <circle cx="262" cy="436" r="4" /><circle cx="775" cy="425" r="4" /><circle cx="500" cy="84" r="4" /><circle cx="470" cy="44" r="4" /><circle cx="500" cy="396" r="4" /><circle cx="470" cy="436" r="4" />
+      <circle cx="262" cy="280" r="4" /><circle cx="500" cy="280" r="4" /><circle cx="500" cy="200" r="4" /><circle cx="500" cy="310" r="4" />
+    </g>
+    <g fill="#14182b">
+      <circle cx="286" cy="444" r="4" /><circle cx="800" cy="423" r="4" /><circle cx="530" cy="76" r="4" /><circle cx="560" cy="36" r="4" /><circle cx="530" cy="404" r="4" /><circle cx="560" cy="444" r="4" />
+      <circle cx="286" cy="250" r="4" /><circle cx="530" cy="250" r="4" /><circle cx="530" cy="200" r="4" /><circle cx="530" cy="310" r="4" />
+    </g>
+    
+    <g style="fill: #fff;stroke: #0000DD;stroke-width: 1.8">
+      <rect x="245" y="320" width="34" height="22" /><rect x="758" y="320" width="34" height="22" />
+      <rect x="453" y="150" width="34" height="22" /><rect x="483" y="116" width="34" height="22" />
+      <rect x="453" y="320" width="34" height="22" /><rect x="483" y="344" width="34" height="22" />
+    </g>
+    <g text-anchor="middle" style="font-size: 11px;font-weight: 700;fill: #0000DD">
+      <text x="262" y="335">BD20</text><text x="775" y="335">BD20</text>
+      <text x="470" y="165">BD20</text><text x="500" y="131">BD20</text>
+      <text x="470" y="335">BD20</text><text x="500" y="359">BD20</text>
+    </g>
+    <g style="font-family: Consolas, 'Courier New', monospace;font-size: 12.5px;fill: #0000DD;font-weight: 500">
+      <text x="240" y="336" text-anchor="end">D24</text><text x="753" y="336" text-anchor="end">D25</text>
+      <text x="448" y="166" text-anchor="end">D26</text><text x="500" y="111" text-anchor="middle">D27</text>
+      <text x="448" y="336" text-anchor="end">D28</text><text x="500" y="381" text-anchor="middle">D29</text>
+    </g>
+    
+    <rect x="236" y="118" width="104" height="40" rx="4" fill="#ffffff" stroke="#14182b" stroke-width="1.5" />
+    <text x="288" y="135" text-anchor="middle" style="font-size: 12.5px;font-weight: 700">Command station</text>
+    <text x="288" y="150" text-anchor="middle" style="font-size: 12.5px;font-weight: 700">track output</text>
+    <text x="610" y="243" style="fill: #5b6977;font-size: 12.5px">Black bus</text>
+    <text x="610" y="297" style="fill: #5b6977;font-size: 12.5px">Red bus</text>
+    
+    <rect x="20" y="-64" width="120" height="30" rx="4" style="fill: #fff;stroke: #14182b;stroke-width: 1.5" />
+    <text x="80" y="-44" text-anchor="middle" style="font-size: 12.5px;font-weight: 700">Servo driver</text>
+    <rect x="20" y="-106" width="120" height="34" rx="4" style="fill: #fff;stroke: #14182b;stroke-width: 1.5" />
+    <text x="80" y="-92" text-anchor="middle" style="font-size: 12.5px;font-weight: 700">MCP23017</text>
+    <text x="80" y="-78" text-anchor="middle" style="fill: #5b6977;font-size: 12.5px">relay outputs</text>
+    <path d="M236,138 H170 V-89 H140 M170,-49 H140" style="fill: none;stroke: #0000DD;stroke-width: 2.4" />
+    <circle cx="170" cy="-49" r="3.5" fill="#0000DD" />
+    <text x="176" y="-6" style="fill: #5b6977;font-size: 12.5px">I2C from the command station</text>
+    <path d="M140,-58 H958 V540 H265 M265,-58 V-50 M695,-58 V-50 M265,540 V522 M695,540 V522" style="fill: none;stroke: #0000DD;stroke-width: 1.6;stroke-dasharray: 6 3" />
+    <path d="M140,-98 H966 V550 H370 M370,-98 V-50 M590,-98 V-50 M370,550 V522 M590,550 V522" style="fill: none;stroke: #0000DD;stroke-width: 1.6;stroke-dasharray: 12 3 2 3" />
+    
+    <rect x="-120" y="90" width="110" height="36" rx="4" style="fill: #fff;stroke: #14182b;stroke-width: 1.5" />
+    <text x="-65" y="105" text-anchor="middle" style="font-size: 12.5px;font-weight: 700">5 V, 5 A</text>
+    <text x="-65" y="119" text-anchor="middle" style="fill: #5b6977;font-size: 12.5px">accessory supply</text>
+    <path d="M-50,90 V-82 H20 M-50,-42 H20" style="fill: none;stroke: #14182b;stroke-width: 2.6;stroke-dasharray: 0.1 4.5;stroke-linecap: round" />
+    <path d="M-25,90 V-96 H20 M-25,-56 H20 M-25,50 H20" style="fill: none;stroke: #2c6e44;stroke-width: 4.5" />
+    <g fill="#2c6e44"><circle cx="-25" cy="-56" r="4.5" /><circle cx="-25" cy="50" r="4.5" /></g>
+    <circle cx="-50" cy="-42" r="4.5" fill="#14182b" />
+    <text transform="translate(-12,40) rotate(-90)" text-anchor="middle" style="font-size: 11.5px;fill: #2c6e44;font-weight: 700">5 V accessory</text>
+    <text transform="translate(-58,40) rotate(-90)" text-anchor="middle" style="fill: #5b6977;font-size: 12.5px">0 V / GND</text>
+    <text x="-58" y="-66" text-anchor="end" style="fill: #5b6977;font-size: 12.5px">common ground</text>
+    <rect x="-132" y="-59" width="74" height="15" rx="2" fill="#fbefdc" stroke="#a35a00" stroke-width="1.5" />
+    <text x="-95" y="-48" text-anchor="middle" style="font-size: 10px;font-weight: 700;fill: #a35a00;letter-spacing: 0.04em">TO CONFIRM</text>
+    <rect x="20" y="34" width="98" height="32" rx="4" style="fill: #fff;stroke: #14182b;stroke-width: 1.5" />
+    <text x="69" y="48" text-anchor="middle" style="font-size: 12px;font-weight: 700">Relay module</text>
+    <text x="69" y="61" text-anchor="middle" style="fill: #5b6977;font-size: 12.5px">JD-VCC</text>
+    <text x="22" y="80" style="font-size: 11.5px;fill: #2c6e44;font-weight: 700">relay coils</text>
+    <text x="24" y="-52" style="font-size: 11.5px;fill: #2c6e44;font-weight: 700">V+</text>
+    <text x="22" y="-20" style="font-size: 11.5px;fill: #2c6e44;font-weight: 700">servo power, all 4 servos</text>
+    <g style="fill: none;stroke: #5b6977;stroke-width: 1.6;stroke-dasharray: 2 2">
+      <path d="M290,-38 H312 V28" /><path d="M670,-38 H648 V28" />
+      <path d="M290,510 H312 V452" /><path d="M670,510 H648 V452" />
+    </g>
+    <g style="stroke: #5b6977;stroke-width: 4">
+      <line x1="312" y1="28" x2="312" y2="52" /><line x1="648" y1="28" x2="648" y2="52" />
+      <line x1="312" y1="428" x2="312" y2="452" /><line x1="648" y1="428" x2="648" y2="452" />
+    </g>
+    <g style="fill: none;stroke: #a35a00;stroke-width: 2">
+      <path d="M345,-24 V47" /><path d="M615,-24 V47" /><path d="M345,496 V433" /><path d="M615,496 V433" />
+      <path d="M405,-44 H418 M405,-32 H418 M555,-44 H542 M555,-32 H542 M405,503 H418 M405,515 H418 M555,503 H542 M555,515 H542" />
+    </g>
+    <g fill="#a35a00">
+      <circle cx="345" cy="47" r="4.5" /><circle cx="615" cy="47" r="4.5" /><circle cx="345" cy="433" r="4.5" /><circle cx="615" cy="433" r="4.5" />
+    </g>
+    <g style="fill: #fff;stroke: #14182b;stroke-width: 1.5">
+      <rect x="240" y="-50" width="50" height="24" rx="3" /><rect x="670" y="-50" width="50" height="24" rx="3" />
+      <rect x="240" y="498" width="50" height="24" rx="3" /><rect x="670" y="498" width="50" height="24" rx="3" />
+      <rect x="335" y="-50" width="70" height="26" rx="3" /><rect x="555" y="-50" width="70" height="26" rx="3" />
+      <rect x="335" y="496" width="70" height="26" rx="3" /><rect x="555" y="496" width="70" height="26" rx="3" />
+    </g>
+    <g text-anchor="middle" style="font-size: 12px;font-weight: 700">
+      <text x="265" y="-34">Servo</text><text x="695" y="-34">Servo</text><text x="265" y="514">Servo</text><text x="695" y="514">Servo</text>
+      <text x="370" y="-33">Relay</text><text x="590" y="-33">Relay</text><text x="370" y="513">Relay</text><text x="590" y="513">Relay</text>
+    </g>
+    <g style="font-size: 11.5px;fill: #a35a00">
+      <text x="421" y="-41">B1 red</text><text x="421" y="-29">B1 black</text>
+      <text x="421" y="506">B1 red</text><text x="421" y="518">B1 black</text>
+      <text x="539" y="-41" text-anchor="end">B2 red</text><text x="539" y="-29" text-anchor="end">B2 black</text>
+      <text x="539" y="506" text-anchor="end">B2 red</text><text x="539" y="518" text-anchor="end">B2 black</text>
+    </g>
+    
+    <g fill="#a35a00" stroke="#fff" stroke-width="1">
+      <circle cx="262" cy="392" r="4.5" /><circle cx="286" cy="392" r="4.5" /><circle cx="775" cy="392" r="4.5" /><circle cx="800" cy="392" r="4.5" />
+    </g>
+    <text x="294" y="384" style="font-size: 11.5px;fill: #a35a00">T1, T4 relays</text>
+    <text x="767" y="384" text-anchor="end" style="font-size: 11.5px;fill: #a35a00">T2, T3 relays</text>
+    
+    <g style="font-family: Consolas, 'Courier New', monospace;font-size: 12.5px;fill: #0000DD;font-weight: 500">
+      <text x="298" y="24" text-anchor="end">T1</text><text x="662" y="24">T2</text>
+      <text x="662" y="468">T3</text><text x="298" y="468" text-anchor="end">T4</text>
+    </g>
+    
+    <text x="462" y="64" text-anchor="end"><tspan style="font-weight: 700;font-size: 15px">B3</tspan> north main</text>
+    <text x="462" y="112" text-anchor="end"><tspan style="font-weight: 700;font-size: 15px">B4</tspan> north bypass</text>
+    <text x="462" y="380" text-anchor="end"><tspan style="font-weight: 700;font-size: 15px">B6</tspan> south bypass</text>
+    <text x="462" y="425" text-anchor="end"><tspan style="font-weight: 700;font-size: 15px">B5</tspan> south main</text>
+    <text x="80" y="186"><tspan style="font-weight: 700;font-size: 15px">B1</tspan> west curve</text>
+    <text x="80" y="204" style="fill: #5b6977;font-size: 12.5px">with T1 and T4</text>
+    <text x="880" y="186" text-anchor="end"><tspan style="font-weight: 700;font-size: 15px">B2</tspan> east curve</text>
+    <text x="880" y="204" text-anchor="end" style="fill: #5b6977;font-size: 12.5px">with T2 and T3</text>
+  </svg>
