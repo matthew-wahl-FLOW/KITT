@@ -8,7 +8,8 @@ holds:
   item (a terminal strip, a gapped rail) with its own ``title``. ``part`` names a file in
   ``hardware/parts/``; ``ref`` is a stable reference designator (U2, TB1), never reused.
   ``pullups`` lists the part's pins that have a pull-up (the sketch's ``INPUT_PULLUP``, or a fitted
-  resistor).
+  resistor). ``of`` names the system device a wiring-only item is part of (a bar's LEDs: its bar), so
+  wires to it count as detailing that device's links.
 - ``[[wires]]``: one wire from ``place:PIN`` to ``place:PIN``, with ``net``, ``colour``, ``awg``,
   ``length_m``, ``current_a`` (when known or measured), ``status`` and, optionally,
   ``link = "<from> -> <to>"``: the system link this wire details.
@@ -85,6 +86,7 @@ class Place:
     status: str = ls.KNOWN
     source: str = ""               # the wiring file it came from
     notes: Tuple[str, ...] = ()
+    of: str = ""                   # the kitt-system.toml device this item is part of (a bar's LEDs: "temp_bar")
 
 
 @dataclass(frozen=True)
@@ -273,8 +275,11 @@ def parse_wiring(system: ls.System, parts: Dict[str, Part], files: Sequence[Tupl
             for pin in pullups:
                 if parts[part].pin(pin) is None:
                     raise ModelError(f"{where}: pull-up on {pin!r}, which {part} does not have")
+            of = _text(raw, "of", where, "")
+            if of and of not in system.devices:
+                raise ModelError(f"{where}: of = {of!r} is not a device in kitt-system.toml")
             places[ident] = Place(ident, title, part, ref, device is not None, pullups, status, name,
-                                  _texts(raw, "notes", where))
+                                  _texts(raw, "notes", where), of)
         raw_wires += [(name, i, raw) for i, raw in enumerate(_tables(data, "wires", name))]
     for name, i, raw in raw_wires:
         where = f"{name} wires[{i}]"

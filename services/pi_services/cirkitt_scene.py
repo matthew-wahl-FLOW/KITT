@@ -112,27 +112,52 @@ def build_scene(wiring: cm.Wiring, stages: Optional[Dict[str, str]] = None) -> S
         x, y = (float(device.x), float(device.y)) if device else (0.0, 0.0)
         boxes[place.id] = Box(place.id, place.title, place.ref, place.part, x, y, w, h,
                               place.status == ls.PLACEHOLDER, stage=stages.get(place.id, ""))
-    # Wiring-only items: beside the first system device they are wired to, else in a column on the right.
-    spare_y = MARGIN + ls.BANNER_H
+    # System boxes grow with their wired pins: in a column (same x), push a box down below the one above
+    # it instead of letting them overlap (the System page's positions, kept in order).
+    by_x: Dict[float, List[Box]] = {}
+    for box in boxes.values():
+        if wiring.places[box.place].system:
+            by_x.setdefault(box.x, []).append(box)
+    for column in by_x.values():
+        column.sort(key=lambda b: b.y)
+        for above, below in zip(column, column[1:]):
+            if below.y < above.y + above.h + 16.0:
+                below.y = above.y + above.h + 16.0
+    # Wiring-only items (a gapped rail, a bar's resistors and LEDs): in columns to the right of every system
+    # box, one column per step away from the system devices, stacked in the order they were placed.
     right = max((b.x + b.w for b in boxes.values() if wiring.places[b.place].system), default=MARGIN)
+    depth: Dict[str, int] = {p.id: 0 for p in wiring.places.values() if p.system}
+    frontier = list(depth)
+    while frontier:
+        nxt = []
+        for current in frontier:
+            for wire in wiring.wires:
+                ends = (wire.a[0], wire.b[0])
+                if current in ends:
+                    other = ends[1] if ends[0] == current else ends[0]
+                    if other not in depth:
+                        depth[other] = depth[current] + 1
+                        nxt.append(other)
+        frontier = nxt
+    column_y: Dict[int, float] = {}
+    widest: Dict[int, float] = {}
+    for place in wiring.places.values():
+        if not place.system:
+            level = max(depth.get(place.id, 1), 1)
+            widest[level] = max(widest.get(level, 0.0), boxes[place.id].w)
+    column_x: Dict[int, float] = {}
+    x = right + 60.0
+    for level in sorted(widest):
+        column_x[level] = x
+        x += widest[level] + 60.0
     for place in wiring.places.values():
         if place.system:
             continue
         box = boxes[place.id]
-        anchor = None
-        for wire in wiring.wires:
-            ends = {wire.a[0], wire.b[0]}
-            if place.id in ends:
-                other = (ends - {place.id}) or {place.id}
-                other_id = next(iter(other))
-                if other_id in boxes and wiring.places[other_id].system:
-                    anchor = boxes[other_id]
-                    break
-        if anchor is not None:
-            box.x, box.y = anchor.x + anchor.w + 60.0, anchor.y + anchor.h + 20.0
-        else:
-            box.x, box.y = right + 60.0, spare_y
-            spare_y += box.h + 20.0
+        level = max(depth.get(place.id, 1), 1)
+        box.x = column_x[level]
+        box.y = column_y.get(level, MARGIN + ls.BANNER_H)
+        column_y[level] = box.y + box.h + 14.0
     # Pins: on the side facing the box at the other end of their first wire.
     for place_id, names in used.items():
         box = boxes[place_id]

@@ -111,8 +111,9 @@ class WireCheckTests(unittest.TestCase):
         self.assertNotEqual(wc.worst_by_wire(results).get("W1"), ce.INFO)    # a note never colours a wire
 
     def test_real_test_track(self) -> None:
-        results = wc.run(cm.load_wiring())
-        self.assertEqual({r.subject.split()[0] for r in results}, {f"W00{n}" for n in range(1, 7)})
+        wiring = cm.load_wiring()
+        results = wc.run(wiring)
+        self.assertEqual({r.subject.split()[0] for r in results}, {w.id for w in wiring.wires})
         self.assertFalse([r for r in results if r.verdict == cc.FAIL])
 
     def test_part_ratings(self) -> None:

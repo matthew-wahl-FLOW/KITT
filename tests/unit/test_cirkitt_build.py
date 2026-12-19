@@ -92,8 +92,9 @@ class BuildTests(unittest.TestCase):
                 self.assertEqual(cb.main(["--out", tmp, "--slack", "2"]), 2)
 
     def test_real_test_track(self) -> None:
-        outputs = cb.outputs(cm.load_wiring())
-        self.assertEqual(len(rows(outputs["wire-list.csv"])), 7)
+        wiring = cm.load_wiring()
+        outputs = cb.outputs(wiring)
+        self.assertEqual(len(rows(outputs["wire-list.csv"])), len(wiring.wires) + 1)
         self.assertIn("TRACK_A_2:", outputs["netlist.txt"])
 
 

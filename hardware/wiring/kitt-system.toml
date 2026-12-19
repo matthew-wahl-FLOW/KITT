@@ -325,6 +325,23 @@ w = 200
 h = 44
 notes = ["Blocks B2-B6 have no detector yet, so their signals show red (unknown)."]
 
+[[devices]]
+id = "temp_bar"
+title = "Pi temperature bar"
+spec = "10 LEDs on Mega D2-D11 (planned)"
+kind = "output"
+status = "placeholder"
+x = 1140
+y = 616
+w = 200
+h = 44
+notes = [
+    "Owner-approved 2026-12-11 (docs/pi-temp-bar.md, PR 86): one line of 10 LEDs on the Mega, LED 1 the coolest (blue) to LED 10 the hottest (red, blinks when very hot): 2 blue, 2 green, 3 yellow, 3 red.",
+    "Pins (inventory, PR 85): LED 1 to 10 on Mega D2 to D11; D12 and D13 kept spare.",
+    "Each LED: Mega pin -> resistor -> LED anode, cathode -> Mega GND. LEDs and resistors from the owner's kit (Amazon B073QMYKDM): resistor value to be confirmed, at least 220 ohm. Wire colours and lengths not recorded.",
+    "Worst case at 220 ohm: about 120 mA with all 10 lit (133 mA with the track-power lamp), within 20 mA per pin, the ATmega2560 port groups and its 200 mA total.",
+]
+
 # ---- power links ---------------------------------------------------------------------------
 
 [[links]]
@@ -571,6 +588,16 @@ kind = "logic"
 name = "?"
 label = "pins: ?"
 status = "placeholder"
+
+[[links]]
+from = "mega"
+to = "temp_bar"
+kind = "logic"
+name = "D2-D11"
+label = "pins D2-D11 -> kit resistor (TBC, >= 220 ohm) -> LED -> GND; D12, D13 spare"
+status = "placeholder"
+volts = 5.0                            # a Mega output pin, high
+pin_limit_a = 0.020                    # Arduino: 20 mA recommended per pin (resistor value to be confirmed)
 
 [[links]]
 from = "mega"
