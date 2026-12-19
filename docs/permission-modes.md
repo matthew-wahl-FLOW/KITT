@@ -290,6 +290,7 @@ full-layout checklist (N12).
 | X13 | **Enter a block known to be occupied**, for locos driven by hand in this window | Developer, switch ON by default; switching it off asks the Pi password once per developer session | refused in every mode (N9 before 2026-12-11) | decided 2026-12-11 (Q2) |
 | X14 | **Throw a turnout with no IR foul check** (hand throws from this window, the throw button and raw `<T id 0/1>`) | Developer, same as X13 | refused in every mode; no sensors fitted, so every KITT throw is refused (N10 before 2026-12-11) | decided 2026-12-11 (Q3) |
 | X15 | **Release a beer train from its order**, with the warning and typed CONFIRM (the order shows "released mid-order" in red) | Developer | throttle debug + CONFIRM (today) | decided 2026-12-11 (Q7) |
+| X16 | **Several supervised laps at once** (section 8) | Developer. **OFF by default** (one lap at a time); turning it on asks the Pi password once per developer session and is logged | one lap at a time in every mode | decided 2026-12-12: test track only, trains kept apart by timing (L1) |
 
 ### 3.4 Nobody: stays on in every mode (recommended; section 5 says why)
 
@@ -305,7 +306,7 @@ full-layout checklist (N12).
 | N8 | **Raw commands outside the throttle's explicit allowed and CONFIRM lists are blocked.** Always blocked, by name: `<e>`, `<E>`, any DC/DC_INV/BOOST/EXT track mode, `<1 JOIN>`, `<a>`, `<A>`, `<M>`, `<P>`, `<Z>`/`<z>`, `<D SERVO/ANOUT/HAL …>`, `</ RESUME>`, `</ FREE…>` incl. `FREEALL`, `</ LATCH>`, `</ UNLATCH>`, `</ RESERVE>`, `<+`, turnout and sensor definitions for ids on the layout, CV writes to CV 1-6, 17-19, 29, 67-94, momentum, unparseable forms. A pinned test lists every DCC-EX 5.6.6 command letter with its tier | today unknown commands go to CONFIRM (gap 12) | |
 | N9 | Never into a block known to be occupied: **now for everything automatic, and by default by hand**; a developer may switch it off by hand (X13) | nobody (owner 2026-12-10) | changed 2026-12-11 (Q2) |
 | N10 | Turnout IR foul check (no reading = fouled): **for everything automatic, and by default by hand**; a developer may switch it off by hand (X14) | nobody (owner 2026-12-10) | changed 2026-12-11 (Q3) |
-| N11 | Anything automatic needs every block KNOWN clear and no HALT | nobody (owner 2026-12-11) | |
+| N11 | Anything automatic needs every block KNOWN clear and no HALT | nobody (owner 2026-12-11) | **one exception (owner, 2026-12-12):** developer-mode laps on the test track may rely on timing (X16, section 8) |
 | N12 | Full layout: second person and e-stop in the checklist (the lap's preflight; for developer switches, asked the first time one affecting motion is switched off on the full layout in a session) | nobody | motion switches allowed on the full layout (Q6) |
 | N13 | One program owns the CSB1 port | partly enforced (S21) | |
 | N14 | Developer mode only at the Pi's own screen: not over SSH, tmux/screen/mosh, or a known screen-sharing session | new; best effort (4.2) | |
@@ -525,3 +526,66 @@ from KITT (only DecoderPro stays on the Pi, for programming decoders).
 
 Steps 1-8 widen no allowlist, arm nothing and leave the drive's limits as they are. The Cirkitt
 Designer tab (X10-X12) is built by its own session against the levels from step 3.
+
+## 8. Developer gate: several laps at once (design, 2026-12-12; L1 decided, build not approved yet)
+
+Owner request (2026-12-12, passed on by Mom): *"have someone work on making dev mode allow multiple
+test laps simultaneously"*. Testing & Automation designs the lap side: how several locos run laps
+at once, the sketch and the lap program. This section is only the developer-mode gate around it.
+It widens a limit, so nothing is built until the owner approves it (Q4: widenings get their own
+design and PR).
+
+### 8.1 What keeps it to one lap today
+
+- **KITT LINK** greys **Run supervised test lap** while any `lap_scheduler supervised` process runs
+  (`link_debug.start_check`, `services/pi_services/link_debug.py:158`, via `running_laps` `:123`).
+- **The lap owns the CSB1 port** for the whole run, so a second lap program can't talk to the
+  CSB1 (the port is only partly exclusive: S21).
+- **The sketch keeps the main loop to one train.** Route 101 takes block 1 with `IFRESERVE(BLOCK_MAIN_LOOP)`
+  and drops the start if it is held (`kitt/ex-csb1/myAutomation.ino:104-110`). A lap with another loco
+  forces `</ RESERVE 1>` (`supervised_lap.py:91`, `:703-709`).
+- **Laps are timed, not detected.** Sequence 201 runs `FWD(LAP_SPEED)`, waits `LAP_TIME_MS`, then stops
+  (`myAutomation.ino:115-149`). On the test track only B1 has a detector, so KITT can't tell where a
+  second train is.
+
+### 8.2 The gate
+
+| # | Item | Proposed | Owner |
+|---|---|---|---|
+| G1 | **Where:** a switch on KITT LINK's Test & routes tab, **Several laps at once**, shown only in developer mode | **OFF by default**: one lap at a time until a person turns it on in this developer session. Normal and admin mode never show it, and the one-lap rule holds there unchanged | |
+| G2 | **Password:** turning it on asks the Pi password once per developer session, the same rule as X13 and X14; the turn-on is logged before it takes effect | as X13/X14 | |
+| G3 | **The lap program checks for itself.** The several-lap run is one `lap_scheduler supervised` run driving several locos, so there is one port owner and one stop sequence. That program refuses more than one loco unless it is handed proof of developer mode with this switch off (the admin token record with `level = developer`, as for the Throttle window, passed in its environment, never on the command line). No command-line flag alone unlocks it, so a terminal can't bypass the gate (gap 2) | | |
+| G4 | **How many:** at most **2** locos at once, on the test track. More locos, or the full layout, is a new approval | cap 2 | |
+| G5 | **Stopping:** STOP LAP, Ctrl-C, a fault (FaultWatch) or a CSB1 restart stops **every** train in the run: one stop sequence for all (`</ KILL ALL>`, `<!>`, `<0>` and each loco's own clear-down). One train stopping always stops the other. **Leaving developer mode, or its timeout, during a run stops everything**, as STOP LAP does. A run starts only if developer mode has at least the run-length cap plus 2 minutes left, and nothing extends developer mode during the run (Testing & Automation, PR 141). The e-stop and the stop sequence stay non-bypassable (N1-N4) | | |
+| G6 | **Typed gates stay:** the test-track checklist (with one item per extra loco: placed, facing forward, spacing checked by eye), `ON` and `GO`, answered by a person in the lap's terminal. The full layout keeps its two-person and e-stop checklist (N12) | | |
+| G7 | **Logging, before anything moves:** the switch turned on (strict admin-audit line: user, `level = developer`, the session's reason); the run's start, as a **strict admin-audit line** (user, `level = developer`, the developer session id, the locos and their steps): if it cannot be written, the run does not start. Then **one log, the drive log** `services/data/supervised_drives.log`: a start line and an end line with `mode=two-trains`, the developer session id, both locos, their steps, the calibration used, the run-length cap, how it ended and whether power-off was confirmed. Two-train runs stay out of the lap log, so lap statistics are unchanged (PR 141) | | |
+| G8 | **Back to one lap:** when developer mode ends, the switch goes back OFF. A restart of KITT LINK or the Pi comes back with one lap at a time | | |
+| G9 | **Said plainly, every time** (owner's decision, L1): next to the switch, in the lap's checklist and on the lap terminal while a run with several locos goes: *"Several laps at once: the trains are kept apart by timing only. KITT cannot see where they are. Watch the track, with a hand on track power."* The checklist asks the person to type that they are watching, with a hand on track power, before ON | | |
+
+### 8.3 Conflicts with earlier decisions (owner to decide)
+
+| # | Earlier decision | What several laps would change | Recommendation | Owner |
+|---|---|---|---|---|
+| L1 | **Nothing automatic enters a block known to be occupied, or one whose occupancy is UNKNOWN** (N11, D10, 2026-12-10/11). The 2026-12-11 developer switch (X13) covers driving by hand only | A lap is automatic. Two laps on one loop put a second automatic train into the block the first one holds | Recommended: allow it only once each block the laps use has a commissioned detector and the sketch separates trains by block (RESERVE per block, wait if held), not by timing. Alternative: on the test track, let developer mode lift N11 for laps, with the trains kept apart by timing and the spacing checked by eye | **Owner, 2026-12-12 (passed on by Mom from the Control Room): "Developer mode may rely on timing on the test track".** N11 is lifted for developer-mode laps on the test track only, with the switch off by default and G9's warning. N11 stays for everything else, the full layout included |
+| L2 | **The sketch reserves the whole main loop** for one lap (route 101) | A second lap needs the loop split into blocks, or a second route | For Testing & Automation's design. The gate needs only that the separation lives on the CSB1 (RESERVE/FREE), so it still works if the Pi stops | |
+| L3 | **If the Pi dies mid-lap, sequence 201 stops its loco after `LAP_TIME_MS`, but track power stays on** (accepted for one train on the test track) | With two trains, an unplanned stop of one could leave the other running into it until its own timer ends | Test track only, cap 2, and the guardian process (supervised drive approval, item 3) before the cap is raised or the full layout is allowed | |
+| L4 | **One program owns the CSB1 port** (N13) | (unchanged if the run is one program, G3) | Keep: one run, one port owner, never two lap programs | |
+| L5 | **Widenings get their own design and PR** (Q4) | This is one | This section is that design; the build is its own PR after developer mode exists (section 7, steps 3-4) | |
+
+**The owner's decision on L1 (2026-12-12):** developer-mode laps may rely on timing on the test
+track. So the lap program, in a developer-mode run with several locos, does not refuse the second loco
+for want of detectors; it keeps everything in G1-G9, refuses the full layout, and says on screen that
+the trains are kept apart by timing only (G9). The person watching, with a hand on track power, is the
+separation. Testing & Automation designs the lap side to match.
+
+**Before the decision, the lap side's view on L1** (Testing & Automation, 2026-12-12), quoted: the oval is "one loop
+with two bypass pairs; only B1 has a detector, and its BD20 reads OCCUPIED with no loco". Timing
+alone means "an automatic train enters a block it can't see is clear (N11). Not acceptable." A
+second loco parked in a bypass "isn't simultaneous", and the B5/B6 shorts with T3/T4 and the missing
+turnout huts and IR foul sensors leave no turnouts to route with. Their sketch design will therefore
+be: RESERVE per block with commissioned detectors on every block a lap uses; trains spaced by an
+EX-RAIL block hand-off (`AT` a detector, then `RESERVE` the next block and `FREE` the last), never by
+time; and until that hardware exists, the lap program refuses a second loco and says why. (That
+remains the plan once the detectors exist; the owner's decision lets developer mode run on timing
+on the test track before then.)
+
