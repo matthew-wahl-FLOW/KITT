@@ -1,5 +1,6 @@
 id = "track-section"
 title = "Track section (two rails)"
+generic = true
 notes = ["Rail resistance is measured on the layout (Test panel, later); not assumed here."]
 
 [[pins]]

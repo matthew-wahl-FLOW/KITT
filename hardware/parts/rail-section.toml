@@ -1,5 +1,6 @@
 id = "rail-section"
 title = "Gapped rail section (one rail of a detected block)"
+generic = true
 notes = ["The rail between insulated joiners that a block detector watches."]
 
 [[pins]]

@@ -1,0 +1,516 @@
+id = "pololu-mini-maestro-12"
+title = "Pololu Mini Maestro 12-Channel USB Servo Controller (1352 assembled, 1353 partial kit)"
+datasheet = "https://www.pololu.com/docs/0J40"
+sources = [
+    "G: https://www.pololu.com/docs/pdf/0J40/maestro.pdf : Pololu Maestro Servo Controller User's Guide, PDF (c) 2001-2022, no revision number, read 2026-12-12; pages as 'Page N of 102'",
+    "W: https://www.pololu.com/docs/0J40 : the same guide on the web, (c) 2001-2026, read 2026-12-12",
+    "DIM: https://www.pololu.com/file/0J1173/mini-maestro-12-channel-usb-servo-controller-dimensions.pdf : dimension diagram, 10 July 2017, dev code usc03a, mm [mil]",
+    "IMG: https://a.pololu-files.com/picture/0J2341.1200.jpg : labeled top view (guide 1.b); https://a.pololu-files.com/picture/0J2353.1200.jpg : power pins (guide 1.b); read 2026-12-12",
+    "P: https://www.pololu.com/product/1352 and /product/1352/specs and /product/1353 : product pages, read 2026-12-12",
+]
+licence = "Pololu documents carry only a copyright notice; no licence to copy was found. Link only, never commit copies."
+notes = [
+    "All ground pins on the board are connected (G p.16, 1.b).",
+    "Signal pins (channels 0-11, TX, ERR, 5V out): total current in or out 200 mA, or 50 mA out when running from the on-board regulator (G p.17, 1.b). No per-pin limit is published.",
+    "Channel modes: Servo (default), Input, Output (G p.32, 4.b). All 12 channels can be analog inputs, 0-1023 = 0 V to VCC (G p.32, 4.b; G p.9 table). PWM output is on channel 8 (G p.30, 4.a).",
+    "Output mode drives 0 V or VCC (G p.32, 4.b).",
+    "Serial: 8-N-1, 300-200000 bps fixed, 300-115200 bps autodetect (G p.7, p.49). Factory default: UART, detect baud rate (send 0xAA first), Pololu protocol device number 12, servos off at startup (G p.28, 3.c). Protocols: Compact, Pololu, Mini SSC (G pp.50-52, 5.c).",
+    "Servo power (VSRV) is passed straight to the servos, not regulated or limited by the board: it must suit the servos (G p.16, 1.b). No board current rating for VSRV is published.",
+    "One supply for logic and servos: 5-16 V on the servo power header with the blue shorting block on VSRV=VIN (G p.16, p.91, 7.a). Two supplies: block off, VIN 5-16 V at least 50 mA (G p.91, 7.a).",
+    "With only USB power the processor sleeps when USB suspends unless 'Never sleep (ignore USB suspend)' is set (G p.49, 5.a).",
+    "? 220 ohm protection resistors on the signal lines are stated for the Micro Maestro (G p.12, 1.a), not for the Mini Maestro 12: not confirmed.",
+    "? Pololu disagree on supply current: 40 mA (specs tab, USB off, all LEDs on) vs 50 mA (G p.16, p.91). Use 50 mA.",
+    "? Pololu disagree on weight: 4.2 g without headers (G p.9) vs 7.3 g (specs tab, basis not stated).",
+    "1352 has 0.1 in male headers fitted; 1353 has them loose (P 1353). Which one KITT has is not recorded.",
+]
+# Ground pins, the two +5V (out) pads and the VSRV column are each one conductor.
+bridges = [
+    ["GND", "CH0_GND"],
+    ["CH0_GND", "CH1_GND"],
+    ["CH1_GND", "CH2_GND"],
+    ["CH2_GND", "CH3_GND"],
+    ["CH3_GND", "CH4_GND"],
+    ["CH4_GND", "CH5_GND"],
+    ["CH5_GND", "CH6_GND"],
+    ["CH6_GND", "CH7_GND"],
+    ["CH7_GND", "CH8_GND"],
+    ["CH8_GND", "CH9_GND"],
+    ["CH9_GND", "CH10_GND"],
+    ["CH10_GND", "CH11_GND"],
+    ["CH11_GND", "VSRV_NEG"],
+    ["VSRV_NEG", "GND_PAD"],
+    ["VSRV_POS", "CH0_VSRV"],
+    ["CH0_VSRV", "CH1_VSRV"],
+    ["CH1_VSRV", "CH2_VSRV"],
+    ["CH2_VSRV", "CH3_VSRV"],
+    ["CH3_VSRV", "CH4_VSRV"],
+    ["CH4_VSRV", "CH5_VSRV"],
+    ["CH5_VSRV", "CH6_VSRV"],
+    ["CH6_VSRV", "CH7_VSRV"],
+    ["CH7_VSRV", "CH8_VSRV"],
+    ["CH8_VSRV", "CH9_VSRV"],
+    ["CH9_VSRV", "CH10_VSRV"],
+    ["CH10_VSRV", "CH11_VSRV"],
+    ["5V_OUT", "5V_OUT_2"],
+    ["JP_VIN", "VIN"],
+]
+
+[ratings]
+v_in = [5.0, 16.0]           # VIN, G p.16 1.b and P specs
+
+[mechanical]
+size_mm = [27.9, 36.1]       # DIM view 1: 1100 x 1420 mil; P: 1.10 x 1.42 in
+thickness_mm = 1.57          # DIM view 4
+origin = "top view, USB connector at the top edge, board's bottom-left corner = (0, 0)"
+holes = [
+    { x = 2.5, y = 2.5, d = 2.18 },      # DIM view 1: 2.5 mm [100 mil] from left and bottom edges
+    { x = 15.2, y = 33.1, d = 2.18 },    # DIM view 1: 12.7 mm [500] from the right edge, 3.0 mm [120] from the top edge
+]
+hole_notes = ["Holes 0.086 in for #2 or M2 screws, 0.5 in x 1.2 in apart (G p.18, 1.b). Drill location tolerance +-0.1 mm, board edge +-0.3 mm (DIM)."]
+
+[[connectors]]
+id = "J_LOGIC"
+kind = "1x7 0.1 in header, left edge"
+pins = ["GND", "VIN", "RX", "TX", "RST", "ERR", "TXIN"]
+notes = ["Top (USB end) to bottom; GND has the square pad (IMG labeled top view; DIM isometric view)."]
+
+[[connectors]]
+id = "J_SERVO"
+kind = "12x3 0.1 in header, channel 0 at the USB end"
+pins = [
+    "CH0_SIG", "CH0_VSRV", "CH0_GND",
+    "CH1_SIG", "CH1_VSRV", "CH1_GND",
+    "CH2_SIG", "CH2_VSRV", "CH2_GND",
+    "CH3_SIG", "CH3_VSRV", "CH3_GND",
+    "CH4_SIG", "CH4_VSRV", "CH4_GND",
+    "CH5_SIG", "CH5_VSRV", "CH5_GND",
+    "CH6_SIG", "CH6_VSRV", "CH6_GND",
+    "CH7_SIG", "CH7_VSRV", "CH7_GND",
+    "CH8_SIG", "CH8_VSRV", "CH8_GND",
+    "CH9_SIG", "CH9_VSRV", "CH9_GND",
+    "CH10_SIG", "CH10_VSRV", "CH10_GND",
+    "CH11_SIG", "CH11_VSRV", "CH11_GND",
+]
+notes = ["Each row: signal (inner column), + (middle, VSRV), - (outer edge, GND) (IMG labeled top view and power pins). A gap separates channel 5 and channel 6."]
+
+[[connectors]]
+id = "J_VSRV"
+kind = "1x2 0.1 in header, lower-right corner (bottom silkscreen 'BAT')"
+pins = ["VSRV_POS", "VSRV_NEG"]
+notes = ["+ in line with the + column, - at the outer edge: from the labeled photo only (IMG); the guide's text does not state polarity."]
+
+[[connectors]]
+id = "JP_VSRV_VIN"
+kind = "1x2 0.1 in jumper, beside J_VSRV (silkscreen VSRV=VIN)"
+pins = ["JP_VSRV", "JP_VIN"]
+notes = ["The blue shorting block joins servo power to VIN (G p.16)."]
+
+[[connectors]]
+id = "PADS"
+kind = "through-hole pads inside the board (bottom silkscreen)"
+pins = ["GND_PAD", "5V_OUT", "5V_OUT_2"]
+
+[[connectors]]
+id = "USB"
+kind = "USB Mini-B"
+pins = ["USB"]
+
+[[pins]]
+name = "GND"
+number = "GND"
+type = "passive"
+connector = "J_LOGIC"
+position = 1
+notes = ["Ground (square pad)."]
+
+[[pins]]
+name = "VIN"
+number = "VIN"
+type = "power_in"
+v_min = 5.0
+v_max = 16.0
+connector = "J_LOGIC"
+position = 2
+notes = ["Logic power 5-16 V, at least 50 mA (G p.16, p.91). Below 5 V correct operation is not guaranteed, even with USB connected (G p.16)."]
+
+[[pins]]
+name = "RX"
+number = "RX"
+type = "input"
+v_max = 5.0
+connector = "J_LOGIC"
+position = 3
+notes = ["Non-inverted TTL serial input, 0-5 V; must not go below 0 V or above 5 V (G p.17, p.49). 3.3 V 'probably' works but is not guaranteed: boost above 4 V for reliable reception (G p.17)."]
+
+[[pins]]
+name = "TX"
+number = "TX"
+type = "output"
+connector = "J_LOGIC"
+position = 4
+notes = ["Non-inverted TTL serial output, 0-5 V (G p.17, p.49)."]
+
+[[pins]]
+name = "RST"
+number = "RST"
+type = "input"
+connector = "J_LOGIC"
+position = 5
+notes = ["Board reset, active low; internally pulled high, safe to leave open. Does not erase settings (G p.17)."]
+
+[[pins]]
+name = "ERR"
+number = "ERR"
+type = "output"
+connector = "J_LOGIC"
+position = 6
+notes = ["Driven high while the red LED is on, pulled low through the red LED otherwise; never driven low, so several boards' ERR lines may be joined (G p.17)."]
+
+[[pins]]
+name = "TXIN"
+number = "TXIN"
+type = "input"
+connector = "J_LOGIC"
+position = 7
+notes = ["Daisy-chain input: bytes received here are ANDed onto TX (G p.17)."]
+
+[[pins]]
+name = "CH0_SIG"
+number = "0-signal"
+type = "bidirectional"
+connector = "J_SERVO"
+position = 1
+notes = ["Servo pulse, digital output or analog input (0-1023 = 0 V to VCC) (G p.32, 4.b)."]
+
+[[pins]]
+name = "CH0_VSRV"
+number = "0-+"
+type = "passive"
+connector = "J_SERVO"
+position = 2
+notes = ["Servo power (VSRV) to the servo."]
+
+[[pins]]
+name = "CH0_GND"
+number = "0--"
+type = "passive"
+connector = "J_SERVO"
+position = 3
+
+[[pins]]
+name = "CH1_SIG"
+number = "1-signal"
+type = "bidirectional"
+connector = "J_SERVO"
+position = 4
+notes = ["Servo pulse, digital output or analog input (0-1023 = 0 V to VCC) (G p.32, 4.b)."]
+
+[[pins]]
+name = "CH1_VSRV"
+number = "1-+"
+type = "passive"
+connector = "J_SERVO"
+position = 5
+notes = ["Servo power (VSRV) to the servo."]
+
+[[pins]]
+name = "CH1_GND"
+number = "1--"
+type = "passive"
+connector = "J_SERVO"
+position = 6
+
+[[pins]]
+name = "CH2_SIG"
+number = "2-signal"
+type = "bidirectional"
+connector = "J_SERVO"
+position = 7
+notes = ["Servo pulse, digital output or analog input (0-1023 = 0 V to VCC) (G p.32, 4.b)."]
+
+[[pins]]
+name = "CH2_VSRV"
+number = "2-+"
+type = "passive"
+connector = "J_SERVO"
+position = 8
+notes = ["Servo power (VSRV) to the servo."]
+
+[[pins]]
+name = "CH2_GND"
+number = "2--"
+type = "passive"
+connector = "J_SERVO"
+position = 9
+
+[[pins]]
+name = "CH3_SIG"
+number = "3-signal"
+type = "bidirectional"
+connector = "J_SERVO"
+position = 10
+notes = ["Servo pulse, digital output or analog input (0-1023 = 0 V to VCC) (G p.32, 4.b)."]
+
+[[pins]]
+name = "CH3_VSRV"
+number = "3-+"
+type = "passive"
+connector = "J_SERVO"
+position = 11
+notes = ["Servo power (VSRV) to the servo."]
+
+[[pins]]
+name = "CH3_GND"
+number = "3--"
+type = "passive"
+connector = "J_SERVO"
+position = 12
+
+[[pins]]
+name = "CH4_SIG"
+number = "4-signal"
+type = "bidirectional"
+connector = "J_SERVO"
+position = 13
+notes = ["Servo pulse, digital output or analog input (0-1023 = 0 V to VCC) (G p.32, 4.b)."]
+
+[[pins]]
+name = "CH4_VSRV"
+number = "4-+"
+type = "passive"
+connector = "J_SERVO"
+position = 14
+notes = ["Servo power (VSRV) to the servo."]
+
+[[pins]]
+name = "CH4_GND"
+number = "4--"
+type = "passive"
+connector = "J_SERVO"
+position = 15
+
+[[pins]]
+name = "CH5_SIG"
+number = "5-signal"
+type = "bidirectional"
+connector = "J_SERVO"
+position = 16
+notes = ["Servo pulse, digital output or analog input (0-1023 = 0 V to VCC) (G p.32, 4.b)."]
+
+[[pins]]
+name = "CH5_VSRV"
+number = "5-+"
+type = "passive"
+connector = "J_SERVO"
+position = 17
+notes = ["Servo power (VSRV) to the servo."]
+
+[[pins]]
+name = "CH5_GND"
+number = "5--"
+type = "passive"
+connector = "J_SERVO"
+position = 18
+
+[[pins]]
+name = "CH6_SIG"
+number = "6-signal"
+type = "bidirectional"
+connector = "J_SERVO"
+position = 19
+notes = ["Servo pulse, digital output or analog input (0-1023 = 0 V to VCC) (G p.32, 4.b)."]
+
+[[pins]]
+name = "CH6_VSRV"
+number = "6-+"
+type = "passive"
+connector = "J_SERVO"
+position = 20
+notes = ["Servo power (VSRV) to the servo.", "? A 'cuttable trace on bottom' in the + column between channels 5 and 6 is marked on Pololu's power-pins picture; the guide does not explain it. Not checked on KITT's board."]
+
+[[pins]]
+name = "CH6_GND"
+number = "6--"
+type = "passive"
+connector = "J_SERVO"
+position = 21
+
+[[pins]]
+name = "CH7_SIG"
+number = "7-signal"
+type = "bidirectional"
+connector = "J_SERVO"
+position = 22
+notes = ["Servo pulse, digital output or analog input (0-1023 = 0 V to VCC) (G p.32, 4.b)."]
+
+[[pins]]
+name = "CH7_VSRV"
+number = "7-+"
+type = "passive"
+connector = "J_SERVO"
+position = 23
+notes = ["Servo power (VSRV) to the servo."]
+
+[[pins]]
+name = "CH7_GND"
+number = "7--"
+type = "passive"
+connector = "J_SERVO"
+position = 24
+
+[[pins]]
+name = "CH8_SIG"
+number = "8-signal"
+type = "bidirectional"
+connector = "J_SERVO"
+position = 25
+notes = ["Servo pulse, digital output or analog input (0-1023 = 0 V to VCC) (G p.32, 4.b).", "Also the board's PWM output, 2.93 kHz-12 MHz, up to 10-bit (G p.30, 4.a)."]
+
+[[pins]]
+name = "CH8_VSRV"
+number = "8-+"
+type = "passive"
+connector = "J_SERVO"
+position = 26
+notes = ["Servo power (VSRV) to the servo."]
+
+[[pins]]
+name = "CH8_GND"
+number = "8--"
+type = "passive"
+connector = "J_SERVO"
+position = 27
+
+[[pins]]
+name = "CH9_SIG"
+number = "9-signal"
+type = "bidirectional"
+connector = "J_SERVO"
+position = 28
+notes = ["Servo pulse, digital output or analog input (0-1023 = 0 V to VCC) (G p.32, 4.b)."]
+
+[[pins]]
+name = "CH9_VSRV"
+number = "9-+"
+type = "passive"
+connector = "J_SERVO"
+position = 29
+notes = ["Servo power (VSRV) to the servo."]
+
+[[pins]]
+name = "CH9_GND"
+number = "9--"
+type = "passive"
+connector = "J_SERVO"
+position = 30
+
+[[pins]]
+name = "CH10_SIG"
+number = "10-signal"
+type = "bidirectional"
+connector = "J_SERVO"
+position = 31
+notes = ["Servo pulse, digital output or analog input (0-1023 = 0 V to VCC) (G p.32, 4.b)."]
+
+[[pins]]
+name = "CH10_VSRV"
+number = "10-+"
+type = "passive"
+connector = "J_SERVO"
+position = 32
+notes = ["Servo power (VSRV) to the servo."]
+
+[[pins]]
+name = "CH10_GND"
+number = "10--"
+type = "passive"
+connector = "J_SERVO"
+position = 33
+
+[[pins]]
+name = "CH11_SIG"
+number = "11-signal"
+type = "bidirectional"
+connector = "J_SERVO"
+position = 34
+notes = ["Servo pulse, digital output or analog input (0-1023 = 0 V to VCC) (G p.32, 4.b)."]
+
+[[pins]]
+name = "CH11_VSRV"
+number = "11-+"
+type = "passive"
+connector = "J_SERVO"
+position = 35
+notes = ["Servo power (VSRV) to the servo."]
+
+[[pins]]
+name = "CH11_GND"
+number = "11--"
+type = "passive"
+connector = "J_SERVO"
+position = 36
+
+[[pins]]
+name = "VSRV_POS"
+number = "BAT+"
+type = "power_in"
+connector = "J_VSRV"
+position = 1
+notes = ["Servo power in. Not regulated; range set by the servos (G p.16)."]
+
+[[pins]]
+name = "VSRV_NEG"
+number = "BAT-"
+type = "passive"
+connector = "J_VSRV"
+position = 2
+
+[[pins]]
+name = "JP_VSRV"
+number = "VSRV=VIN-1"
+type = "passive"
+connector = "JP_VSRV_VIN"
+position = 1
+notes = ["Joined to JP_VIN only when the shorting block is fitted; a wiring file records that as a wire."]
+
+[[pins]]
+name = "JP_VIN"
+number = "VSRV=VIN-2"
+type = "passive"
+connector = "JP_VSRV_VIN"
+position = 2
+
+[[pins]]
+name = "GND_PAD"
+number = "GND"
+type = "passive"
+connector = "PADS"
+position = 1
+
+[[pins]]
+name = "5V_OUT"
+number = "+5V(out)"
+type = "power_out"
+i_max_a = 0.05
+connector = "PADS"
+position = 2
+notes = ["From the 100 mA on-board regulator, or straight from USB; about 50 mA is left for other devices when on the regulator (G p.16)."]
+
+[[pins]]
+name = "5V_OUT_2"
+number = "+5V(out)"
+type = "passive"
+connector = "PADS"
+position = 3
+notes = ["Second +5V (out) pad, same conductor as 5V_OUT."]
+
+[[pins]]
+name = "USB"
+number = "USB"
+type = "passive"
+connector = "USB"
+position = 1
+notes = ["USB Mini-B (G p.15). Not plugged into the Pi on 2026-12-12 (lsusb)."]
+
+[footprint]
+kicad = ""

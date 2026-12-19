@@ -1,32 +1,95 @@
 id = "grove-rfid-125khz"
-title = "Grove 125 kHz RFID reader"
-datasheet = ""                     # not recorded yet
-sources = ["hardware/wiring/kitt-system.toml (wire colours as fitted)", "Grove connector convention: yellow, white, red, black"]
-notes = ["UART output at 9600 baud. Supply and current draw not recorded in KITT yet."]
+title = "Seeed Grove - 125KHz RFID Reader V1.0 (SKU 113020002)"
+datasheet = "https://wiki.seeedstudio.com/Grove-125KHz_RFID_Reader/"
+sources = [
+    "W: https://wiki.seeedstudio.com/Grove-125KHz_RFID_Reader/ : Seeed wiki, last updated 2022-01-06, read 2026-12-12 (Specifications, Hardware, Software, FAQ, Version table: V1.0 'Initial', Oct 2015)",
+    "SHOP: https://www.seeedstudio.com/Grove-125KHz-RFID-Reader.html : Seeed product page, read 2026-12-12 (Technical Details: 44 x 24 x 9.6 mm)",
+    "PDF: https://files.seeedstudio.com/Bazaar/product_pdf/113020002.pdf : Seeed product datasheet 113020002, updated 2026-11-11",
+    "GS: https://wiki.seeedstudio.com/Grove_System/ : Grove System, last updated 2026-04-02 (Grove pin 1 yellow, 2 white, 3 red VCC, 4 black GND; UART pin 1 = the host's RX)",
+    "TR: https://files.seeedstudio.com/wiki/Grove-125KHz_RFID_Reader/res/CSTR140821808_test%20report.pdf : RoHS test report 2014-08-26, model no. SEN11425P",
+]
+licence = "Seeed wiki text and images: CC BY-SA 4.0 (https://wiki.seeedstudio.com/License/); demo code MIT. No schematic or design files are published. Link, don't commit copies."
+notes = [
+    "Reads 'uem4100' 125 kHz tags (W). Seeed's text never says EM4100/EM4102 by those names.",
+    "Range: up to 70 mm (W Specifications); FAQ: keep the tag 2.5-4 cm from the antenna for continuous reads (W FAQ Q2).",
+    "UART mode: TTL output 9600 baud, 8 data bits, 1 stop bit, no parity (W, SHOP). Wiegand mode: 26 bits (1 even parity, 24 data, 1 odd parity) (W).",
+    "Mode jumper: 3-pin header; right two pins = 'W' (Wiegand) (W), left two pins = 'U' (UART) (older Seeed wiki copy https://seeeddoc.github.io/Grove-125KHz_RFID_Reader/). ? The factory position is not published: check the board.",
+    "UART frame: Seeed shows a start byte, 12 printable characters (data and checksum) and a stop byte (W serial-monitor screenshot). Their two examples fit 10 hex data + 2 hex checksum = XOR of the 5 data bytes; that is our arithmetic, not a Seeed statement. Seeed's FAQ calls '07h' a start bit, which conflicts with the screenshot.",
+    "? Not published by Seeed: reader chip, current draw, output logic level, 3.3 V operation, antenna size and plug, mounting hole size and positions, schematic.",
+    "Separate wound coil antenna on a 2-wire lead into a white 2-pin socket on the board (W product photos).",
+]
+
+[ratings]
+v_in = [4.75, 5.25]          # W Specifications
+
+[mechanical]
+size_mm = [44.0, 24.0]       # SHOP: 44 x 24 x 9.6 mm (whether antenna or connector is included is not stated)
+height_mm = 9.6
+hole_notes = ["? Mounting holes are visible in Seeed's photo; count, size and positions are not published."]
+
+[[connectors]]
+id = "GROVE"
+kind = "Grove 4-pin connector"
+pins = ["TX", "RX", "VCC", "GND"]
+
+[[connectors]]
+id = "ANT"
+kind = "2-pin socket for the antenna coil (white)"
+pins = ["ANT_1", "ANT_2"]
+notes = ["? Pitch and type not published."]
 
 [[pins]]
 name = "TX"
 number = "1"
 type = "output"
-notes = ["Grove yellow wire."]
+connector = "GROVE"
+position = 1
+notes = [
+    "Grove pin 1, yellow wire. The reader's data out in UART mode: Seeed's Arduino example wires yellow to D2, the SoftwareSerial receive pin, and the Grove standard makes pin 1 the host's RX (W Hardware, Software; GS). Derived from those two, not stated in one sentence by Seeed.",
+    "? Output logic level not published (the module runs on 5 V).",
+]
 
 [[pins]]
 name = "RX"
 number = "2"
 type = "input"
-notes = ["Grove white wire. Not used by KITT."]
+connector = "GROVE"
+position = 2
+notes = ["Grove pin 2, white wire. Not used by KITT. ? Whether the reader uses it at all in UART mode is not published."]
 
 [[pins]]
 name = "VCC"
 number = "3"
 type = "power_in"
-notes = ["Grove red wire."]
+v_min = 4.75
+v_max = 5.25
+connector = "GROVE"
+position = 3
+notes = ["Grove pin 3, red wire (GS). 4.75-5.25 V (W). ? Current draw not published: measure it."]
 
 [[pins]]
 name = "GND"
 number = "4"
 type = "passive"
-notes = ["Grove black wire."]
+connector = "GROVE"
+position = 4
+notes = ["Grove pin 4, black wire (GS)."]
+
+[[pins]]
+name = "ANT_1"
+number = "ANT-1"
+type = "passive"
+connector = "ANT"
+position = 1
+notes = ["Antenna coil lead."]
+
+[[pins]]
+name = "ANT_2"
+number = "ANT-2"
+type = "passive"
+connector = "ANT"
+position = 2
+notes = ["Antenna coil lead."]
 
 [footprint]
 kicad = ""
