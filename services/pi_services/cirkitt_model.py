@@ -66,6 +66,8 @@ class Part:
     notes: Tuple[str, ...] = ()
     wire_awg: Optional[Tuple[int, int]] = None     # [ratings] wire_awg: the gauges its terminals take (thick, thin)
     terminal_pins: Tuple[str, ...] = ()           # [ratings] terminal_pins: the pins wire_awg applies to; () = all
+    drives: Tuple[Port, ...] = ()                 # [[drives]]: pin pairs it drives (a supply, a booster output)
+    loads: Tuple[Port, ...] = ()                  # [[loads]]: pin pairs its own draw_a is taken from
 
     def pin(self, name: str) -> Optional[Pin]:
         for pin in self.pins:
@@ -85,6 +87,19 @@ class Place:
     status: str = ls.KNOWN
     source: str = ""               # the wiring file it came from
     notes: Tuple[str, ...] = ()
+    ohms: Optional[float] = None   # a placed resistor's value
+    vf: Optional[float] = None     # a placed LED's forward voltage at if_a (its datasheet point)
+    if_a: Optional[float] = None
+
+
+@dataclass(frozen=True)
+class Port:
+    """A pair of a part's pins that is a SOURCE (``kind`` dc or dcc; ``volts`` a number, or None for "the
+    device's supply": its own supply_v, else the voltage upstream of it) or a LOAD (the device's draw_a)."""
+    plus: str
+    minus: str
+    kind: str = "dc"
+    volts: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -145,6 +160,11 @@ def _texts(raw: dict, key: str, where: str) -> Tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise ModelError(f"{where}: {key} must be a list of text")
     return tuple(value)
+
+
+# A sanity range for a placed LED's vf, not a guess at any LED: anything outside it is a typing
+# mistake, and far outside it the diode model overflows.
+LED_VF_RANGE = (0.5, 30.0)
 
 
 def _number(raw: dict, key: str, where: str) -> Optional[float]:
@@ -214,8 +234,22 @@ def parse_part(data: dict, where: str) -> Part:
     unknown = [p for p in terminal_pins if p not in seen]
     if unknown:
         raise ModelError(f"{where}: ratings.terminal_pins names pins the part does not have: {', '.join(unknown)}")
+    ports = {}
+    for key in ("drives", "loads"):
+        found = []
+        for i, raw in enumerate(_tables(data, key, where)):
+            at = f"{where} {key}[{i}]"
+            plus, minus = _text(raw, "plus", at), _text(raw, "minus", at)
+            if plus not in seen or minus not in seen or plus == minus:
+                raise ModelError(f"{at}: plus and minus must be two of the part's pins")
+            kind = _text(raw, "kind", at, "dc")
+            if kind not in ("dc", "dcc"):
+                raise ModelError(f"{at}: kind must be dc or dcc")
+            found.append(Port(plus, minus, kind, _number(raw, "volts", at)))
+        ports[key] = tuple(found)
     return Part(ident, _text(data, "title", where), tuple(pins), tuple(bridges),
-                _text(data, "datasheet", where, ""), _texts(data, "notes", where), wire_awg, terminal_pins)
+                _text(data, "datasheet", where, ""), _texts(data, "notes", where), wire_awg, terminal_pins,
+                ports["drives"], ports["loads"])
 
 
 def load_parts(folder: pathlib.Path = PARTS_DIR) -> Dict[str, Part]:
@@ -273,8 +307,13 @@ def parse_wiring(system: ls.System, parts: Dict[str, Part], files: Sequence[Tupl
             for pin in pullups:
                 if parts[part].pin(pin) is None:
                     raise ModelError(f"{where}: pull-up on {pin!r}, which {part} does not have")
+            vf = _number(raw, "vf", where)
+            if vf is not None and not LED_VF_RANGE[0] <= vf <= LED_VF_RANGE[1]:
+                raise ModelError(f"{where}: vf must be from {LED_VF_RANGE[0]:g} to {LED_VF_RANGE[1]:g} V "
+                                 "(an LED's forward voltage)")
             places[ident] = Place(ident, title, part, ref, device is not None, pullups, status, name,
-                                  _texts(raw, "notes", where))
+                                  _texts(raw, "notes", where), _number(raw, "ohms", where), vf,
+                                  _number(raw, "if_a", where))
         raw_wires += [(name, i, raw) for i, raw in enumerate(_tables(data, "wires", name))]
     for name, i, raw in raw_wires:
         where = f"{name} wires[{i}]"

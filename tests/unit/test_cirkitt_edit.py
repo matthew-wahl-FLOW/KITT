@@ -181,6 +181,14 @@ class DraftTests(unittest.TestCase):
         with self.assertRaises(ed.EditError):
             self.draft.add_wire("test-track.toml", "csb1:USB", "bd20:GND", length_m=float("nan"))
 
+    def test_part_values_are_editable(self) -> None:
+        d = self.draft
+        d.place_part("test-track.toml", "r_lamp", "resistor", "R1", "Lamp resistor")
+        d.update_place("r_lamp", ohms=220.0)
+        self.assertEqual(d.wiring().places["r_lamp"].ohms, 220.0)
+        with self.assertRaises(ed.EditError):
+            d.update_place("r_lamp", ohms=-1.0)
+
     def test_next_ids(self) -> None:
         self.assertEqual(self.draft.next_wire_id(), "W007")
         self.assertEqual(self.draft.next_ref("U"), "U6")
@@ -212,6 +220,13 @@ class EditorTextTests(unittest.TestCase):
         for bad in ("x", "2 V", "0", "-1", "inf", "nan A"):
             with self.assertRaises(ValueError):
                 ceg.parse_current(bad)
+
+    def test_numbers(self) -> None:
+        self.assertEqual(ceg.parse_number("470"), 470.0)
+        self.assertIsNone(ceg.parse_number(""))
+        for bad in ("x", "0", "-2", "inf"):
+            with self.assertRaises(ValueError):
+                ceg.parse_number(bad)
 
     def test_ref_prefixes(self) -> None:
         self.assertEqual(ceg.ref_prefix("resistor"), "R")

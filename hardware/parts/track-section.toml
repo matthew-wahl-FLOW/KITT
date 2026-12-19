@@ -12,5 +12,10 @@ name = "RAIL_2"
 number = "2"
 type = "passive"
 
+# The trains on it (draw_a of the track in kitt-system.toml) draw between the rails.
+[[loads]]
+plus = "RAIL_1"
+minus = "RAIL_2"
+
 [footprint]
 kicad = ""

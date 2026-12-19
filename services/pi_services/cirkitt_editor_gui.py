@@ -55,6 +55,17 @@ def parse_length(text: str) -> Optional[float]:
     return round(metres, 4)
 
 
+def parse_number(text: str) -> Optional[float]:
+    """A plain positive, finite number ('470', '2.1', '0.02'); '' -> None (not recorded)."""
+    text = text.strip()
+    if not text:
+        return None
+    number = float(text)
+    if not math.isfinite(number) or number <= 0:
+        raise ValueError(f"{text!r} must be a number above 0")
+    return number
+
+
 def parse_current(text: str) -> Optional[float]:
     """'1.5' or '1.5 A' or '300 mA' -> amps; '' -> None. ValueError if unreadable or not above 0."""
     words = text.strip().lower().split()
@@ -312,8 +323,16 @@ class EditorBar:
         title = self._entry(place.title)
         status = self._combo([(s, s) for s in STATUSES], place.status)
         pullups = self._entry(", ".join(place.pullups), "pins with a pull-up, e.g. D24, D25")
-        dialog = self._dialog(f"Edit {place.ref} {ident}", [("Title", title), ("Status", status), ("Pull-ups", pullups)],
-                              "Save")
+        rows = [("Title", title), ("Status", status), ("Pull-ups", pullups)]
+        values_entries = {}
+        if place.part == "resistor":
+            values_entries["ohms"] = self._entry(f"{place.ohms:g}" if place.ohms else "", "ohms, e.g. 470")
+            rows.append(("Value (ohms)", values_entries["ohms"]))
+        elif place.part == "led":
+            values_entries["vf"] = self._entry(f"{place.vf:g}" if place.vf else "", "volts at If, from the datasheet")
+            values_entries["if_a"] = self._entry(f"{place.if_a:g}" if place.if_a else "", "amps, e.g. 0.02")
+            rows += [("Vf (V)", values_entries["vf"]), ("If (A)", values_entries["if_a"])]
+        dialog = self._dialog(f"Edit {place.ref} {ident}", rows, "Save")
         try:
             if dialog.run() != self.Gtk.ResponseType.OK:
                 return
@@ -322,6 +341,12 @@ class EditorBar:
                       "pullups": [p.strip() for p in pullups.get_text().split(",") if p.strip()]}
             if place.system:
                 values.pop("title")            # a system device's title comes from kitt-system.toml
+            try:
+                for key, entry in values_entries.items():
+                    values[key] = parse_number(entry.get_text())
+            except ValueError as exc:
+                self.update(f"Refused: {exc}", error=True)
+                return
         finally:
             dialog.destroy()
         self._do(lambda: (draft.update_place(ident, **values), f"Changed {ident}.")[1])

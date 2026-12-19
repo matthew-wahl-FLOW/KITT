@@ -57,5 +57,21 @@ number = "USB"
 type = "passive"
 notes = ["USB serial through a CH340 adapter (/dev/ttyUSB0 on the Pi)."]
 
+# The two track outputs. Track voltage = the CSB1's supply voltage (dcc-ex.com), so no number here.
+[[drives]]
+plus = "TRACK_A_1"
+minus = "TRACK_A_2"
+kind = "dcc"
+
+[[drives]]
+plus = "TRACK_B_1"
+minus = "TRACK_B_2"
+kind = "dcc"
+
+# Its own draw (draw_a in kitt-system.toml) comes from the barrel jack.
+[[loads]]
+plus = "PWR_IN_POS"
+minus = "PWR_IN_NEG"
+
 [footprint]
 kicad = ""
