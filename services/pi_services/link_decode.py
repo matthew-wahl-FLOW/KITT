@@ -69,6 +69,21 @@ _LAMP_LETTERS = {
 }
 _LAMP_REPLIES = {"green": "G", "blink": "B", "red": "R", "flash": "F", "yellow": "Y", "dark": "O"}
 _BAD_RE = re.compile(r"^BAD (0x[0-9A-Fa-f]{2})$")
+# The Pi temperature bar (kitt_mega 2, docs/pi-temp-bar.md): a..m steady, n..y top blinking, z unknown.
+_BAR_STEADY, _BAR_BLINK = "abcdefghijklm", "nopqrstuvwxy"
+_BAR_OK_RE = re.compile(r"^OK bar (?:(\d{1,2})( blink)?|unknown)$")
+# A PCA9685 LED board on the Mega's I2C (kitt_mega): "FAULT bar i2c 0x43 no_answer", "OK bar i2c 0x43".
+_BOARD_RE = re.compile(r"^(FAULT|OK) ([a-z_]+) i2c 0x([0-9A-Fa-f]{2})(?: ([a-z_]+))?$")
+_BOARD_REASONS = {"no_answer": "it does not answer", "refused": "it refused the data", "timeout": "the I2C bus timed out",
+                  "bus_error": "I2C bus error",
+                  "reset": "it had lost its settings (a power cut?) and is being set up again"}
+
+
+def _bar_words(lit: Optional[int], blink: bool = False) -> str:
+    if lit is None:
+        return "unknown (LED 1 slow-blinking)"
+    words = f"{lit} LED{'s' if lit != 1 else ''} lit"
+    return words + (", the top one blinking (very hot)" if blink else "")
 
 _RFID_ERRORS = {
     "frame_length": "a tag frame had the wrong length",
@@ -232,9 +247,29 @@ def describe_rfid(direction: str, line: str) -> Meaning:
             return Meaning(f"track-power lamp: {_LAMP_LETTERS[line]}", POWER)
         if line == "?":
             return Meaning("ask the Mega which firmware it runs", OTHER)
+        if len(line) == 1 and line in _BAR_STEADY:
+            return Meaning(f"Pi temperature bar: {_bar_words(_BAR_STEADY.index(line))}", DIAG)
+        if len(line) == 1 and line in _BAR_BLINK:
+            return Meaning(f"Pi temperature bar: {_bar_words(_BAR_BLINK.index(line) + 1, True)}", DIAG)
+        if line == "z":
+            return Meaning(f"Pi temperature bar: {_bar_words(None)}", DIAG)
     if direction == "rx":
         if line.startswith("OK ") and line[3:] in _LAMP_REPLIES:
             return Meaning(f"lamp shows {_LAMP_LETTERS[_LAMP_REPLIES[line[3:]]]}", POWER)
+        board = _BOARD_RE.match(line)
+        if board:
+            what, name, addr, reason = board.groups()
+            if what == "FAULT":
+                why = _BOARD_REASONS.get(reason or "", reason or "unknown reason")
+                return Meaning(f"{name} LED board (0x{addr.upper()}) fault: {why}; its lights are off until it answers",
+                               ERROR)
+            return Meaning(f"{name} LED board (0x{addr.upper()}) answers again; its lights are back", DIAG)
+        bar = _BAR_OK_RE.match(line)
+        if bar:
+            lit = int(bar.group(1)) if bar.group(1) is not None else None
+            return Meaning(f"temperature bar shows {_bar_words(lit, bool(bar.group(2)))}", DIAG)
+        if line == "WATCHDOG bar":
+            return Meaning("temperature bar watchdog: no letter for 5 s, now unknown", DIAG)
         if line == "WATCHDOG flash":
             return Meaning("lamp watchdog: no letter for 3 s, now red flashing (unknown)", POWER)
         bad = _BAD_RE.match(line)

@@ -1,10 +1,12 @@
 # kitt_mega: KITT's one Arduino Mega sketch
 
-Arduino C++ for the Arduino Mega 2560 on `/dev/ttyACM0`. It does three jobs at once:
+Arduino C++ for the Arduino Mega 2560 on `/dev/ttyACM0`. Version 2 does four jobs at once:
 
 - **block occupancy** from the NCE BD20 detector on block B1 (`OCC` lines);
 - **tag reads** from the Seeed Grove 125 kHz RFID reader (`TAG` / `ERR` lines);
-- **the track-power lamp**, driven by single letters from the Pi.
+- **the track-power lamp**, driven by single letters from the Pi;
+- **the Pi temperature bar** (version 2), 10 LEDs on a PCA9685 LED board (I2C 0x43), driven by single lowercase letters
+  from the Pi (`docs/pi-temp-bar.md`).
 
 It replaces three single-purpose sketches that each needed the whole Mega: `mega_io` (lamp + BD20),
 `bd20_occupancy` and `rfid_reader_mega`. Its lines use the same formats as those sketches, so the Pi's readers
@@ -22,8 +24,33 @@ shown as an RFID reader error.
 | 31 | out | 220 Ω → yellow LED → GND | track short (nothing sends it yet) |
 | 32 | out | 220 Ω → red LED → GND | track power off / unknown |
 | 33 | out | 220 Ω → green LED → GND | track power on |
-| 18, 19 | | **kept free** | Serial1. PR 62's `rfid_reader_mega` read the reader on pin 19 |
-| 20, 21 | | **kept free** | I2C, for the signal drivers (PCA9685) |
+| 20, 21 | I2C | SDA, SCL → the PCA9685 LED boards | owner-approved hut-0 pin map (2026-12-12) |
+| 5 | out | OE of the temperature bar's PCA9685 (`kBarOePin`) | LOW = lit, HIGH = dark. Pull-up to the board's VDD **at the board** |
+| 18, 19 | | **kept free** | Serial1 (RS-485 on later huts). PR 62's `rfid_reader_mega` read the reader on pin 19 |
+| 2, 4, 46, A13 | | **not used here** | hut-0 map: DCC in, the block lights' OE, the servo board's OE, the turnout lights' OE |
+
+**Temperature bar board (PCA9685 at `kBarAddr` = 0x43).** Channels 0–9 are bar LEDs 1–10, LED 1 first:
+2 blue, 2 green, 3 yellow, 3 red. Channels 10 and 11 are spare positions, and 12–15 are unused. Every LED is
+**sourced**: channel → resistor → LED → GND, with 470 Ω–1 kΩ (a channel sources only about 10 mA at 5 V; not
+the 220 Ω used on Mega pins). The board's LED power comes from its own VDD, and its GND is tied to the Mega's
+through the cable.
+
+**Why the bar is dark when the Mega isn't driving it.** A PCA9685 drives its outputs LOW at power-up and
+while OE is high (MODE2 OUTNE = 00; NXP datasheet Rev. 4, Table 11). With sourced LEDs, LOW is dark. So:
+- **Power-up:** `kitt_mega` holds OE high, configures the board (MODE1 0x20, MODE2 0x04), writes every channel,
+  and only then pulls OE low.
+- **Reset, bootloader wait or a dead Mega:** pin 5 is released, the pull-up takes OE high, and the bar goes dark.
+- **A board that stops answering:** `kitt_mega` lets OE go high (dark), prints
+  `FAULT bar i2c 0x43 <no_answer|refused|timeout|bus_error>` once, retries every second, and prints
+  `OK bar i2c 0x43` when the board answers again. It then rewrites every channel before taking OE back.
+- **No hang on a stuck bus:** the I2C bus has a 3 ms timeout (`Wire.setWireTimeout`), so a stuck bus can't
+  stall the sketch (its `OCC` lines must keep coming, or `mega_feed` resets the Mega).
+
+**Check the OE pull-up.** Ready-made PCA9685 breakouts often pull OE **low** on the board itself. A weak external
+pull-up then can't lift OE above the chip's 3.5 V threshold, and the bar would stay lit through a Mega reset.
+Use about 1 kΩ to the board's VDD, or remove the board's pull-down, and confirm it on the bench (step 5 below).
+
+**Known gap:** a board that still acknowledges writes but has a stuck output isn't detected.
 
 Reader VCC → 5V and GND → G. BD20 GND → G. Nothing here connects to a rail, the EX-CSB1 or the track.
 The Mega is powered from the Pi's USB port.
@@ -43,12 +70,15 @@ Mega → Pi, one line each:
 
 | Line | When |
 |---|---|
-| `READY kitt_mega 1 occ B1:24 rfid serial2:17 lamp 33,32,31` | at start-up, and in reply to `?`. `1` is the protocol version |
+| `READY kitt_mega 2 occ B1:24 rfid serial2:17 lamp 33,32,31 bar 0,1,2,3,4,5,6,7,8,9,10,11 bar_board 0x43 bar_oe 5` | at start-up, and in reply to `?`. `2` is the protocol version; `bar` lists the bar's board channels, LED 1 first (`pi_temp_bar.parse_bar_pins` counts them); `bar_board` and `bar_oe` name its PCA9685 and OE pin (version 1 had none of these) |
 | `OCC B1 OCCUPIED` / `OCC B1 CLEAR` | after a change (debounced 50 ms), and every block once a second |
 | `TAG 0A1B2C3D4E` | a tag read. The same tag within 1.5 s counts as one read |
 | `ERR frame_length` / `ERR checksum` / `ERR frame_overflow` | a bad frame from the RFID reader |
 | `OK green` / `OK blink` / `OK red` / `OK flash` / `OK yellow` / `OK dark` | reply to each lamp letter |
 | `WATCHDOG flash` | the lamp went to red flashing: no letter for 3 s while lit |
+| `OK bar <n>` / `OK bar <n> blink` / `OK bar unknown` | reply to each bar letter |
+| `WATCHDOG bar` | the bar went to unknown: no bar letter for 5 s |
+| `FAULT bar i2c 0x43 <reason>` / `OK bar i2c 0x43` | the bar's board stopped answering (bar dark) / answers again |
 | `BAD 0xNN` | a byte from the Pi that is not a command |
 
 Pi → Mega, one character each (line ends and spaces ignored):
@@ -62,9 +92,14 @@ Pi → Mega, one character each (line ends and spaces ignored):
 | `Y` | yellow steady: short (nothing on the Pi sends it yet) |
 | `O` | all dark |
 | `?` | print the READY line again, without a restart |
+| `a` … `m` | temperature bar: 0 … 12 LEDs lit, steady |
+| `n` … `y` | temperature bar: 1 … 12 LEDs lit, the top lit one blinking (0.5 s on, 0.5 s off) |
+| `z` | temperature bar unknown: all off, LED 1 slow-blinking (1 s on, 1 s off). Also the state at power-up |
 
 **Watchdog:** while green, blinking green, red or yellow is lit and no letter has arrived for 3 s, the lamp goes
-to red flashing. The Pi repeats its letter every second.
+to red flashing. The Pi repeats its letter every second. **Bar watchdog:** no bar letter for 5 s while the bar
+shows a level: unknown, so a stale temperature is never shown. `mega_feed` sends the bar letter about once a
+second, only right after a line from the Mega, and only to firmware whose READY lists `bar` pins.
 
 ## Who talks to the Mega
 
@@ -123,7 +158,7 @@ arduino-cli upload -p /dev/ttyACM0 --fqbn arduino:avr:mega:cpu=atmega2560 firmwa
 ## Bench check
 
 1. After the upload the lamp flashes red. Start the feed: `python3 -m services.pi_services.mega_feed`.
-   KITT LINK's RFID pane shows `Mega started/restarted (kitt_mega 1 ...)` and `OCC B1 ...` once a second.
+   KITT LINK's RFID pane shows `Mega started/restarted (kitt_mega 2 ...)` and `OCC B1 ...` once a second.
 2. **Lamp:** stop the feed, then open the port by hand:
    `arduino-cli monitor -p /dev/ttyACM0 -c baudrate=115200`. Type `G`, `B`, `R`, `F`, `Y`, `O`, `?`, each
    followed by Enter. Check each LED and the reply. After `G`, wait 3 s with nothing sent:
@@ -132,7 +167,15 @@ arduino-cli upload -p /dev/ttyACM0 --fqbn arduino:avr:mega:cpu=atmega2560 firmwa
 4. **RFID** (only once the reader is connected; as of 2026-12-11 it is not): first check whether the yellow wire is
    on pin 17 or 19 (see above). Hold a tag at the reader: one `TAG <10 hex digits>` line. Hold it there: no second
    line. With no reader plugged in there should be no `TAG` or `ERR` lines at all.
-5. **Through the Pi:** with `mega_feed` running, run a supervised lap from KITT LINK (Test & routes). The
+5. **Temperature bar** (version 2, once its board is wired). First, with the Mega unplugged, measure the bar
+   board's OE: it must read above 3.5 V (the pull-up wins), and the bar must be dark. Then plug the Mega in:
+   before the feed starts, LED 1 blinks slowly (unknown). Unplug the board's I2C cable: `FAULT bar i2c 0x43
+   no_answer`, and the bar goes dark. Plug it back in: `OK bar i2c 0x43`.
+   With the port open by hand, type `a` (all off), `k` (10 lit), `w` (10 lit, the top one blinking), `z` (unknown),
+   each followed by Enter. Check the LEDs and the replies (`OK bar 0`, `OK bar 10`, `OK bar 10 blink`,
+   `OK bar unknown`). After a level, wait 5 s with nothing sent: `WATCHDOG bar`, and LED 1 blinks slowly. With
+   `mega_feed` running, the bar follows `python3 -m services.pi_services.pi_temp_bar`.
+6. **Through the Pi:** with `mega_feed` running, run a supervised lap from KITT LINK (Test & routes). The
    lamp follows the CSB1's power reports, and the sensors keep reporting during the lap.
 
 Tests: `tests/unit/test_kitt_mega_sketch.py` (reads the sketch as text), `tests/unit/test_mega_feed.py`,
