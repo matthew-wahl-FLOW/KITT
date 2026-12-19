@@ -1,0 +1,80 @@
+id = "optocoupler-h11l1"
+title = "H11L1 Schmitt-trigger output optocoupler, DIP-6: CANDIDATE for the hut DCC input"
+candidate = true
+datasheet = "https://www.onsemi.com/download/data-sheet/pdf/h11l3m-d.pdf"
+sources = [
+    "ON: https://www.onsemi.com/download/data-sheet/pdf/h11l3m-d.pdf : onsemi H11L1M/H11L2M/H11L3M, H11L3M/D Rev. 4, September 2024: pinout p.1, abs max p.2, characteristics p.3",
+    "ISO: https://isocom.com/wp-content/uploads/2026/04/H11l1-H11L4_data_sheet.pdf : Isocom H11L1-H11L4, DB92224, dated 20/10/09 (version as printed): pp.1-2",
+]
+licence = "onsemi: no licence to copy; Isocom: none stated. Link only."
+notes = [
+    "CANDIDATE: named by Mom (2026-12-12) as an alternative to the 6N137 for the hut DCC input; nothing chosen.",
+    "Output open collector (ON p.1; the Isocom text does not say 'open collector'), sinks 16 mA at 0.4 V max. Input on -> output LOW. Characterised with a 270 ohm pull-up at 5 V; no recommended pull-up range is published (ON p.3; ISO p.2).",
+    "LED: turns the output on at IF 1.6 mA max (H11L1), off below 0.3 mA min; hysteresis 0.5-0.9; add a 10% guard band for LED ageing (ON note 2). VF 1.2 typ, 1.5 V max at 10 mA. Reverse voltage max 6 V: DCC is AC, so a reverse diode across the LED is needed. IF max 30 mA (ON) vs 50 mA (ISO): use 30 mA.",
+    "Switching: ton/toff 4 us max (ON p.3); tPLH 6 us max (ISO p.2).",
+    "Isolation 4170 VAC rms (ON) vs 5000 V rms (ISO).",
+]
+
+[ratings]
+v_in = [3.0, 15.0]           # VCC operating (ON p.3; ISO p.2)
+
+[[connectors]]
+id = "DIP6"
+kind = "DIP-6"
+pins = ["ANODE", "CATHODE", "NC3", "VO", "GND", "VCC"]
+
+[[pins]]
+name = "ANODE"
+number = "1"
+type = "passive"
+i_max_a = 0.03
+connector = "DIP6"
+position = 1
+notes = ["LED anode. IF max 30 mA (ON; ISO 50 mA)."]
+
+[[pins]]
+name = "CATHODE"
+number = "2"
+type = "passive"
+connector = "DIP6"
+position = 2
+notes = ["LED cathode. Reverse voltage max 6 V."]
+
+[[pins]]
+name = "NC3"
+number = "3"
+type = "no_connect"
+connector = "DIP6"
+position = 3
+notes = ["Not connected."]
+
+[[pins]]
+name = "VO"
+number = "4"
+type = "open_collector"
+i_max_a = 0.05
+v_max = 16.0
+connector = "DIP6"
+position = 4
+notes = ["Output: IO max 50 mA; VO max 16 V; VOL 0.4 V max at 16 mA."]
+
+[[pins]]
+name = "GND"
+number = "5"
+type = "passive"
+connector = "DIP6"
+position = 5
+notes = ["Ground."]
+
+[[pins]]
+name = "VCC"
+number = "6"
+type = "power_in"
+v_min = 3.0
+v_max = 15.0
+connector = "DIP6"
+position = 6
+notes = ["3-15 V operating, 16 V absolute maximum; ICC 5 mA max at 5 V."]
+
+[footprint]
+kicad = ""
