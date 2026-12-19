@@ -14,7 +14,11 @@ switch track power or reset boards.
 - **The EX-CSB1 is the only authority for track power and motion.** Pi services authorize
   actions and never actuate motors or servos directly. EX-RAIL must stay safe with the Pi offline.
 - **Dry run by default.** The dispatcher, the Throttle window and the right-of-way planner send
-  nothing unless deliberately armed. Never add a command path to KITT LINK's viewer process.
+  nothing unless deliberately armed. Never add a command path to KITT LINK's viewer process,
+  with one exception (owner, 2026-12-19, D-223): the viewer may send one-word intents (up, down,
+  stop, finish, estop) to the drive process, which alone owns the CSB1 port and keeps the speed
+  caps and the stop sequence. The viewer never opens a port or sends a DCC command itself. The
+  first build that uses this starts era v6.0.
 - **Never enter an occupied block.** This holds in every mode, debug included. Occupancy is never
   guessed: it comes from sensors plus logic, and unknown counts as occupied.
 - **Turnout IR foul check:** any code that throws a turnout, or routes a train through one, must
