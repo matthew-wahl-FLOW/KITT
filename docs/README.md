@@ -40,3 +40,4 @@ between hardware, firmware, and software teams.
 - `MQTT_TOPICS.md` - Message bus topic hierarchy and QoS guidance.
 - `SAFETY.md` - Safety procedures and expectations.
 - `TEST_PLAN.md` - Testing scope and acceptance criteria.
+- `cror-signals.md` - Trackside signals under CROR: aspects, heads, lamps and the beer-spot Special Instructions (proposal).
