@@ -455,6 +455,57 @@ KiCad is easy, rather than a rewrite:
   checks run on traces (IPC-2221 formula) when a board exists: *still planned*.
 - Positions per view (`[views.*]`), so a later `[views.pcb]` is just another view: *still planned*.
 
+### 4.4.1 KiCad netlist export: what Build carries, what is missing (design, 2026-12-12)
+
+**Status: design only.** No part has a KiCad footprint yet (every `[footprint] kicad` is empty), so
+no KiCad file is written. This records what a later PCB step needs and what is already there.
+
+**What Build's netlist carries today** (`netlist.txt`, `cirkitt_build.netlist`): every net by name
+(from its wires, or `N?<first pin>` when no wire names it), and on it every pin as
+`<ref>.<pin name>(<pin number>)`. The parts library gives each pin a number, a name and a KiCad
+electrical type. That is most of a KiCad netlist.
+
+**What KiCad's netlist (S-expression, version "E", what Pcbnew imports) needs**, per
+<https://dev-docs.kicad.org/en/file-formats/sexpr-intro/> and KiCad's own exports:
+
+| KiCad netlist | Cirkitt today | Gap |
+|---|---|---|
+| `(comp (ref "U1") ...)` | `ref` on every place: built | none |
+| `(value "...")` | the part title; a resistor's `ohms` (#89) | resistor values are still unknown |
+| `(footprint "Lib:Name")` | `[footprint] kicad` slot on every part | **empty for every part** |
+| `(libsource (lib) (part))` | the part id | none (a `kitt` library name) |
+| `(tstamp "uuid")` | none | **a stable UUID per place** (planned in 4.3) |
+| `(net (code) (name) (node (ref) (pin) (pintype)))` | nets, names, pin numbers and types | unnamed nets get `N?` names; give them real names first |
+| pad numbers = footprint pad numbers | pin `number` | the Mega's pins are numbered by Arduino name (`D24`), not header position |
+
+**KITT's wiring is not one circuit board.** The EX-CSB1, the Mega, the Pi and the BD20 are bought
+modules joined by wires; a PCB would be one *carrier* board, for example a Mega breakout or shield
+holding the temperature bar's LEDs and resistors and the detector inputs. So the exporter will:
+
+1. take the places on one board: a new optional place field `board = "<name>"`;
+2. turn every wire that leaves that board into a pin of a connector part (a screw terminal or a
+   header) placed on it, so the off-board modules appear only as connectors;
+3. write KiCad's netlist for that board, refusing (with the list) while any part on it has no
+   footprint, any place no UUID, or any net only an `N?` name.
+
+**Footprints are the owner's choice**, part by part, because they depend on what is bought: for
+example the kit's LEDs (5 mm or 3 mm, through-hole), the resistors (1/4 W axial), the screw terminals
+(pitch). Nothing is guessed: until a part's footprint is recorded, its board cannot be exported.
+
+**Plan, each its own small PR, when a board is wanted:**
+
+1. A stable UUID on every place: the editor adds one when it places a part; existing places get theirs
+   in one recorded change.
+2. `board` on places, and a connector part family (screw terminal, pin header) in the parts library.
+3. Footprints recorded for the parts on the first board, with the owner's choices.
+4. The exporter (`cirkitt_kicad.py`, standard library), tested by reading its output back. If the
+   owner approves installing KiCad (`kicad-cli`, a large package), it can also be checked with
+   `kicad-cli` (ERC, and a trial import).
+
+Questions for the owner when a board is wanted: **which board first** (a Mega breakout carrying the
+temperature bar and detector inputs is the obvious one); **through-hole or surface-mount**; and
+**whether to install KiCad on the Pi** or use it on another computer.
+
 ### 4.5 Device stage and pin assignments (agreed with the device inventory, 2026-12-12)
 
 The owner asked (2026-12-12) for a full list of every sensor, servo and board with how far each has
