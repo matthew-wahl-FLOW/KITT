@@ -695,7 +695,8 @@ def cmd_supervised(args) -> int:
                 print("Track-power lamp on, through mega_feed: it shows the CSB1's main-track report during this lap.")
             except OSError as exc:
                 print(f"Track-power lamp not running (mega_feed not reachable at {candidate.path}: {exc}). "
-                      "The lap runs without it.")
+                      "The lap runs without it. mega_feed is started by kitt-mega-feed.service: "
+                      "systemctl --user status kitt-mega-feed")
         belief = pl.PowerBelief()   # what the CSB1 last said about main-track power, and whether a train runs
         transport = dcc.SupervisedSerialTransport(port, baud, dmap.site.command_timeout_s,
                                                   allowed_commands=plan.commands, arm_live=True,

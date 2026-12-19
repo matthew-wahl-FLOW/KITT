@@ -109,11 +109,17 @@ or replug its USB cable, with no lap running). If the Mega talks again after a r
 `READY` was lost, `mega_feed` asks `?` instead of resetting it again. A reset stops counting 60 s after it was sent; a `READY` and 10 s of normal reporting end a give-up. Meanwhile the lamp shows red flashing, then dark while the Mega restarts, and KITT LINK
 shows the detector as stale.
 
+**Started at login.** The systemd user service `kitt-mega-feed.service` (`deploy/systemd/user/`) starts
+`mega_feed` when the owner logs in, restarts it if it fails, and never starts a second one. Enabling it, and
+what a restart during a lap does, are in `docs/link-monitor.md` (*Starting mega_feed automatically*). Check it
+with `systemctl --user status kitt-mega-feed`.
+
 ## Build and flash
 
 `/dev/ttyUSB0` is the EX-CSB1. **Do not upload to it.** On the KITT Pi the Mega is `/dev/ttyACM0`. Flashing resets
-the Mega and replaces whatever it runs now. Stop `mega_feed` first, because it holds the port. Upload with track
-power off and no lap running.
+the Mega and replaces whatever it runs now. Stop `mega_feed` first, because it holds the port
+(`systemctl --user stop kitt-mega-feed`, or Ctrl-C if it runs in a terminal). Upload with track power off and no
+lap running. Afterwards: `systemctl --user start kitt-mega-feed`.
 
 ```bash
 arduino-cli compile --fqbn arduino:avr:mega:cpu=atmega2560 firmware/arduino/kitt_mega
@@ -122,9 +128,10 @@ arduino-cli upload -p /dev/ttyACM0 --fqbn arduino:avr:mega:cpu=atmega2560 firmwa
 
 ## Bench check
 
-1. After the upload the lamp flashes red. Start the feed: `python3 -m services.pi_services.mega_feed`.
+1. After the upload the lamp flashes red. Start the feed: `systemctl --user start kitt-mega-feed` (or, with the
+   service stopped, `python3 -m services.pi_services.mega_feed`).
    KITT LINK's RFID pane shows `Mega started/restarted (kitt_mega 1 ...)` and `OCC B1 ...` once a second.
-2. **Lamp:** stop the feed, then open the port by hand:
+2. **Lamp:** stop the feed (`systemctl --user stop kitt-mega-feed`), then open the port by hand:
    `arduino-cli monitor -p /dev/ttyACM0 -c baudrate=115200`. Type `G`, `B`, `R`, `F`, `Y`, `O`, `?`, each
    followed by Enter. Check each LED and the reply. After `G`, wait 3 s with nothing sent:
    `WATCHDOG flash`, and the lamp flashes red.
@@ -136,4 +143,4 @@ arduino-cli upload -p /dev/ttyACM0 --fqbn arduino:avr:mega:cpu=atmega2560 firmwa
    lamp follows the CSB1's power reports, and the sensors keep reporting during the lap.
 
 Tests: `tests/unit/test_kitt_mega_sketch.py` (reads the sketch as text), `tests/unit/test_mega_feed.py`,
-`tests/unit/test_power_lamp.py`.
+`tests/unit/test_power_lamp.py`, `tests/unit/test_mega_feed_service.py` (the service and its installer).

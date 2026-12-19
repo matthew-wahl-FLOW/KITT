@@ -37,7 +37,10 @@ Run from the repo root:
 
 Opening the port can reset the Mega where HUPCL is on (it is off on KITT's Pi). An exclusive lock stops a second program from opening the same port;
 this program retries until the port is free. A second mega_feed also refuses to take over a lamp socket that
-a running one is serving.
+a running one is serving, and exits with status 3 (EXIT_ALREADY_RUNNING) so that systemd does not restart it.
+
+On the Pi it is started by the systemd user service ``kitt-mega-feed.service`` (deploy/systemd/user/), which
+restarts it if it fails. Stop that service before running it by hand or uploading a sketch to the Mega.
 
 Standard library only (termios, fcntl, select, socket).
 """
@@ -76,6 +79,7 @@ FRESH_S = 3 * pl.HEARTBEAT_S   # a client letter older than this is not sent aga
 NO_READY = "(no READY yet)"    # why a letter is held: the firmware has not said what it is since the port opened
 QUIET = "(quiet)"              # why a letter is held: the Mega has printed nothing for HOLD_S
 CLIENT_MAX_BYTES = 64      # a client line longer than this is not a letter: drop the client
+EXIT_ALREADY_RUNNING = 3   # another mega_feed serves the lamp socket: the service must not restart into it
 HOLD_S = 2.0               # this long with no line: lamp letters are held, so none is in flight at a reset
 SILENT_S = 3.0             # kitt_mega reports every second: this long with no line and it is not running
 RESET_RETRY_S = 10.0       # after a DTR reset, wait this long for READY before trying again
@@ -358,9 +362,13 @@ class LampRelay:
             self._write(HELLO_QUERY, generation)   # checked again under the lock, as it writes
 
 
+class FeedAlreadyRunning(OSError):
+    """Another mega_feed is listening on the lamp socket."""
+
+
 def bind_lamp_socket(path: str) -> socket.socket:
     """Listen for the lamp client on ``path`` (mode 0600). A stale socket file is replaced; a live one
-    (another mega_feed) raises OSError."""
+    (another mega_feed) raises FeedAlreadyRunning."""
     try:
         mode = os.lstat(path).st_mode
     except FileNotFoundError:
@@ -375,7 +383,7 @@ def bind_lamp_socket(path: str) -> socket.socket:
         except OSError:
             os.unlink(path)   # nobody listening: a socket left by a mega_feed that stopped
         else:
-            raise OSError(f"another mega_feed is serving the lamp on {path}")
+            raise FeedAlreadyRunning(f"another mega_feed is serving the lamp on {path}")
         finally:
             probe.close()
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -553,6 +561,10 @@ def main(argv: Optional[list] = None) -> int:
         server = LampServer(args.lamp_socket or pl.lamp_socket_path(), relay)
         try:
             server.start()
+        except FeedAlreadyRunning as exc:
+            print(f"mega_feed: not started, {exc}. Only one mega_feed may hold the Mega's port.", file=sys.stderr)
+            tap.close()
+            return EXIT_ALREADY_RUNNING
         except OSError as exc:
             # The sensors matter more than the lamp: keep reading the Mega, write nothing to it.
             print(f"mega_feed: lamp socket {server.path} not served ({exc}); running without the lamp",
