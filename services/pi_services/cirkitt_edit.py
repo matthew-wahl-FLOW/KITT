@@ -24,8 +24,10 @@ import datetime
 import difflib
 import hashlib
 import json
+import os
 import pathlib
 import re
+import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -310,9 +312,25 @@ def _now() -> str:
 
 
 def _write(path: pathlib.Path, text: str) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text)
-    tmp.replace(path)
+    """Write ``text`` to ``path`` atomically: a new temporary file made in the same folder with
+    tempfile.mkstemp (a fresh, unpredictable name created exclusively, so a symlink planted at
+    "<path>.tmp" or anywhere else is never followed), then os.replace over the target."""
+    write_atomic(path, text)
+
+
+def write_atomic(path: pathlib.Path, text: str) -> None:
+    path = pathlib.Path(path)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def start(system_path: pathlib.Path = ls.DEFAULT_SYSTEM, parts_dir: pathlib.Path = cm.PARTS_DIR) -> Draft:

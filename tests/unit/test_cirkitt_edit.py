@@ -192,6 +192,38 @@ class DraftTests(unittest.TestCase):
             ed.start(self.system)
 
 
+class SafeWriteTests(unittest.TestCase):
+    def test_a_planted_tmp_symlink_is_never_followed(self) -> None:
+        from services.pi_services import cirkitt_build as cb
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            victim = root / "victim.txt"
+            victim.write_text("keep me")
+            out = root / "out"
+            out.mkdir()
+            target = out / "draft.patch"
+            (out / "draft.patch.tmp").symlink_to(victim)                 # the old fixed temp name
+            ed._write(target, "patch text")
+            self.assertEqual(target.read_text(), "patch text")
+            self.assertEqual(victim.read_text(), "keep me")
+            for name in cb.FILES:
+                (out / f"{name}.tmp").symlink_to(victim)
+            w = cm.load_wiring()
+            cb.write_outputs(w, out)
+            self.assertEqual(victim.read_text(), "keep me")
+            self.assertTrue((out / "bom.csv").is_file())
+            leftovers = [p.name for p in out.iterdir() if p.name.startswith(".")]
+            self.assertEqual(leftovers, [])                                # no temporary files left behind
+
+    def test_a_failed_write_leaves_no_temporary_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            (folder / "target").mkdir()                                    # os.replace onto a folder fails
+            with self.assertRaises(OSError):
+                ed.write_atomic(folder / "target", "x")
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ["target"])
+
+
 class EditorTextTests(unittest.TestCase):
     def test_lengths(self) -> None:
         self.assertEqual(ceg.parse_length("1.8"), 1.8)
