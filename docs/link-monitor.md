@@ -462,6 +462,18 @@ it says so.
   can), and the tile says so. Until the file exists, the volume is estimated from the leaderboard
   the same way, and the distance shows "not recorded yet".
 
+- **Consumption totals and peaks** (the owner, 2026-12-12): a table under the **Show** picker, first
+  the whole office, then each person (most beers first): their beers, the **busiest hour, day, month
+  and year** (beers, and when: the earliest if several tie, with "+N tied"), and the beers this hour,
+  today, this month and this year. Buckets go by the Pi's local calendar, so a change of UTC offset
+  never splits one. Only beers with a real time are counted: KITT LINK orders, at the time they were
+  placed (a cancelled one only its delivered beers). The web app's leaderboard beers (no times), its
+  orders (a time but no number of beers) and admin corrections (they change totals, not when anyone
+  drank) are never put in a bucket; the line under the table says how many were left out. A person's
+  category is their category now; a deleted user counts for the office but gets no row. The **Show**
+  picker limits the table to one category, with the left-out figures split the same way. The
+  Console's `stats` adds the office's busiest hour, day, month and year.
+
 `--data-dir` and `--webapp-data` point the two tabs at other folders (for example to try them with
 sample files).
 

@@ -20,6 +20,22 @@ Sources (read only):
   ``volume_ml`` and ``distance_m`` are optional; a missing volume counts BEER_ML per beer;
 - services/data/supervised_laps.log and the CSB1 sketch, for the test laps.
 
+Consumption peaks (the owner, 2026-12-12: "peak daily, hourly, monthly, yearly consumption per person
+and entire office"): ``load_consumption`` puts every beer that has a time into hour, day, month and
+year buckets in the Pi's local time, for the whole office and for each person, and finds the busiest
+bucket of each kind (the peak, with when it was) and the current hour, day, month and year. Only beers
+with a real time are bucketed, and nothing is spread or guessed:
+
+- a KITT LINK order counts its beers at the time it was placed (a cancelled one only the beers it
+  delivered, as in the totals);
+- the web app's beers come only from its leaderboards, which have no times, and its orders in
+  orders.db have a time but no number of beers: neither is bucketed. The result says how many such
+  beers and orders were left out;
+- admin corrections change totals, not when anyone drank: they are not bucketed either (counted and
+  said, like the web app's);
+- a person's category is their category now (kitt_users.py); a deleted user's beers count for the
+  office but get no row of their own, as on the leaderboards.
+
 The leaderboards can show one people category only (our organisation, guests, special guests (clients),
 or not set: kitt_users.py); the tiles always count everyone, and ``by_category`` adds up each category.
 
@@ -32,7 +48,7 @@ import datetime as dt
 import json
 import pathlib
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from services.pi_services import kitt_users as ku
 from services.pi_services import link_schedule as lsc
@@ -174,3 +190,207 @@ def fmt_distance(metres: Optional[float]) -> str:
     if metres is None:
         return "—"
     return f"{metres / 1000:.2f} km" if metres >= 1000 else f"{metres:.1f} m"
+
+
+# --------------------------------------------------------------------------------------------
+# Consumption: totals and peaks by hour, day, month and year
+
+HOUR, DAY, MONTH, YEAR = "hour", "day", "month", "year"
+PERIODS = (HOUR, DAY, MONTH, YEAR)
+PERIOD_TITLES = {HOUR: "Busiest hour", DAY: "Busiest day", MONTH: "Busiest month", YEAR: "Busiest year"}
+CURRENT_TITLES = {HOUR: "This hour", DAY: "Today", MONTH: "This month", YEAR: "This year"}
+OFFICE = "Whole office"
+
+
+@dataclass(frozen=True)
+class Drink:
+    """Beers with a real time: one KITT LINK order."""
+    ts: dt.datetime          # local time
+    who: str                 # registry user id, or "?" + name for a name that is not saved
+    name: str
+    category: str            # kitt_users category now (NOT_SET for a name that is not saved)
+    beers: int
+    listed: bool             # False: a deleted user (counts for the office, no row of its own)
+
+
+def bucket(when: dt.datetime, period: str) -> dt.datetime:
+    """The start of the local hour, day, month or year that ``when`` is in, as a naive local wall-clock
+    time: buckets go by the calendar, so a change of UTC offset (daylight time) never splits one."""
+    when = when.astimezone().replace(tzinfo=None) if when.tzinfo is not None else when
+    if period == HOUR:
+        return when.replace(minute=0, second=0, microsecond=0)
+    if period == DAY:
+        return when.replace(hour=0, minute=0, second=0, microsecond=0)
+    if period == MONTH:
+        return when.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return when.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def bucket_label(start: dt.datetime, period: str) -> str:
+    """"2026-12-11 17:00-18:00", "Thu 2026-12-11", "Dec 2026", "2026"."""
+    if period == HOUR:
+        return f"{start:%Y-%m-%d %H}:00-{(start.hour + 1) % 24:02d}:00"
+    if period == DAY:
+        return f"{start:%a %Y-%m-%d}"
+    if period == MONTH:
+        return f"{start:%b %Y}"
+    return f"{start:%Y}"
+
+
+@dataclass(frozen=True)
+class Peak:
+    start: Optional[dt.datetime]    # local start of the busiest bucket (the earliest of a tie); None: no beers
+    beers: int                      # beers in it
+    ties: int                       # other buckets with as many beers
+    current: int                    # beers in the bucket ``now`` is in
+
+    def text(self, period: str) -> str:
+        if self.start is None:
+            return "—"
+        tied = f" (+{self.ties} tied)" if self.ties else ""
+        return f"{self.beers} · {bucket_label(self.start, period)}{tied}"
+
+
+@dataclass
+class ConsumptionRow:
+    name: str
+    category: str                   # kitt_users category; "" for the office row
+    beers: int                      # timed beers (KITT LINK orders)
+    peaks: Dict[str, Peak] = field(default_factory=dict)
+    office: bool = False
+
+
+@dataclass
+class Consumption:
+    office: ConsumptionRow
+    people: List[ConsumptionRow] = field(default_factory=list)     # most timed beers first
+    category: Optional[str] = None
+    untimed_web_beers: int = 0      # web app leaderboard beers (no times): not bucketed
+    untimed_web_orders: int = 0     # web app orders (a time, no number of beers): not bucketed
+    corrections: int = 0            # corrections (not bucketed)
+    corrections_beers: int = 0      # their sum
+    problems: List[str] = field(default_factory=list)
+
+    def left_out(self) -> str:
+        """What is not in the buckets, and why; "" if nothing."""
+        parts = []
+        if self.untimed_web_beers:
+            parts.append(f"{self.untimed_web_beers} web app beer(s) (its leaderboards have no times)")
+        if self.untimed_web_orders:
+            parts.append(f"{self.untimed_web_orders} web app order(s) (a time but no number of beers)")
+        if self.corrections:
+            parts.append(f"{self.corrections} correction(s), {self.corrections_beers:+d} beers (they change totals, "
+                         "not when anyone drank)")
+        return ("Not in the peaks: " + "; ".join(parts) + ".") if parts else ""
+
+
+def peaks(drinks: List[Drink], now: dt.datetime) -> Dict[str, Peak]:
+    out = {}
+    for period in PERIODS:
+        sums: Dict[dt.datetime, int] = {}
+        for d in drinks:
+            start = bucket(d.ts, period)
+            sums[start] = sums.get(start, 0) + d.beers
+        current = sums.get(bucket(now, period), 0)
+        if not sums or max(sums.values()) <= 0:
+            out[period] = Peak(None, 0, 0, current)
+            continue
+        top = max(sums.values())
+        starts = sorted(k for k, v in sums.items() if v == top)
+        out[period] = Peak(starts[0].astimezone(), top, len(starts) - 1, current)   # local, with its own offset
+    return out
+
+
+def read_drinks(users: ku.Users, webapp_data: pathlib.Path
+                ) -> Tuple[List[Drink], List[Tuple[str, str, int]], List[str]]:
+    """The timed beers (KITT LINK orders) in local time; what has no time, as (kind, category, beers)
+    with kind "web beers" (leaderboard), "web order" (no beer count) or "correction"; and problems.
+    Read only."""
+    problems: List[str] = []
+    try:
+        registry = users.load()["users"]
+    except ku.UserError as exc:
+        registry, problems = [], [str(exc)]
+    resolver = ku._Resolver(registry)       # who an order name meant when it was placed (renames)
+    by_id = {u["id"]: u for u in registry}
+    early = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)     # a leaderboard name: whoever used it first
+
+    def category(name: str, when: dt.datetime) -> str:
+        return ku.category_of(resolver.user(name, when))
+
+    orders, problem = ku.read_orders(users.db_path)
+    if problem:
+        problems.append(problem)
+    drinks: List[Drink] = []
+    untimed: List[Tuple[str, str, int]] = []
+    for order in orders:
+        if order.beers is None:
+            untimed.append(("web order", category(order.name, order.ts), 0))
+            continue
+        user = resolver.user(order.name, order.ts)
+        if user is not None:
+            drinks.append(Drink(order.ts.astimezone(), user["id"], user["name"], ku.category_of(user), order.beers,
+                                not user.get("deleted")))
+        else:
+            drinks.append(Drink(order.ts.astimezone(), "?" + ku.key(order.name), order.name or "(no name)",
+                                ku.NOT_SET, order.beers, True))
+    entries, problem = ku.read_leaderboard(pathlib.Path(webapp_data) / ku.WEB_ALL_TIME)
+    if problem:
+        problems.append(f"web app {problem}")
+    for name, beers in entries:
+        untimed.append(("web beers", category(name, early), beers))
+    records, bad = ku.read_jsonl(users.adjustments_path)
+    for rec in records:
+        delta = rec.get("delta")
+        if not isinstance(delta, int) or isinstance(delta, bool):
+            bad += 1
+            continue
+        user = by_id.get(rec.get("user_id")) if isinstance(rec.get("user_id"), str) else None
+        untimed.append(("correction", ku.category_of(user) if user else category(str(rec.get("name", "")), early),
+                        delta))
+    if bad:
+        problems.append(f"{ku.ADJUSTMENTS_FILE}: {bad} line(s) could not be read")
+    return drinks, untimed, problems
+
+
+def load_consumption(data_dir: pathlib.Path = lsc.DATA_DIR, webapp_data: pathlib.Path = WEBAPP_DATA,
+                     now: Optional[dt.datetime] = None, category: Optional[str] = None) -> Consumption:
+    """Totals and peaks by hour, day, month and year for the whole office (one category only with
+    ``category``) and for each person. Read only; creates no file."""
+    now = (now or dt.datetime.now()).astimezone()
+    users = ku.Users(pathlib.Path(data_dir), webapp_data=pathlib.Path(webapp_data))
+    drinks, untimed, problems = read_drinks(users, pathlib.Path(webapp_data))
+    if category is not None:
+        drinks = [d for d in drinks if d.category == category]
+        untimed = [u for u in untimed if u[1] == category]
+    office = ConsumptionRow(OFFICE, "", sum(d.beers for d in drinks), peaks(drinks, now), office=True)
+    out = Consumption(office, category=category, problems=problems)
+    by_person: Dict[str, List[Drink]] = {}
+    for d in drinks:
+        if d.listed:
+            by_person.setdefault(d.who, []).append(d)
+    for group in by_person.values():
+        last = max(group, key=lambda d: d.ts)
+        out.people.append(ConsumptionRow(last.name, last.category, sum(d.beers for d in group), peaks(group, now)))
+    out.people.sort(key=lambda r: (-r.beers, r.name.casefold()))
+    for kind, _category, beers in untimed:      # what has no time: counted and said, never bucketed
+        if kind == "web order":
+            out.untimed_web_orders += 1
+        elif kind == "web beers":
+            out.untimed_web_beers += beers
+        else:
+            out.corrections += 1
+            out.corrections_beers += beers
+    return out
+
+
+def consumption_rows(c: Consumption) -> List[Tuple[str, ...]]:
+    """Table rows for the Statistics tab: who, category, timed beers, busiest hour/day/month/year, then
+    this hour, today, this month, this year. The office first."""
+    rows = []
+    for r in [c.office] + c.people:
+        label = "" if r.office else ku.category_label(r.category)
+        rows.append((r.name, label, str(r.beers))
+                    + tuple(r.peaks[p].text(p) for p in PERIODS)
+                    + tuple(str(r.peaks[p].current) for p in PERIODS))
+    return rows

@@ -14,8 +14,9 @@
 - Wiring: the power and logic wiring drawings, a draft with placeholders;
 - Schedule: every timed or automatic job and the train it drives; a job opens a side panel with its
   description and, behind "Show code", its EX-RAIL code read-only, sensor and turnout ids clickable;
-- Statistics: beers, volume, delivery distance, the leaderboards (every saved user, 0 too; one people
-  category only if picked) with the beers per category, the test laps, and a button that opens the
+- Statistics: beers, volume, delivery distance, consumption totals and peaks (busiest hour, day,
+  month and year, for the whole office and each person), the leaderboards (every saved user, 0 too;
+  one people category only if picked) with the beers per category, the test laps, and a button that opens the
   Orders tab;
 - Orders: the Order beer box (a saved name or a new one, 1 to 24 beers, recorded through the order
   service), the fridge line, the big-order question and the live beer queue with Cancel (OrdersTab,
@@ -2649,18 +2650,45 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
     to_orders_row.pack_start(to_orders_note, False, False, 0)
     stats_page.pack_start(to_orders_row, False, False, 0)
     stats_filter_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    stats_filter_row.pack_start(Gtk.Label(label="Leaderboards show"), False, False, 0)
+    stats_filter_row.pack_start(Gtk.Label(label="Show"), False, False, 0)
     stats_filter = Gtk.ComboBoxText()
     for value, label in lad.CATEGORY_FILTERS:
         stats_filter.append(value, label)
     stats_filter.set_active_id(lad.ALL_CATEGORIES)
-    stats_filter.set_tooltip_text("One people category only: our organisation, guests, special guests (clients). "
-                                  "The tiles always count everyone.")
+    stats_filter.set_tooltip_text("One people category only: our organisation, guests, special guests (clients), "
+                                  "for the consumption peaks and the leaderboards. The tiles always count everyone.")
     stats_filter_row.pack_start(stats_filter, False, False, 0)
     stats_categories = Gtk.Label(xalign=0)
     stats_categories.set_line_wrap(True)
     stats_filter_row.pack_start(stats_categories, True, True, 8)
     stats_page.pack_start(stats_filter_row, False, False, 0)
+    # Consumption peaks (link_stats.load_consumption): the whole office, then each person
+    peaks_title = Gtk.Label(xalign=0)
+    peaks_title.set_markup(_span("CONSUMPTION · TOTALS AND PEAKS", None, True) + "   "
+                           + _span("busiest hour, day, month and year in the Pi's local time, with when; KITT LINK "
+                                   "orders only (the only beers with a time)", DIM))
+    stats_page.pack_start(peaks_title, False, False, 0)
+    # who, category, beers, 4 busiest, 4 current, weight (bold for the office row)
+    peaks_store = Gtk.ListStore(*([str] * 11), int)
+    peaks_table = Gtk.TreeView(model=peaks_store)
+    for index, heading in enumerate(("Who", "Category", "Beers")
+                                    + tuple(lst.PERIOD_TITLES[p] for p in lst.PERIODS)
+                                    + tuple(lst.CURRENT_TITLES[p] for p in lst.PERIODS)):
+        renderer = Gtk.CellRendererText()
+        column = Gtk.TreeViewColumn(heading, renderer, text=index, weight=11)
+        column.set_resizable(True)
+        column.set_expand(index == 0)
+        if index == 2 or index >= 7:
+            renderer.set_property("xalign", 1.0)
+        peaks_table.append_column(column)
+    peaks_scroll = Gtk.ScrolledWindow()
+    peaks_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+    peaks_scroll.set_size_request(-1, 150)
+    peaks_scroll.add(peaks_table)
+    stats_page.pack_start(peaks_scroll, False, False, 0)
+    peaks_note = Gtk.Label(xalign=0)
+    peaks_note.set_line_wrap(True)
+    stats_page.pack_start(peaks_note, False, False, 0)
     boards =Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10, homogeneous=True)
     board_stores = {}
     for key, heading in (("weekly", "LEADERBOARD · THIS WEEK"), ("all_time", "LEADERBOARD · ALL TIME"),
@@ -2845,6 +2873,9 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
             top = ", ".join(f"{ka.md_escape(name)} {count}" for name, count in board[:5])
             lines.append(f"- {title}: {top or 'none yet'}")
         lines.append(f"- {ka.md_escape(lad.category_line(stats.by_category))}")
+        office = lst.load_consumption(args.data_dir, args.webapp_data).office
+        lines.append("- Busiest (whole office): " + ka.md_escape(", ".join(
+            f"{p} {office.peaks[p].text(p)}" for p in lst.PERIODS)))
         lines.append(f"- Test laps: {stats.laps_completed} completed, {stats.laps_stopped} cancelled or stopped")
         return lines + [ka.md_escape(p) for p in stats.problems]
 
@@ -4110,6 +4141,14 @@ def run_gui(args, clock: Callable[[], float] = time.time) -> int:
         stats = lst.load_stats(args.data_dir, args.webapp_data,
                                category=lad.category_filter(stats_filter.get_active_id()))
         stats_categories.set_markup(_span(lad.category_line(stats.by_category), DIM))
+        consumption = lst.load_consumption(args.data_dir, args.webapp_data, category=stats.category)
+        peak_rows = [list(r) + [700 if i == 0 else 400] for i, r in enumerate(lst.consumption_rows(consumption))]
+        if [list(r) for r in peaks_store] != peak_rows:
+            peaks_store.clear()
+            for row in peak_rows:
+                peaks_store.append(row)
+        peaks_note.set_markup("\n".join([_span(consumption.left_out() or "Every beer recorded has a time.", DIM)]
+                                        + [_span(p, "#C62828", True) for p in consumption.problems]))
         for label, (title, value, note) in zip(tile_labels, stats_tiles(stats)):
             empty = value in ("0", "—")
             label.set_markup(_span(title, DIM, True) + "\n" + _span(value, DIM if empty else "#0B6E99", True, "xx-large")
