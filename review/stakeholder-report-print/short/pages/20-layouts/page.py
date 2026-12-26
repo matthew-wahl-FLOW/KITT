@@ -16,7 +16,7 @@ plan = f'<div style="position:relative;width:{W}px;height:{Hh}px;flex:none"><img
 side = ul(['<b>The layout is not chosen.</b> Trains run, load and deliver in both directions on every option.',
            '<b>Price: no piece has one with a source.</b> Each needs 2 turnouts, 2 turnout controllers and 1 block; the turnout pair with its controllers is most of a piece. Turnout and track prices on record are web listings, not read on a seller page.',
            '<b>Supports</b> for the layout as drawn are priced; see Prices With a Source.',
-           '<b>Simulated times are provisional:</b> the night shift found 12 unsafe cases in the map logic and 3 in the planner; none is repaired yet. The real control program adds right-of-way holds, see Decisions Required.'])
+           '<b>Simulated times are provisional:</b> the night shift, a program that runs simulations around the clock, found 12 unsafe cases in the map logic and 3 in the planner; none is repaired yet. The real control program adds right-of-way holds, see Decisions Required.'])
 heads = ['', 'Piece', 'Phase', 'Needs', 'Effect on beer delivery time', 'Basis']
 rows = [('1', 'passing track at A', '1, drawn', '2.1 m (7 ft), 2 turnouts', 'left out: +26 s (17 to 35 s) mean; freight laps 16.2 to 10.3 per hour', 'layout study, 45 s stops'),
         ('2', 'siding at C', '2, drawn', '2.9 m (10 ft), 2 turnouts', 'left out: Phase 2 +1 s (&plusmn;2 s); Phase 3 median 3.7 to 3.9 min', 'confirmation runs 30 s; night shift'),

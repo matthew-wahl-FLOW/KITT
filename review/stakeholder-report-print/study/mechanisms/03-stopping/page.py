@@ -28,7 +28,7 @@ P=[(118,72,['b2','light again']),(220,176,['zone controller','two equal scans'])
 for i,(x,w,l) in enumerate(P):
     bx(x,y,w,H,l,RD if i>3 else GR,'#fff')
     if i: ar(P[i-1][0]+P[i-1][1],x,y+H/2)
-s.t(486,y+58,'20 to 40 ms allowed, up to 70 ms by the sum of the relay times; no network, no main computer',12,INK,400,'middle')
+s.t(486,y+58,'up to 70 ms: relay times added up; no network, no main computer',12,INK,400,'middle')
 s.note(846,y+6,['Also open K-H:','35 s after the arm','beam without a mark;','far arm beam dark'],14.5)
 heads=['Event','Arm beam dark','b1 dark','b3 dark','Timer runs out','b1 light again','At rest']
 rows=[('Still to go','804 mm','474 mm','249 mm','74 mm at 50 mm/s','8 mm','2 mm on average'),

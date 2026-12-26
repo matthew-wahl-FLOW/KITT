@@ -37,7 +37,7 @@ left=[('Program closes the plates while a train passes:','L and R open, K-C1 and
 ('Can jams or misses the wall lift:','lever and beam must both report it, and the car must read empty. Otherwise no DONE, rails stay dead, operator called.')]
 right=[('Spring or rack broken:','K-C1 or K-C2 not in after 3 s. Rails stay dead.'),
 ('Stop pressed or 24 V lost:','motor off, spring opens the plates, rails dead until RELEASE. B is on the only main line, so every train waits.'),
-('Not settled: run-on.','2 mm switch travel plus about 3 mm until the motor stands. Free space beside an open plate: 3.0 mm in one drawing, 8.6 mm in another; 5 mm needed.'),
+('Not settled: free space.','3.0 mm from finger to train outline at HOME; switch travel and run-on use all of it or more, 5 mm wanted. Next page.'),
 ('Not covered:','a can lying on the track is not detected for certain.')]
 h=ladder_page('Unloading at B: How Plates and Trains Keep Clear of Each Other',s,heads,rows,(112,108,146,152,164,140,None),left,right,'Drawn with a train passing; green has voltage. K-E1: top switch A and lever. K-E2: beam and top switch B, both on the wall lift. The motor supply also runs through emergency stop and the relay “program alive”. Not in the drawings of the unloader yet: spring and REL. The can rolls at 27.2 mm of 29.5; REL must close before the arriving can opens way 2, or is left out if the can always finishes its roll without it. Switching the rails off at B is recommended, not decided. Designed, not fitted.',gap=6)
 finish(__file__,h)
