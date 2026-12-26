@@ -40,10 +40,14 @@ Written by Ron XXIII, 2026-12-25. Everything you need is on this branch (`coordi
 
 ## 3. The model to follow
 
-- **Pages in pairs, HOW it works** (host, 25 December, after rejecting pages that were too busy and then pages that were too thin). Page A: overview with a real technical drawing, values at the parts, one table. Page B right after it: full circuit, calculation, timing, parts, failure analysis.
-- The two pages the host approved as page A: `study/how-examples/loading-lift/page-3.png` and `study/how-examples/emergency-stop/page-1.png`, with their draw scripts beside them.
-- New pages are written in `study/how-pages/<subject>/`. `STATE.md` says which chapters are done; the others still have the thin pages of 25 December (rich facts in `draft/before-redraw`).
-- Test for each page: read it as the engineer who must sign it, and answer every "but how?".
+**HOW it works, at the depth of `how-examples/eng-sheet/page-1.png`** (approved by the host, 26 December: "Yes, this depth"). For engineers who know their trade: no question titles, no answer sentence under the title, no fundamentals or textbook calculations, no reassurance, no fancy symbols. Say how KITT does it, one layer below the claim: not "contacts prevent it" but which contact, in which wire, moved by what. Four parts: the real circuit, mechanism or data path as a drawing; a table with the state of every element at each step; what happens in the specific failure cases; what is not covered or undecided. Plain words and short sentences. Numbers only where they are limits, interfaces, times or open points. One page per mechanism, as many as KITT has.
+
+**How the host got there, so that nobody repeats it.** Rejected, in this order: pages crowded with everything ("busy, not decipherable"); one sentence and a picture per page ("there's no detail"); question titles with answers ("corporate fluff, talk to us like we're retarded"); a sheet of fragments and symbols ("also terrible"); prose about the physics of a rolling can ("WE WENT TO SCHOOL... explain the logic of the system"); logic without the mechanism ("ok. it works by doing this... but how").
+
+- Approved page and its script: `study/how-examples/eng-sheet/page-1.png`, `circuit.py`, `kit.py`.
+- The facts for most mechanisms are in `study/how-examples/` and `study/how-pages/` (circuits, states, failure tables, checked or half checked) and in the design files. Take the facts, not the wording or the layout.
+- Mechanisms to write: fridge release; loading lift and rails (done); lift waiting and brake; stopping the beer car at its mark; unloader and wall lift against passing trains; barrier arms; wall hatches; emergency stop chain and reset; turnout throw with proof and frog; signals from route and occupancy; train identification; occupancy detection; track power and reversing sections; 24 V supply; order from card tap to delivered can; dispatcher schedule and what may refuse it; communication and what happens when a link fails.
+- Then the decisions, options (layouts, hatch 2, controllers) and prices with a source.
 
 ## 4. Facts that are easy to get wrong
 

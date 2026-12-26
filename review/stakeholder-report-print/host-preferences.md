@@ -42,6 +42,13 @@ The host, 2026-12-25: "THIS ALL NEEDS TO TRANSLATE TO THE ACTUAL TRAIN LOGIC CON
 
 **How to apply:** build train logic ("beer never waits", "no normal direction", the look-ahead dispatcher) as one planner used by both, using only what real sensors can know. In the KITT repo the planner is `services/pi_services/traffic_planner.py`, above `right_of_way.py`; the existing `dispatcher.py` is the command gate, a different thing. Dry run first; safety layer always decides last.
 
+## Never assume emotions
+
+Do not say or imply what the host feels ("you're right to be angry", "I understand your frustration").
+
+**Why:** the host, 2026-12-26: "never assume emotions."
+**How to apply:** answer the content, state what changes, show the result.
+
 ## Never guess
 
 Never guess. Every price, size, time or fact comes from a source that can be named: measured, quoted or read, calculated from named inputs, simulated, or an assumption the host gave. If there is none, write "not known yet" and who can settle it. No totals that contain guessed parts.
@@ -94,10 +101,10 @@ The host asked on 2026-12-25 for a later task: a physical hand throttle, 3D-prin
 
 ## Readable before short
 
-Use as many pages as a document needs to be decipherable. One question per page, the answer in one sentence, one picture or table, no code names.
+The report is for technical people who want details: explain HOW it works (mechanism, parts, dimensions, forces, voltages, sequence, calculation, failure cases), not only what it does. Full depth in good order: one subject per page, a large technical drawing with values at the parts, one clean table, as many pages as needed.
 
-**Why:** the host called the layout study chart and page "busy and not intuitive" (2026-12-25): "it's pointless to meet a page count goal if the content is not decipherable".
-**How to apply:** when a page or chart carries more than one question, split it; test it on a reader who does not know the project. See "bullets for skimmers" and "report audience engineers".
+**Why:** two corrections on 2026-12-25. First: "busy and not intuitive... it's pointless to meet a page count goal if the content is not decipherable". Ron then stripped the pages to one sentence and a picture, and the host said: "this is not good. there's no detail. I said don't make it busy not make the pages meaningless. this is for TECHNICAL people who want DETAILS. how. how. how. HOW IT WORKS but actually how not just what it does."
+**How to apply:** "simple" means order, not less content. After each statement of what, ask how, with what, how much, how fast, and what if it fails. Show the host two or three example pages before redoing the whole report. See "report audience engineers", "bullets for skimmers", "never guess".
 
 ## Report audience engineers
 
@@ -113,3 +120,19 @@ Do not design what the host gave to someone else. Joe (joe-braun-FLOW): track su
 
 **Why:** on 2026-12-25 Ron started a lighter design of the track supports to lower the cost; the host: "why are you doing this? we gave joe that scope".
 **How to apply:** before a design job, look at open pull requests and scopes; when something there needs changing, write the owner a note (show the host first) and carry their numbers as an input.
+
+## System logic not fundamentals
+
+Explain the logic of the system: sequence, interlocks, which signal permits which action, why this arrangement and not another, what happens when a step fails, what is undecided. Leave out engineering fundamentals and calculations an engineer can do or does not need (forces on a rolling can, tipping sums, what a siding or relay is).
+
+**Why:** the host, 2026-12-26: "WE WENT TO SCHOOL. we don't need to be in another dynamics lesson. but don't pander to us. explain the logic of the system. we don't need engineering fundamentals. we are engineers. don't show shit we already know."
+And: "imagine youre writing for a team of skunk works engineers that arent impressed by fancy math symbols and want to know HOW HOW HOW it works. ok. it works by doing this...but how". Go one layer deeper every time: which contact in which wire, moved by what, in which state.
+**How to apply:** for every sentence ask: is this specific to KITT, and does a decision hang on it? If not, delete it. Numbers only where they are limits, interfaces, times or open points. See "write like an engineer".
+
+## Write like an engineer
+
+Write the report as engineers write for engineers: noun titles ("Loading lift: can transfer"), no question headings, no "answer" sentence under the title, no definitions of things an engineer knows, no reassurance, no storytelling. Drawing with dimensions, design data, equations with values, sequence with signals, open items. Not symbol soup either: the middle ground is normal engineering prose, full sentences that explain the mechanism with the numbers in them, plus drawing and a small data table; an equation only where the result depends on it.
+
+**Why:** the host, 2026-12-26, on the 219-page sample and the 27 detailed pages: "terrible. you write corporate fluff and talk to us like we're retarded. i told you you are writing to engineers."
+On the second try (a sheet of fragments, symbols and signal names): "this is also terrible. why can you not find the middle ground between WHY DOES TRAIN MOVE? BECAUSE HUMAN HIT BUTTON and ΔG = ΔH - TΔS".
+**How to apply:** delete every sentence an engineer would skip. Replaces the question-and-answer form of the pages made on 2026-12-25. Test one page with the host before redoing others. See "readable before short", "report audience engineers".
