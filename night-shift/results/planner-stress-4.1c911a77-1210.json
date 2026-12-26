@@ -2,21 +2,21 @@
  "job": "planner-stress-4",
  "title": "Stress test of the real planner (Python): random orders, faults, nonsense reports, wrong speeds, all direction mixes",
  "version": "1c911a77-1210",
- "updated": "2026-12-26 15:59 UTC",
- "state": "running or waiting",
- "runs": 593,
- "simulated_hours": 665.9,
- "processor_hours": 19.36,
+ "updated": "2026-12-26 17:48 UTC",
+ "state": "finished: 1280 runs",
+ "runs": 1280,
+ "simulated_hours": 1430.8,
+ "processor_hours": 41.05,
  "classes": {
-  "order-stuck-small-search": 54,
-  "order-stuck": 25,
+  "order-stuck-small-search": 111,
+  "order-stuck": 52,
   "unsafe": 1
  },
- "orders": 6389,
+ "orders": 13825,
  "phases": {
-  "phase 2": 94,
-  "phase 1": 97,
-  "phase 3": 402
+  "phase 2": 200,
+  "phase 1": 231,
+  "phase 3": 849
  },
  "faults": [
   [
@@ -261,5 +261,5 @@
   ]
  ],
  "first_seed": 5800000,
- "next_seed": 5800601
+ "next_seed": 5801280
 }
