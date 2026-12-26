@@ -3,7 +3,7 @@ import io, os, re, subprocess, sys, tempfile, time
 L = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, L); sys.dont_write_bytecode = True
 import kit
 from kit import *
-DR = os.path.join(L, '..', '..', 'report', 'draft'); GNF, GYF, RDF, BLF = '#dfeee3', '#ececef', '#f9e3e7', '#e6e6fb'
+DR = next(d for d in (os.path.join(L, '..', '..', 'report', 'draft'), os.path.join(L, '..', '..', '..', 'draft')) if os.path.exists(os.path.join(d, 'ff.css'))); GNF, GYF, RDF, BLF = '#dfeee3', '#ececef', '#f9e3e7', '#e6e6fb'
 class Lad(S):
     """ladder drawing: row() draws one circuit with its contacts and its load"""
     def con(s, x, y, on, c, c2):
