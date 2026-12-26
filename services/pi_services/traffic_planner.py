@@ -1541,9 +1541,9 @@ class TrafficPlanner:
             if asked and (wrong or t.head is None):
                 turned = True                              # nothing says yet whether it was done
             elif asked and t.head == (asked[0][0], not asked[0][1]):
-                if t.reverse_tested and s.car_first:
+                if t.reverse_tested and s.car_first and self._clear(t, t.head, t.seen_offset + t.since_seen):
                     t, turned = self._turned(t), True      # planned the new way round, but it holds until its report says so
-                else:                                      # not allowed any more: it stays as it is
+                else:                                      # not allowed any more, or seen on a turnout since: it stays as it is
                     path, queue = [t.head], []
             if wrong:
                 # what cannot be read is not used: a harmless stand-in keeps its track, and every train holds
@@ -1702,6 +1702,16 @@ class TrafficPlanner:
         tail = max(0.0, min(n, t.seen_offset + t.since_seen) - t.length)
         return replace(t, head=(section, not forward), seen_offset=n - tail, since_seen=0.0, behind=(), car_first=not t.car_first)
 
+    def _clear(self, t: TrainReport, at: Step, head: float) -> bool:
+        """Whether a train stands in one block, clear of its turnouts, by the estimate and by the detectors. Asked for as long
+        as a request to run the other end first stands: what was clear when it was asked may not be so any more."""
+        section, forward = at
+        low, high = self.track.margin[section]
+        n = self.track.length[section]
+        head = min(n, head)
+        a, b = (head - t.length, head) if forward else (n - head, n - head + t.length)
+        return a >= low and b <= n - high and t.covers <= _block_names(self.track, section) | {section}
+
     def _may_turn_round(self, w: _Work, snap: Snapshot, out: Mapping[str, Any]) -> bool:
         """Whether a train may be asked to leave with its other end first: tested for it, standing, and clear of turnouts."""
         t = w.report
@@ -1709,11 +1719,7 @@ class TrafficPlanner:
             return False
         if len(w.path) != 1 or w.queue and w.queue[0].granted or t.name in self._turning:
             return False
-        section, forward = w.path[0]
-        low, high = self.track.margin[section]
-        head, n = max(w.head, w.ran), self.track.length[section]
-        a, b = (head - t.length, head) if forward else (n - head, n - head + t.length)
-        if a < low or b > self.track.length[section] - high or not t.covers <= _block_names(self.track, section) | {section}:
+        if not self._clear(t, w.path[0], max(w.head, w.ran)):
             return False
         return bool(w.order or t.name in (out["home"], out["ahead"])) and (
             self._open(snap, out) > 0 or t.name == out["ahead"] or t.standing > 30)
