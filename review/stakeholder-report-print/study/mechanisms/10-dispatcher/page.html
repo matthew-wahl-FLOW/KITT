@@ -1,0 +1,124 @@
+<section class="wide ll"><style>
+.ll{height:7.15in!important;align-items:flex-start!important}.ll .pg0{width:960px;height:686px;position:relative;font:12.5px/1.27 D-DIN,Bahnschrift,"Segoe UI",sans-serif;color:#2f3034;display:flex;flex-direction:column}
+.ll h1{font-size:22px;line-height:1.05;margin:0 0 4px;font-weight:400;color:#6c6d6f;text-transform:uppercase}.ll .ld{font-size:14px;line-height:1.28;font-weight:600;margin:0 0 6px}
+.ll h2{font-size:13.5px;font-weight:600;margin:0 0 2px;line-height:1.15}.ll h2 span{font-weight:400;color:#6c6d6f}
+.ll table{border-collapse:collapse;width:100%;margin:0;font-size:12.2px;line-height:1.2}.ll td,.ll th{padding:2px 7px 2px 0;border-top:1px solid #d9dade;vertical-align:top;text-align:left}.ll th{color:#6c6d6f;font-weight:600;border-top:0;border-bottom:1.2px solid #6c6d6f;vertical-align:bottom}
+.ll .n{text-align:right;white-space:nowrap;padding-right:12px}.ll td.k{font-weight:600}.ll tr.g td{font-weight:600;color:#6c6d6f;border-top:1.2px solid #6c6d6f;padding-top:4px}
+.ll ul{margin:0;padding:0 0 0 13px}.ll li{margin:0 0 2px}.ll .row{display:flex;gap:20px}.ll .ft{position:absolute;left:0;right:0;bottom:0;font-size:12px;color:#6c6d6f;line-height:1.2}
+.ll b{font-weight:600}.ll .bl{color:#0000dd}.ll .rd{color:#c8102e}.ll .gn{color:#1a7f37}.ll svg{display:block;flex:none}
+.ll svg{overflow:visible}.ll svg svg{overflow:hidden}</style><div class="pg0"><h1>Dispatcher: How a Plan Becomes a Train Movement</h1><svg width="960" height="336" viewBox="0 0 960 336" xmlns="http://www.w3.org/2000/svg" font-family="D-DIN,Bahnschrift,'Segoe UI',sans-serif"><defs><marker id="m0000dd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 1.2L10 5L0 8.8z" fill="#0000dd"/></marker><pattern id="ha" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V5" stroke="#6c6d6f" stroke-width=".9"/></pattern></defs><text x="0.0" y="24.0" font-size="13.5" font-weight="600" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">Plan</text>
+<text x="0.0" y="40.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">every 20 s at least,</text>
+<text x="0.0" y="54.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">or at a new event</text>
+<rect x="118.0" y="0.0" width="176.0" height="76.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="206.0" y="20.8" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">search</text>
+<text x="206.0" y="35.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">adds one movement of one</text>
+<text x="206.0" y="49.8" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">train at a time, times it,</text>
+<text x="206.0" y="64.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">keeps the 40 cheapest</text>
+<rect x="318.0" y="0.0" width="190.0" height="76.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="413.0" y="20.8" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">proof</text>
+<text x="413.0" y="35.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">works in this order without</text>
+<text x="413.0" y="49.8" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">a clock; the last placing</text>
+<text x="413.0" y="64.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">has a way out for each train</text>
+<path d="M294.0 38.0L312.0 38.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" />
+<path d="M311.0 38.0L317.0 38.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m0000dd)"/>
+<rect x="532.0" y="0.0" width="184.0" height="76.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="624.0" y="20.8" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">queue per stretch</text>
+<text x="624.0" y="35.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">every block and turnout gets</text>
+<text x="624.0" y="49.8" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">a list: which train is first,</text>
+<text x="624.0" y="64.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">second, third</text>
+<path d="M508.0 38.0L526.0 38.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" />
+<path d="M525.0 38.0L531.0 38.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m0000dd)"/>
+<rect x="740.0" y="0.0" width="220.0" height="76.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="850.0" y="20.8" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">release, block by block</text>
+<text x="850.0" y="35.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">at most two blocks ahead of the</text>
+<text x="850.0" y="49.8" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">head; a turnout only together</text>
+<text x="850.0" y="64.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">with the block behind it</text>
+<path d="M716.0 38.0L734.0 38.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" />
+<path d="M733.0 38.0L739.0 38.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m0000dd)"/>
+<path d="M850.0 77.0L850.0 100.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m0000dd)"/>
+<text x="0.0" y="136.0" font-size="13.5" font-weight="600" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">Next block</text>
+<text x="0.0" y="152.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">checks 1 to 7, one no</text>
+<path d="M118.0 142.0L151.0 142.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<path d="M151.0 142.0L185.0 142.0" fill="none" stroke="#1a7f37" stroke-width="2.2" stroke-linejoin="round" />
+<circle cx="151.0" cy="142.0" r="2.4" fill="#1a7f37" stroke="#1a7f37" stroke-width="1.2"/>
+<circle cx="185.0" cy="142.0" r="2.4" fill="#1a7f37" stroke="#1a7f37" stroke-width="1.2"/>
+<path d="M185.0 142.0L218.0 142.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<text x="168.0" y="125.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">1 reports</text>
+<text x="168.0" y="159.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">complete, no halt</text>
+<path d="M218.0 142.0L251.0 142.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<path d="M251.0 142.0L285.0 142.0" fill="none" stroke="#1a7f37" stroke-width="2.2" stroke-linejoin="round" />
+<circle cx="251.0" cy="142.0" r="2.4" fill="#1a7f37" stroke="#1a7f37" stroke-width="1.2"/>
+<circle cx="285.0" cy="142.0" r="2.4" fill="#1a7f37" stroke="#1a7f37" stroke-width="1.2"/>
+<path d="M285.0 142.0L318.0 142.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<text x="268.0" y="125.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">2 train</text>
+<text x="268.0" y="159.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">no stop, no lift</text>
+<path d="M318.0 142.0L351.0 142.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<path d="M351.0 142.0L385.0 142.0" fill="none" stroke="#1a7f37" stroke-width="2.2" stroke-linejoin="round" />
+<circle cx="351.0" cy="142.0" r="2.4" fill="#1a7f37" stroke="#1a7f37" stroke-width="1.2"/>
+<circle cx="385.0" cy="142.0" r="2.4" fill="#1a7f37" stroke="#1a7f37" stroke-width="1.2"/>
+<path d="M385.0 142.0L418.0 142.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<text x="368.0" y="125.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">3 needed</text>
+<text x="368.0" y="159.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">track runs short</text>
+<path d="M418.0 142.0L451.0 142.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<path d="M451.0 142.0L485.0 131.0" fill="none" stroke="#1a7f37" stroke-width="2.2" stroke-linejoin="round" />
+<circle cx="451.0" cy="142.0" r="2.4" fill="#1a7f37" stroke="#1a7f37" stroke-width="1.2"/>
+<circle cx="485.0" cy="142.0" r="2.4" fill="#6c6d6f" stroke="#6c6d6f" stroke-width="1.2"/>
+<path d="M485.0 142.0L518.0 142.0" fill="none" stroke="#6c6d6f" stroke-width="2" stroke-linejoin="round" />
+<text x="468.0" y="125.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">4 clear, free</text>
+<text x="468.0" y="159.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">held by BEER-01</text>
+<path d="M518.0 142.0L551.0 142.0" fill="none" stroke="#6c6d6f" stroke-width="2" stroke-linejoin="round" />
+<path d="M551.0 142.0L585.0 142.0" fill="none" stroke="#6c6d6f" stroke-width="2.2" stroke-linejoin="round" />
+<circle cx="551.0" cy="142.0" r="2.4" fill="#6c6d6f" stroke="#6c6d6f" stroke-width="1.2"/>
+<circle cx="585.0" cy="142.0" r="2.4" fill="#6c6d6f" stroke="#6c6d6f" stroke-width="1.2"/>
+<path d="M585.0 142.0L618.0 142.0" fill="none" stroke="#6c6d6f" stroke-width="2" stroke-linejoin="round" />
+<text x="568.0" y="125.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">5 its turn</text>
+<text x="568.0" y="159.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">queue of the plan</text>
+<path d="M618.0 142.0L651.0 142.0" fill="none" stroke="#6c6d6f" stroke-width="2" stroke-linejoin="round" />
+<path d="M651.0 142.0L685.0 142.0" fill="none" stroke="#6c6d6f" stroke-width="2.2" stroke-linejoin="round" />
+<circle cx="651.0" cy="142.0" r="2.4" fill="#6c6d6f" stroke="#6c6d6f" stroke-width="1.2"/>
+<circle cx="685.0" cy="142.0" r="2.4" fill="#6c6d6f" stroke="#6c6d6f" stroke-width="1.2"/>
+<path d="M685.0 142.0L718.0 142.0" fill="none" stroke="#6c6d6f" stroke-width="2" stroke-linejoin="round" />
+<text x="668.0" y="125.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">6 right of way</text>
+<text x="668.0" y="159.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">no meet ahead</text>
+<path d="M718.0 142.0L751.0 142.0" fill="none" stroke="#6c6d6f" stroke-width="2" stroke-linejoin="round" />
+<path d="M751.0 142.0L785.0 142.0" fill="none" stroke="#6c6d6f" stroke-width="2.2" stroke-linejoin="round" />
+<circle cx="751.0" cy="142.0" r="2.4" fill="#6c6d6f" stroke="#6c6d6f" stroke-width="1.2"/>
+<circle cx="785.0" cy="142.0" r="2.4" fill="#6c6d6f" stroke="#6c6d6f" stroke-width="1.2"/>
+<path d="M785.0 142.0L818.0 142.0" fill="none" stroke="#6c6d6f" stroke-width="2" stroke-linejoin="round" />
+<text x="768.0" y="125.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">7 turnouts</text>
+<text x="768.0" y="159.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">switches prove it</text>
+<path d="M818.0 142.0L842.0 142.0" fill="none" stroke="#6c6d6f" stroke-width="2" stroke-linejoin="round" />
+<rect x="842.0" y="129.0" width="98.0" height="26.0" rx="0" fill="#ececef" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="891.0" y="146.5" font-size="12.5" font-weight="600" fill="#6c6d6f" text-anchor="middle">train waits</text>
+<text x="0.0" y="166.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">keeps the train</text>
+<text x="118.0" y="184.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">Drawn as contacts; each is a check in the program, run in every cycle. Case drawn: FREIGHT-01 before section 2, 142 to 154 s after the order.</text>
+<text x="0.0" y="232.0" font-size="13.5" font-weight="600" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">Go</text>
+<text x="0.0" y="248.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">to the end of the</text>
+<text x="0.0" y="262.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">last block given</text>
+<rect x="118.0" y="204.0" width="196.0" height="76.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="216.0" y="224.8" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">speed</text>
+<text x="216.0" y="239.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">lower of limit and √(2 x b x d);</text>
+<text x="216.0" y="253.8" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">d: distance to the stop line,</text>
+<text x="216.0" y="268.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">b: braking of this train</text>
+<rect x="338.0" y="204.0" width="164.0" height="76.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="420.0" y="224.8" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">speed step</text>
+<text x="420.0" y="239.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">0 to 126, from a table</text>
+<text x="420.0" y="253.8" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">measured for each</text>
+<text x="420.0" y="268.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">locomotive</text>
+<path d="M314.0 242.0L332.0 242.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" />
+<path d="M331.0 242.0L337.0 242.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m0000dd)"/>
+<rect x="526.0" y="204.0" width="190.0" height="76.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="621.0" y="224.8" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">command gate</text>
+<text x="621.0" y="239.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">one at a time; link, power,</text>
+<text x="621.0" y="253.8" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">halt and detectors checked</text>
+<text x="621.0" y="268.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">again just before sending</text>
+<path d="M502.0 242.0L520.0 242.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" />
+<path d="M519.0 242.0L525.0 242.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m0000dd)"/>
+<rect x="740.0" y="204.0" width="220.0" height="76.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="850.0" y="224.8" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">command station, rails</text>
+<text x="850.0" y="239.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">the decoder of this</text>
+<text x="850.0" y="253.8" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">locomotive turns the step</text>
+<text x="850.0" y="268.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">into motor voltage</text>
+<path d="M716.0 242.0L734.0 242.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" />
+<path d="M733.0 242.0L739.0 242.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m0000dd)"/>
+<text x="118.0" y="300.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">Stop line: 0.28 m before the next turnout. Limit 30 scale mph, 154 mm/s; car in front 20. A plan alone moves nothing: without a block given, d is 0.</text></svg><div style="margin-top:0px"><table><colgroup><col style="width:200px"><col style="width:178px"><col style="width:120px"><col style="width:142px"><col style="width:176px"><col></colgroup><tr><th>Section 2 at B, after the order</th><th>Before 33 s</th><th>33 s</th><th>50 s</th><th>88 s</th><th>96 s</th></tr><tr><td class=" k">Event</td><td class="">plan in force</td><td class="">block given</td><td class="">head enters</td><td class="">tail out</td><td class="">given back</td></tr><tr><td class=" k">Detector of the block</td><td class="">clear</td><td class="">clear</td><td class="">occupied</td><td class="">clear</td><td class="">clear</td></tr><tr><td class=" k">Held by</td><td class="">nobody</td><td class="">BEER-02</td><td class="">BEER-02</td><td class="">BEER-02: tail not yet proven</td><td class="">nobody</td></tr><tr><td class=" k">What decides</td><td class="">check 3: not needed yet</td><td class="">all seven say yes</td><td class="">detector finds the head</td><td class="">clear alone gives nothing back</td><td class="">next block has the head</td></tr><tr><td class=" k">Queue</td><td class="">BEER-02, BEER-01, FREIGHT-01</td><td class="">the same</td><td class="">the same</td><td class="">the same</td><td class="">BEER-01, FREIGHT-01</td></tr></table></div><div class="row bb" style="margin-top:9px;gap:28px"><div style="flex:1"><ul><li><b>Report late:</b> after 1.3 x the distance due + 0.42 m the train is planned as standing for 60 s; after 2.0 x + 0.83 m every train holds.</li><li><b>Detection nobody can explain:</b> every train holds until an operator has settled it.</li><li><b>Block given, then no longer clear:</b> the train brakes to a stop before it.</li><li><b>Plan fails the proof:</b> thrown away. The last proven plan stays; without one every train holds, new try after 5 s.</li></ul></div><div style="flex:1"><ul><li><b>Right of way knows no plan</b> and wins over it. In the example the beer arrives after 423 s instead of 400 s. Proposed: a proven plan decides who goes first; blocks and turnouts stay checked.</li><li><b>Not covered: overrun of the stop line.</b> Nothing stops a train there except its speed order. The simulation takes the stop for granted.</li><li><b>Not known yet:</b> speed tables, braking and acceleration of every locomotive. The command gate is written and sends nothing.</li><li><b>Not through this program:</b> emergency stop, lift and hatch relays.</li></ul></div></div><div class="ft">Example from the simulation, Phase 3 of the present map; the track plan is not chosen. Cheapest: lowest sum of weighted seconds until every beer is delivered, plus small amounts for other trains. The search can miss the best plan: one ten times wider gave 5 % better delivery times in 32 cases. “Clear” counts only once the detector cable check exists; until then no train runs automatically. Cycle 1 s in the simulation. Program written and simulated, not connected to trains.</div></div></section>

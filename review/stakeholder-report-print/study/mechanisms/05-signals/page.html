@@ -1,0 +1,117 @@
+<section class="wide ll"><style>
+.ll{height:7.15in!important;align-items:flex-start!important}.ll .pg0{width:960px;height:686px;position:relative;font:12.5px/1.27 D-DIN,Bahnschrift,"Segoe UI",sans-serif;color:#2f3034;display:flex;flex-direction:column}
+.ll h1{font-size:22px;line-height:1.05;margin:0 0 4px;font-weight:400;color:#6c6d6f;text-transform:uppercase}.ll .ld{font-size:14px;line-height:1.28;font-weight:600;margin:0 0 6px}
+.ll h2{font-size:13.5px;font-weight:600;margin:0 0 2px;line-height:1.15}.ll h2 span{font-weight:400;color:#6c6d6f}
+.ll table{border-collapse:collapse;width:100%;margin:0;font-size:12.2px;line-height:1.2}.ll td,.ll th{padding:2px 7px 2px 0;border-top:1px solid #d9dade;vertical-align:top;text-align:left}.ll th{color:#6c6d6f;font-weight:600;border-top:0;border-bottom:1.2px solid #6c6d6f;vertical-align:bottom}
+.ll .n{text-align:right;white-space:nowrap;padding-right:12px}.ll td.k{font-weight:600}.ll tr.g td{font-weight:600;color:#6c6d6f;border-top:1.2px solid #6c6d6f;padding-top:4px}
+.ll ul{margin:0;padding:0 0 0 13px}.ll li{margin:0 0 2px}.ll .row{display:flex;gap:20px}.ll .ft{position:absolute;left:0;right:0;bottom:0;font-size:12px;color:#6c6d6f;line-height:1.2}
+.ll b{font-weight:600}.ll .bl{color:#0000dd}.ll .rd{color:#c8102e}.ll .gn{color:#1a7f37}.ll svg{display:block;flex:none}
+.ll svg{overflow:visible}.ll svg svg{overflow:hidden}</style><div class="pg0"><h1>Signals: How an Aspect Is Made, from Sensor to Lamp</h1><svg width="960" height="316" viewBox="0 0 960 316" xmlns="http://www.w3.org/2000/svg" font-family="D-DIN,Bahnschrift,'Segoe UI',sans-serif"><defs><marker id="m0000dd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 1.2L10 5L0 8.8z" fill="#0000dd"/></marker><pattern id="ha" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V5" stroke="#6c6d6f" stroke-width=".9"/></pattern></defs><rect x="0.0" y="2.0" width="150.0" height="76.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="75.0" y="22.8" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">sensors</text>
+<text x="75.0" y="37.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">points: 2 switches</text>
+<text x="75.0" y="51.8" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">3 light beams</text>
+<text x="75.0" y="66.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">detector, live rails</text>
+<rect x="180.0" y="2.0" width="140.0" height="76.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="250.0" y="30.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">turnout huts</text>
+<text x="250.0" y="44.5" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">report ten times</text>
+<text x="250.0" y="59.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">a second, by cable</text>
+<path d="M150.0 40.0L174.0 40.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" />
+<path d="M173.0 40.0L179.0 40.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m0000dd)"/>
+<rect x="350.0" y="2.0" width="166.0" height="76.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="433.0" y="22.8" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">main computer</text>
+<text x="433.0" y="37.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">each report becomes a</text>
+<text x="433.0" y="51.8" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">proof that expires after</text>
+<text x="433.0" y="66.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">1.0 to 2.5 s</text>
+<path d="M320.0 40.0L344.0 40.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" />
+<path d="M343.0 40.0L349.0 40.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m0000dd)"/>
+<rect x="546.0" y="2.0" width="190.0" height="76.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="641.0" y="22.8" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">command station</text>
+<text x="641.0" y="37.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">11 proofs in AND, else Stop;</text>
+<text x="641.0" y="51.8" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">picks the code, repeats it</text>
+<text x="641.0" y="66.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">every 0.5 s on the rails</text>
+<path d="M516.0 40.0L540.0 40.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" />
+<path d="M539.0 40.0L545.0 40.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m0000dd)"/>
+<rect x="766.0" y="2.0" width="194.0" height="76.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="863.0" y="22.8" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">hut at the signal</text>
+<text x="863.0" y="37.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">own switches, beams, rails</text>
+<text x="863.0" y="51.8" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">must agree; it can only</text>
+<text x="863.0" y="66.2" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">lower the code to Stop</text>
+<path d="M736.0 40.0L760.0 40.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" />
+<path d="M759.0 40.0L765.0 40.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m0000dd)"/>
+<text x="0.0" y="176.0" font-size="13.5" font-weight="600" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">Lamps, upper head</text>
+<text x="0.0" y="192.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">5 V, 0.25 A fuse</text>
+<path d="M118.0 180.0L160.0 180.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<path d="M160.0 180.0L194.0 180.0" fill="none" stroke="#1a7f37" stroke-width="2.2" stroke-linejoin="round" />
+<circle cx="160.0" cy="180.0" r="2.4" fill="#1a7f37" stroke="#1a7f37" stroke-width="1.2"/>
+<circle cx="194.0" cy="180.0" r="2.4" fill="#1a7f37" stroke="#1a7f37" stroke-width="1.2"/>
+<text x="177.0" y="163.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">K-KA</text>
+<text x="177.0" y="197.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">program alive</text>
+<path d="M194.0 180.0L240.0 180.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<path d="M240.0 130.0L240.0 230.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<circle cx="240.0" cy="180.0" r="2.4" fill="#1a7f37" stroke="#1a7f37" stroke-width="1.2"/>
+<path d="M240.0 130.0L280.0 130.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<circle cx="289.0" cy="130.0" r="9.0" fill="#19a34a" stroke="#19a34a" stroke-width="2"/>
+<text x="289.0" y="116.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">green</text>
+<path d="M298.0 130.0L328.0 130.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<rect x="328.0" y="124.0" width="34.0" height="12.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.3"/>
+<text x="345.0" y="150.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">470 ohm</text>
+<path d="M362.0 130.0L410.0 130.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<path d="M410.0 130.0L444.0 130.0" fill="none" stroke="#1a7f37" stroke-width="2.2" stroke-linejoin="round" />
+<circle cx="410.0" cy="130.0" r="2.4" fill="#1a7f37" stroke="#1a7f37" stroke-width="1.2"/>
+<circle cx="444.0" cy="130.0" r="2.4" fill="#1a7f37" stroke="#1a7f37" stroke-width="1.2"/>
+<text x="427.0" y="114.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">D37</text>
+<text x="427.0" y="147.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">transistor</text>
+<path d="M444.0 130.0L474.0 130.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<text x="480.0" y="134.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">0 V</text>
+<path d="M240.0 180.0L280.0 180.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<circle cx="289.0" cy="180.0" r="9.0" fill="#fff" stroke="#e0a100" stroke-width="2"/>
+<text x="289.0" y="166.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">yellow</text>
+<path d="M298.0 180.0L328.0 180.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<rect x="328.0" y="174.0" width="34.0" height="12.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.3"/>
+<text x="345.0" y="200.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">470 ohm</text>
+<path d="M362.0 180.0L410.0 180.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<path d="M410.0 180.0L444.0 169.0" fill="none" stroke="#1a7f37" stroke-width="2.2" stroke-linejoin="round" />
+<circle cx="410.0" cy="180.0" r="2.4" fill="#1a7f37" stroke="#1a7f37" stroke-width="1.2"/>
+<circle cx="444.0" cy="180.0" r="2.4" fill="#6c6d6f" stroke="#6c6d6f" stroke-width="1.2"/>
+<text x="427.0" y="164.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">D38</text>
+<text x="427.0" y="197.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">transistor</text>
+<path d="M444.0 180.0L474.0 180.0" fill="none" stroke="#6c6d6f" stroke-width="2" stroke-linejoin="round" />
+<text x="480.0" y="184.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">0 V</text>
+<path d="M240.0 230.0L280.0 230.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<circle cx="289.0" cy="230.0" r="9.0" fill="#fff" stroke="#c8102e" stroke-width="2"/>
+<text x="289.0" y="216.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">red</text>
+<path d="M298.0 230.0L328.0 230.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<rect x="328.0" y="224.0" width="34.0" height="12.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.3"/>
+<text x="345.0" y="250.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">470 ohm</text>
+<path d="M362.0 230.0L410.0 230.0" fill="none" stroke="#1a7f37" stroke-width="2" stroke-linejoin="round" />
+<path d="M410.0 230.0L444.0 219.0" fill="none" stroke="#1a7f37" stroke-width="2.2" stroke-linejoin="round" />
+<circle cx="410.0" cy="230.0" r="2.4" fill="#1a7f37" stroke="#1a7f37" stroke-width="1.2"/>
+<circle cx="444.0" cy="230.0" r="2.4" fill="#6c6d6f" stroke="#6c6d6f" stroke-width="1.2"/>
+<text x="427.0" y="214.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">D39</text>
+<text x="427.0" y="247.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">transistor</text>
+<path d="M444.0 230.0L474.0 230.0" fill="none" stroke="#6c6d6f" stroke-width="2" stroke-linejoin="round" />
+<text x="480.0" y="234.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">0 V</text>
+<path d="M863.0 78.0L863.0 96.0" fill="none" stroke="#0000dd" stroke-width="1.4" stroke-linejoin="round" stroke-dasharray="4 3" />
+<path d="M863.0 96.0L427.0 96.0" fill="none" stroke="#0000dd" stroke-width="1.4" stroke-linejoin="round" stroke-dasharray="4 3" />
+<path d="M427.0 96.0L427.0 103.0" fill="none" stroke="#0000dd" stroke-width="1.4" stroke-linejoin="round" marker-end="url(#m0000dd)"/>
+<text x="640.0" y="92.0" font-size="12" font-weight="400" fill="#0000dd" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">one pin per lamp</text>
+<text x="0.0" y="276.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">Dark counts as Stop: a lamp needs a program that pulses K-KA every 0.1 s and its own transistor at the same time.</text>
+<text x="0.0" y="292.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">Ribbon cable: every green conductor lies between two at +5 V, so no bridge between neighbours can light a green.</text>
+<text x="560.0" y="132.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">Choice of the code</text>
+<text x="560.0" y="150.0" font-size="12" font-weight="600" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">next signal shows</text>
+<text x="720.0" y="150.0" font-size="12" font-weight="600" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">route straight</text>
+<text x="844.0" y="150.0" font-size="12" font-weight="600" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">route curved</text>
+<path d="M560.0 155.0L960.0 155.0" fill="none" stroke="#6c6d6f" stroke-width="1.2" stroke-linejoin="round" />
+<text x="560.0" y="171.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">405, 409, 411: go</text>
+<text x="720.0" y="171.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">405 Clear</text>
+<text x="844.0" y="171.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">431 Slow to Clear</text>
+<path d="M560.0 176.0L960.0 176.0" fill="none" stroke="#d9dade" stroke-width="1" stroke-linejoin="round" />
+<text x="560.0" y="190.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">431, 435: slow</text>
+<text x="720.0" y="190.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">409 Clear to Slow</text>
+<text x="844.0" y="190.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">435 Slow to Stop</text>
+<path d="M560.0 195.0L960.0 195.0" fill="none" stroke="#d9dade" stroke-width="1" stroke-linejoin="round" />
+<text x="560.0" y="209.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">Stop, dark, old, none</text>
+<text x="720.0" y="209.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">411 Clear to Stop</text>
+<text x="844.0" y="209.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">435 Slow to Stop</text>
+<path d="M560.0 214.0L960.0 214.0" fill="none" stroke="#d9dade" stroke-width="1" stroke-linejoin="round" />
+<text x="560.0" y="232.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">438, beer train into a lift siding: arm proven up as well.</text></svg><div style="margin-top:4px"><table><colgroup><col style="width:118px"><col style="width:96px"><col style="width:120px"><col style="width:162px"><col style="width:132px"><col style="width:186px"><col></colgroup><tr><th></th><th>No route</th><th>Points moving</th><th>All proven, next at Stop</th><th>Next signal clears</th><th>Train passes</th><th>Train in the block</th></tr><tr><td class=" k">Points</td><td class="">any</td><td class="">locked, unproven</td><td class="">locked, proven</td><td class="">locked, proven</td><td class="">locked, proven</td><td class="">locked, proven</td></tr><tr><td class=" k">Beams; detector</td><td class="">any</td><td class="">clear; clear</td><td class="">clear; clear</td><td class="">clear; clear</td><td class="">dark; clear</td><td class="">any; occupied</td></tr><tr><td class=" k">Code on the rails</td><td class="">0, Stop</td><td class="">0, Stop</td><td class="">411</td><td class="">405</td><td class="">405</td><td class="">0: block not clear</td></tr><tr><td class=" k">Hut at the signal</td><td class="">Stop</td><td class="">Stop</td><td class="">agrees</td><td class="">agrees</td><td class="">agrees: beam no longer counts</td><td class="">Stop</td></tr><tr><td class=" k">Entry signal</td><td class="">red over red</td><td class="">red over red</td><td class="">yellow over red</td><td class="">green over red</td><td class="">green over red</td><td class="">red over red</td></tr></table></div><div class="row bb" style="margin-top:9px;gap:28px"><div style="flex:1"><ul><li><b>Points leave their place:</b> the hut sees its own switches open and sets Stop in 0.01 s, without any computer.</li><li><b>Hut program freezes:</b> K-KA opens after 0.1 s, all lamps dark. If K-KA is welded, the last lamps stay lit; found at the next start only.</li><li><b>Rails dead or command station down:</b> no valid packet for 0.25 s, Stop. If only the repeats stop, 1.25 s: one lost packet is allowed, two are not.</li><li><b>Main computer or network stops:</b> the proofs run out, the command station sends Stop to every signal.</li></ul></div><div style="flex:1"><ul><li><b>Not covered: wrong code of the same speed.</b> The hut knows straight from curved, but not 405 from 411. Every signal and route is tested once with the real program.</li><li><b>Not covered: green conductor on bare 0 V.</b> That lamp lights without its transistor. A burnt lamp is not reported either: no lamp current is measured.</li><li><b>Lamps inform people only.</b> Trains are held by speed orders of the dispatcher, and at the lifts by dead rails.</li></ul></div></div><div class="ft">Drawn: upper head of an entry signal at Clear, lower head red; green has voltage. Aspect numbers: Canadian Rail Operating Rules, January 28, 2025. The 11 proofs: route asked; points in place, free, locked; blocks clear; rails live; track reserved; no opposing signal; next signal known; at a lift also beer train expected and arm up. Times calculated. The decision program has 131 tests and must be adapted to these heads; the programs of command station and hut are not written. LEDs not selected.</div></div></section>

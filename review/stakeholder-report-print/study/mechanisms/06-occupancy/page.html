@@ -1,0 +1,100 @@
+<section class="wide ll"><style>
+.ll{height:7.15in!important;align-items:flex-start!important}.ll .pg0{width:960px;height:686px;position:relative;font:12.5px/1.27 D-DIN,Bahnschrift,"Segoe UI",sans-serif;color:#2f3034;display:flex;flex-direction:column}
+.ll h1{font-size:22px;line-height:1.05;margin:0 0 4px;font-weight:400;color:#6c6d6f;text-transform:uppercase}.ll .ld{font-size:14px;line-height:1.28;font-weight:600;margin:0 0 6px}
+.ll h2{font-size:13.5px;font-weight:600;margin:0 0 2px;line-height:1.15}.ll h2 span{font-weight:400;color:#6c6d6f}
+.ll table{border-collapse:collapse;width:100%;margin:0;font-size:12.2px;line-height:1.2}.ll td,.ll th{padding:2px 7px 2px 0;border-top:1px solid #d9dade;vertical-align:top;text-align:left}.ll th{color:#6c6d6f;font-weight:600;border-top:0;border-bottom:1.2px solid #6c6d6f;vertical-align:bottom}
+.ll .n{text-align:right;white-space:nowrap;padding-right:12px}.ll td.k{font-weight:600}.ll tr.g td{font-weight:600;color:#6c6d6f;border-top:1.2px solid #6c6d6f;padding-top:4px}
+.ll ul{margin:0;padding:0 0 0 13px}.ll li{margin:0 0 2px}.ll .row{display:flex;gap:20px}.ll .ft{position:absolute;left:0;right:0;bottom:0;font-size:12px;color:#6c6d6f;line-height:1.2}
+.ll b{font-weight:600}.ll .bl{color:#0000dd}.ll .rd{color:#c8102e}.ll .gn{color:#1a7f37}.ll svg{display:block;flex:none}
+.ll svg{overflow:visible}.ll svg svg{overflow:hidden}</style><div class="pg0"><h1>Occupancy: How a Train Is Detected, and What an Unpowered Car Does</h1><svg width="960" height="322" viewBox="0 0 960 322" xmlns="http://www.w3.org/2000/svg" font-family="D-DIN,Bahnschrift,'Segoe UI',sans-serif"><defs><marker id="m0000dd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 1.2L10 5L0 8.8z" fill="#0000dd"/></marker><pattern id="ha" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V5" stroke="#6c6d6f" stroke-width=".9"/></pattern></defs><rect x="0.0" y="18.0" width="112.0" height="102.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="56.0" y="66.2" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">command station</text>
+<text x="56.0" y="80.8" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">15 V DCC</text>
+<path d="M112.0 34.0L262.0 34.0" fill="none" stroke="#1a7f37" stroke-width="2.4" stroke-linejoin="round" />
+<path d="M112.0 104.0L262.0 104.0" fill="none" stroke="#1a7f37" stroke-width="2.4" stroke-linejoin="round" />
+<path d="M262.0 34.0L660.0 34.0" fill="none" stroke="#1a7f37" stroke-width="4" stroke-linejoin="round" />
+<path d="M262.0 104.0L660.0 104.0" fill="none" stroke="#1a7f37" stroke-width="4" stroke-linejoin="round" />
+<path d="M262.0 25.0L262.0 43.0" fill="none" stroke="#2f3034" stroke-width="2" stroke-linejoin="round" />
+<path d="M262.0 95.0L262.0 113.0" fill="none" stroke="#2f3034" stroke-width="2" stroke-linejoin="round" />
+<path d="M660.0 25.0L660.0 43.0" fill="none" stroke="#2f3034" stroke-width="2" stroke-linejoin="round" />
+<path d="M660.0 95.0L660.0 113.0" fill="none" stroke="#2f3034" stroke-width="2" stroke-linejoin="round" />
+<path d="M666.0 34.0L690.0 34.0" fill="none" stroke="#d9dade" stroke-width="4" stroke-linejoin="round" />
+<path d="M666.0 104.0L690.0 104.0" fill="none" stroke="#d9dade" stroke-width="4" stroke-linejoin="round" />
+<text x="666.0" y="20.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">rail cut</text>
+<text x="268.0" y="20.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">block, both rails cut at each end</text>
+<ellipse cx="186" cy="34" rx="9" ry="21" fill="none" stroke="#2f3034" stroke-width="5"/>
+<path d="M188.0 34.0L210.0 34.0" fill="none" stroke="#1a7f37" stroke-width="2.4" stroke-linejoin="round" />
+<text x="186.0" y="70.0" font-size="12" font-weight="400" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">ring of the detector</text>
+<text x="186.0" y="84.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">feeder passes once</text>
+<rect x="290.0" y="50.0" width="108.0" height="38.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.3"/>
+<text x="344.0" y="67.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">locomotive</text>
+<text x="344.0" y="81.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">decoder draws</text>
+<path d="M344.0 34.0L344.0 50.0" fill="none" stroke="#1a7f37" stroke-width="1.8" stroke-linejoin="round" />
+<path d="M344.0 88.0L344.0 104.0" fill="none" stroke="#1a7f37" stroke-width="1.8" stroke-linejoin="round" />
+<path d="M424.0 34.0L424.0 58.0" fill="none" stroke="#1a7f37" stroke-width="1.8" stroke-linejoin="round" />
+<rect x="419.0" y="58.0" width="10.0" height="22.0" rx="0" fill="#fff" stroke="#2f3034" stroke-width="1.3"/>
+<path d="M424.0 80.0L424.0 104.0" fill="none" stroke="#1a7f37" stroke-width="1.8" stroke-linejoin="round" />
+<path d="M446.0 34.0L446.0 58.0" fill="none" stroke="#1a7f37" stroke-width="1.8" stroke-linejoin="round" />
+<rect x="441.0" y="58.0" width="10.0" height="22.0" rx="0" fill="#fff" stroke="#2f3034" stroke-width="1.3"/>
+<path d="M446.0 80.0L446.0 104.0" fill="none" stroke="#1a7f37" stroke-width="1.8" stroke-linejoin="round" />
+<path d="M474.0 34.0L474.0 58.0" fill="none" stroke="#1a7f37" stroke-width="1.8" stroke-linejoin="round" />
+<rect x="469.0" y="58.0" width="10.0" height="22.0" rx="0" fill="#fff" stroke="#2f3034" stroke-width="1.3"/>
+<path d="M474.0 80.0L474.0 104.0" fill="none" stroke="#1a7f37" stroke-width="1.8" stroke-linejoin="round" />
+<path d="M496.0 34.0L496.0 58.0" fill="none" stroke="#1a7f37" stroke-width="1.8" stroke-linejoin="round" />
+<rect x="491.0" y="58.0" width="10.0" height="22.0" rx="0" fill="#fff" stroke="#2f3034" stroke-width="1.3"/>
+<path d="M496.0 80.0L496.0 104.0" fill="none" stroke="#1a7f37" stroke-width="1.8" stroke-linejoin="round" />
+<text x="460.0" y="124.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">car, four resistor axles</text>
+<text x="460.0" y="138.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">3.3 kohm each: 18 mA</text>
+<path d="M572.0 36.0L572.0 56.0" fill="none" stroke="#6c6d6f" stroke-width="1.8" stroke-linejoin="round" />
+<path d="M572.0 82.0L572.0 102.0" fill="none" stroke="#6c6d6f" stroke-width="1.8" stroke-linejoin="round" />
+<circle cx="572.0" cy="58.0" r="2.4" fill="#6c6d6f" stroke="#6c6d6f" stroke-width="1.2"/>
+<circle cx="572.0" cy="80.0" r="2.4" fill="#6c6d6f" stroke="#6c6d6f" stroke-width="1.2"/>
+<path d="M620.0 36.0L620.0 56.0" fill="none" stroke="#6c6d6f" stroke-width="1.8" stroke-linejoin="round" />
+<path d="M620.0 82.0L620.0 102.0" fill="none" stroke="#6c6d6f" stroke-width="1.8" stroke-linejoin="round" />
+<circle cx="620.0" cy="58.0" r="2.4" fill="#6c6d6f" stroke="#6c6d6f" stroke-width="1.2"/>
+<circle cx="620.0" cy="80.0" r="2.4" fill="#6c6d6f" stroke="#6c6d6f" stroke-width="1.2"/>
+<text x="596.0" y="124.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">car without resistors</text>
+<text x="596.0" y="138.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">0 mA</text>
+<rect x="118.0" y="166.0" width="136.0" height="48.0" rx="0" fill="#fff" stroke="#2f3034" stroke-width="1.5"/>
+<text x="186.0" y="187.2" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">detector NCE BD20</text>
+<text x="186.0" y="201.8" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">on at 8 mA, one turn</text>
+<path d="M186.0 90.0L186.0 99.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" />
+<path d="M186 99a5 5 0 0 1 0 10" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" />
+<path d="M186.0 109.0L186.0 166.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" />
+<path d="M254.0 190.0L300.0 190.0" fill="none" stroke="#0000dd" stroke-width="1.8" stroke-linejoin="round" />
+<path d="M300.0 190.0L334.0 190.0" fill="none" stroke="#0000dd" stroke-width="2.2" stroke-linejoin="round" />
+<circle cx="300.0" cy="190.0" r="2.4" fill="#0000dd" stroke="#0000dd" stroke-width="1.2"/>
+<circle cx="334.0" cy="190.0" r="2.4" fill="#0000dd" stroke="#0000dd" stroke-width="1.2"/>
+<text x="317.0" y="174.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">open collector</text>
+<text x="317.0" y="210.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">pulls to 0 V: occupied</text>
+<path d="M334.0 190.0L452.0 190.0" fill="none" stroke="#0000dd" stroke-width="1.8" stroke-linejoin="round" />
+<circle cx="420.0" cy="190.0" r="2.4" fill="#0000dd" stroke="#0000dd" stroke-width="1.2"/>
+<path d="M420.0 190.0L420.0 182.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" />
+<rect x="415.0" y="162.0" width="10.0" height="20.0" rx="0" fill="#fff" stroke="#2f3034" stroke-width="1.3"/>
+<text x="432.0" y="174.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">10 kohm to 5 V</text>
+<rect x="452.0" y="183.0" width="90.0" height="56.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="497.0" y="201.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">turnout hut</text>
+<text x="497.0" y="215.5" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">D32 reads</text>
+<text x="497.0" y="230.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">D11 tests</text>
+<path d="M452.0 228.0L200.0 228.0" fill="none" stroke="#0000dd" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="5 3" />
+<path d="M200.0 228.0L200.0 215.0" fill="none" stroke="#0000dd" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#m0000dd)"/>
+<text x="330.0" y="255.0" font-size="12" font-weight="400" fill="#0000dd" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">self-test, once a second: 15 mA pulses, four turns through the ring, 20 ms</text>
+<path d="M542.0 208.0L590.0 208.0" fill="none" stroke="#0000dd" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m0000dd)"/>
+<text x="566.0" y="201.0" font-size="12" font-weight="400" fill="#0000dd" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">cable</text>
+<text x="566.0" y="226.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">10 / s</text>
+<rect x="590.0" y="183.0" width="110.0" height="56.0" rx="0" fill="#fff" stroke="#6c6d6f" stroke-width="1.5"/>
+<text x="645.0" y="201.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="middle">main computer</text>
+<text x="645.0" y="215.5" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">block empty</text>
+<text x="645.0" y="230.0" font-size="12" font-weight="400" fill="#6c6d6f" text-anchor="middle">only if all hold</text>
+<text x="722.0" y="40.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">Empty needs all of these</text>
+<text x="722.0" y="55.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">detector reads clear for 0.3 s;</text>
+<text x="722.0" y="70.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">its self-test passed; report under 0.25 s old;</text>
+<text x="722.0" y="85.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">packets arrive on the rails there;</text>
+<text x="722.0" y="100.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">every light beam of the block is clear;</text>
+<text x="722.0" y="115.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">turnout in it proven; train not marked “parted”,</text>
+<text x="722.0" y="130.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">its rear tag has been read.</text>
+<text x="722.0" y="164.0" font-size="12.5" font-weight="600" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">Anything missing = occupied</text>
+<text x="722.0" y="179.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">The result goes to the command station.</text>
+<text x="722.0" y="194.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">Reservation, signals and turnout orders use it.</text>
+<text x="722.0" y="209.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">A turnout order wants 3 s of “clear”.</text>
+<text x="0.0" y="284.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">The ring senses the current that goes into one rail. It touches no rail and cannot tell what draws the current or where in the block it stands.</text>
+<text x="0.0" y="300.0" font-size="12.5" font-weight="400" fill="#2f3034" text-anchor="start" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" paint-order="stroke">A cut detector wire looks like an empty block: D32 is held at 5 V by its resistor. Only the self-test tells the two apart.</text></svg><div style="margin-top:4px"><table><colgroup><col style="width:116px"><col style="width:140px"><col style="width:126px"><col style="width:164px"><col style="width:110px"><col style="width:136px"><col></colgroup><tr><th>In the block</th><th>Locomotive</th><th>Car, resistor axles</th><th>One axle past the cut</th><th>Car without</th><th>Nothing, rails dead</th><th>Nothing, lead cut</th></tr><tr><td class=" k">Current in the ring</td><td class="">decoder, not measured</td><td class="">18.2 mA</td><td class="">4.5 mA</td><td class="">none</td><td class="">none</td><td class="">none</td></tr><tr><td class=" k">D32</td><td class="">0 V</td><td class="">0 V</td><td class="">5 V: under 8 mA</td><td class="">5 V</td><td class="">5 V</td><td class="">5 V</td></tr><tr><td class=" k">Light beam</td><td class="">dark if in one of three</td><td class="">same</td><td class="">same</td><td class="">same</td><td class="">light</td><td class="">light</td></tr><tr><td class=" k">Self-test</td><td class="">not run: occupied</td><td class="">not run: occupied</td><td class="">passes</td><td class="">passes</td><td class="">passes</td><td class="">fails</td></tr><tr><td class=" k">Block counts as</td><td class="">occupied</td><td class="">occupied</td><td class="">empty; next block occupied</td><td class="">empty: wrong *</td><td class="">occupied: no packets</td><td class="">occupied: not proven</td></tr></table></div><div class="row bb" style="margin-top:9px;gap:28px"><div style="flex:1"><ul><li><b>Coupler opens, cars stay behind:</b> their axles keep the block occupied. Each beam also times the train: under 0.75 or over 1.25 of its recorded length stops it and holds its blocks.</li><li><b>Rear tag not read:</b> the blocks behind stay held until a later reader sees it.</li><li><b>Hut or network silent:</b> after 0.25 s all its blocks count as occupied.</li><li><b>During the self-test</b> the hut keeps reporting the last real reading. A train that enters then is seen up to 0.1 s later.</li></ul></div><div style="flex:1"><ul><li><b>Not covered: * a car without current draw.</b> Between the beams of a turnout, 370 mm apart, or on open track, no sensor sees it. A resistor that comes loose is found only by the check before a run.</li><li><b>Not settled: turns of the feeder.</b> At one turn the detector needs two axles: 9.1 mA against 8, a reserve of 14 %. At two turns, 4 mA, a single axle would do. The self-test needs four turns in the same hole; its size is not published.</li></ul></div></div><div class="ft">Resistors: 200 pieces of 3.3 kohm approved, four per car, not fitted. mA = 15 V / 3.3 kohm per axle. Detector sensitivity: maker, 1 turn 8 mA, 2 turns 4, 3 turns 2.5, 4 turns 1.9. Long blocks can trip it through rail capacitance; the maker then adds a resistor, not measured here. Release time of the detector is not published: the self-test must end within 0.1 s. Rails at a lift: detector reads clear while they are dead, so “held” counts as occupied. Designed, not fitted.</div></div></section>
